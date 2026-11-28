@@ -251,8 +251,8 @@ fn test_tiff_ifd_matches_native_hashmap_growth_duplicates_and_iteration() {
 			mut iterator := table.key_iterator()
 			for {
 				item := iterator.next() or { break }
-				tiff_test_mix(mut hash, u64(*item))
-				tiff_test_mix(mut hash, (table.get(*item) or { panic('missing') }).data_offset)
+				tiff_test_mix(mut hash, u64(item))
+				tiff_test_mix(mut hash, (table.get(item) or { panic('missing') }).data_offset)
 			}
 		}
 	}

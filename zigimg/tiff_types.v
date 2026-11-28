@@ -272,11 +272,11 @@ pub fn (table TiffTagMap) key_iterator() TiffTagIterator {
 	}
 }
 
-pub fn (mut iter TiffTagIterator) next() ?&TiffTagId {
+pub fn (mut iter TiffTagIterator) next() ?TiffTagId {
 	for iter.index < iter.slots.len {
 		index := iter.index
 		iter.index++
-		if iter.slots[index].used { return unsafe { &iter.slots[index].key } }
+		if iter.slots[index].used { return iter.slots[index].key }
 	}
 	return none
 }

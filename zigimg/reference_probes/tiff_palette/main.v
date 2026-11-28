@@ -21,8 +21,8 @@ fn snapshot(codec &p.TIFF, stream &p.ReadStream, buffer []u8) string {
 	mut iterator := codec.ifd.tags_map.key_iterator()
 	for {
 		key := iterator.next() or { break }
-		tag := codec.ifd.tags_map.get(*key) or { panic('missing tag') }
-		out += '${u16(*key)}:${tag.data_type}:${tag.data_count}:${tag.data_offset},'
+		tag := codec.ifd.tags_map.get(key) or { panic('missing tag') }
+		out += '${u16(key)}:${tag.data_type}:${tag.data_count}:${tag.data_offset},'
 	}
 	out += '|${u16(b.compression)}:${b.image_width}:${b.image_height}:${b.photometric_interpretation}:${b.rows_per_strip}:${b.x_resolution[0]}:${b.x_resolution[1]}:${b.y_resolution[0]}:${b.y_resolution[1]}:${u16(b.resolution_unit)}:${b.new_subfile_type}:${b.samples_per_pixel}:${b.fill_order}:${b.planar_configuration}:${b.predictor}:${b.bits_per_sample.data.len}|'
 	for v in b.bits_per_sample.storage {

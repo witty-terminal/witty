@@ -45,8 +45,8 @@ pub fn (mut codec TIFF) decode_bitmap(mut stream ReadStream) ! {
 	mut iterator := codec.ifd.tags_map.key_iterator()
 	for {
 		key := iterator.next() or { break }
-		tag := codec.ifd.tags_map.get(*key) or { panic('missing TIFF tag') }
-		match *key {
+		tag := codec.ifd.tags_map.get(key) or { panic('missing TIFF tag') }
+		match key {
 			.image_width {
 				bitmap.image_width = tag.to_long_or_short(endianess)
 			}
