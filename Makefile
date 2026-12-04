@@ -20,5 +20,8 @@ check-vinix:
 
 # Apply Witty's V patches to the checkout of the V in use, then rebuild it.
 patch-v:
-	bash .github/scripts/patch-v.sh "$$(dirname "$$(readlink -f "$$(command -v "$(V)")")")"
-	cd "$$(dirname "$$(readlink -f "$$(command -v "$(V)")")")" && env -u VEXE $(MAKE)
+	@set -e; \
+	compiler=$$(command -v "$(V)") || { printf 'V executable not found: %s\n' "$(V)" >&2; exit 1; }; \
+	compiler=$$(readlink -f "$$compiler"); \
+	bash .github/scripts/patch-v.sh "$$(dirname "$$compiler")"
+	env -u VEXE $(MAKE) -C "$$(dirname "$$(readlink -f "$$(command -v "$(V)")")")"

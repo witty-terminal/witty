@@ -4,6 +4,10 @@ set -euo pipefail
 # Apply Witty's V patches to a V checkout. Patches already applied are skipped.
 # Usage: patch-v.sh V_ROOT [Linux|macOS|Windows]
 v_root=${1:?usage: patch-v.sh V_ROOT [Linux|macOS|Windows]}
+if [[ ! -f "$v_root/vlib/v/gen/c/struct.v" ]]; then
+  printf 'V source checkout not found at %s. Set V to the executable inside a V source checkout.\n' "$v_root" >&2
+  exit 1
+fi
 os_name=${2:-${RUNNER_OS:-}}
 if [[ -z "$os_name" ]]; then
   case "$(uname -s)" in
@@ -20,17 +24,22 @@ applied_list="$(git -C "$v_root" rev-parse --absolute-git-dir)/witty-applied-pat
 touch "$applied_list"
 apply_patch() {
   local patch="$script_dir/../patches/$1.patch"
-  if grep -qxF "$1" "$applied_list"; then
-    return
-  fi
   if ! git -C "$v_root" apply --reverse --check "$patch" 2>/dev/null; then
+    # A checkout reset can leave the record behind. Only rely on it when a
+    # later patch overlaps this one and Git cannot apply it again.
+    if [[ "${2:-}" == overlaps ]] && grep -qxF "$1" "$applied_list" &&
+      ! git -C "$v_root" apply --check "$patch" 2>/dev/null; then
+      return
+    fi
     git -C "$v_root" apply "$patch"
     echo "applied $1"
   fi
-  echo "$1" >> "$applied_list"
+  if [[ "${2:-}" == overlaps ]] && ! grep -qxF "$1" "$applied_list"; then
+    echo "$1" >> "$applied_list"
+  fi
 }
 
-apply_patch v-gg-render-buffers
+apply_patch v-gg-render-buffers overlaps
 apply_patch v-gg-grow-text-atlas
 apply_patch v-gg-load-swapchain
 apply_patch v-gg-defer-font-init
@@ -42,7 +51,7 @@ fi
 if [[ "$os_name" == macOS ]]; then
   # Backport vlang/v@533482141e for the progress tint's linear sRGB conversion.
   apply_patch v-image-color-oklab
-  apply_patch v-sokol-metal-formats
+  apply_patch v-sokol-metal-formats overlaps
   apply_patch v-sokol-metal-shader-stages
   apply_patch v-sokol-metal-command-buffer
   apply_patch v-sokol-metal-inline-uniforms

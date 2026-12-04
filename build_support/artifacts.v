@@ -296,7 +296,13 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 	output := d.artifact_path(buildcfg.cli_command + if d.cfg.target.os == 'windows' { '.exe' } else { '' })
 	os.mkdir_all(os.dir(output))!
 	args << ['-o', output, d.cfg.root]
-	checked_process(d.cfg.root, args)!
+	checked_process(d.cfg.root, args) or {
+		if d.cfg.target.os == 'linux'
+			&& err.msg().split_into_lines().any(it.contains('unknown type name') && it.contains('_fn_ptr_')) {
+			return error('V omitted callback typedefs from generated C. Run `make patch-v` and then rebuild using the same V compiler (${d.cfg.compiler}). Set `V=/path/to/v/v` on both make commands if needed.\n${err}')
+		}
+		return err
+	}
 	if value := d.cfg.patch_rpath {
 		if value.len > 0 {
 			checked_process(d.cfg.root, ['patchelf', '--set-rpath', value, output])!
