@@ -446,7 +446,7 @@ pub fn parse_into_field[T](mut dst T, key string, value ?string) ! {
 				}
 				parse_enum_value(mut dst.$(field.name), raw)!
 				return
-			} $else $if field.unaliased_typ is $struct {
+			} $else $if field.unaliased_typ is $struct && !field.is_option {
 				if !has_value {
 					return error('value required')
 				}
