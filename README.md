@@ -29,7 +29,7 @@ Run the installed application with `./v-out/bin/witty`.
 
 ## Building on macOS and Windows
 
-The desktop app uses UI2 on macOS, Windows, and Linux. Run `make` with the latest V compiler set up by CI and the build dependencies from the corresponding job. On Windows, use Git Bash with the MinGW toolchain and Clang on `PATH`. The Windows terminal window requires an OpenGL 4.3 driver.
+The desktop app uses UI2 on macOS, Windows, and Linux. Run `make` with the V compiler CI builds (the commit pinned in `.github/scripts/install-v.sh`, patched by `make patch-v`) and the build dependencies from the corresponding job. On Windows, use Git Bash with the MinGW toolchain and Clang on `PATH`. The Windows terminal window requires an OpenGL 4.3 driver.
 
 The macOS bundle installs to `v-out/Witty.app`. The Windows desktop executable installs to `v-out/bin/witty.exe`. The Windows release also provides a separate `libwitty-vt.dll` archive for embedders.
 
