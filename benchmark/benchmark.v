@@ -822,9 +822,13 @@ fn screen_clone_step_noop(ptr voidptr) ! {
 fn screen_clone_step_clone(ptr voidptr) ! {
 	self := unsafe { &ScreenClone(ptr) }
 	for _ in 0 .. 1000 {
-		cloned_screen := self.terminal.screens.active.clone(terminal.Point.new(.viewport, terminal.Coordinate{}),
-			?terminal.Point(none))!
+		mut cloned_screen := self.terminal.screens.active.clone(terminal.Point.new(.viewport,
+			terminal.Coordinate{}), ?terminal.Point(none))!
 		C.witty_benchmark_do_not_optimize_ptr(&cloned_screen)
+		// Ghostty leaks each clone until exit. Here every clone registers its
+		// page storage as Boehm GC roots, and leaking thousands of them overflows
+		// the collector's root-set table, so release each clone immediately.
+		cloned_screen.deinit()
 	}
 }
 
