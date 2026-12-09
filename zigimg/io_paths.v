@@ -8,7 +8,7 @@ import os
 fn C.witty_image_file_path_max() int
 fn C.witty_image_file_open_interrupted(int) int
 fn C.witty_image_file_open_error(int) &char
-fn C.witty_image_file_open(&char, int, &int) int
+fn C.witty_image_file_open(&char, int, &i32) int
 fn C.witty_image_file_close(int) int
 
 fn image_file_open_error(err IError) IError {
@@ -33,7 +33,7 @@ fn image_open_file(path string, writing bool) !os.File {
 		if path.len >= C.witty_image_file_path_max() { return error('NameTooLong') }
 		if path.len == 0 { return error('FileNotFound') }
 		for {
-			mut saved_error := 0
+			mut saved_error := i32(0)
 			fd := C.witty_image_file_open(path.str, int(writing), &saved_error)
 			if fd >= 0 {
 				// Private path streams use only fd; no stdio buffer is attached.
@@ -41,9 +41,9 @@ fn image_open_file(path string, writing bool) !os.File {
 					fd: fd
 				}
 			}
-			if C.witty_image_file_open_interrupted(saved_error) == 1 { continue
+			if C.witty_image_file_open_interrupted(int(saved_error)) == 1 { continue
 			 }
-			return image_file_open_error(error_with_code('', saved_error))
+			return image_file_open_error(error_with_code('', int(saved_error)))
 		}
 	}
 	return error('Unexpected')

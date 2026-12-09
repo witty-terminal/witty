@@ -8,12 +8,12 @@ import os
 fn C.witty_image_file_size(int, &u64) int
 fn C.witty_image_file_seek(int, u64) int
 fn C.witty_image_file_seek_by(int, u64) int
-fn C.witty_image_file_read(int, u64, &u8, uint, &int) int
-fn C.witty_image_file_read_once(int, u64, &u8, uint, &int) int
-fn C.witty_image_file_read_vec(int, u64, &u8, uint, &u8, uint, &int) int
-fn C.witty_image_file_read_vectors(int, u64, &voidptr, &uint, int, &int) int
-fn C.witty_image_file_write(int, u64, &u8, uint, &u8, uint, &int) int
-fn C.witty_image_file_write_vectors(int, u64, &voidptr, &uint, int, &int) int
+fn C.witty_image_file_read(int, u64, &u8, uint, &i32) int
+fn C.witty_image_file_read_once(int, u64, &u8, uint, &i32) int
+fn C.witty_image_file_read_vec(int, u64, &u8, uint, &u8, uint, &i32) int
+fn C.witty_image_file_read_vectors(int, u64, &voidptr, &uint, int, &i32) int
+fn C.witty_image_file_write(int, u64, &u8, uint, &u8, uint, &i32) int
+fn C.witty_image_file_write_vectors(int, u64, &voidptr, &uint, int, &i32) int
 
 pub const default_buffer_size = 4096
 
@@ -38,7 +38,7 @@ mut:
 	file_size          ?u64
 	file_size_error    string
 	file_seek_error    string
-	streaming          int
+	streaming          i32
 	tga_stream_reading bool
 }
 
@@ -1155,7 +1155,7 @@ mut:
 	position        int
 	file            ?os.File
 	file_pos        u64
-	streaming       int
+	streaming       i32
 	file_seek_error string
 }
 
