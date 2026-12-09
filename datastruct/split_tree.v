@@ -1158,8 +1158,9 @@ pub fn (self &SplitTree[T]) format_diagram() string {
 	sp := self.spatial()
 
 	// Scale our spatial representation to have minimum width/height 1.
-	mut min_w := Float16.from_f32(1)
-	mut min_h := Float16.from_f32(1)
+	// The casts keep current V from typing these generic-method locals as u16.
+	mut min_w := Float16(Float16.from_f32(1))
+	mut min_h := Float16(Float16.from_f32(1))
 	for slot in sp.slots {
 		if slot.width.f32() > 0 {
 			min_w = if min_w.f32() < slot.width.f32() { min_w } else { slot.width }
