@@ -34,7 +34,9 @@ import log
 
 #flag -I @VMODROOT/opengl
 
-$if !managed_native ? {
+// The managed native graph builds the loader only for the OpenGL renderer;
+// other configurations that import this module (its tests) compile it here.
+$if !managed_native || !renderer_opengl ? {
 	#flag @VMODROOT/opengl/glad.c
 	#flag @VMODROOT/opengl/gl_dispatch.c
 }
