@@ -1541,8 +1541,11 @@ pub type DesiredSize = font.DesiredSize
 // Mouse state for the surface.
 pub struct Mouse {
 pub mut:
-	// Last tracked mouse button state by button.
-	click_state [input.mouse_button_max]input.MouseButtonState = [input.mouse_button_max]input.MouseButtonState{init: .release}
+	// Last tracked mouse button state by button. Zero-initialized: `.release`
+	// is the zero value. An explicit `{init: .release}` default miscompiles
+	// when Mouse is nested in another struct literal (the array compound
+	// literal decays to a pointer stored into element 0).
+	click_state [input.mouse_button_max]input.MouseButtonState
 
 	// Last mods state when the last mouse button was pressed/released.
 	mods input.Mods
