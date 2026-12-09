@@ -145,8 +145,7 @@ fn io_value_slice[T](mut stream WriteStream, format string, options FormatOption
 		} $else $if T.unaliased_typ is $int || T.unaliased_typ is f32 || T.unaliased_typ is f64
 			|| T.unaliased_typ is bool {
 			return stream.print_address(value)
-		} $else $if T.unaliased_typ is voidptr || T.indirections > 0
-			|| ((int(T.unaliased_typ) >> 16) & 0xff) > 0 {
+		} $else $if T.unaliased_typ is voidptr || T is $pointer {
 			return stream.print_address(value)
 		} $else {
 			return error('unsupported print_value pointer format')
@@ -306,7 +305,7 @@ fn io_value_optional[T](mut stream WriteStream, format string, options FormatOpt
 	}
 	// An or-block preserves each payload type in V's generic specializations.
 	payload := value or { return stream.align_buffer_options('null'.bytes(), options) }
-	$if T.indirections > 0 || ((int(T.unaliased_typ) >> 16) & 0xff) > 0 {
+	$if T is $pointer {
 		$if T is $alias {
 			// Normalize the unwrapped alias without interpreting V's optional layout.
 			mut normalized := $zero(T.unaliased_typ)
@@ -335,15 +334,14 @@ pub fn (mut stream WriteStream) print_value[T](format string, options FormatOpti
 	}
 	$if T is $option {
 		if format == '*' {
-			$if T.indirections == 1 || ((int(T.unaliased_typ) >> 16) & 0xff) == 1 {
+			$if T.indirections <= 1 {
 				return io_value_optional_address_dispatch(mut stream, value)
 			} $else {
 				return error('unsupported print_value pointer carrier')
 			}
 		}
 		return io_value_optional(mut stream, format, options, value, max_depth)
-	} $else $if T.unaliased_typ is voidptr || T.indirections > 0
-		|| ((int(T.unaliased_typ) >> 16) & 0xff) > 0 {
+	} $else $if T.unaliased_typ is voidptr || T is $pointer {
 		$if T.unaliased_typ is voidptr {
 			if format == '*' { return stream.print_address(value) }
 			if format != '' && format != 'any' { return error('unsupported print_value pointer format') }

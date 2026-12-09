@@ -526,7 +526,7 @@ pub fn (mut stream ReadStream) take_leb128[T]() !T {
 }
 
 fn reader_array_length[A](value A) int {
-	$if A.indirections > 0 || ((int(A.unaliased_typ) >> 16) & 0xff) > 0 {
+	$if A is $pointer {
 		$compile_error('Reader array requires an inline fixed byte array')
 	} $else $if A.unaliased_typ is $array_fixed {
 		reader_array_byte(value[0])
@@ -537,7 +537,7 @@ fn reader_array_length[A](value A) int {
 }
 
 fn reader_array_byte[T](value T) {
-	$if T.indirections > 0 || ((int(T.unaliased_typ) >> 16) & 0xff) > 0 {
+	$if T is $pointer {
 		$compile_error('Reader array requires byte elements')
 	} $else $if T.unaliased_typ is u8 {
 		_ = value
@@ -1306,7 +1306,7 @@ pub fn (mut stream WriteStream) ensure_unused_capacity(count uint) ! {
 }
 
 fn writer_array_length[A](value A) int {
-	$if A.indirections > 0 || ((int(A.unaliased_typ) >> 16) & 0xff) > 0 {
+	$if A is $pointer {
 		$compile_error('Writer array requires an inline fixed byte array')
 	} $else $if A.unaliased_typ is $array_fixed {
 		writer_array_byte(value[0])
@@ -1317,7 +1317,7 @@ fn writer_array_length[A](value A) int {
 }
 
 fn writer_array_byte[T](value T) {
-	$if T.indirections > 0 || ((int(T.unaliased_typ) >> 16) & 0xff) > 0 {
+	$if T is $pointer {
 		$compile_error('Writer array requires byte elements')
 	} $else $if T.unaliased_typ is u8 {
 		_ = value
@@ -2079,7 +2079,7 @@ fn io_address_type_name[T]() string {
 		$compile_error('print_address does not represent optional pointees')
 	} $else $if T.unaliased_typ is voidptr {
 		return '*anyopaque'
-	} $else $if T.indirections > 0 || ((int(T.unaliased_typ) >> 16) & 0xff) > 0 {
+	} $else $if T is $pointer {
 		$compile_error('print_address does not represent nested pointees')
 	} $else $if T.unaliased_typ is int {
 		return 'i32'
@@ -2115,7 +2115,7 @@ fn io_address_type_name[T]() string {
 }
 
 fn io_address_pointer[T](mut stream WriteStream, value &T) ! {
-	$if (T.unaliased_typ is $array_fixed || T.unaliased_typ is $array) && T.indirections == 0 && ((int(T.unaliased_typ) >> 16) & 0xff) == 0 {
+	$if (T.unaliased_typ is $array_fixed || T.unaliased_typ is $array) && T !is $pointer {
 		witness := T{}
 		name := io_value_array_address_name(witness)!
 		stream.write_all((name + '@').bytes())!
@@ -2151,7 +2151,7 @@ fn io_address_slice[T](mut stream WriteStream, value []T) ! {
 		witness := T{}
 		name := io_value_array_address_name(witness)!
 		stream.write_all((name + '@').bytes())!
-	} $else $if T.indirections > 0 || ((int(T.unaliased_typ) >> 16) & 0xff) > 0 {
+	} $else $if T is $pointer {
 		witness := $zero(T)
 		name := io_value_array_address_name(witness)!
 		stream.write_all((name + '@').bytes())!
@@ -2164,7 +2164,7 @@ fn io_address_slice[T](mut stream WriteStream, value []T) ! {
 // Type prefix and hexadecimal address are separate Source writes; never dereference.
 pub fn (mut stream WriteStream) print_address[P](value P) ! {
 	$if P is $option {
-		$if P.indirections != 1 && ((int(P.unaliased_typ) >> 16) & 0xff) != 1 {
+		$if P.indirections > 1 {
 			$compile_error('print_address requires a single optional pointer')
 		}
 		return io_address_optional(mut stream, value)
@@ -2172,18 +2172,18 @@ pub fn (mut stream WriteStream) print_address[P](value P) ! {
 		stream.write_all('anyopaque@'.bytes())!
 		return io_address_integer(mut stream, uint(value))
 	} $else $if P.unaliased_typ is $array_fixed {
-		$if P.indirections > 0 || ((int(P.unaliased_typ) >> 16) & 0xff) > 0 {
+		$if P is $pointer {
 			return io_address_pointer(mut stream, value)
 		} $else {
 			$compile_error('print_address requires a pointer or slice')
 		}
 	} $else $if P.unaliased_typ is $array {
-		$if P.indirections > 0 || ((int(P.unaliased_typ) >> 16) & 0xff) > 0 {
+		$if P is $pointer {
 			return io_address_pointer(mut stream, value)
 		} $else {
 			return io_address_slice(mut stream, value)
 		}
-	} $else $if P.indirections > 0 || ((int(P.unaliased_typ) >> 16) & 0xff) > 0 {
+	} $else $if P is $pointer {
 		$if P is $alias {
 			mut normalized := $zero(P.unaliased_typ)
 			unsafe { vmemcpy(&normalized, &value, int(sizeof(P))) }

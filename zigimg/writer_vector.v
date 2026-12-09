@@ -2,10 +2,10 @@ module zigimg
 
 fn io_vector_lanes[E](mut stream WriteStream, format string, options FormatOptions, lanes []E, max_depth uint) ! {
 	$if E is $option {
-		$if E.indirections != 1 && ((int(E.unaliased_typ) >> 16) &0xff) != 1 {
+		$if E.indirections > 1 {
 			$compile_error('print_vector requires native numeric, boolean or pointer lanes')
 		}
-	} $else $if E.unaliased_typ !is voidptr && E.indirections == 0 && ((int(E.unaliased_typ) >> 16) &0xff) == 0 {
+	} $else $if E.unaliased_typ !is voidptr && E !is $pointer {
 		$if E.unaliased_typ !is $int && E.unaliased_typ !is f32 && E.unaliased_typ !is f64 && E.unaliased_typ !is bool {
 			$compile_error('print_vector requires native numeric, boolean or pointer lanes')
 		}
@@ -13,7 +13,7 @@ fn io_vector_lanes[E](mut stream WriteStream, format string, options FormatOptio
 	if max_depth == 0 { return stream.write_all('{ ... }'.bytes()) }
 	stream.write_all('{ '.bytes())!
 	for i in 0 .. lanes.len {
-		$if E !is $option && E is $alias && ((int(E.unaliased_typ) >> 16) &0xff) > 0 {
+		$if E !is $option && E is $alias && E is $pointer {
 			// Avoid V merging alias and optional-pointer generic specializations.
 			mut normalized := $zero(E.unaliased_typ)
 			lane := lanes[i]

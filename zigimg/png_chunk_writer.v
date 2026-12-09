@@ -16,7 +16,7 @@ pub mut:
 fn png_chunk_check_element[E](element E) {
 	// Pinned V's unaliased type categories look through pointers; preserve the
 	// byte-only constraint while accepting scalar aliases of u8.
-	$if E.indirections > 0 || ((int(E.unaliased_typ) >> 16) & 0xff) > 0 {
+	$if E is $pointer {
 		$compile_error('PNG chunk storage requires a fixed byte array')
 	} $else $if E.unaliased_typ is u8 {
 		_ = element

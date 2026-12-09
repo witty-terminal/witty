@@ -52,7 +52,7 @@ fn simd_check_unsigned_signed_width[D, S]() {
 }
 
 fn simd_check_component[D](value D) {
-	$if D.indirections > 0 || ((int(D.unaliased_typ) >> 16) & 0xff) > 0 {
+	$if D is $pointer {
 		$compile_error('SIMD numeric output cannot use pointer lanes')
 	} $else $if D.unaliased_typ is $int || D.unaliased_typ is $float {
 		_ = value
@@ -64,9 +64,8 @@ fn simd_check_component[D](value D) {
 fn simd_check_assignment[D, S](target []D, source []S) {
 	_ = target
 	_ = source
-	// `.unaliased_typ is $pointer` loses the pointer flag in this V version.
-	// Its encoded indirection bits also identify aliases of pointers.
-	$if ((int(D.unaliased_typ) >> 16) & 0xff) > 0 || ((int(S.unaliased_typ) >> 16) & 0xff) > 0 {
+	// `$pointer` also matches aliases of pointers.
+	$if D is $pointer || S is $pointer {
 		_ = 0
 	} $else $if D.unaliased_typ is bool {
 		$if S.unaliased_typ is bool {
@@ -202,7 +201,7 @@ fn simd_float_lane_to_int[D, S](value S, zero D) D {
 }
 
 fn simd_check_pointer_depth[S]() {
-	$if S.indirections != 1 && ((int(S.unaliased_typ) >> 16) & 0xff) != 1 {
+	$if S !is $pointer {
 		$compile_error('SIMD conversion requires a single pointer indirection')
 	}
 }
@@ -234,7 +233,7 @@ pub fn simd_int_to_float[B, S](source S) B {
 	mut result := B{}
 	capacity := simd_lane_count(result)
 	$if S.unaliased_typ is $array {
-		$if S.indirections > 0 || ((int(S.unaliased_typ) >> 16) & 0xff) > 0 {
+		$if S is $pointer {
 			simd_check_pointer_depth[S]()
 			$if S.unaliased_typ is $array_fixed {
 				_ = 0
@@ -251,7 +250,7 @@ pub fn simd_int_to_float[B, S](source S) B {
 				result[index] = simd_int_lane_to_float(source[index], result[index])
 			}
 		}
-	} $else $if S.indirections > 0 || ((int(S.unaliased_typ) >> 16) & 0xff) > 0 {
+	} $else $if S is $pointer {
 		simd_check_pointer_depth[S]()
 		for index in 0 .. capacity {
 			result[index] = simd_int_pointer_lane(source, index, result[index])
@@ -267,7 +266,7 @@ pub fn simd_float_to_int[B, S](source S) B {
 	mut result := B{}
 	capacity := simd_lane_count(result)
 	$if S.unaliased_typ is $array {
-		$if S.indirections > 0 || ((int(S.unaliased_typ) >> 16) & 0xff) > 0 {
+		$if S is $pointer {
 			simd_check_pointer_depth[S]()
 			$if S.unaliased_typ is $array_fixed {
 				_ = 0
@@ -284,7 +283,7 @@ pub fn simd_float_to_int[B, S](source S) B {
 				result[index] = simd_float_lane_to_int(source[index], result[index])
 			}
 		}
-	} $else $if S.indirections > 0 || ((int(S.unaliased_typ) >> 16) & 0xff) > 0 {
+	} $else $if S is $pointer {
 		simd_check_pointer_depth[S]()
 		for index in 0 .. capacity {
 			result[index] = simd_float_pointer_lane(source, index, result[index])

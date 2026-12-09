@@ -12,7 +12,7 @@ fn io_value_pointer_address_name[T]() !string {
 	$if T.unaliased_typ is $array {
 		witness := T{}
 		return io_value_array_address_name(witness)
-	} $else $if T.indirections > 0 || ((int(T.unaliased_typ) >> 16) &0xff) > 0 {
+	} $else $if T is $pointer {
 		witness := $zero(T)
 		return io_value_array_address_name(witness)
 	} $else {
@@ -21,7 +21,7 @@ fn io_value_pointer_address_name[T]() !string {
 }
 
 fn io_value_pointer[T](mut stream WriteStream, format string, options FormatOptions, value &T, max_depth uint) ! {
-	$if T.unaliased_typ is $array_fixed && T.indirections == 0 && ((int(T.unaliased_typ) >> 16) &0xff) == 0 {
+	$if T.unaliased_typ is $array_fixed && T !is $pointer {
 		if format == '*' {
 			witness := T{}
 			name := io_value_array_address_name(witness)!
@@ -60,15 +60,15 @@ fn io_value_pointer[T](mut stream WriteStream, format string, options FormatOpti
 fn io_value_array_address_name[A](value A) !string {
 	$if A is $option {
 		return io_value_optional_address_name(value)
-	} $else $if A.unaliased_typ is $array_fixed && A.indirections == 0 && ((int(A.unaliased_typ) >> 16) &0xff) == 0 {
+	} $else $if A.unaliased_typ is $array_fixed && A !is $pointer {
 		zero := A{}
 		element := io_value_array_address_name(zero[0])!
 		return '[${zero.len}]' + element
-	} $else $if A.unaliased_typ is $array && A.indirections == 0 && ((int(A.unaliased_typ) >> 16) &0xff) == 0 {
+	} $else $if A.unaliased_typ is $array && A !is $pointer {
 		return io_value_slice_address_name(value)
 	} $else $if A.unaliased_typ is voidptr {
 		return '*anyopaque'
-	} $else $if A.indirections > 0 || ((int(A.unaliased_typ) >> 16) &0xff) > 0 {
+	} $else $if A is $pointer {
 		return io_value_array_pointer_address_name(value)
 	} $else $if A.unaliased_typ is string {
 		return '[]const u8'
@@ -120,7 +120,7 @@ fn io_value_fixed_array_pointee_address_name[T](witness &T) !string {
 }
 
 fn io_value_pointer_pointee_address_name[T](_ T) !string {
-	$if T is $option || T.indirections > 0 || ((int(T.unaliased_typ) >> 16) &0xff) > 0 {
+	$if T is $option || T is $pointer {
 		return error('unsupported print_value array-pointer address element')
 	} $else $if T.unaliased_typ is $array || T.unaliased_typ is u8 || T.unaliased_typ is u16 || T.unaliased_typ is u32 || T.unaliased_typ is u64 || T.unaliased_typ is uint || T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int || T.unaliased_typ is i64 || T.unaliased_typ is int || T.unaliased_typ is f32 || T.unaliased_typ is f64 || T.unaliased_typ is bool || T.unaliased_typ is string {
 		return io_value_pointer_address_name[T]()
@@ -135,7 +135,7 @@ fn io_value_optional_address_name[T](_ ?T) !string {
 		return error('unsupported print_value array-pointer address element')
 	} $else $if T.unaliased_typ is voidptr {
 		return '?*anyopaque'
-	} $else $if T.indirections > 0 || ((int(T.unaliased_typ) >> 16) &0xff) > 0 {
+	} $else $if T is $pointer {
 		zero := $zero(T)
 		name := io_value_array_pointer_address_name(zero)!
 		return '?' + name
@@ -246,7 +246,7 @@ fn io_value_optional_address_dispatch[P](mut stream WriteStream, value ?P) ! {
 	}
 	// Keep optional unwrapping outside reflected branches in V's generic parser.
 	payload := value or { $zero(P) }
-	$if P.indirections == 0 && ((int(P.unaliased_typ) >> 16) &0xff) == 0 {
+	$if P !is $pointer {
 		return error('unsupported print_value pointer carrier')
 	} $else $if P !is $alias {
 		return io_value_optional_direct_address(mut stream, value)
