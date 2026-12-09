@@ -2866,7 +2866,12 @@ fn test_probable_cli_environment_uses_term_program() {
 			os.unsetenv('TERM_PROGRAM')
 		}
 	}
-	assert probable_cli_environment()
+	$if windows {
+		// Like Ghostty, Windows never assumes a CLI environment.
+		assert !probable_cli_environment()
+	} $else {
+		assert probable_cli_environment()
+	}
 }
 
 fn test_default_config_initializes_complete_darwin_keybinds() {
@@ -3564,6 +3569,10 @@ fn test_path_public_parse_and_format_apis() {
 }
 
 fn test_path_expand_uses_translated_home_expansion() {
+	$if windows {
+		// Like Ghostty, Path.expand does not expand ~/ on Windows.
+		return
+	}
 	previous := os.getenv_opt('HOME')
 	defer {
 		if value := previous {
