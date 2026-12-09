@@ -12,7 +12,10 @@ fn test_color_source_tag_layouts_and_shared_terminator() {
 	assert u8(Special.cursor_text) == 5
 	assert u8(Special.visual_bell) == 6
 	assert u8(Special.second_transparent_background) == 7
-	assert sizeof(Terminator) == 1
+	// Current V emits `sizeof(int)` for `sizeof(Alias)` when the alias names
+	// an `enum as u8` from another module; measure a value of the alias instead.
+	terminator := Terminator.st
+	assert sizeof(terminator) == 1
 	assert Terminator.st == osc.Terminator.st
 	assert Terminator.bel == osc.Terminator.bel
 }
