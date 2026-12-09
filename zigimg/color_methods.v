@@ -251,25 +251,27 @@ pub fn color_from_color[T, S](value S) T {
 					color_method_scale_constraint(target_value.$(target.name), value.b)
 				}
 			}
-		} $else $if target.name == 'a' {
-			$for field in S.fields {
-				$if field.name == 'a' {
-					color_method_scale_constraint(target_value.a, value.$(field.name))
-				}
-			}
 		}
 	}
 	// The source never reads the optional alpha when the target lacks it.
-	$for target in T.fields {
-		$if target.name == 'a' {
-			$for field in S.fields {
-				$if field.name == 'a' {
-					channels.values[3] = color_method_channel(value.$(field.name))
-				}
-			}
+	$for field in S.fields {
+		$if field.name == 'a' {
+			color_method_set_alpha(mut channels, target_value, value.$(field.name))
 		}
 	}
 	return color_method_construct[T](channels)
+}
+
+// Nested `$for` field loops make V type the inner `value.$(field.name)` with the
+// outer loop's field type, so the target's alpha field is reflected here. Targets
+// without alpha never inspect the source alpha type.
+fn color_method_set_alpha[T, I](mut channels ColorMethodChannels, target T, alpha I) {
+	$for field in T.fields {
+		$if field.name == 'a' {
+			color_method_scale_constraint(target.$(field.name), alpha)
+			channels.values[3] = color_method_channel(alpha)
+		}
+	}
 }
 
 pub fn color_from_grayscale[T, S](gray S) T {
@@ -278,12 +280,6 @@ pub fn color_from_grayscale[T, S](gray S) T {
 	$for target in T.fields {
 		$if target.name == 'r' || target.name == 'g' || target.name == 'b' {
 			color_method_scale_constraint(target_value.$(target.name), gray.value)
-		} $else $if target.name == 'a' {
-			$for field in S.fields {
-				$if field.name == 'alpha' {
-					color_method_scale_constraint(target_value.a, gray.$(field.name))
-				}
-			}
 		}
 	}
 	$if S.unaliased_typ is Grayscale1 {
@@ -297,13 +293,9 @@ pub fn color_from_grayscale[T, S](gray S) T {
 	}
 	channels.values[1] = channels.values[0]
 	channels.values[2] = channels.values[0]
-	$for target in T.fields {
-		$if target.name == 'a' {
-			$for field in S.fields {
-				$if field.name == 'alpha' {
-					channels.values[3] = color_method_channel(gray.$(field.name))
-				}
-			}
+	$for field in S.fields {
+		$if field.name == 'alpha' {
+			color_method_set_alpha(mut channels, target_value, gray.$(field.name))
 		}
 	}
 	return color_method_construct[T](channels)
