@@ -296,6 +296,11 @@ fn test_app_focus_source_assertions_survive_production() {
 		process.close()
 		assert stdout == ''
 		assert !stderr.contains('UNEXPECTED')
-		assert stderr.split_into_lines().any(it == 'V panic: Assertion failed')
+		// V prints `V panic: <msg>` in optimized builds and a framed report
+		// with a `message: <msg>` line in debug (-g/-cg) builds.
+		lines := stderr.split_into_lines().map(it.trim_space())
+		assert lines.any(it == 'V panic: Assertion failed')
+			|| (lines.any(it == '================ V panic ================')
+			&& lines.any(it == 'message: Assertion failed'))
 	}
 }
