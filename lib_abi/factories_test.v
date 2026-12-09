@@ -25,8 +25,8 @@ fn test_reflect_type_matches_source_declaration_kinds() {
 	assert nested.kind == .structure
 	assert nested.has_c && nested.has_cval
 	assert nested.c_v_type == 'u32'
-	assert reflect_type(ReflectionEnum.value, 'Enum', none).kind == .enumeration
-	assert reflect_type(ReflectionUnion(u32(1)), 'Union', none).kind == .union_value
+	assert reflect_type[ReflectionEnum](ReflectionEnum.value, 'Enum', none).kind == .enumeration
+	assert reflect_type[ReflectionUnion](ReflectionUnion(u32(1)), 'Union', none).kind == .union_value
 }
 
 fn test_optional_keys_preserve_c_holes_and_compact_native_values() {
