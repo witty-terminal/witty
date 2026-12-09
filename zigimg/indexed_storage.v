@@ -9,11 +9,11 @@ pub mut:
 
 // V uses a static function for Source's compile-time PaletteSize member.
 pub fn IndexedStorage.palette_size[T]() u64 {
-	$if T.unaliased_typ is bool {
+	$if T.indirections >= 0 && (T.unaliased_typ is bool) {
 		return 2
-	} $else $if T.unaliased_typ is u8 || T.unaliased_typ is i8 || T.unaliased_typ is u16
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is u8 || T.unaliased_typ is i8 || T.unaliased_typ is u16
 		|| T.unaliased_typ is i16 || T.unaliased_typ is u32 || T.unaliased_typ is int
-		|| T.unaliased_typ is f32 {
+		|| T.unaliased_typ is f32) {
 		return u64(1) << (sizeof(T) * 8)
 	} $else {
 		$compile_error('IndexedStorage palette size is outside the represented scalar types')

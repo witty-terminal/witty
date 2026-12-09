@@ -44,13 +44,13 @@ fn grayscale_to_colorf32[G](gray G) Colorf32 {
 }
 
 fn grayscale_default_alpha[T](_ T) T {
-	$if T.unaliased_typ is f32 || T.unaliased_typ is f64 {
+	$if T.indirections >= 0 && (T.unaliased_typ is f32 || T.unaliased_typ is f64) {
 		return T(1)
-	} $else $if T.unaliased_typ is u8 || T.unaliased_typ is u16 || T.unaliased_typ is u32
-		|| T.unaliased_typ is u64 || T.unaliased_typ is uint {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is u8 || T.unaliased_typ is u16 || T.unaliased_typ is u32
+		|| T.unaliased_typ is u64 || T.unaliased_typ is uint) {
 		return T(~u64(0) >> (64 - sizeof(T) * 8))
-	} $else $if T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
-		|| T.unaliased_typ is i64 || T.unaliased_typ is int {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
+		|| T.unaliased_typ is i64 || T.unaliased_typ is int) {
 		return T((u64(1) << (sizeof(T) * 8 - 1)) - 1)
 	} $else {
 		$compile_error('GrayscaleAlpha default alpha requires an integer or floating point type')

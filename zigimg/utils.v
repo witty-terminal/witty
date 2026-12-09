@@ -24,13 +24,13 @@ pub fn to_magic_number_foreign(magic []u8) u32 {
 }
 
 pub fn to_magic_number[E](magic []u8, endian E) u32 {
-	$if E.unaliased_typ is BigEndian {
+	$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 		$if little_endian {
 			return to_magic_number_foreign(magic)
 		} $else {
 			return to_magic_number_native(magic)
 		}
-	} $else $if E.unaliased_typ is LittleEndian {
+	} $else $if E.indirections >= 0 && (E.unaliased_typ is LittleEndian) {
 		$if little_endian {
 			return to_magic_number_native(magic)
 		} $else {
@@ -115,13 +115,13 @@ pub fn take_struct_foreign[T](mut reader ReadStream) !T {
 }
 
 pub fn take_struct[T, E](mut reader ReadStream, endian E) !T {
-	$if E.unaliased_typ is BigEndian {
+	$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 		$if little_endian {
 			return take_struct_foreign[T](mut reader)
 		} $else {
 			return take_struct_native[T](mut reader)
 		}
-	} $else $if E.unaliased_typ is LittleEndian {
+	} $else $if E.indirections >= 0 && (E.unaliased_typ is LittleEndian) {
 		$if little_endian {
 			return take_struct_native[T](mut reader)
 		} $else {
@@ -134,7 +134,7 @@ pub fn take_struct[T, E](mut reader ReadStream, endian E) !T {
 }
 
 fn check_struct_byte_array[B](value B) {
-	$if B.unaliased_typ is $array_dynamic {
+	$if B.indirections >= 0 && (B.unaliased_typ is $array_dynamic) {
 		$compile_error('take_struct_foreign requires inline byte arrays')
 	} $else {
 		check_struct_byte(value[0])
@@ -142,7 +142,7 @@ fn check_struct_byte_array[B](value B) {
 }
 
 fn check_struct_byte[T](value T) {
-	$if T.unaliased_typ is u8 {
+	$if T.indirections >= 0 && (T.unaliased_typ is u8) {
 		_ = value
 	} $else {
 		$compile_error('take_struct_foreign only supports byte arrays')

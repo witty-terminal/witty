@@ -11,13 +11,13 @@ pub mut:
 }
 
 pub fn (mut buffer FixedStorage[T, B]) resize[T, B](size uint) {
-	$if B.unaliased_typ is []T {
+	$if B.indirections >= 0 && (B.unaliased_typ is []T) {
 		if buffer.storage.len != 0 {
 			panic('FixedStorage zero-capacity adapter requires empty storage')
 		}
 		if size != 0 { panic('index out of bounds: index ${size}, len 0') }
 		buffer.data = unsafe { buffer.storage[..] }
-	} $else $if B.unaliased_typ is $array {
+	} $else $if B.indirections >= 0 && (B.unaliased_typ is $array) {
 		element := buffer.storage[0]
 		$if element is T {
 			_ = element

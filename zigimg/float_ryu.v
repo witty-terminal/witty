@@ -12,9 +12,9 @@ pub mut:
 }
 
 pub fn float_format_buffer_size[T](mode FloatRenderMode) int {
-	$if T.unaliased_typ is f32 || T.unaliased_typ is f64 {
+	$if T.indirections >= 0 && (T.unaliased_typ is f32 || T.unaliased_typ is f64) {
 		if mode == .scientific { return 53 }
-		$if T.unaliased_typ is f32 {
+		$if T.indirections >= 0 && (T.unaliased_typ is f32) {
 			return 55
 		} $else {
 			return 347
@@ -74,11 +74,11 @@ fn float_ryu_multiple2(n u64, power int) bool {
 }
 
 pub fn float_to_decimal[T](value T) FloatDecimal64 {
-	$if T.unaliased_typ is f32 || T.unaliased_typ is f64 {
+	$if T.indirections >= 0 && (T.unaliased_typ is f32 || T.unaliased_typ is f64) {
 		mut raw := u64(0)
 		mut fractional := 52
 		mut exponent_bits := 11
-		$if T.unaliased_typ is f32 {
+		$if T.indirections >= 0 && (T.unaliased_typ is f32) {
 			raw = u64(unsafe { *(&u32(&value)) })
 			fractional = 23
 			exponent_bits = 8

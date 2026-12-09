@@ -8,7 +8,7 @@ import math
 // zero selects every lane. The permutation retains the native ARM/non-AVX2
 // source branch; the AVX2 instruction's masked indexing is not represented.
 fn simd_array_count[B](value B) int {
-	$if B.unaliased_typ is $array_fixed {
+	$if B.indirections >= 0 && (B.unaliased_typ is $array_fixed) {
 		return value.len
 	} $else {
 		$compile_error('SIMD output requires an inline fixed array')
@@ -54,7 +54,7 @@ fn simd_check_unsigned_signed_width[D, S]() {
 fn simd_check_component[D](value D) {
 	$if D is $pointer {
 		$compile_error('SIMD numeric output cannot use pointer lanes')
-	} $else $if D.unaliased_typ is $int || D.unaliased_typ is $float {
+	} $else $if D.indirections >= 0 && (D.unaliased_typ is $int || D.unaliased_typ is $float) {
 		_ = value
 	} $else {
 		$compile_error('SIMD lanes require native integer or floating point elements')
@@ -67,31 +67,31 @@ fn simd_check_assignment[D, S](target []D, source []S) {
 	// `$pointer` also matches aliases of pointers.
 	$if D is $pointer || S is $pointer {
 		_ = 0
-	} $else $if D.unaliased_typ is bool {
-		$if S.unaliased_typ is bool {
+	} $else $if D.indirections >= 0 && (D.unaliased_typ is bool) {
+		$if S.indirections >= 0 && (S.unaliased_typ is bool) {
 			_ = 0
 		} $else {
 			$compile_error('SIMD assignment requires boolean input for boolean lanes')
 		}
-	} $else $if D.unaliased_typ is $float {
-		$if S.unaliased_typ is $float {
+	} $else $if D.indirections >= 0 && (D.unaliased_typ is $float) {
+		$if S.indirections >= 0 && (S.unaliased_typ is $float) {
 			simd_check_width[D, S]()
 		} $else {
 			$compile_error('SIMD assignment requires explicit integer-to-float conversion')
 		}
-	} $else $if D.unaliased_typ is $int {
-		$if S.unaliased_typ is $int {
-			$if D.unaliased_typ is u8 || D.unaliased_typ is u16 || D.unaliased_typ is u32
-				|| D.unaliased_typ is u64 || D.unaliased_typ is uint {
-				$if S.unaliased_typ is u8 || S.unaliased_typ is u16 || S.unaliased_typ is u32
-					|| S.unaliased_typ is u64 || S.unaliased_typ is uint {
+	} $else $if D.indirections >= 0 && (D.unaliased_typ is $int) {
+		$if S.indirections >= 0 && (S.unaliased_typ is $int) {
+			$if D.indirections >= 0 && (D.unaliased_typ is u8 || D.unaliased_typ is u16 || D.unaliased_typ is u32
+				|| D.unaliased_typ is u64 || D.unaliased_typ is uint) {
+				$if S.indirections >= 0 && (S.unaliased_typ is u8 || S.unaliased_typ is u16 || S.unaliased_typ is u32
+					|| S.unaliased_typ is u64 || S.unaliased_typ is uint) {
 					simd_check_width[D, S]()
 				} $else {
 					$compile_error('SIMD assignment cannot assign signed lanes to unsigned lanes')
 				}
 			} $else {
-				$if S.unaliased_typ is u8 || S.unaliased_typ is u16 || S.unaliased_typ is u32
-					|| S.unaliased_typ is u64 || S.unaliased_typ is uint {
+				$if S.indirections >= 0 && (S.unaliased_typ is u8 || S.unaliased_typ is u16 || S.unaliased_typ is u32
+					|| S.unaliased_typ is u64 || S.unaliased_typ is uint) {
 					simd_check_unsigned_signed_width[D, S]()
 				} $else {
 					simd_check_width[D, S]()
@@ -150,8 +150,8 @@ pub fn simd_store[D, B](mut destination []D, value B, length u32) {
 
 fn simd_int_lane_to_float[D, S](value S, zero D) D {
 	_ = zero
-	$if D.unaliased_typ is f32 || D.unaliased_typ is f64 {
-		$if S.unaliased_typ is $int {
+	$if D.indirections >= 0 && (D.unaliased_typ is f32 || D.unaliased_typ is f64) {
+		$if S.indirections >= 0 && (S.unaliased_typ is $int) {
 			return D(value)
 		} $else {
 			$compile_error('simd_int_to_float requires integer input lanes')
@@ -163,8 +163,8 @@ fn simd_int_lane_to_float[D, S](value S, zero D) D {
 
 fn simd_float_lane_to_int[D, S](value S, zero D) D {
 	_ = zero
-	$if D.unaliased_typ is $int {
-		$if S.unaliased_typ is f32 || S.unaliased_typ is f64 {
+	$if D.indirections >= 0 && (D.unaliased_typ is $int) {
+		$if S.indirections >= 0 && (S.unaliased_typ is f32 || S.unaliased_typ is f64) {
 			number := math.trunc(f64(value))
 			if number != number {
 				$if arm64 {
@@ -175,8 +175,8 @@ fn simd_float_lane_to_int[D, S](value S, zero D) D {
 				}
 			}
 			width := int(sizeof(D)) * 8
-			$if D.unaliased_typ is u8 || D.unaliased_typ is u16 || D.unaliased_typ is u32
-				|| D.unaliased_typ is u64 || D.unaliased_typ is uint {
+			$if D.indirections >= 0 && (D.unaliased_typ is u8 || D.unaliased_typ is u16 || D.unaliased_typ is u32
+				|| D.unaliased_typ is u64 || D.unaliased_typ is uint) {
 				upper := if width == 64 {
 					f64(18446744073709551616.0)
 				} else {
@@ -232,10 +232,10 @@ fn simd_float_pointer_lane[D, P](source P, index int, zero D) D {
 pub fn simd_int_to_float[B, S](source S) B {
 	mut result := B{}
 	capacity := simd_lane_count(result)
-	$if S.unaliased_typ is $array {
+	$if S.indirections >= 0 && (S.unaliased_typ is $array) {
 		$if S is $pointer {
 			simd_check_pointer_depth[S]()
-			$if S.unaliased_typ is $array_fixed {
+			$if S.indirections >= 0 && (S.unaliased_typ is $array_fixed) {
 				_ = 0
 			} $else {
 				$compile_error('SIMD conversion does not index pointers to slices')
@@ -265,10 +265,10 @@ pub fn simd_int_to_float[B, S](source S) B {
 pub fn simd_float_to_int[B, S](source S) B {
 	mut result := B{}
 	capacity := simd_lane_count(result)
-	$if S.unaliased_typ is $array {
+	$if S.indirections >= 0 && (S.unaliased_typ is $array) {
 		$if S is $pointer {
 			simd_check_pointer_depth[S]()
-			$if S.unaliased_typ is $array_fixed {
+			$if S.indirections >= 0 && (S.unaliased_typ is $array_fixed) {
 				_ = 0
 			} $else {
 				$compile_error('SIMD conversion does not index pointers to slices')

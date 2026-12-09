@@ -39,18 +39,18 @@ fn color_method_integer(value u64, bits u8) ColorMethodChannel {
 }
 
 fn color_method_channel[V](value V) ColorMethodChannel {
-	$if V.unaliased_typ is f32 {
+	$if V.indirections >= 0 && (V.unaliased_typ is f32) {
 		return ColorMethodChannel{
 			kind:    .float32
 			float32: value
 		}
-	} $else $if V.unaliased_typ is f64 {
+	} $else $if V.indirections >= 0 && (V.unaliased_typ is f64) {
 		return ColorMethodChannel{
 			kind:     .float64
 			floating: value
 		}
-	} $else $if V.unaliased_typ is u8 || V.unaliased_typ is u16 || V.unaliased_typ is u32
-		|| V.unaliased_typ is u64 || V.unaliased_typ is uint {
+	} $else $if V.indirections >= 0 && (V.unaliased_typ is u8 || V.unaliased_typ is u16 || V.unaliased_typ is u32
+		|| V.unaliased_typ is u64 || V.unaliased_typ is uint) {
 		return color_method_integer(u64(value), u8(sizeof(V) * 8))
 	} $else {
 		$compile_error('ScaleValue requires an unsigned integer or floating point type')
@@ -99,22 +99,22 @@ fn (channel ColorMethodChannel) scaled_integer(bits u8) u64 {
 }
 
 fn color_method_cast[O](channel ColorMethodChannel) O {
-	$if O.unaliased_typ is f32 {
+	$if O.indirections >= 0 && (O.unaliased_typ is f32) {
 		if channel.kind == .integer {
 			return O(f32(channel.integer) / f32(color_method_max(channel.bits)))
 		}
 		if channel.kind == .absent { return O(1) }
 		if channel.kind == .float32 { return O(channel.float32) }
 		return O(channel.floating)
-	} $else $if O.unaliased_typ is f64 {
+	} $else $if O.indirections >= 0 && (O.unaliased_typ is f64) {
 		if channel.kind == .integer {
 			return O(f64(channel.integer) / f64(color_method_max(channel.bits)))
 		}
 		if channel.kind == .absent { return O(1) }
 		if channel.kind == .float32 { return O(channel.float32) }
 		return O(channel.floating)
-	} $else $if O.unaliased_typ is u8 || O.unaliased_typ is u16 || O.unaliased_typ is u32
-		|| O.unaliased_typ is u64 || O.unaliased_typ is uint {
+	} $else $if O.indirections >= 0 && (O.unaliased_typ is u8 || O.unaliased_typ is u16 || O.unaliased_typ is u32
+		|| O.unaliased_typ is u64 || O.unaliased_typ is uint) {
 		return O(channel.scaled_integer(u8(sizeof(O) * 8)))
 	} $else {
 		$compile_error('ScaleValue requires an unsigned integer or floating point type')
@@ -128,13 +128,13 @@ fn color_method_assign[O](_ O, channel ColorMethodChannel) O {
 // V callers specify both native types; unlike Zig, V does not infer remaining
 // generic arguments after an explicit output type.
 fn color_method_scale_constraint[O, I](_ O, _ I) {
-	$if O.unaliased_typ is u8 || O.unaliased_typ is u16 || O.unaliased_typ is u32
-		|| O.unaliased_typ is u64 || O.unaliased_typ is uint {
-		$if I.unaliased_typ is f32 {
+	$if O.indirections >= 0 && (O.unaliased_typ is u8 || O.unaliased_typ is u16 || O.unaliased_typ is u32
+		|| O.unaliased_typ is u64 || O.unaliased_typ is uint) {
+		$if I.indirections >= 0 && (I.unaliased_typ is f32) {
 			$if sizeof(O) >= 4 {
 				$compile_error('ScaleValue source clamp cannot represent the output integer maximum in this float type')
 			}
-		} $else $if I.unaliased_typ is f64 {
+		} $else $if I.indirections >= 0 && (I.unaliased_typ is f64) {
 			$if sizeof(O) >= 8 {
 				$compile_error('ScaleValue source clamp cannot represent the output integer maximum in this float type')
 			}
@@ -350,8 +350,8 @@ pub fn color_from_u64_rgb[T](value u64) T {
 }
 
 pub fn color_from_html_hex[T](value string) !T {
-	$if T.unaliased_typ is Rgb332 || T.unaliased_typ is Rgb555 || T.unaliased_typ is Rgb565
-		|| T.unaliased_typ is Bgr555 {
+	$if T.indirections >= 0 && (T.unaliased_typ is Rgb332 || T.unaliased_typ is Rgb555 || T.unaliased_typ is Rgb565
+		|| T.unaliased_typ is Bgr555) {
 		$compile_error('html_hex requires 8-bit channels')
 	}
 	$for field in T.fields {
@@ -492,9 +492,9 @@ fn color_method_to_target[T, S](value S) T {
 pub struct NoColorAlpha {}
 
 pub fn color_from_array[T, V](value [4]V) T {
-	$if T.unaliased_typ is Rgb332 || T.unaliased_typ is Rgb565 {
+	$if T.indirections >= 0 && (T.unaliased_typ is Rgb332 || T.unaliased_typ is Rgb565) {
 		$compile_error('color_from_array requires matching channel types')
-	} $else $if T.unaliased_typ is Rgb555 || T.unaliased_typ is Bgr555 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is Rgb555 || T.unaliased_typ is Bgr555) {
 		$if V is u8 {
 			assert true
 		} $else {

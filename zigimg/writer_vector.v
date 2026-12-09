@@ -5,8 +5,8 @@ fn io_vector_lanes[E](mut stream WriteStream, format string, options FormatOptio
 		$if E.indirections > 1 {
 			$compile_error('print_vector requires native numeric, boolean or pointer lanes')
 		}
-	} $else $if E.unaliased_typ !is voidptr && E !is $pointer {
-		$if E.unaliased_typ !is $int && E.unaliased_typ !is f32 && E.unaliased_typ !is f64 && E.unaliased_typ !is bool {
+	} $else $if E.indirections >= 0 && (E.unaliased_typ !is voidptr && E !is $pointer) {
+		$if E.indirections >= 0 && (E.unaliased_typ !is $int && E.unaliased_typ !is f32 && E.unaliased_typ !is f64 && E.unaliased_typ !is bool) {
 			$compile_error('print_vector requires native numeric, boolean or pointer lanes')
 		}
 	}
@@ -29,7 +29,7 @@ fn io_vector_lanes[E](mut stream WriteStream, format string, options FormatOptio
 
 // Fixed arrays carry Source SIMD lanes without changing ordinary array dispatch.
 pub fn (mut stream WriteStream) print_vector[A](format string, options FormatOptions, value A, max_depth uint) ! {
-	$if A.unaliased_typ is $array_fixed {
+	$if A.indirections >= 0 && (A.unaliased_typ is $array_fixed) {
 		return io_vector_lanes(mut stream, format, options, value[..], max_depth)
 	} $else {
 		$compile_error('print_vector requires an inline fixed array')

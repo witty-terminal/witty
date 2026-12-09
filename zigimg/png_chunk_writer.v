@@ -18,7 +18,7 @@ fn png_chunk_check_element[E](element E) {
 	// byte-only constraint while accepting scalar aliases of u8.
 	$if E is $pointer {
 		$compile_error('PNG chunk storage requires a fixed byte array')
-	} $else $if E.unaliased_typ is u8 {
+	} $else $if E.indirections >= 0 && (E.unaliased_typ is u8) {
 		_ = element
 	} $else {
 		$compile_error('PNG chunk storage requires a fixed byte array')
@@ -26,9 +26,9 @@ fn png_chunk_check_element[E](element E) {
 }
 
 pub fn png_chunk_writer_with_buffer[B, W](buffer B, underlying W, section_id [4]u8) PngChunkWriter[B, W] {
-	$if B.unaliased_typ is []u8 {
+	$if B.indirections >= 0 && (B.unaliased_typ is []u8) {
 		if buffer.len != 0 { panic('PNG chunk slice storage must have zero capacity') }
-	} $else $if B.unaliased_typ is $array_fixed {
+	} $else $if B.indirections >= 0 && (B.unaliased_typ is $array_fixed) {
 		png_chunk_check_element(buffer[0])
 	} $else {
 		$compile_error('PNG chunk storage requires a fixed byte array')
@@ -60,10 +60,10 @@ pub fn png_chunk_writer[W](underlying W, id string) PngChunkWriter[PngChunkBuffe
 // The pinned V compiler caches the last fixed-array length in generic field
 // slices. Build the borrowed byte header from sizeof(B) instead.
 fn png_chunk_buffer_bytes[B](mut buffer B) []u8 {
-	$if B.unaliased_typ is []u8 {
+	$if B.indirections >= 0 && (B.unaliased_typ is []u8) {
 		if buffer.len != 0 { panic('PNG chunk slice storage must have zero capacity') }
 		return unsafe { buffer[..] }
-	} $else $if B.unaliased_typ is $array_fixed {
+	} $else $if B.indirections >= 0 && (B.unaliased_typ is $array_fixed) {
 		png_chunk_check_element(buffer[0])
 		return unsafe { (&u8(&buffer)).vbytes(int(sizeof(B))) }
 	} $else {

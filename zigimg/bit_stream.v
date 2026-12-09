@@ -15,9 +15,9 @@ fn bit_check_endian[E]() {
 // `$if E.unaliased_typ is ...` when E comes from a generic struct (BitReader[E],
 // LzwDecoder[E]), but resolves it correctly in a free generic function.
 fn endian_is_big[E]() bool {
-	$if E.unaliased_typ is BigEndian {
+	$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 		return true
-	} $else $if E.unaliased_typ is LittleEndian {
+	} $else $if E.indirections >= 0 && (E.unaliased_typ is LittleEndian) {
 		return false
 	} $else {
 		$compile_error('Bit streams require BigEndian or LittleEndian')
@@ -227,33 +227,33 @@ fn bit_working_value[T](value u64) u64 {
 
 // Zig's bit APIs reinterpret the result/input, including floating point types.
 fn bit_value_from_bits[T](value u64) T {
-	$if T.unaliased_typ is Rgb332 {
+	$if T.indirections >= 0 && (T.unaliased_typ is Rgb332) {
 		return T(Rgb332{
 			raw: u8(value)
 		})
-	} $else $if T.unaliased_typ is Rgb555 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is Rgb555) {
 		return T(Rgb555{
 			raw: u16(value)
 		})
-	} $else $if T.unaliased_typ is Rgb565 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is Rgb565) {
 		return T(Rgb565{
 			raw: u16(value)
 		})
-	} $else $if T.unaliased_typ is Bgr555 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is Bgr555) {
 		return T(Bgr555{
 			raw: u16(value)
 		})
-	} $else $if T.unaliased_typ is bool {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is bool) {
 		// Source computes sub-byte results in u8, then checks the cast to u1.
 		// Keep that check after the reader's byte and buffered-bit mutations.
 		if value > 1 { panic('integer does not fit in destination type') }
 		return T(value != 0)
-	} $else $if T.unaliased_typ is f32 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is f32) {
 		word := u32(value)
 		return T(unsafe { *(&f32(&word)) })
-	} $else $if T.unaliased_typ is f64 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is f64) {
 		return T(unsafe { *(&f64(&value)) })
-	} $else $if T.unaliased_typ is $int {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		return T(value)
 	} $else {
 		$compile_error('Bit streams currently support packed RGB colors, bool, native integer and float scalars')
@@ -261,17 +261,17 @@ fn bit_value_from_bits[T](value u64) T {
 }
 
 fn bit_value_to_bits[T](value T) u64 {
-	$if T.unaliased_typ is Rgb332 || T.unaliased_typ is Rgb565 {
+	$if T.indirections >= 0 && (T.unaliased_typ is Rgb332 || T.unaliased_typ is Rgb565) {
 		return u64(value.raw)
-	} $else $if T.unaliased_typ is Rgb555 || T.unaliased_typ is Bgr555 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is Rgb555 || T.unaliased_typ is Bgr555) {
 		return u64(value.raw & 0x7fff)
-	} $else $if T.unaliased_typ is bool {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is bool) {
 		return if value { u64(1) } else { u64(0) }
-	} $else $if T.unaliased_typ is f32 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is f32) {
 		return unsafe { *(&u32(&value)) }
-	} $else $if T.unaliased_typ is f64 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is f64) {
 		return unsafe { *(&u64(&value)) }
-	} $else $if T.unaliased_typ is $int {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		return u64(value)
 	} $else {
 		$compile_error('Bit streams currently support packed RGB colors, bool, native integer and float scalars')

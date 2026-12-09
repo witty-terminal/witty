@@ -16,7 +16,7 @@ pub mut:
 }
 
 fn matrix_dimension[B](storage B) int {
-	$if B.unaliased_typ is $array_fixed {
+	$if B.indirections >= 0 && (B.unaliased_typ is $array_fixed) {
 		row := storage[0]
 		$if row is $array_fixed {
 			component := row[0]
@@ -43,7 +43,7 @@ pub fn Matrix.identity[B]() Matrix[B] {
 pub fn Matrix.from_array[B, A](values A) Matrix[B] {
 	storage := B{}
 	dimension := matrix_dimension(storage)
-	$if A.unaliased_typ is $array_fixed {
+	$if A.indirections >= 0 && (A.unaliased_typ is $array_fixed) {
 		component := values[0]
 		$if component is f32 {
 			if values.len != dimension * dimension {
@@ -86,7 +86,7 @@ pub fn (value Matrix[B]) mul[B](right Matrix[B]) Matrix[B] {
 // This avoids pinned V 0.5.2 nested receiver type inference failures.
 pub fn matrix_mul_vector_fixed[M, V](value M, vector V) V {
 	dimension := matrix_dimension(value.matrix)
-	$if V.unaliased_typ is $array_fixed {
+	$if V.indirections >= 0 && (V.unaliased_typ is $array_fixed) {
 		component := vector[0]
 		$if component is f32 {
 			if vector.len != dimension { panic('Matrix.mul_vector requires N components') }

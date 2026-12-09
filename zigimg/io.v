@@ -17,6 +17,13 @@ fn C.witty_image_file_write_vectors(int, u64, &voidptr, &uint, int, &int) int
 
 pub const default_buffer_size = 4096
 
+// Comptime type guards written as `T.indirections >= 0 && (T.unaliased_typ is X)`:
+// V's checker pre-scans explicitly instantiated generic bodies for
+// `$compile_error`, but evaluates `T.unaliased_typ is X` as false there, so it
+// reports errors from branches that are not selected. The always-true
+// `T.indirections >= 0` term is opaque to that pre-scan, which then defers to
+// the selected-branch `$compile_error` check during code generation.
+
 // io.ReadStream's memory/file variants and the buffered std.Io.Reader paths
 // used by the locked codecs. File offsets start at zero independently of the
 // descriptor's seek position, matching fs.File.Reader's positional mode.
@@ -358,13 +365,13 @@ pub fn (mut stream ReadStream) take_byte() !u8 {
 // std.Io.Reader.takeInt reads the native-width integer representation without
 // normalizing signed bits. Type markers replace the comptime endian argument.
 pub fn (mut stream ReadStream) take_int[T, E](endian E) !T {
-	$if T.unaliased_typ is $int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		bytes := stream.take(int(sizeof(T)))!
 		mut word := u64(0)
 		for i, byte in bytes {
-			$if E.unaliased_typ is BigEndian {
+			$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 				word = word << 8 | u64(byte)
-			} $else $if E.unaliased_typ is LittleEndian {
+			} $else $if E.indirections >= 0 && (E.unaliased_typ is LittleEndian) {
 				word |= u64(byte) << (i * 8)
 			} $else {
 				$compile_error('take_int requires BigEndian or LittleEndian')
@@ -379,13 +386,13 @@ pub fn (mut stream ReadStream) take_int[T, E](endian E) !T {
 // Read the enum's native-width tag before checking its declared values.
 // @[nonexhaustive] carries Source's acceptance of unnamed integer tags.
 pub fn (mut stream ReadStream) take_enum[T, E](endian E) !T {
-	$if T.unaliased_typ is $enum {
+	$if T.indirections >= 0 && (T.unaliased_typ is $enum) {
 		bytes := stream.take(int(sizeof(T)))!
 		mut word := u64(0)
 		for i, byte in bytes {
-			$if E.unaliased_typ is BigEndian {
+			$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 				word = word << 8 | u64(byte)
-			} $else $if E.unaliased_typ is LittleEndian {
+			} $else $if E.indirections >= 0 && (E.unaliased_typ is LittleEndian) {
 				word |= u64(byte) << (i * 8)
 			} $else {
 				$compile_error('take_enum requires BigEndian or LittleEndian')
@@ -407,7 +414,7 @@ pub fn (mut stream ReadStream) take_enum[T, E](endian E) !T {
 // Source requires a nonexhaustive enum at compile time. V's explicit marker
 // is checked before any input is touched; type/endian checks remain static.
 pub fn (mut stream ReadStream) take_enum_nonexhaustive[T, E](endian E) !T {
-	$if T.unaliased_typ is $enum {
+	$if T.indirections >= 0 && (T.unaliased_typ is $enum) {
 		mut nonexhaustive := false
 		$for attribute in T.attributes {
 			if attribute.name == 'nonexhaustive' { nonexhaustive = true }
@@ -421,13 +428,13 @@ pub fn (mut stream ReadStream) take_enum_nonexhaustive[T, E](endian E) !T {
 
 // Read an integer without consuming its bytes, retaining any file read-ahead.
 pub fn (mut stream ReadStream) peek_int[T, E](endian E) !T {
-	$if T.unaliased_typ is $int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		bytes := stream.peek(int(sizeof(T)))!
 		mut word := u64(0)
 		for i, byte in bytes {
-			$if E.unaliased_typ is BigEndian {
+			$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 				word = word << 8 | u64(byte)
-			} $else $if E.unaliased_typ is LittleEndian {
+			} $else $if E.indirections >= 0 && (E.unaliased_typ is LittleEndian) {
 				word |= u64(byte) << (i * 8)
 			} $else {
 				$compile_error('peek_int requires BigEndian or LittleEndian')
@@ -442,14 +449,14 @@ pub fn (mut stream ReadStream) peek_int[T, E](endian E) !T {
 // Short representations are zero-extended, including into signed types. Only
 // a representation occupying the full target width sets its signed high bit.
 pub fn (mut stream ReadStream) take_var_int[T, E](endian E, count uint) !T {
-	$if T.unaliased_typ is $int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		if count > uint(sizeof(T)) { panic('reached unreachable code') }
 		bytes := stream.take(int(count))!
 		mut word := u64(0)
 		for i, byte in bytes {
-			$if E.unaliased_typ is BigEndian {
+			$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 				word = word << 8 | u64(byte)
-			} $else $if E.unaliased_typ is LittleEndian {
+			} $else $if E.indirections >= 0 && (E.unaliased_typ is LittleEndian) {
 				word |= u64(byte) << (i * 8)
 			} $else {
 				$compile_error('take_var_int requires BigEndian or LittleEndian')
@@ -464,7 +471,7 @@ pub fn (mut stream ReadStream) take_var_int[T, E](endian E, count uint) !T {
 // Decode through the terminator before reporting overflow. Preserve the wider
 // seven-bit grouping used by Source, including its 70-bit intermediate for u64.
 pub fn (mut stream ReadStream) take_leb128[T]() !T {
-	$if T.unaliased_typ is $int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		maximum_groups := (int(sizeof(T)) * 8 + 6) / 7
 		mut groups := 0
 		mut word := u64(0)
@@ -486,8 +493,8 @@ pub fn (mut stream ReadStream) take_leb128[T]() !T {
 					negative = payload & 0x40 != 0
 					groups++
 				} else if fits {
-					$if T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
-						|| T.unaliased_typ is i64 || T.unaliased_typ is int {
+					$if T.indirections >= 0 && (T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
+						|| T.unaliased_typ is i64 || T.unaliased_typ is int) {
 						fits = payload == if negative { u8(0x7f) } else { u8(0) }
 					} $else {
 						fits = payload == 0
@@ -497,8 +504,8 @@ pub fn (mut stream ReadStream) take_leb128[T]() !T {
 				 }
 				stream.toss(uint(index + 1))
 				if !fits { return error('Overflow') }
-				$if T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
-					|| T.unaliased_typ is i64 || T.unaliased_typ is int {
+				$if T.indirections >= 0 && (T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
+					|| T.unaliased_typ is i64 || T.unaliased_typ is int) {
 					bits := groups * 7
 					if bits > 64 {
 						expected_high := if negative { u8(0x3f) } else { u8(0) }
@@ -528,7 +535,7 @@ pub fn (mut stream ReadStream) take_leb128[T]() !T {
 fn reader_array_length[A](value A) int {
 	$if A is $pointer {
 		$compile_error('Reader array requires an inline fixed byte array')
-	} $else $if A.unaliased_typ is $array_fixed {
+	} $else $if A.indirections >= 0 && (A.unaliased_typ is $array_fixed) {
 		reader_array_byte(value[0])
 		return value.len
 	} $else {
@@ -539,7 +546,7 @@ fn reader_array_length[A](value A) int {
 fn reader_array_byte[T](value T) {
 	$if T is $pointer {
 		$compile_error('Reader array requires byte elements')
-	} $else $if T.unaliased_typ is u8 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is u8) {
 		_ = value
 	} $else {
 		$compile_error('Reader array requires byte elements')
@@ -862,15 +869,15 @@ pub fn (mut stream ReadStream) read_slice_all(mut destination []u8) ! {
 // Read the whole integer slice before converting byte order. A failed read
 // leaves its copied prefix in the caller's native storage without swapping.
 pub fn (mut stream ReadStream) read_slice_endian[T, E](mut destination []T, endian E) ! {
-	$if T.unaliased_typ is $int {
-		$if E.unaliased_typ is BigEndian || E.unaliased_typ is LittleEndian {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
+		$if E.indirections >= 0 && (E.unaliased_typ is BigEndian || E.unaliased_typ is LittleEndian) {
 			if destination.len > 0x7fffffff / int(sizeof(T)) {
 				panic('Reader byte span exceeds V array length')
 			}
 			mut bytes := unsafe { destination.data.vbytes(destination.len * int(sizeof(T))) }
 			stream.read_slice_all(mut bytes)!
 			mut swap := false
-			$if E.unaliased_typ is BigEndian {
+			$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 				$if little_endian { swap = true }
 			} $else {
 				$if big_endian { swap = true }
@@ -902,8 +909,8 @@ pub fn (mut stream ReadStream) read_alloc(count uint) ![]u8 {
 }
 
 pub fn (mut stream ReadStream) read_slice_endian_alloc[T, E](count uint, endian E) ![]T {
-	$if T.unaliased_typ is $int {
-		$if E.unaliased_typ is BigEndian || E.unaliased_typ is LittleEndian {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
+		$if E.indirections >= 0 && (E.unaliased_typ is BigEndian || E.unaliased_typ is LittleEndian) {
 			if count > uint(0x7fffffff) / uint(sizeof(T)) {
 				panic('Reader allocation exceeds V array length')
 			}
@@ -1308,7 +1315,7 @@ pub fn (mut stream WriteStream) ensure_unused_capacity(count uint) ! {
 fn writer_array_length[A](value A) int {
 	$if A is $pointer {
 		$compile_error('Writer array requires an inline fixed byte array')
-	} $else $if A.unaliased_typ is $array_fixed {
+	} $else $if A.indirections >= 0 && (A.unaliased_typ is $array_fixed) {
 		writer_array_byte(value[0])
 		return value.len
 	} $else {
@@ -1319,7 +1326,7 @@ fn writer_array_length[A](value A) int {
 fn writer_array_byte[T](value T) {
 	$if T is $pointer {
 		$compile_error('Writer array requires byte elements')
-	} $else $if T.unaliased_typ is u8 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is u8) {
 		_ = value
 	} $else {
 		$compile_error('Writer array requires byte elements')
@@ -1992,12 +1999,12 @@ pub fn (mut stream WriteStream) align_buffer_options(buffer []u8, options Format
 
 // Native-width integers retain Source's sign rules and complete-before-write order.
 pub fn (mut stream WriteStream) print_int_any[T](value T, base u8, letter_case FormatCase, options FormatOptions) ! {
-	$if T.unaliased_typ is $int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		if base < 2 { panic('reached unreachable code') }
 		mut magnitude := u64(0)
 		mut sign := u8(0)
-		$if T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
-			|| T.unaliased_typ is i64 || T.unaliased_typ is int {
+		$if T.indirections >= 0 && (T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
+			|| T.unaliased_typ is i64 || T.unaliased_typ is int) {
 			n := i64(value)
 			if n < 0 {
 				magnitude = u64(-(n + 1)) + 1
@@ -2077,37 +2084,37 @@ fn io_address_integer(mut stream WriteStream, address uint) ! {
 fn io_address_type_name[T]() string {
 	$if T is $option {
 		$compile_error('print_address does not represent optional pointees')
-	} $else $if T.unaliased_typ is voidptr {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is voidptr) {
 		return '*anyopaque'
 	} $else $if T is $pointer {
 		$compile_error('print_address does not represent nested pointees')
-	} $else $if T.unaliased_typ is int {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is int) {
 		return 'i32'
-	} $else $if T.unaliased_typ is u8 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is u8) {
 		return 'u8'
-	} $else $if T.unaliased_typ is u16 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is u16) {
 		return 'u16'
-	} $else $if T.unaliased_typ is u32 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is u32) {
 		return 'u32'
-	} $else $if T.unaliased_typ is u64 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is u64) {
 		return 'u64'
-	} $else $if T.unaliased_typ is uint {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is uint) {
 		return 'usize'
-	} $else $if T.unaliased_typ is i8 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is i8) {
 		return 'i8'
-	} $else $if T.unaliased_typ is i16 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is i16) {
 		return 'i16'
-	} $else $if T.unaliased_typ is i64 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is i64) {
 		return 'i64'
-	} $else $if T.unaliased_typ is int {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is int) {
 		return 'isize'
-	} $else $if T.unaliased_typ is f32 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is f32) {
 		return 'f32'
-	} $else $if T.unaliased_typ is f64 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is f64) {
 		return 'f64'
-	} $else $if T.unaliased_typ is bool {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is bool) {
 		return 'bool'
-	} $else $if T.unaliased_typ is string {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is string) {
 		return '[]const u8'
 	} $else {
 		$compile_error('print_address requires native scalar or pointer pointees')
@@ -2168,16 +2175,16 @@ pub fn (mut stream WriteStream) print_address[P](value P) ! {
 			$compile_error('print_address requires a single optional pointer')
 		}
 		return io_address_optional(mut stream, value)
-	} $else $if P.unaliased_typ is voidptr {
+	} $else $if P.indirections >= 0 && (P.unaliased_typ is voidptr) {
 		stream.write_all('anyopaque@'.bytes())!
 		return io_address_integer(mut stream, uint(value))
-	} $else $if P.unaliased_typ is $array_fixed {
+	} $else $if P.indirections >= 0 && (P.unaliased_typ is $array_fixed) {
 		$if P is $pointer {
 			return io_address_pointer(mut stream, value)
 		} $else {
 			$compile_error('print_address requires a pointer or slice')
 		}
-	} $else $if P.unaliased_typ is $array {
+	} $else $if P.indirections >= 0 && (P.unaliased_typ is $array) {
 		$if P is $pointer {
 			return io_address_pointer(mut stream, value)
 		} $else {
@@ -2191,7 +2198,7 @@ pub fn (mut stream WriteStream) print_address[P](value P) ! {
 		} $else {
 			return io_address_pointer(mut stream, value)
 		}
-	} $else $if P.unaliased_typ is string {
+	} $else $if P.indirections >= 0 && (P.unaliased_typ is string) {
 		stream.write_all('u8@'.bytes())!
 		text := string(value)
 		return io_address_integer(mut stream, uint(text.str))
@@ -2255,11 +2262,11 @@ pub fn (mut stream WriteStream) print_byte_size(value u64, units ByteSizeUnits, 
 
 // Hex floats retain Source's rounding and separate sign/fraction/exponent writes.
 pub fn (mut stream WriteStream) print_float_hex[T](value T, letter_case FormatCase, precision ?uint) ! {
-	$if T.unaliased_typ is f32 || T.unaliased_typ is f64 {
+	$if T.indirections >= 0 && (T.unaliased_typ is f32 || T.unaliased_typ is f64) {
 		mut raw := u64(0)
 		mut fractional_bits := 52
 		mut exponent_bits := 11
-		$if T.unaliased_typ is f32 {
+		$if T.indirections >= 0 && (T.unaliased_typ is f32) {
 			raw = u64(unsafe { *(&u32(&value)) })
 			fractional_bits = 23
 			exponent_bits = 8
@@ -2419,12 +2426,12 @@ pub fn (mut stream WriteStream) print_duration_unsigned(nanoseconds u64) ! {
 pub fn (mut stream WriteStream) print_duration[T](nanoseconds T, options FormatOptions) ! {
 	// `T is $int` is checked first: V 0.5.2 master evaluates the unaliased
 	// form as false for explicit print_duration[u64]/[i64] instantiations.
-	$if T is $int || T.unaliased_typ is $int {
+	$if T.indirections >= 0 && (T is $int || T.unaliased_typ is $int) {
 		mut storage := [24]u8{}
 		mut bytes := unsafe { storage[..] }
 		mut inner := WriteStream.init_memory(mut bytes)
-		$if T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
-			|| T.unaliased_typ is i64 || T.unaliased_typ is int {
+		$if T.indirections >= 0 && (T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
+			|| T.unaliased_typ is i64 || T.unaliased_typ is int) {
 			inner.print_duration_signed(i64(nanoseconds)) or {
 				panic('attempt to unwrap error: ${err.msg()}')
 			}
@@ -2514,7 +2521,7 @@ pub fn (mut stream WriteStream) print_base64(bytes []u8) ! {
 
 // Swapped slices write each element separately, retaining partial-write order.
 pub fn (mut stream WriteStream) write_slice_swap[T](values []T) ! {
-	$if T.unaliased_typ is $int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		for value in values {
 			mut copy := value
 			mut bytes := unsafe { (&u8(&copy)).vbytes(int(sizeof(T))) }
@@ -2529,10 +2536,10 @@ pub fn (mut stream WriteStream) write_slice_swap[T](values []T) ! {
 }
 
 pub fn (mut stream WriteStream) write_slice_endian[T, E](values []T, endian E) ! {
-	$if T.unaliased_typ is $int {
-		$if E.unaliased_typ is BigEndian || E.unaliased_typ is LittleEndian {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
+		$if E.indirections >= 0 && (E.unaliased_typ is BigEndian || E.unaliased_typ is LittleEndian) {
 			mut swap := false
-			$if E.unaliased_typ is BigEndian {
+			$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 				$if little_endian { swap = true }
 			} $else {
 				$if big_endian { swap = true }
@@ -2558,13 +2565,13 @@ pub fn (mut stream WriteStream) write_byte(byte u8) ! {
 // std.Io.Writer.writeInt delegates to writeAll after encoding a native-width
 // integer. Type markers retain Zig's comptime endian argument.
 pub fn (mut stream WriteStream) write_int[T, E](value T, endian E) ! {
-	$if T.unaliased_typ is $int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		mut bytes := []u8{len: int(sizeof(T))}
 		word := u64(value)
 		for i in 0 .. bytes.len {
-			$if E.unaliased_typ is BigEndian {
+			$if E.indirections >= 0 && (E.unaliased_typ is BigEndian) {
 				bytes[i] = u8(word >> ((bytes.len - 1 - i) * 8))
-			} $else $if E.unaliased_typ is LittleEndian {
+			} $else $if E.indirections >= 0 && (E.unaliased_typ is LittleEndian) {
 				bytes[i] = u8(word >> (i * 8))
 			} $else {
 				$compile_error('write_int requires BigEndian or LittleEndian')
@@ -2613,9 +2620,9 @@ fn (mut stream WriteStream) write_leb128_signed(value i64) ! {
 }
 
 pub fn (mut stream WriteStream) write_leb128[T](value T) ! {
-	$if T.unaliased_typ is $int {
-		$if T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
-			|| T.unaliased_typ is i64 || T.unaliased_typ is int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
+		$if T.indirections >= 0 && (T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
+			|| T.unaliased_typ is i64 || T.unaliased_typ is int) {
 			stream.write_leb128_signed(i64(value))!
 		} $else {
 			stream.write_leb128_unsigned(u64(value), false)!
@@ -2626,9 +2633,9 @@ pub fn (mut stream WriteStream) write_leb128[T](value T) ! {
 }
 
 pub fn (mut stream WriteStream) write_uleb128[T](value T) ! {
-	$if T.unaliased_typ is $int {
-		$if T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
-			|| T.unaliased_typ is i64 || T.unaliased_typ is int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
+		$if T.indirections >= 0 && (T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
+			|| T.unaliased_typ is i64 || T.unaliased_typ is int) {
 			if i64(value) < 0 { panic('integer does not fit in destination type') }
 		}
 		stream.write_leb128_unsigned(u64(value), false)!
@@ -2638,9 +2645,9 @@ pub fn (mut stream WriteStream) write_uleb128[T](value T) ! {
 }
 
 pub fn (mut stream WriteStream) write_sleb128[T](value T) ! {
-	$if T.unaliased_typ is $int {
-		$if T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
-			|| T.unaliased_typ is i64 || T.unaliased_typ is int {
+	$if T.indirections >= 0 && (T.unaliased_typ is $int) {
+		$if T.indirections >= 0 && (T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
+			|| T.unaliased_typ is i64 || T.unaliased_typ is int) {
 			stream.write_leb128_signed(i64(value))!
 		} $else {
 			stream.write_leb128_unsigned(u64(value), true)!

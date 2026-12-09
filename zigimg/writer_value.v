@@ -341,8 +341,8 @@ pub fn (mut stream WriteStream) print_value[T](format string, options FormatOpti
 			}
 		}
 		return io_value_optional(mut stream, format, options, value, max_depth)
-	} $else $if T.unaliased_typ is voidptr || T is $pointer {
-		$if T.unaliased_typ is voidptr {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is voidptr || T is $pointer) {
+		$if T.indirections >= 0 && (T.unaliased_typ is voidptr) {
 			if format == '*' { return stream.print_address(value) }
 			if format != '' && format != 'any' { return error('unsupported print_value pointer format') }
 			return io_value_pointer_bits(mut stream, options, 'anyopaque', uint(value))
@@ -355,47 +355,47 @@ pub fn (mut stream WriteStream) print_value[T](format string, options FormatOpti
 		}
 	} $else $if T is IError {
 		return io_value_error(mut stream, format, options, value)
-	} $else $if T.unaliased_typ is $int {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is $int) {
 		if format == 'c' {
-			$if T.unaliased_typ is u8 {
+			$if T.indirections >= 0 && (T.unaliased_typ is u8) {
 				return stream.print_ascii_char(u8(value), options)
 			} $else {
 				return error('unsupported print_value character carrier')
 			}
 		}
 		if format == 'u' {
-			$if T.unaliased_typ is u8 || T.unaliased_typ is u16 || T.unaliased_typ is u32 {
+			$if T.indirections >= 0 && (T.unaliased_typ is u8 || T.unaliased_typ is u16 || T.unaliased_typ is u32) {
 				return stream.print_unicode_codepoint(u32(value))
 			} $else {
 				return error('unsupported print_value codepoint carrier')
 			}
 		}
-		$if T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
-			|| T.unaliased_typ is i64 || T.unaliased_typ is int {
+		$if T.indirections >= 0 && (T.unaliased_typ is i8 || T.unaliased_typ is i16 || T.unaliased_typ is int
+			|| T.unaliased_typ is i64 || T.unaliased_typ is int) {
 			return io_value_signed(mut stream, format, options, i64(value))
 		} $else {
 			return io_value_unsigned(mut stream, format, options, u64(value))
 		}
-	} $else $if T.unaliased_typ is f32 || T.unaliased_typ is f64 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is f32 || T.unaliased_typ is f64) {
 		return io_value_float[T](mut stream, format, options, value)
-	} $else $if T.unaliased_typ is bool {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is bool) {
 		if format != '' && format != 'any' { return error('unsupported print_value boolean format') }
 		return stream.align_buffer_options(if bool(value) { 'true'.bytes() } else { 'false'.bytes() },
 			options)
-	} $else $if T.unaliased_typ is string {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is string) {
 		return io_value_string(mut stream, format, options, string(value), max_depth)
-	} $else $if T.unaliased_typ is []u8 {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is []u8) {
 		if format == '*' { return stream.print_address(value) }
 		return io_value_bytes(mut stream, format, options, value, max_depth)
-	} $else $if T.unaliased_typ is $array_fixed {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is $array_fixed) {
 		return io_value_array(mut stream, format, options, value[..], max_depth)
-	} $else $if T.unaliased_typ is $array {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is $array) {
 		return io_value_slice(mut stream, format, options, value, max_depth)
-	} $else $if T.unaliased_typ is $enum {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is $enum) {
 		return io_value_enum[T](mut stream, format, options, value)
-	} $else $if T.unaliased_typ is $sumtype {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is $sumtype) {
 		return io_value_union[T](mut stream, format, options, value, max_depth)
-	} $else $if T.unaliased_typ is $struct {
+	} $else $if T.indirections >= 0 && (T.unaliased_typ is $struct) {
 		return io_value_struct[T](mut stream, format, options, value, max_depth)
 	} $else {
 		$compile_error('print_value supports native scalars, strings, enums, errors, pointers, arrays, records, sum types and optionals')
