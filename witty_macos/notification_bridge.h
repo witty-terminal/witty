@@ -4,6 +4,8 @@
 #if !defined(V3CACHE_NATIVE_INTERFACE) || defined(V3CACHE_NATIVE_OWNER)
 #include <objc/runtime.h>
 #include <objc/message.h>
+#include <dispatch/dispatch.h>
+#include <stdlib.h>
 #endif
 /* Block ABI adapters. The notification policy and lifecycle are translated in V. */
 #if !defined(V3CACHE_NATIVE_INTERFACE) || defined(V3CACHE_NATIVE_OWNER)
