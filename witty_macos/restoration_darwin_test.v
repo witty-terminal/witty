@@ -26,7 +26,7 @@ fn read_codable_inner(path string) voidptr {
 	return voidptr(msg_id2(decoder,'decodeObjectOfClasses:forKey:',codable_classes(),nsstring('value')))
 }
 fn test_decode_original_swift_codable_split_tree_archive() {
-	path:=os.join_path(@VMODROOT,'macos','testdata','source-split-tree.archive')
+	path:=os.join_path(@VMODROOT,'witty_macos','testdata','source-split-tree.archive')
 	value:=read_codable_inner(path)
 	tree:=decode_native_split_tree(value,false,loaded_fixture_surface) or { panic(err) }
 	assert tree.root.equal(fixture_tree().root)
@@ -45,7 +45,7 @@ fn test_native_secure_codable_bridge_version_and_reference_roundtrip() {
 	assert tree.zoomed == tree.root.right
 	inner:=msg_id1(alloc('NSKeyedArchiver'),'initRequiringSecureCoding:',ObjId(1))
 	msg_void2(inner,'encodeObject:forKey:',value,nsstring('value'))
-	assert msg_bool2(msg_id(inner,'encodedData'),'writeToFile:atomically:',nsstring('/tmp/witty-ultra-fixes/native-v-split-tree.archive'),ObjId(1))
+	assert msg_bool2(msg_id(inner,'encodedData'),'writeToFile:atomically:',nsstring(os.join_path(os.temp_dir(),'witty-native-v-split-tree.archive')),ObjId(1))
 }
 fn test_restoration_rejects_unknown_tree_version_and_missing_node_type() {
 	value:=encode_native_split_tree(fixture_tree(),saved_fixture_surface)
@@ -58,9 +58,9 @@ fn test_quick_screen_cache_restores_fractional_geometry_and_native_dates() {
 	cache:=QuickScreenCache{entries:{'AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEE1':QuickScreenEntry{frame:SplitBounds{x:4,y:5,width:479.52,height:350},screen_width:1440,screen_height:900,scale:2,last_seen:1700000000}}}
 	restored:=decode_quick_screen_cache(encode_quick_screen_cache(cache)) or { panic(err) }
 	assert restored==cache
-	from_swift:=decode_quick_screen_cache(read_codable_inner(os.join_path(@VMODROOT,'macos','testdata','source-quick-screen-cache.archive'))) or { panic(err) }
+	from_swift:=decode_quick_screen_cache(read_codable_inner(os.join_path(@VMODROOT,'witty_macos','testdata','source-quick-screen-cache.archive'))) or { panic(err) }
 	assert from_swift==cache
 	inner:=msg_id1(alloc('NSKeyedArchiver'),'initRequiringSecureCoding:',ObjId(1))
 	msg_void2(inner,'encodeObject:forKey:',encode_quick_screen_cache(cache),nsstring('value'))
-	assert msg_bool2(msg_id(inner,'encodedData'),'writeToFile:atomically:',nsstring('/tmp/witty-ultra-fixes/native-v-quick-screen-cache.archive'),ObjId(1))
+	assert msg_bool2(msg_id(inner,'encodedData'),'writeToFile:atomically:',nsstring(os.join_path(os.temp_dir(),'witty-native-v-quick-screen-cache.archive')),ObjId(1))
 }
