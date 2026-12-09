@@ -465,8 +465,9 @@ pub:
 // OpenUrl holds a URL to open.
 pub struct OpenUrl {
 pub:
-	// The type of data that the URL refers to.
-	kind OpenUrlKind
+	// The type of data that the URL refers to. Declared through the aliased
+	// enum so `.text`-style shorthands resolve against openurl.Kind.
+	kind openurl.Kind
 	// The URL.
 	url string
 }
