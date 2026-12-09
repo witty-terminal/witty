@@ -47,6 +47,19 @@ fn notification_fixture_complete(_context voidptr, _object ObjId, options i64, _
 
 fn notification_fixture_present(_context voidptr, _view voidptr) { notification_test_presented++ }
 
+// The delegate hops to the main queue. Run the run loop until the completion
+// arrives, bounded so a lost dispatch still fails instead of hanging; a fixed
+// short interval is not enough on loaded CI runners.
+fn notification_wait_done() {
+	loop := msg_id(get_class('NSRunLoop'), 'currentRunLoop')
+	for _ in 0 .. 1000 {
+		if notification_test_done {
+			return
+		}
+		msg_void1(loop, 'runUntilDate:', msg_id_f64(get_class('NSDate'), 'dateWithTimeIntervalSinceNow:', 0.01))
+	}
+}
+
 fn test_native_notification_delegate_main_queue_and_completion_lifetime() {
 	app_init()
 	view := create_window(640, 480, 'notifications')
@@ -80,14 +93,14 @@ fn test_native_notification_delegate_main_queue_and_completion_lifetime() {
 	notification_test_done = false
 	C.witty_action_test_dispatch(response, voidptr(notification_response_main), voidptr(notification_fixture_complete), unsafe { nil }, false)
 	assert !notification_test_done
-	msg_void1(msg_id(get_class('NSRunLoop'), 'currentRunLoop'), 'runUntilDate:', msg_id_f64(get_class('NSDate'), 'dateWithTimeIntervalSinceNow:', 0.03))
+	notification_wait_done()
 	assert notification_test_done
 	assert notification_test_presented == 1
 	assert surface.notification_identifiers.len == 0
 	surface.focused = false
 	notification_test_done = false
 	C.witty_action_test_dispatch(notification, voidptr(notification_present_main), voidptr(notification_fixture_complete), unsafe { nil }, true)
-	msg_void1(msg_id(get_class('NSRunLoop'), 'currentRunLoop'), 'runUntilDate:', msg_id_f64(get_class('NSDate'), 'dateWithTimeIntervalSinceNow:', 0.03))
+	notification_wait_done()
 	assert notification_test_done
 	assert notification_test_options == 18
 }
