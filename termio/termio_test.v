@@ -11,6 +11,9 @@ import terminal
 import term.termios
 import xev
 
+// Variants are wrapped in Message explicitly before push: through the
+// MailboxQueue alias, current V tags an implicitly converted variant wrongly.
+//
 // Current V fails to emit generic BlockingQueue methods, and miscompiles the
 // option comparison, when they are only reached from assert expressions.
 fn mailbox_queue_len(mut queue MailboxQueue) int {
@@ -76,8 +79,8 @@ fn test_mailbox_push_pop_fifo() {
 		mailbox.deinit()
 	}
 
-	assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'one' }, datastruct.blocking_queue_instant) > 0
-	assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'two' }, datastruct.blocking_queue_instant) > 0
+	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'one' }), datastruct.blocking_queue_instant) > 0
+	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'two' }), datastruct.blocking_queue_instant) > 0
 	assert mailbox_queue_len(mut mailbox.spsc.queue) == 2
 
 	first := mailbox.spsc.queue.pop() or {
@@ -302,12 +305,12 @@ fn test_mailbox_fill_drain_reuse() {
 
 	// Push until we're full. Each push succeeds (returns 1) until capacity.
 	for i in 0 .. mailbox_capacity {
-		assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'm${i}' }, datastruct.blocking_queue_instant) > 0
+		assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'm${i}' }), datastruct.blocking_queue_instant) > 0
 	}
 	assert mailbox_queue_len(mut mailbox.spsc.queue) == mailbox_capacity
 
 	// The next push fails because the queue is full.
-	assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'overflow' }, datastruct.blocking_queue_instant) == 0
+	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'overflow' }), datastruct.blocking_queue_instant) == 0
 
 	// Pop everything back out in FIFO order.
 	for i in 0 .. mailbox_capacity {
@@ -321,7 +324,7 @@ fn test_mailbox_fill_drain_reuse() {
 	assert mailbox_queue_len(mut mailbox.spsc.queue) == 0
 
 	// Verify we can still push after fully draining (ring buffer wraps).
-	assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'again' }, datastruct.blocking_queue_instant) > 0
+	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'again' }), datastruct.blocking_queue_instant) > 0
 	assert mailbox_queue_len(mut mailbox.spsc.queue) == 1
 }
 
@@ -371,7 +374,7 @@ fn test_mailbox_send_waits_for_space_without_dropping_message() {
 		mailbox.deinit()
 	}
 	for i in 0 .. mailbox_capacity {
-		assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'm${i}' }, datastruct.blocking_queue_instant) > 0
+		assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'm${i}' }), datastruct.blocking_queue_instant) > 0
 	}
 
 	done := chan bool{ cap: 1 }
@@ -416,10 +419,10 @@ fn test_thread_drain_mailbox_updates_writer_state() ! {
 		screen: renderer.ScreenSize{ width: 800, height: 600 }
 		cell: renderer.CellSize{ width: 10, height: 20 }
 	}
-	tio.mailbox.spsc.queue.push(MessageInspector{ value: true }, datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(MessageLinefeedMode{ value: true }, datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(MessageSelectionScroll{ value: true }, datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(MessageStartSynchronizedOutput{}, datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageInspector{ value: true }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageLinefeedMode{ value: true }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: true }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageStartSynchronizedOutput{}), datastruct.blocking_queue_instant)
 	tio.mailbox.spsc.queue.push(Message(resize), datastruct.blocking_queue_instant)
 
 	writer.drain_mailbox(mut cb)!
@@ -443,7 +446,7 @@ fn test_thread_drain_mailbox_discards_messages_while_draining() ! {
 	mut cb := termio_test_callback_data(mut writer, mut tio)
 
 	writer.flags.set_drain(true)
-	tio.mailbox.spsc.queue.push(MessageInspector{ value: true }, datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageInspector{ value: true }), datastruct.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	assert !writer.flags.has_inspector()
 	assert mailbox_queue_len(mut tio.mailbox.spsc.queue) == 0
@@ -479,18 +482,18 @@ fn test_thread_selection_scroll_timer_reports_final_stop() ! {
 	defer { writer.deinit() }
 	mut cb := termio_test_callback_data(mut writer, mut tio)
 
-	tio.mailbox.spsc.queue.push(MessageSelectionScroll{ value: true }, datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: true }), datastruct.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	assert writer.scroll_c.state() == .active
 
 	// Repeated starts leave the currently armed completion untouched.
-	tio.mailbox.spsc.queue.push(MessageSelectionScroll{ value: true }, datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: true }), datastruct.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	assert writer.scroll_c.state() == .active
 
 	// Stopping does not cancel the completion. It fires once with false and
 	// then disarms, matching selectionScrollCallback.
-	tio.mailbox.spsc.queue.push(MessageSelectionScroll{ value: false }, datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: false }), datastruct.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	assert !writer.scroll_active
 	assert writer.scroll_c.state() == .active
