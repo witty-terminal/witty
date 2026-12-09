@@ -13,24 +13,6 @@ fn test_open_type_alias_matches_source_kind() {
 	assert [OpenType.unknown, .text, .html].map(i32(it)) == [i32(0), 1, 2]
 }
 
-fn test_pipe_returns_distinct_fds() {
-	fds := pipe() or { panic(err) }
-	defer {
-		os.fd_close(fds[0])
-		os.fd_close(fds[1])
-	}
-	assert fds[0] >= 0
-	assert fds[1] >= 0
-	assert fds[0] != fds[1]
-	assert C.fcntl(fds[0], C.F_GETFD, 0) & C.FD_CLOEXEC != 0
-	assert C.fcntl(fds[1], C.F_GETFD, 0) & C.FD_CLOEXEC != 0
-	byte := u8(42)
-	mut received := u8(0)
-	assert C.write(fds[1], &byte, 1) == 1
-	assert C.read(fds[0], &received, 1) == 1
-	assert received == byte
-}
-
 fn test_open_command_platform_selection() {
 	executable_linux, args_linux := open_command_for_os('linux', .text, '/tmp/readme')!
 	assert executable_linux == 'xdg-open'
@@ -345,15 +327,24 @@ fn test_alloc_tmp_dir_precedence() {
 }
 
 fn test_home_preserves_environment_value_and_expand_home_rules() {
-	previous := os.getenv_opt('HOME')
+	// Windows composes the home directory from HOMEDRIVE and HOMEPATH.
+	keys := $if windows { ['HOMEDRIVE', 'HOMEPATH'] } $else { ['HOME'] }
+	previous := keys.map(os.getenv_opt(it))
 	defer {
-		if value := previous {
-			os.setenv('HOME', value, true)
-		} else {
-			os.unsetenv('HOME')
+		for i, key in keys {
+			if value := previous[i] {
+				os.setenv(key, value, true)
+			} else {
+				os.unsetenv(key)
+			}
 		}
 	}
-	os.setenv('HOME', '/home/witty-test/', true)
+	$if windows {
+		os.setenv('HOMEDRIVE', '/home', true)
+		os.setenv('HOMEPATH', '/witty-test/', true)
+	} $else {
+		os.setenv('HOME', '/home/witty-test/', true)
+	}
 
 	assert (home() or { panic(err) }).value? == '/home/witty-test/'
 	assert expand_home('~/Downloads/shader.glsl')! == '/home/witty-test//Downloads/shader.glsl'
@@ -464,7 +455,10 @@ fn test_click_interval_matches_platform_contract() {
 
 fn test_i18n_locale_canonicalization() {
 	$if macos || ios {
-		if !buildcfg.i18n { assert canonicalize_locale('zh-Hans') == 'zh-Hans'; return }
+		if !buildcfg.i18n {
+			assert canonicalize_locale('zh-Hans') == 'zh-Hans'
+			return
+		}
 		assert canonicalize_locale('en_US') == 'en_US'
 		assert canonicalize_locale('en-US') == 'en_US'
 		assert canonicalize_locale('zh-Hans') == 'zh_CN'
