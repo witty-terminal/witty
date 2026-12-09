@@ -1,6 +1,7 @@
 module build_support
 
 import os
+import time
 
 // Paths are used as given; only bare names are searched in PATH. On Windows,
 // os.find_abs_path_of_executable appends .exe to absolute paths without
@@ -26,6 +27,7 @@ pub fn run_process(root string, args []string) !os.Result {
 pub fn run_process_env(root string, args []string, environment map[string]string, clear bool) !os.Result {
 	if args.len == 0 { return error('empty command') }
 	exe := resolve_executable(args[0])!
+	trace_command(args)
 	mut process := os.new_process(exe)
 	process.set_args(args[1..])
 	process.set_work_folder(root)
@@ -88,4 +90,12 @@ pub fn run_foreground(root string, args []string, environment map[string]string)
 	code := process.code
 	process.close()
 	if code != 0 { return error('${args[0]} failed (${code})') }
+}
+
+// WITTY_BUILD_VERBOSE=1 traces each subprocess with a timestamp, so a stalled
+// CI step shows which command it is waiting on.
+fn trace_command(args []string) {
+	if os.getenv('WITTY_BUILD_VERBOSE') == '' { return }
+	line := args.join(' ')
+	eprintln('[${time.now().hhmmss()}] + ${if line.len > 400 { line[..400] + ' ...' } else { line }}')
 }
