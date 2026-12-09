@@ -65,8 +65,9 @@ fn test_epoll_completion_size() {
 	//
 	// The Zig Completion is 208 bytes with its Operation and Result unions
 	// inline. V sum types store the active payload out of line, so the V
-	// completion's own size is tracked.
-	assert uint(104) == sizeof(EpollCompletion)
+	// completion's own size is tracked. It grew from 104 bytes when V's
+	// `int` (sum type tags, dup_fd) became 64-bit.
+	assert uint(224) == sizeof(EpollCompletion)
 }
 
 fn test_epoll_default_completion() ! {
