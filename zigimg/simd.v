@@ -206,15 +206,17 @@ fn simd_check_pointer_depth[S]() {
 	}
 }
 
-// Pinned V does not index aliases of scalar pointers directly. Normalize
-// their native pointee types before reading; array pointers retain their shape.
+// V does not index aliases of scalar pointers directly. Rebuild the native
+// pointer from its pointee type before reading (current V keeps pointer aliases
+// through `$zero(P.unaliased_typ)`); array pointers retain their shape.
 fn simd_int_pointer_lane[D, P](source P, index int, zero D) D {
 	$if P.indirections > 0 {
 		return simd_int_lane_to_float(unsafe { source[index] }, zero)
 	} $else {
-		mut underlying := $zero(P.unaliased_typ)
-		unsafe { vmemcpy(&underlying, &source, int(sizeof(P))) }
-		return simd_int_pointer_lane(underlying, index, zero)
+		mut pointee := $zero(P.pointee_type)
+		mut native := &pointee
+		unsafe { vmemcpy(&native, &source, int(sizeof(P))) }
+		return simd_int_lane_to_float(unsafe { native[index] }, zero)
 	}
 }
 
@@ -222,9 +224,10 @@ fn simd_float_pointer_lane[D, P](source P, index int, zero D) D {
 	$if P.indirections > 0 {
 		return simd_float_lane_to_int(unsafe { source[index] }, zero)
 	} $else {
-		mut underlying := $zero(P.unaliased_typ)
-		unsafe { vmemcpy(&underlying, &source, int(sizeof(P))) }
-		return simd_float_pointer_lane(underlying, index, zero)
+		mut pointee := $zero(P.pointee_type)
+		mut native := &pointee
+		unsafe { vmemcpy(&native, &source, int(sizeof(P))) }
+		return simd_float_lane_to_int(unsafe { native[index] }, zero)
 	}
 }
 
