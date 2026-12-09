@@ -17,6 +17,19 @@ fn focus_fixture_pump(seconds f64) {
 		msg_id_f64(get_class('NSDate'), 'dateWithTimeIntervalSinceNow:', seconds))
 }
 
+// Focus work hops through the main queue and dispatch_after. Run the run loop
+// until the expected state appears, bounded so a lost dispatch still fails;
+// fixed short intervals are not enough on loaded CI runners.
+fn focus_fixture_wait(done fn () bool) bool {
+	for _ in 0 .. 1000 {
+		if done() {
+			return true
+		}
+		focus_fixture_pump(0.005)
+	}
+	return done()
+}
+
 fn record_key_window_terminal_focus(userdata voidptr, focused bool) {
 	if userdata == voidptr(1) {
 		key_window_terminal_focus << focused
@@ -86,11 +99,15 @@ fn test_quick_terminal_focus_follows_panel_notifications() {
 	view_set_userdata(view, voidptr(1))
 	set_focus_callback(record_key_window_terminal_focus)
 
-	for focused in [true, false, true] {
+	for i, focused in [true, false, true] {
 		focus_fixture_window_is_key = focused
 		notice := if focused { 'NSWindowDidBecomeKeyNotification' } else { 'NSWindowDidResignKeyNotification' }
 		msg_void2(center, 'postNotificationName:object:', nsstring(notice), window)
-		focus_fixture_pump(0.03)
+		// Becoming key publishes from the main queue after AppKit restores the
+		// responder; finish that before the next notification changes key state.
+		assert focus_fixture_wait(fn [i] () bool {
+			return key_window_terminal_focus.len > i
+		})
 		assert msg_id(window, 'firstResponder') == view
 	}
 	quick.visible = false
@@ -117,7 +134,9 @@ fn test_source_focus_async_does_not_key_or_activate_other_window() {
 	focus_fixture_resigns = 0
 	move_focus(second, voidptr(from), none)
 	assert focus_fixture_resigns == 0
-	focus_fixture_pump(0.03)
+	assert focus_fixture_wait(fn () bool {
+		return focus_fixture_resigns > 0
+	})
 	assert focus_fixture_resigns == 1
 	assert msg_id(view_window(second), 'firstResponder') == second
 	assert msg_id(shared_app(), 'keyWindow') == key
@@ -133,19 +152,25 @@ fn test_source_focus_retries_unattached_view_and_releases_captures() {
 	initial := g_native_focus_tasks.len
 	move_focus(voidptr(to), unsafe { nil }, none)
 	assert g_native_focus_tasks.len == initial + 1
-	focus_fixture_pump(0.02)
+	// The first main-queue attempt finds no window and schedules a 50 ms retry.
+	assert focus_fixture_wait(fn () bool {
+		return g_native_focus_tasks.last().delay != none
+	})
 	assert g_native_focus_tasks.len == initial + 1
 	assert (g_native_focus_tasks.last().delay or { 0 }) == 0.05
 	msg_void1(window_view, 'addSubview:', to)
-	focus_fixture_pump(0.06)
-	assert g_native_focus_tasks.len == initial
+	assert focus_fixture_wait(fn [initial] () bool {
+		return g_native_focus_tasks.len == initial
+	})
 	assert msg_id(view_window(window_view), 'firstResponder') == to
 	msg_void(to, 'removeFromSuperview')
 	retained := msg_u64(to, 'retainCount')
 	move_focus(voidptr(to), unsafe { nil }, none)
 	assert msg_u64(to, 'retainCount') == retained + 1
-	focus_fixture_pump(0.8)
-	assert g_native_focus_tasks.len == initial
+	// Retries back off 0.05 + 0.1 + 0.2 + 0.4 s, then give up and release.
+	assert focus_fixture_wait(fn [initial] () bool {
+		return g_native_focus_tasks.len == initial
+	})
 	assert msg_u64(to, 'retainCount') == retained
 	move_focus(voidptr(to), unsafe { nil }, 0.5)
 	assert g_native_focus_tasks.len == initial
