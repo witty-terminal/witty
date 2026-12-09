@@ -185,7 +185,7 @@ fn key_indicator_dot_draw(self ObjId, _cmd Sel, _rect ObjCRect) {
 	if is_nil(context) { return }
 	bounds := msg_rect(self, 'bounds')
 	mut pixel_bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &bounds, &pixel_bounds, &width, &height)
 	mut opacity := 0.0
 	color := C.witty_canvas_resolve_srgb_alpha(self,
@@ -276,7 +276,7 @@ fn draw_indicator_text(context voidptr, text string, keycap bool, x f64, width f
 	if visible <= 0 { return }
 	clip := objc_rect(x, 0, visible, badge.height)
 	mut bounds := ObjCRect{}
-	mut w, mut h := 0, 0
+	mut w, mut h := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &clip, &bounds, &w, &h)
 	mut raster := canvas.new_raster_surface(width: w, height: h) or { return }
 	C.witty_key_indicator_draw_text(context, nsstring(text), keycap, &clip, &bounds,

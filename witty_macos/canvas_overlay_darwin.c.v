@@ -21,7 +21,7 @@ fn C.witty_canvas_make_color_image(pixels &u32, width int, height int) voidptr
 fn C.witty_canvas_make_native_color_mask(pixels &u32, width int, height int, view ObjId, color ObjId) voidptr
 fn C.witty_canvas_present_tile(target voidptr, image voidptr, positions voidptr, count int)
 fn C.witty_canvas_system_symbol(name ObjId, size f64, weight f64) ObjId
-fn C.witty_canvas_pixel_bounds(context voidptr, frame &ObjCRect, bounds &ObjCRect, width &int, height &int)
+fn C.witty_canvas_pixel_bounds(context voidptr, frame &ObjCRect, bounds &ObjCRect, width &i32, height &i32)
 fn C.witty_canvas_rasterize_attributed_text(text ObjId, frame &ObjCRect, bounds &ObjCRect, pixels &u32, width int, height int, flipped bool) voidptr
 fn C.witty_canvas_symbol_mask(symbol ObjId, glyph &ObjCRect, bounds &ObjCRect, pixels &u32, width int, height int, flipped bool) bool
 fn C.witty_canvas_present_oriented_image(context voidptr, image voidptr, bounds &ObjCRect, flipped bool)
@@ -55,7 +55,7 @@ fn native_canvas_draw_mask(context voidptr, view ObjId, frame ObjCRect, mask can
 fn native_canvas_rasterize_symbol(context voidptr, view ObjId, symbol ObjId, glyph ObjCRect) !(canvas.RasterSurface, ObjCRect) {
 	if is_nil(symbol) { return error('missing symbol image') }
 	mut bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &glyph, &bounds, &width, &height)
 	mut mask := canvas.new_raster_surface(width: width, height: height)!
 	if !C.witty_canvas_symbol_mask(symbol, &glyph, &bounds, mask.pixels.data, width, height,

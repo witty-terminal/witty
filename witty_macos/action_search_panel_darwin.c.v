@@ -171,7 +171,7 @@ fn search_draw_count(view ObjId, _cmd Sel, _rect ObjCRect) {
 	if is_nil(context) { return }
 	frame := msg_rect(view, 'bounds')
 	mut bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &frame, &bounds, &width, &height)
 	raster := canvas.new_raster_surface(width: width, height: height) or { return }
 	C.witty_search_draw_count(context, view, &bounds, raster.pixels.data, width, height)
@@ -190,7 +190,7 @@ fn search_draw_button(view ObjId, _cmd Sel, _rect ObjCRect) {
 	mut glyph := ObjCRect{}
 	C.witty_search_symbol_bounds(symbol, &bounds, &glyph)
 	mut pixel_bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &glyph, &pixel_bounds, &width, &height)
 	mask := canvas.new_raster_surface(width: width, height: height) or { return }
 	if C.witty_canvas_symbol_mask(symbol, &glyph, &pixel_bounds, mask.pixels.data, width, height,

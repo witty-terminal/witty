@@ -205,7 +205,7 @@ fn tahoe_draw_title_ink(view ObjId, item ObjId) {
 	if is_nil(context) { return }
 	bounds := msg_rect(view, 'bounds')
 	mut pixel_bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &bounds, &pixel_bounds, &width, &height)
 	mut raster := canvas.new_raster_surface(width: width, height: height) or { return }
 	C.witty_tahoe_draw_title(view, context, tahoe_title_text(data), data.tahoe_title_font,

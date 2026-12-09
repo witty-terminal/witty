@@ -13,7 +13,7 @@ $if macos {
 	#flag -lutil
 }
 
-fn C.openpty(master &int, slave &int, name voidptr, termp voidptr, winp voidptr) int
+fn C.openpty(master &i32, slave &i32, name voidptr, termp voidptr, winp voidptr) int
 
 fn C.raise(signal_number int) int
 
@@ -51,8 +51,8 @@ struct PtyCustomEvent {
 type PtyLoopEvent = Key | PtyCustomEvent
 
 fn test_generic_loop_reads_only_subscribed_events_and_intercepts_reports() {
-	mut master := 0
-	mut slave := 0
+	mut master := i32(0)
+	mut slave := i32(0)
 	mut size := C.winsize{
 		ws_row: 24
 		ws_col: 80
@@ -101,8 +101,8 @@ fn test_generic_loop_reads_only_subscribed_events_and_intercepts_reports() {
 }
 
 fn test_input_loop_reads_and_queues_terminal_events() {
-	mut master := 0
-	mut slave := 0
+	mut master := i32(0)
+	mut slave := i32(0)
 	mut size := C.winsize{
 		ws_row: 24
 		ws_col: 80

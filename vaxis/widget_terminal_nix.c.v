@@ -15,7 +15,7 @@ fn C.witty_terminal_kill(pid int) int
 fn C.witty_terminal_eot(fd int) int
 fn C.witty_terminal_waitpid() int
 fn C.witty_terminal_sigchild(entry voidptr) int
-fn C.witty_terminal_thread_start(entry voidptr, context voidptr, result &int) voidptr
+fn C.witty_terminal_thread_start(entry voidptr, context voidptr, result &i32) voidptr
 fn C.witty_terminal_thread_join(handle voidptr) int
 
 // The C root keeps the GC-owned source global registry alive without requiring
@@ -106,7 +106,7 @@ fn terminal_thread_entry(context voidptr) voidptr {
 }
 
 fn terminal_start_thread(mut terminal Terminal) !voidptr {
-	mut result := 0
+	mut result := i32(0)
 	handle := C.witty_terminal_thread_start(voidptr(terminal_thread_entry), terminal, &result)
 	if result == 0 { return handle }
 	if result == -1 { return error('OutOfMemory') }

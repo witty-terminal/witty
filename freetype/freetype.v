@@ -192,7 +192,7 @@ fn C.FT_Init_FreeType(alibrary &voidptr) int
 fn C.FT_Done_FreeType(library voidptr) int
 
 // FT_Library_Version returns the runtime library version.
-fn C.FT_Library_Version(library voidptr, major &int, minor &int, patch &int)
+fn C.FT_Library_Version(library voidptr, major &i32, minor &i32, patch &i32)
 
 // FT_New_Face creates a face from a font file on disk.
 fn C.FT_New_Face(library voidptr, filepathname &char, face_index i64, aface &voidptr) int

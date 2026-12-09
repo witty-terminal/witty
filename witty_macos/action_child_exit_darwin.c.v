@@ -80,7 +80,7 @@ fn action_draw_child_exit(self ObjId, _cmd Sel, _rect ObjCRect) {
 	if is_nil(context) { return }
 	frame := msg_rect(self, 'bounds')
 	mut bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &frame, &bounds, &width, &height)
 	raster := canvas.new_raster_surface(width: width, height: height) or { return }
 	C.witty_child_exit_draw(context, self, nsstring(surface.child_exit_message()),

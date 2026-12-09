@@ -16,7 +16,7 @@ fn draw_reset_zoom_template(source ObjId, glyph &ObjCRect) bool {
 	context := native_canvas_overlay_context()
 	if is_nil(context) { return false }
 	mut bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, glyph, &bounds, &width, &height)
 	mut mask := canvas.new_raster_surface(width: width, height: height) or { return false }
 	if !C.witty_canvas_symbol_mask(source, glyph, &bounds, mask.pixels.data, width, height, false) {

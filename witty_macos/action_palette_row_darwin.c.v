@@ -107,7 +107,7 @@ struct PaletteTextOptions {
 fn draw_palette_text(context voidptr, text ObjId, color ObjId, clip ObjCRect, baseline f64, opts PaletteTextOptions) {
 	if clip.width <= 0 { return }
 	mut bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &clip, &bounds, &width, &height)
 	mut raster := canvas.new_raster_surface(width: width, height: height) or { return }
 	C.witty_palette_draw_canvas_text(context, text, color, opts.matches, opts.accent, opts.size,

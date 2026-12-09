@@ -89,7 +89,7 @@ fn draw_native_tab_color_indicator(self ObjId, _cmd Sel, _dirty ObjCRect) {
 	if is_nil(context) { return }
 	bounds := msg_rect(self, 'bounds')
 	mut pixel_bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &bounds, &pixel_bounds, &width, &height)
 	mask := if width == height && C.CGBitmapContextGetBitsPerComponent(context) == 0 {
 		native_canvas_circle_coverage(width, 1) or { return }

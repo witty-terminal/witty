@@ -495,7 +495,7 @@ fn native_title_label_draw(self ObjId, _cmd Sel, _dirty ObjCRect) {
 	frame := objc_rect(bounds.x, bounds.y + (bounds.height - size.height) / 2 - 1,
 		bounds.width, size.height)
 	mut pixel_bounds := ObjCRect{}
-	mut width, mut height := 0, 0
+	mut width, mut height := i32(0), i32(0)
 	C.witty_canvas_pixel_bounds(context, &bounds, &pixel_bounds, &width, &height)
 	mut raster := canvas.new_raster_surface(width: width, height: height) or { return }
 	flipped := msg_bool(self, 'isFlipped')

@@ -6,7 +6,7 @@ module witty_macos
 
 #flag darwin -licucore
 
-fn C.ubrk_open(type_ int, locale &char, text &u16, length int, status &int) voidptr
+fn C.ubrk_open(type_ int, locale &char, text &u16, length int, status &i32) voidptr
 fn C.ubrk_first(iterator voidptr) int
 fn C.ubrk_next(iterator voidptr) int
 fn C.ubrk_close(iterator voidptr)
@@ -167,7 +167,7 @@ fn native_character_prefix(text ObjId, count int) uint {
 	length := int(msg_u64(text, 'length'))
 	characters := []u16{len: length}
 	C.witty_macos_copy_characters(voidptr(text), characters.data, uint(length))
-	mut status := 0
+	mut status := i32(0)
 	iterator := C.ubrk_open(0, unsafe { nil }, characters.data, length, &status)
 	if iterator == unsafe { nil } || status > 0 { panic('Unicode character-break iterator initialization failed') }
 	defer { C.ubrk_close(iterator) }
@@ -186,7 +186,7 @@ fn native_character_count(text ObjId) int {
 	length := int(msg_u64(text, 'length'))
 	characters := []u16{len: length}
 	C.witty_macos_copy_characters(voidptr(text), characters.data, uint(length))
-	mut status := 0
+	mut status := i32(0)
 	iterator := C.ubrk_open(0, unsafe { nil }, characters.data, length, &status)
 	if iterator == unsafe { nil } || status > 0 { panic('Unicode character-break iterator initialization failed') }
 	defer { C.ubrk_close(iterator) }

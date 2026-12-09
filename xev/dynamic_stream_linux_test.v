@@ -17,7 +17,7 @@ struct DynamicStreamTestWinsize {
 }
 
 // libc pty.h
-fn C.openpty(parent &int, child &int, name &u8, termios voidptr, winsize voidptr) int
+fn C.openpty(parent &i32, child &i32, name &u8, termios voidptr, winsize voidptr) int
 
 // Helper to open a pty. This isn't exposed as a public API this is only
 // used for tests.
@@ -39,8 +39,8 @@ fn DynamicStreamTestPty.init() !DynamicStreamTestPty {
 		ws_ypixel: 600
 	}
 
-	mut parent_fd := int(0)
-	mut child_fd := int(0)
+	mut parent_fd := i32(0)
+	mut child_fd := i32(0)
 	if C.openpty(&parent_fd, &child_fd, unsafe { nil }, unsafe { nil }, &size) < 0 {
 		return error('OpenptyFailed')
 	}

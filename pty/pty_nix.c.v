@@ -31,7 +31,7 @@ fn C.fcntl(fd i32, cmd i32, arg ...voidptr) i32
 
 fn C.witty_pty_enable_utf8(fd int) int
 
-fn C.witty_pty_get_mode(fd int, canonical &int, echo &int) int
+fn C.witty_pty_get_mode(fd int, canonical &i32, echo &i32) int
 
 fn C.witty_pty_get_size(fd int, row &u16, col &u16, xpixel &u16, ypixel &u16) int
 
@@ -128,8 +128,8 @@ pub fn (mut self Pty) close_slave() {
 // get_mode reads the current termios mode from the pty master.
 // Returns the simplified Mode struct with canonical and echo flags.
 pub fn (self Pty) get_mode() !Mode {
-	mut canonical := 0
-	mut echo := 0
+	mut canonical := i32(0)
+	mut echo := i32(0)
 	if C.witty_pty_get_mode(self.master, &canonical, &echo) != 0 {
 		return error('tcgetattr failed')
 	}

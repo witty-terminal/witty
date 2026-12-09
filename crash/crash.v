@@ -5,7 +5,7 @@ import internal_os
 
 #include "@VMODROOT/crash/mtime.h"
 
-fn C.witty_crash_file_info(path &char, regular &int, value &i64) int
+fn C.witty_crash_file_info(path &char, regular &i32, value &i64) int
 
 fn C.witty_crash_thread_state_set(kind int, surface voidptr)
 
@@ -120,7 +120,7 @@ pub fn (mut self ReportIterator) next() !ReportIteratorNext {
 		self.index++
 		path := os.join_path(self.path, name)
 
-		mut regular := 0
+		mut regular := i32(0)
 		mut mtime := i64(0)
 		result := C.witty_crash_file_info(&char(path.str), &regular, &mtime)
 		if result != 0 {

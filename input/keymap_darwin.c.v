@@ -12,7 +12,7 @@ fn C.witty_keymap_release(source voidptr)
 
 fn C.witty_keymap_source_id(source voidptr, out &char, cap uint) int
 
-fn C.witty_keymap_translate(layout voidptr, code u16, modifiers u32, dead_key &u32, out &char, cap uint, out_len &uint, composing &int) int
+fn C.witty_keymap_translate(layout voidptr, code u16, modifiers u32, dead_key &u32, out &char, cap uint, out_len &uint, composing &i32) int
 
 // Keymap is responsible for translating keyboard inputs into localized text.
 pub struct Keymap {
@@ -89,7 +89,7 @@ pub fn (k &Keymap) translate(mut out []u8, mut state KeymapState, code u16, inpu
 		0
 	}) | u32(if mods.alt() { 1 << 3 } else { 0 }))
 	mut out_len := uint(0)
-	mut composing := 0
+	mut composing := i32(0)
 	if C.witty_keymap_translate(k.unicode_layout, code, modifier_state, &state.dead_key, unsafe { &char(out.data) }, uint(out.len), &out_len, &composing) != 0 {
 		return error('keyboard translation failed')
 	}
