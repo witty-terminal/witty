@@ -47,7 +47,10 @@ fn test_loop_queues_application_events_and_filters_terminal_events() {
 	if key is Key {
 		assert key.codepoint == `x`
 	}
-	assert loop.next_event() is FocusIn
+	// Bind before `is`: V resolves `is` on a generic method call result against
+	// the wrong instantiation's variant tags.
+	focus := loop.next_event()
+	assert focus is FocusIn
 	assert loop.try_event() == none
 }
 
@@ -84,7 +87,8 @@ fn test_loop_retains_bounded_queue_for_application_events() {
 		assert loop.try_post_event(LoopNoResizeEvent(LoopCustomEvent{}))
 	}
 	assert !loop.try_post_event(LoopNoResizeEvent(LoopCustomEvent{}))
-	assert loop.next_event() is LoopCustomEvent
+	popped := loop.next_event()
+	assert popped is LoopCustomEvent
 	assert loop.try_post_event(LoopNoResizeEvent(LoopCustomEvent{}))
 }
 
