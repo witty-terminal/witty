@@ -48,7 +48,14 @@ fn test_native_action_strings_preserve_source_decoding_boundaries() {
 			title: [u8(0x6f), 0x6b, 0, 0xff].bytestr()
 		}
 	})
-	C.witty_native_string_test_pump(0.1)
+	// The title publishes from a 75 ms debounce timer. Timers can run late on
+	// loaded CI runners, so wait for it with a bound instead of a fixed pump.
+	for _ in 0 .. 500 {
+		if actions.title != 'before' {
+			break
+		}
+		C.witty_native_string_test_pump(0.01)
+	}
 	assert actions.title == 'ok'
 	actions.set_pwd('/preserved', false)
 	assert runtime_action(unsafe { nil }, target, apprt.RuntimeAction{
