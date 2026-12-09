@@ -212,8 +212,12 @@ fn (d Driver) run_test_file(tests Driver, deps NativeDeps, file string, vt_only 
 		args << macos_bundled_gc_options
 	} else if tests.cfg.target.os == 'windows' {
 		// Same runtime linkage as the app (build_executable): native archives
-		// use winpthread's TLS functions.
-		args << ['-ldflags', '-static', '-ldflags', '-lwinpthread']
+		// use winpthread's TLS functions. libgcc_eh's emulated TLS, linked after
+		// winpthread, needs its key functions too; a test that references none
+		// of them itself (harfbuzz_test) would otherwise leave them unresolved.
+		args << ['-ldflags', '-static', '-ldflags',
+			'-Wl,-u,pthread_key_create,-u,pthread_getspecific,-u,pthread_setspecific,-u,pthread_once',
+			'-ldflags', '-lwinpthread']
 	}
 	if vt_only { args << ['-d', 'no_oniguruma', '-d', 'no_i18n', '-d', 'no_sentry'] }
 	if d.cfg.test_filters.len > 0 {
