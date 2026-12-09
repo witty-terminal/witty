@@ -1,6 +1,7 @@
-module main
+module datastruct
 
-import datastruct
+// Internal test: current V emits mismatched C names for sum types such as
+// Node[T] when T is declared in module main.
 
 // UnlabeledView exercises Ghostty's optional splitTreeLabel contract. Views
 // without the debug helper fall back to their compact node handle.
@@ -18,16 +19,16 @@ pub fn (self &UnlabeledView) eql(other &UnlabeledView) bool {
 
 fn test_view_label_is_optional() {
 	mut left_view := UnlabeledView{}
-	mut left := datastruct.SplitTree.new[UnlabeledView](&left_view)
+	mut left := SplitTree.new[UnlabeledView](&left_view)
 	defer {
 		left.free()
 	}
 	mut right_view := UnlabeledView{}
-	mut right := datastruct.SplitTree.new[UnlabeledView](&right_view)
+	mut right := SplitTree.new[UnlabeledView](&right_view)
 	defer {
 		right.free()
 	}
-	mut split := left.split_(datastruct.handle_root, .right, 0.5, &right)
+	mut split := left.split_(handle_root, .right, 0.5, &right)
 	defer {
 		split.free()
 	}

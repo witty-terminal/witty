@@ -23,7 +23,9 @@ fn test_message_data_init_alloc() {
 	mut input := ('hello! '.repeat(100)).bytes()
 	mut data := MessageData.init[u8](10, input)
 	assert data.kind() == .alloc
-	assert data.slice() == input
+	// Bind first: current V miscompares a generic call result inside assert.
+	payload := data.slice()
+	assert payload == input
 	input[0] = `j`
 	assert data.slice()[0] == `h`
 	data.deinit()
@@ -37,7 +39,9 @@ fn test_message_data_small_fits_large_inline_limit() {
 	input := 'X'.repeat(500).bytes()
 	data := MessageData.init[u8](500, input)
 	assert data.kind() == .small
-	assert data.slice() == input
+	// Bind first: current V miscompares a generic call result inside assert.
+	payload := data.slice()
+	assert payload == input
 	// Checked last: current V smartcasts `data` after `is`, which hides
 	// the MessageData methods.
 	assert data is MessageDataSmall[u8]

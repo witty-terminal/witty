@@ -1,50 +1,51 @@
-module main
+module datastruct
 
-import datastruct
+// Internal test: current V emits mismatched C names for sum types such as
+// Node[T] when T is declared in module main.
 
 fn test_split_tree_source_enum_layouts_and_ordinals() {
-	assert sizeof(datastruct.Handle) == 2
-	assert datastruct.handle_root.idx() == 0
-	assert datastruct.Handle(41).offset(1) == datastruct.Handle(42)
-	assert sizeof(datastruct.Float16) == 2
-	assert sizeof(datastruct.Split) == 8
-	assert sizeof(datastruct.Slot) == 8
-	assert sizeof(datastruct.Layout) == 1
-	assert u8(datastruct.Layout.horizontal) == 0
-	assert u8(datastruct.Layout.vertical) == 1
-	assert sizeof(datastruct.Direction) == 1
-	assert u8(datastruct.Direction.left) == 0
-	assert u8(datastruct.Direction.right) == 1
-	assert u8(datastruct.Direction.down) == 2
-	assert u8(datastruct.Direction.up) == 3
-	assert sizeof(datastruct.Side) == 1
-	assert u8(datastruct.Side.left) == 0
-	assert u8(datastruct.Side.right) == 1
-	assert sizeof(datastruct.SpatialDirection) == 1
-	assert u8(datastruct.SpatialDirection.left) == 0
-	assert u8(datastruct.SpatialDirection.right) == 1
-	assert u8(datastruct.SpatialDirection.down) == 2
-	assert u8(datastruct.SpatialDirection.up) == 3
+	assert sizeof(Handle) == 2
+	assert handle_root.idx() == 0
+	assert Handle(41).offset(1) == Handle(42)
+	assert sizeof(Float16) == 2
+	assert sizeof(Split) == 8
+	assert sizeof(Slot) == 8
+	assert sizeof(Layout) == 1
+	assert u8(Layout.horizontal) == 0
+	assert u8(Layout.vertical) == 1
+	assert sizeof(Direction) == 1
+	assert u8(Direction.left) == 0
+	assert u8(Direction.right) == 1
+	assert u8(Direction.down) == 2
+	assert u8(Direction.up) == 3
+	assert sizeof(Side) == 1
+	assert u8(Side.left) == 0
+	assert u8(Side.right) == 1
+	assert sizeof(SpatialDirection) == 1
+	assert u8(SpatialDirection.left) == 0
+	assert u8(SpatialDirection.right) == 1
+	assert u8(SpatialDirection.down) == 2
+	assert u8(SpatialDirection.up) == 3
 }
 
 fn test_split_tree_float16_rounding() {
-	assert u16(datastruct.Float16.from_f32(0.8)) == 0x3a66
-	assert datastruct.Float16.from_f32(0.8).f32() == f32(0.7998046875)
-	assert u16(datastruct.Float16.from_f32(0.3)) == 0x34cd
-	assert datastruct.Float16.from_f32(0.3).f32() == f32(0.300048828125)
+	assert u16(Float16.from_f32(0.8)) == 0x3a66
+	assert Float16.from_f32(0.8).f32() == f32(0.7998046875)
+	assert u16(Float16.from_f32(0.3)) == 0x34cd
+	assert Float16.from_f32(0.3).f32() == f32(0.300048828125)
 	// Round-to-nearest, ties-to-even in both directions.
-	assert u16(datastruct.Float16.from_f32(1.00048828125)) == 0x3c00
-	assert u16(datastruct.Float16.from_f32(1.00146484375)) == 0x3c02
-	assert u16(datastruct.Float16.from_f32(0.00000005960464477539063)) == 0x0001
-	assert u16(datastruct.Float16.from_f32(65504)) == 0x7bff
+	assert u16(Float16.from_f32(1.00048828125)) == 0x3c00
+	assert u16(Float16.from_f32(1.00146484375)) == 0x3c02
+	assert u16(Float16.from_f32(0.00000005960464477539063)) == 0x0001
+	assert u16(Float16.from_f32(65504)) == 0x7bff
 	for raw in 0 .. 65536 {
-		value := datastruct.Float16(raw)
+		value := Float16(raw)
 		// NaN conversion is permitted to quiet the payload; all finite values
 		// and infinities must round-trip bit-for-bit.
 		if (raw & 0x7c00) == 0x7c00 && (raw & 0x03ff) != 0 {
 			continue
 		}
-		assert datastruct.Float16.from_f32(value.f32()) == value
+		assert Float16.from_f32(value.f32()) == value
 	}
 }
 
@@ -72,7 +73,7 @@ pub fn (self &TestView) split_tree_label() string {
 }
 
 // helper: find a view handle by label
-fn find_handle(tree &datastruct.SplitTree[TestView], label string) datastruct.Handle {
+fn find_handle(tree &SplitTree[TestView], label string) Handle {
 	mut it := tree.iterator()
 	for {
 		entry := it.next() or { break }
@@ -85,7 +86,7 @@ fn find_handle(tree &datastruct.SplitTree[TestView], label string) datastruct.Ha
 
 fn test_is_split() {
 	// Empty tree should not be split
-	mut empty := datastruct.SplitTree.empty[TestView]()
+	mut empty := SplitTree.empty[TestView]()
 	defer {
 		empty.free()
 	}
@@ -93,19 +94,19 @@ fn test_is_split() {
 
 	// Single node tree should not be split
 	mut v1 := TestView{ label: 'A' }
-	mut single := datastruct.SplitTree.new[TestView](&v1)
+	mut single := SplitTree.new[TestView](&v1)
 	defer {
 		single.free()
 	}
 	assert !single.is_split()
 
-	// datastruct.Split tree should be split
+	// Split tree should be split
 	mut v2 := TestView{ label: 'B' }
-	mut tree2 := datastruct.SplitTree.new[TestView](&v2)
+	mut tree2 := SplitTree.new[TestView](&v2)
 	defer {
 		tree2.free()
 	}
-	mut split := single.split_(datastruct.handle_root, .right, 0.5, &tree2)
+	mut split := single.split_(handle_root, .right, 0.5, &tree2)
 	defer {
 		split.free()
 	}
@@ -113,7 +114,7 @@ fn test_is_split() {
 }
 
 fn test_empty_tree() {
-	mut t := datastruct.SplitTree.empty[TestView]()
+	mut t := SplitTree.empty[TestView]()
 	defer {
 		t.free()
 	}
@@ -122,7 +123,7 @@ fn test_empty_tree() {
 
 fn test_single_node() {
 	mut v := TestView{ label: 'A' }
-	mut t := datastruct.SplitTree.new[TestView](&v)
+	mut t := SplitTree.new[TestView](&v)
 	defer {
 		t.free()
 	}
@@ -132,16 +133,16 @@ fn test_single_node() {
 
 fn test_split_horizontal() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
-	mut t3 := t1.split_(datastruct.handle_root, .right, 0.5, &t2)
+	mut t3 := t1.split_(handle_root, .right, 0.5, &t2)
 	defer {
 		t3.free()
 	}
@@ -149,9 +150,9 @@ fn test_split_horizontal() {
 	expected_t3 := '+---++---+\n| A || B |\n+---++---+\nsplit (layout: horizontal, ratio: 0.50)\n  leaf: A\n  leaf: B\n'
 	assert t3.format() == expected_t3
 
-	// datastruct.Split right at B
+	// Split right at B
 	mut vc := TestView{ label: 'C' }
-	mut tc := datastruct.SplitTree.new[TestView](&vc)
+	mut tc := SplitTree.new[TestView](&vc)
 	defer {
 		tc.free()
 	}
@@ -164,9 +165,9 @@ fn test_split_horizontal() {
 	expected_t4 := '+--------++---++---+\n|    A   || B || C |\n+--------++---++---+\nsplit (layout: horizontal, ratio: 0.50)\n  leaf: A\n  split (layout: horizontal, ratio: 0.50)\n    leaf: B\n    leaf: C\n'
 	assert t4.format() == expected_t4
 
-	// datastruct.Split right at C
+	// Split right at C
 	mut vd := TestView{ label: 'D' }
-	mut td := datastruct.SplitTree.new[TestView](&vd)
+	mut td := SplitTree.new[TestView](&vd)
 	defer {
 		td.free()
 	}
@@ -183,11 +184,11 @@ fn test_split_horizontal() {
 	mut current := u8(`D`)
 	for current != u8(`A`) {
 		handle := find_handle(&t5, [current].bytestr())
-		prev_handle := t5.goto_(handle, datastruct.GotoPrevious{}) or {
+		prev_handle := t5.goto_(handle, GotoPrevious{}) or {
 			panic('expected a previous split-tree view')
 		}
 		prev_entry := t5.nodes[prev_handle.idx()]
-		if prev_entry is datastruct.Leaf[TestView] {
+		if prev_entry is Leaf[TestView] {
 			assert prev_entry.view.label == [current - 1].bytestr()
 		}
 		current -= 1
@@ -195,17 +196,17 @@ fn test_split_horizontal() {
 
 	// A has no previous
 	a_handle := find_handle(&t5, 'A')
-	assert t5.goto_(a_handle, datastruct.GotoPrevious{}) == none
+	assert t5.goto_(a_handle, GotoPrevious{}) == none
 
 	// Find "next" from A forward.
 	current = u8(`A`)
 	for current != u8(`D`) {
 		handle := find_handle(&t5, [current].bytestr())
-		next_handle := t5.goto_(handle, datastruct.GotoNext{}) or {
+		next_handle := t5.goto_(handle, GotoNext{}) or {
 			panic('expected a next split-tree view')
 		}
 		next_entry := t5.nodes[next_handle.idx()]
-		if next_entry is datastruct.Leaf[TestView] {
+		if next_entry is Leaf[TestView] {
 			assert next_entry.view.label == [current + 1].bytestr()
 		}
 		current += 1
@@ -213,22 +214,22 @@ fn test_split_horizontal() {
 
 	// D has no next
 	d_handle := find_handle(&t5, 'D')
-	assert t5.goto_(d_handle, datastruct.GotoNext{}) == none
+	assert t5.goto_(d_handle, GotoNext{}) == none
 }
 
 fn test_split_vertical() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 
-	mut t3 := t1.split_(datastruct.handle_root, .down, 0.5, &t2)
+	mut t3 := t1.split_(handle_root, .down, 0.5, &t2)
 	defer {
 		t3.free()
 	}
@@ -239,18 +240,18 @@ fn test_split_vertical() {
 
 fn test_split_horizontal_zero_ratio() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 
 	// A | B horizontal with ratio 0
-	mut split := t1.split_(datastruct.handle_root, .right, 0, &t2)
+	mut split := t1.split_(handle_root, .right, 0, &t2)
 	defer {
 		split.free()
 	}
@@ -261,17 +262,17 @@ fn test_split_horizontal_zero_ratio() {
 
 fn test_split_vertical_zero_ratio() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 
-	mut split := t1.split_(datastruct.handle_root, .down, 0, &t2)
+	mut split := t1.split_(handle_root, .down, 0, &t2)
 	defer {
 		split.free()
 	}
@@ -282,17 +283,17 @@ fn test_split_vertical_zero_ratio() {
 
 fn test_split_horizontal_full_width() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 
-	mut split := t1.split_(datastruct.handle_root, .right, 1, &t2)
+	mut split := t1.split_(handle_root, .right, 1, &t2)
 	defer {
 		split.free()
 	}
@@ -303,17 +304,17 @@ fn test_split_horizontal_full_width() {
 
 fn test_split_vertical_full_width() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 
-	mut split := t1.split_(datastruct.handle_root, .down, 1, &t2)
+	mut split := t1.split_(handle_root, .down, 1, &t2)
 	defer {
 		split.free()
 	}
@@ -324,16 +325,16 @@ fn test_split_vertical_full_width() {
 
 fn test_remove_leaf() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
-	mut t3 := t1.split_(datastruct.handle_root, .right, 0.5, &t2)
+	mut t3 := t1.split_(handle_root, .right, 0.5, &t2)
 	defer {
 		t3.free()
 	}
@@ -351,29 +352,29 @@ fn test_remove_leaf() {
 
 fn test_split_twice_remove_intermediary() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 	mut v3 := TestView{ label: 'C' }
-	mut t3 := datastruct.SplitTree.new[TestView](&v3)
+	mut t3 := SplitTree.new[TestView](&v3)
 	defer {
 		t3.free()
 	}
 
 	// A | B horizontal
-	mut split1 := t1.split_(datastruct.handle_root, .right, 0.5, &t2)
+	mut split1 := t1.split_(handle_root, .right, 0.5, &t2)
 	defer {
 		split1.free()
 	}
 
 	// Insert C below
-	mut split2 := split1.split_(datastruct.handle_root, .down, 0.5, &t3)
+	mut split2 := split1.split_(handle_root, .down, 0.5, &t3)
 	defer {
 		split2.free()
 	}
@@ -395,35 +396,35 @@ fn test_split_twice_remove_intermediary() {
 	// never crash. We don't test the result is correct, this just verifies
 	// we don't hit any assertion failures.
 	for i in 0 .. split2.nodes.len {
-		mut removed := split2.remove(datastruct.Handle(i))
+		mut removed := split2.remove(Handle(i))
 		removed.free()
 	}
 }
 
 fn test_spatial_goto() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 	mut v3 := TestView{ label: 'C' }
-	mut t3 := datastruct.SplitTree.new[TestView](&v3)
+	mut t3 := SplitTree.new[TestView](&v3)
 	defer {
 		t3.free()
 	}
 	mut v4 := TestView{ label: 'D' }
-	mut t4 := datastruct.SplitTree.new[TestView](&v4)
+	mut t4 := SplitTree.new[TestView](&v4)
 	defer {
 		t4.free()
 	}
 
 	// A | B horizontal
-	mut split_ab := t1.split_(datastruct.handle_root, .right, 0.5, &t2)
+	mut split_ab := t1.split_(handle_root, .right, 0.5, &t2)
 	defer {
 		split_ab.free()
 	}
@@ -445,25 +446,25 @@ fn test_spatial_goto() {
 	expected_split := '+---++---+\n|   || B |\n|   |+---+\n|   |+---+\n| A ||   |\n|   ||   |\n|   ||   |\n|   || D |\n+---+|   |\n+---+|   |\n| C ||   |\n+---++---+\n'
 	assert split.format_diagram() == expected_split
 
-	// datastruct.Spatial C => right should be D
+	// Spatial C => right should be D
 	c_handle := find_handle(split, 'C')
-	target := split.goto_(c_handle, datastruct.GotoSpatial{ direction: .right }) or {
+	target := split.goto_(c_handle, GotoSpatial{ direction: .right }) or {
 		panic('expected a split-tree view to the right')
 	}
 	target_node := split.nodes[target.idx()]
-	if target_node is datastruct.Leaf[TestView] {
+	if target_node is Leaf[TestView] {
 		assert target_node.view.label == 'D'
 	} else {
 		assert false
 	}
 
-	// datastruct.Spatial D => left should be A
+	// Spatial D => left should be A
 	d_handle := find_handle(split, 'D')
-	target2 := split.goto_(d_handle, datastruct.GotoSpatial{ direction: .left }) or {
+	target2 := split.goto_(d_handle, GotoSpatial{ direction: .left }) or {
 		panic('expected a split-tree view to the left')
 	}
 	target_node2 := split.nodes[target2.idx()]
-	if target_node2 is datastruct.Leaf[TestView] {
+	if target_node2 is Leaf[TestView] {
 		assert target_node2.view.label == 'A'
 	} else {
 		assert false
@@ -481,18 +482,18 @@ fn test_spatial_goto() {
 
 fn test_resize() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 
 	// A | B horizontal
-	mut split := t1.split_(datastruct.handle_root, .right, 0.5, &t2)
+	mut split := t1.split_(handle_root, .right, 0.5, &t2)
 	defer {
 		split.free()
 	}
@@ -519,7 +520,7 @@ fn test_resize() {
 }
 
 fn test_clone_empty_tree() {
-	mut t := datastruct.SplitTree.empty[TestView]()
+	mut t := SplitTree.empty[TestView]()
 	defer {
 		t.free()
 	}
@@ -534,18 +535,18 @@ fn test_clone_empty_tree() {
 
 fn test_zoom() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 
 	// A | B horizontal
-	mut split := t1.split_(datastruct.handle_root, .right, 0.5, &t2)
+	mut split := t1.split_(handle_root, .right, 0.5, &t2)
 	defer {
 		split.free()
 	}
@@ -565,12 +566,12 @@ fn test_zoom() {
 
 fn test_split_resets_zoom() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
@@ -580,7 +581,7 @@ fn test_split_resets_zoom() {
 	t1.zoom(a_handle)
 
 	// A | B horizontal
-	mut split := t1.split_(datastruct.handle_root, .right, 0.5, &t2)
+	mut split := t1.split_(handle_root, .right, 0.5, &t2)
 	defer {
 		split.free()
 	}
@@ -592,18 +593,18 @@ fn test_split_resets_zoom() {
 
 fn test_remove_and_zoom() {
 	mut v1 := TestView{ label: 'A' }
-	mut t1 := datastruct.SplitTree.new[TestView](&v1)
+	mut t1 := SplitTree.new[TestView](&v1)
 	defer {
 		t1.free()
 	}
 	mut v2 := TestView{ label: 'B' }
-	mut t2 := datastruct.SplitTree.new[TestView](&v2)
+	mut t2 := SplitTree.new[TestView](&v2)
 	defer {
 		t2.free()
 	}
 
 	// A | B horizontal
-	mut split := t1.split_(datastruct.handle_root, .right, 0.5, &t2)
+	mut split := t1.split_(handle_root, .right, 0.5, &t2)
 	defer {
 		split.free()
 	}

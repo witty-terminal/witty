@@ -117,6 +117,12 @@ fn Float16.from_f64(value f64) Float16 {
 	return Float16(sign | u16(rounded))
 }
 
+// f64 widens through a non-generic helper; current V rejects the inline
+// `f64(value.f32())` conversion inside generic SplitTree methods.
+fn (value Float16) f64() f64 {
+	return f64(value.f32())
+}
+
 pub fn (value Float16) f32() f32 {
 	bits := u16(value)
 	sign := u32(bits & 0x8000) << 16
@@ -1206,8 +1212,8 @@ pub fn (self &SplitTree[T]) format_diagram() string {
 	// Get our initial width/height. Each leaf is 1x1 in this.
 	// We round up for this because partial widths/heights should
 	// take up an extra cell.
-	grid_w := int(math.ceil(f64(scaled_slots[0].width.f32()))) * cell_width
-	grid_h := int(math.ceil(f64(scaled_slots[0].height.f32()))) * cell_height
+	grid_w := int(math.ceil(scaled_slots[0].width.f64())) * cell_width
+	grid_h := int(math.ceil(scaled_slots[0].height.f64())) * cell_height
 
 	// Create the grid filled with spaces, each row ending with newline.
 	mut grid := [][]u8{len: grid_h}
@@ -1230,10 +1236,10 @@ pub fn (self &SplitTree[T]) format_diagram() string {
 			continue
 		}
 
-		px := int(math.floor(f64(slot.x.f32()))) * cell_width
-		py := int(math.floor(f64(slot.y.f32()))) * cell_height
-		pw := int(math.max(math.floor(f64(slot.width.f32())), 1)) * cell_width
-		ph := int(math.max(math.floor(f64(slot.height.f32())), 1)) * cell_height
+		px := int(math.floor(slot.x.f64())) * cell_width
+		py := int(math.floor(slot.y.f64())) * cell_height
+		pw := int(math.max(math.floor(slot.width.f64()), 1)) * cell_width
+		ph := int(math.max(math.floor(slot.height.f64()), 1)) * cell_height
 
 		// Top border
 		grid[py][px] = u8(`+`)
