@@ -4,7 +4,7 @@ module main
 import apprt
 import core
 import json2
-import macos
+import witty_macos as macos
 import os
 
 #insert "@VMODROOT/native_clipboard_darwin_test_abi.h"
@@ -36,7 +36,7 @@ fn clipboard_completion(_backend voidptr, request apprt.ClipboardRequest, value 
 	clipboard_completed << ClipboardProbeRecord{ value: value, confirmed: confirmed }
 }
 
-fn clipboard_request() &apprt.ClipboardRequest {
+fn native_clipboard_request() &apprt.ClipboardRequest {
 	mut request := unsafe { &apprt.ClipboardRequest(voidptr(malloc(sizeof(apprt.ClipboardRequest)))) }
 	unsafe { *request = apprt.ClipboardRequest(apprt.ClipboardRequestOsc52Read{ clipboard: .selection }) }
 	return request
@@ -72,7 +72,7 @@ fn test_native_clipboard_source_consumers_and_isolated_pasteboard() {
 		if scenario == 3 { clipboard_fixture_text('fallback') }
 		read := macos.clipboard_get_text_for(1) or { '' }
 		records << ClipboardProbeRecord{ name: name, value: read }
-		runtime_read_clipboard(voidptr(state), 1, clipboard_request())
+		runtime_read_clipboard(voidptr(state), 1, native_clipboard_request())
 		assert clipboard_completed.last().value == read
 		assert !clipboard_completed.last().confirmed
 		// The returned V string owns its bytes after the pasteboard is replaced.
@@ -92,7 +92,7 @@ fn test_native_clipboard_source_consumers_and_isolated_pasteboard() {
 	}
 	C.witty_clipboard_clear()
 	clipboard_fixture_text('before\x00after')
-	runtime_read_clipboard(voidptr(state), 1, clipboard_request())
+	runtime_read_clipboard(voidptr(state), 1, native_clipboard_request())
 	assert clipboard_completed.last().value == 'before'
 	records << ClipboardProbeRecord{ name: 'read-c-prefix', value: clipboard_completed.last().value }
 	malformed := [u8(0x61), 0xff, 0x62, 0x00, 0x63].bytestr()
@@ -121,23 +121,23 @@ fn test_native_clipboard_source_consumers_and_isolated_pasteboard() {
 	records << ClipboardProbeRecord{ name: 'write-approved', value: macos.clipboard_get_text_for(1) or { '' }, type_: clipboard_c_string(C.witty_clipboard_type()) }
 	// Malformed confirmation input has the source's early-return/state-lifetime
 	// behavior; the fixture frees this deliberately uncompleted request itself.
-	bad_request := clipboard_request()
+	bad_request := native_clipboard_request()
 	before := clipboard_completed.len
 	runtime_confirm_read_clipboard(voidptr(state), malformed, bad_request, .osc_52_read)
 	assert clipboard_completed.len == before
 	unsafe { free(bad_request) }
-	invalid_request := clipboard_request()
+	invalid_request := native_clipboard_request()
 	invalid_alerts := C.witty_clipboard_alert_count()
 	runtime_confirm_read_clipboard(voidptr(state), 'read', invalid_request, unsafe { apprt.ClipboardRequestType(255) })
 	assert clipboard_completed.len == before
 	assert C.witty_clipboard_alert_count() == invalid_alerts
 	unsafe { free(invalid_request) }
-	runtime_confirm_read_clipboard(voidptr(state), 'read\x00ignored', clipboard_request(), .osc_52_read)
+	runtime_confirm_read_clipboard(voidptr(state), 'read\x00ignored', native_clipboard_request(), .osc_52_read)
 	assert clipboard_completed.last().value == 'read'
 	assert clipboard_completed.last().confirmed
 	records << ClipboardProbeRecord{ name: 'read-approved', value: clipboard_completed.last().value, confirmed: true }
 	C.witty_clipboard_accept(false)
-	runtime_confirm_read_clipboard(voidptr(state), 'read', clipboard_request(), .osc_52_read)
+	runtime_confirm_read_clipboard(voidptr(state), 'read', native_clipboard_request(), .osc_52_read)
 	assert clipboard_completed.last().value == ''
 	assert clipboard_completed.last().confirmed
 	records << ClipboardProbeRecord{ name: 'read-denied', confirmed: true }
