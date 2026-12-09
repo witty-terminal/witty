@@ -107,7 +107,14 @@ fn image_tty_check_writers() ! {
 				} else {
 					image.write_to_file_path(path, mut buffer, opts)!
 				}
-				assert C.witty_image_tty_state() == 1 && C.witty_image_tty_refs() == 1
+				$if linux {
+					// Linux acquires a controlling terminal only for opens with read access
+					// (tty_open_proc_set_tty), so the O_WRONLY writer open leaves none.
+					assert C.witty_image_tty_state() == 0 && C.witty_image_tty_refs() == 1
+				} $else {
+					// Darwin lets a session leader's write-only open acquire the terminal.
+					assert C.witty_image_tty_state() == 1 && C.witty_image_tty_refs() == 1
+				}
 				assert image.raw_bytes() == raw
 				mut bytes := []u8{len: 32}
 				n := C.witty_image_tty_read(0, bytes.data, uint(bytes.len))
@@ -126,7 +133,8 @@ fn image_tty_check_writers() ! {
 fn test_public_image_tty_paths_preserve_session_and_streaming_contracts() {
 	$if !windows {
 		// This file runs in its own test process. Reader cases acquire no terminal;
-		// the final writer group owns one until its handles close and the process exits.
+		// on Darwin the final writer group owns one until its handles close and the
+		// process exits.
 		for buffered in [false, true] {
 			image_tty_check_direct_reader(buffered)!
 		}
