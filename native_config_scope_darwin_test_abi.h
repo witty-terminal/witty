@@ -26,8 +26,28 @@ static inline void witty_config_scope_restore_class(void* view, void* original) 
 static inline void witty_config_scope_set_key(bool key) {
     witty_config_scope_key = key;
 }
+// Main-queue work runs in FIFO order, so a marker queued after it has run only
+// once everything queued before it has run. A fixed run-loop interval is not
+// enough on loaded CI runners: one slow run-loop source can use it all up.
+static long witty_config_scope_markers_sent;
+static volatile long witty_config_scope_markers_seen;
+static void witty_config_scope_marker(void* context) {
+    witty_config_scope_markers_seen = (long)context;
+}
+static inline void witty_config_scope_wait_main_queue(void) {
+    long marker = ++witty_config_scope_markers_sent;
+    dispatch_async_f(dispatch_get_main_queue(), (void*)marker, witty_config_scope_marker);
+    NSDate* limit = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (witty_config_scope_markers_seen < marker && [limit timeIntervalSinceNow] > 0) {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+}
 static inline void witty_config_scope_drain_main(void) {
+    witty_config_scope_wait_main_queue();
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    // Also run work queued by the main-queue tasks drained above.
+    witty_config_scope_wait_main_queue();
 }
 static inline void witty_config_scope_finish_launching(void) {
     [NSApp finishLaunching];
