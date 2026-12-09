@@ -29,7 +29,15 @@ fn test_gif_file_frame_sharing_and_retained_buffer() {
 		b: 93
 	}
 	assert reader.get_pos() == 62 && reader.buffered_len() == 0
-	assert buffer.hex() == '003b000000010001000002024c'
+	$if macos {
+		// Darwin pread fills only the first nonempty read vector.
+		assert buffer.hex() == '003b000000010001000002024c'
+	} $else {
+		// preadv fills the caller's destination and the buffer in one read. The
+		// Windows reader refills the buffer instead of reading short destinations
+		// directly; both leave the same bytes behind here.
+		assert buffer.hex() == '003b0000010001000002024c01'
+	}
 	assert os.read_bytes(path)! == data
 }
 
@@ -48,7 +56,15 @@ fn test_gif_file_short_application_is_not_appended_and_retry_retains_buffer() {
 		codec.read(mut reader) or {
 			assert err.msg() == 'EndOfStream'
 			assert reader.get_pos() == 36 && reader.buffered_len() == 0
-			assert buffer.hex() == '03010782a7cc21ff0b4e455453'
+			$if macos {
+				assert buffer.hex() == '03010782a7cc21ff0b4e455453'
+			} $else $if windows {
+				// Short destinations are read through a buffer refill on Windows.
+				assert buffer.hex() == '43415045322e30030107455453'
+			} $else {
+				// preadv also refills the buffer while reading into the caller's destination.
+				assert buffer.hex() == '322e3003010721ff0b4e455453'
+			}
 			assert codec.application_infos.len == 0 && codec.frames.len == 0
 			assert codec.global_color_table.data == [Rgb24{ r: 19, g: 56, b: 93 },
 				Rgb24{ r: 130, g: 167, b: 204 }]
