@@ -5,13 +5,13 @@ enum ValueClosedEnum as i8 {
 	long_tag = 126
 }
 
-@[nonexhaustive]
+@[non_exhaustive]
 enum ValueOpenEnum as u64 {
 	zero = 0
 	high = 0xffffffffffffffff
 }
 
-@[nonexhaustive]
+@[non_exhaustive]
 enum ValueSignedEnum as i64 {
 	low  = -9223372036854775808
 	zero = 0
@@ -45,7 +45,8 @@ fn test_value_enums_preserve_signedness_tag_names_and_aliases() {
 fn test_value_enum_arrays_recurse_and_depth_zero_bypasses_options() {
 	mut buffer := []u8{len: 128}
 	mut writer := WriteStream.init_memory(mut buffer)
-	writer.print_value('any', FormatOptions{}, [ValueClosedEnum.zero, .long_tag]!, 1)!
+	closed_values := [ValueClosedEnum.zero, .long_tag]!
+	writer.print_value('any', FormatOptions{}, closed_values, 1)!
 	writer.write_byte(`|`)!
 	writer.print_value('any', FormatOptions{}, [[ValueEnumAlias(ValueOpenEnum.high)],
 		[ValueEnumAlias(ValueOpenEnum.zero)]], 2)!

@@ -38,11 +38,16 @@ fn test_value_fixed_array_depth_and_mixed_dynamic_arrays() {
 		precision: ~uint(0)
 		alignment: .center
 	}
-	writer.print_value('any', options, [[true, false]!, [false, true]!]!, 1)!
+	// Fixed-array literals are bound first: current V infers []T for a fixed-array
+	// literal passed directly to a generic method parameter.
+	nested_bools := [[true, false]!, [false, true]!]!
+	floats := [f64(1.25), -2.5]!
+	empty_rows := [2][]bool{}
+	writer.print_value('any', options, nested_bools, 1)!
 	writer.write_byte(`|`)!
-	writer.print_value('any', options, [f64(1.25), -2.5]!, 0)!
+	writer.print_value('any', options, floats, 0)!
 	writer.write_byte(`|`)!
-	writer.print_value('any', options, [2][]bool{}, 3)!
+	writer.print_value('any', options, empty_rows, 3)!
 	writer.write_byte(`|`)!
 	writer.print_value('any', FormatOptions{ precision: uint(1) }, [
 		[f32(1.25), -2.5]!,
@@ -57,8 +62,8 @@ fn test_value_fixed_array_failures_retain_prefix_and_reject_invalid_formats() {
 		mut bytes := []u8{len: capacity}
 		mut writer := WriteStream.init_memory(mut bytes)
 		mut status := 'ok'
-		writer.print_value('any', FormatOptions{}, [[int(-12), 34]!,
-			[int(56), -78]!]!, 2) or { status = err.msg() }
+		matrix := [[int(-12), 34]!, [int(56), -78]!]!
+		writer.print_value('any', FormatOptions{}, matrix, 2) or { status = err.msg() }
 		assert writer.buffered().bytestr() == expected[..if capacity < expected.len {
 			capacity
 		} else {
@@ -70,15 +75,17 @@ fn test_value_fixed_array_failures_retain_prefix_and_reject_invalid_formats() {
 			'ok'
 		}
 		before := writer.buffered().clone()
+		pair := [int(1), 2]!
 		for format in ['*', '', 'd', 's', 'x'] {
-			writer.print_value(format, FormatOptions{}, [int(1), 2]!, 3) or {
+			writer.print_value(format, FormatOptions{}, pair, 3) or {
 				assert err.msg() == 'unsupported print_value array format'
 				continue
 			}
 			assert false
 		}
 		mut rejected := false
-		writer.print_value('*', FormatOptions{}, [u8(1), 2]!, 3) or {
+		byte_pair := [u8(1), 2]!
+		writer.print_value('*', FormatOptions{}, byte_pair, 3) or {
 			assert err.msg() == 'unsupported print_value byte-slice format'
 			rejected = true
 		}
