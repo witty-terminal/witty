@@ -329,11 +329,11 @@ fn test_gif_palette_format_thresholds_local_palette_and_rgba_background_quirk() 
 		assert image.pixel_format() == if size == 0 {
 			PixelFormat.indexed1
 		} else if size == 1 {
-			.indexed2
+			PixelFormat.indexed2
 		} else if size < 4 {
-			.indexed4
+			PixelFormat.indexed4
 		} else {
-			.indexed8
+			PixelFormat.indexed8
 		}
 		assert image.raw_bytes() == [u8(1)] && image.pixels.get_palette()?[1] == Rgba32{
 			r: 11
