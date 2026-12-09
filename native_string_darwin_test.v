@@ -1,7 +1,7 @@
 module main
 
 import apprt
-import macos
+import witty_macos as macos
 
 #insert "@VMODROOT/native_string_darwin_test_abi.h"
 

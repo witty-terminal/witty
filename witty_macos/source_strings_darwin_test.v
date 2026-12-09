@@ -1,4 +1,4 @@
-module macos
+module witty_macos
 
 import json2
 import os
