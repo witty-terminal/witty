@@ -53,7 +53,13 @@ fn test_close_sibling_tabs_undo_queues_only_window_keying() {
 	assert macos.native_undo()
 	assert C.witty_controller_focus_test_calls() == 0
 	assert C.witty_controller_focus_test_first_responder(window) == responder
-	C.witty_controller_focus_test_pump(0.03)
+	// The queued refocus runs from the main queue; slow runners deliver it late.
+	for _ in 0 .. 300 {
+		C.witty_controller_focus_test_pump(0.01)
+		if C.witty_controller_focus_test_calls() > 0 {
+			break
+		}
+	}
 	assert C.witty_controller_focus_test_calls() == 1
 	assert macos.native_window_is_key(window) == expected_key
 	assert C.witty_controller_focus_test_first_responder(window) == responder

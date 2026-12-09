@@ -172,6 +172,26 @@ fn test_restored_focus_retries_until_the_surface_reaches_its_window() {
 	assert C.witty_tree_focus_first_responder(fixture.window) == fixture.second.view
 }
 
+fn tree_focus_mark_done(context voidptr) {
+	unsafe {
+		*(&bool(context)) = true
+	}
+}
+
+// The main queue is FIFO: once a marker queued now has run, so has every
+// block queued before it.
+fn tree_focus_drain_main_queue() {
+	mut done := false
+	macos.dispatch_main(tree_focus_mark_done, voidptr(&done))
+	for _ in 0 .. 1000 {
+		if done {
+			break
+		}
+		C.witty_tree_focus_pump(0.01)
+	}
+	assert done
+}
+
 fn test_queued_fullscreen_ignores_a_closed_restored_surface() {
 	fixture := tree_focus_fixture()
 	defer { fixture.cleanup() }
@@ -179,7 +199,10 @@ fn test_queued_fullscreen_ignores_a_closed_restored_surface() {
 	queue_restore_native_fullscreen(state, .visible_menu)
 	state.closed = true
 	gc_collect()
-	C.witty_tree_focus_pump(0.05)
+	// The queued restore must run while the surface is closed; a fixed pump can
+	// end before it does on slow runners, and it would then act on this
+	// fixture's window after cleanup.
+	tree_focus_drain_main_queue()
 	state.closed = false
 	assert macos.native_fullscreen_mode(state.view) == .native
 }
