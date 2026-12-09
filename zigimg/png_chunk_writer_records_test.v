@@ -51,7 +51,7 @@ fn test_png_chunk_record_alias_copies_inline_state_and_shares_destination_bytes(
 	mut writer := ChunkRecordAlias{
 		unbuffered_writer: ChunkRecordStream(WriteStream.init_memory(mut destination))
 		section_id:        [u8(`I`), `D`, `A`, `T`]!
-		buf:               ChunkRecordBytes([u8(1), 2, 3, 4]!)
+		buf:               [u8(1), 2, 3, 4]!
 		end:               2
 	}
 	mut copied := writer
