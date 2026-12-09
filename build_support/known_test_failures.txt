@@ -1,0 +1,21 @@
+# Test files that fail because of open V compiler bugs, not Witty code.
+# `tools/build test` still runs them: a failure is reported as `xfail`, and a
+# pass as `xpass` (remove the entry then). Format: path [platforms] # reason
+# where platforms is an optional comma list of linux, macos, windows.
+
+# `$for a in T.attributes` yields nothing when T aliases an enum, and
+# `$zero(T.unaliased_typ)` returns the alias itself.
+zigimg/io_enum_nonexhaustive_test.v # V: comptime attributes of enum aliases
+# An alias of `enum as u64` is lowered to C `int`, truncating values.
+zigimg/io_writer_value_enum_test.v # V: u64 enum aliases lowered to C int
+# C typedefs for fixed arrays of pointers to fixed arrays are not emitted
+# (`type Elems = [2]&[3]u8` -> unknown type name 'Array_fixed_u8_3').
+zigimg/io_writer_array_pointee_test.v # V: missing nested fixed-array typedefs
+zigimg/io_writer_multi_pointer_element_test.v # V: missing nested fixed-array typedefs
+# Dynamic arrays whose element type is spelled through an alias are copied
+# when passed to a generic parameter or struct field, changing `.data`.
+zigimg/io_writer_optional_array_payload_address_test.v # V: aliased-element arrays copied
+zigimg/io_writer_optional_pointer_address_test.v # V: aliased-element arrays copied
+zigimg/io_writer_pointer_pointee_address_test.v # V: aliased-element arrays copied
+zigimg/io_writer_slice_element_address_test.v # V: aliased-element arrays copied
+zigimg/io_writer_string_element_address_test.v # V: aliased-element arrays copied
