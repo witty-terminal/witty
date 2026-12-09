@@ -298,6 +298,15 @@ fn test_core_app_fallback_delete_surface_uses_swap_remove() {
 	assert core_app.surfaces[1] == voidptr(&second)
 }
 
+// theme_pair_path spells a path as a light:/dark: theme value. Windows paths
+// are quoted with escaped backslashes, as the comma-separated syntax requires.
+fn theme_pair_path(path string) string {
+	$if windows {
+		return '"' + path.replace('\\', '\\\\') + '"'
+	}
+	return path
+}
+
 fn test_core_app_fallback_update_config_applies_conditional_state() {
 	theme_dir := os.join_path(os.temp_dir(), 'witty-apprt-config-${os.getpid()}')
 	os.rmdir_all(theme_dir) or {}
@@ -310,7 +319,7 @@ fn test_core_app_fallback_update_config_applies_conditional_state() {
 	os.write_file(light_theme, 'font-size = 17\n')!
 	os.write_file(dark_theme, 'font-size = 19\n')!
 	mut updated := configpkg.Config.default_config()
-	updated.load_string('theme = light:${light_theme},dark:${dark_theme}\n')
+	updated.load_string('theme = light:${theme_pair_path(light_theme)},dark:${theme_pair_path(dark_theme)}\n')
 	updated.finalize()!
 
 	mut core_app := CoreApp{

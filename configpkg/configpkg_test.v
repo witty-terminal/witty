@@ -1794,6 +1794,13 @@ fn test_parse_theme() {
 	assert single.dark == 'foo'
 	assert single.clone().format_entry() == 'foo'
 
+	// A Windows drive letter is a single absolute theme path, not a pair.
+	$if windows {
+		drive := theme_pair_parse_cli('C:\\themes\\mine')!
+		assert drive.light == 'C:\\themes\\mine'
+		assert drive.dark == drive.light
+	}
+
 	// Single whitespace
 	single_ws := theme_pair_parse_cli('  foo  ')!
 	assert single_ws.light == 'foo'
@@ -1927,6 +1934,15 @@ fn test_cli_bare_values_match_reflected_parser() {
 	assert cfg.cursor_style_blink or { false }
 }
 
+// theme_pair_path spells a path as a light:/dark: theme value. Windows paths
+// are quoted with escaped backslashes, as the comma-separated syntax requires.
+fn theme_pair_path(path string) string {
+	$if windows {
+		return '"' + path.replace('\\', '\\\\') + '"'
+	}
+	return path
+}
+
 fn test_config_file_bare_value_is_preserved_during_conditional_replay() {
 	dir := os.join_path(os.temp_dir(), 'witty-bare-replay-${os.getpid()}')
 	os.rmdir_all(dir) or {}
@@ -1938,7 +1954,7 @@ fn test_config_file_bare_value_is_preserved_during_conditional_replay() {
 	os.write_file(dark, 'background = #222222\n')!
 
 	mut cfg := Config.default_config()
-	cfg.load_string('theme = light:${light},dark:${dark}\nfont-thicken\n')
+	cfg.load_string('theme = light:${theme_pair_path(light)},dark:${theme_pair_path(dark)}\nfont-thicken\n')
 	cfg.finalize()!
 	assert cfg.font_thicken
 	dark_result := cfg.change_conditional_state(ConditionalState{ theme: .dark })!
@@ -2276,7 +2292,7 @@ fn test_conditional_theme_replay_replaces_theme_repeatables() {
 	os.write_file(dark, 'font-family = Dark Font\ncustom-shader = dark.glsl\n')!
 
 	mut cfg := Config.default_config()
-	cfg.load_string('theme = light:${light},dark:${dark}\nfont-family = User Font\ncustom-shader = user.glsl\n')
+	cfg.load_string('theme = light:${theme_pair_path(light)},dark:${theme_pair_path(dark)}\nfont-family = User Font\ncustom-shader = user.glsl\n')
 	cfg.finalize()!
 	assert cfg.font_family == ['Light Font', 'User Font']
 	mut saw_light_theme_step := false
@@ -2336,7 +2352,7 @@ fn test_theme_loading_correct_light_dark() {
 		os.rmdir_all(dir) or {}
 	}
 
-	theme_line := 'theme = light:${light},dark:${dark}\n'
+	theme_line := 'theme = light:${theme_pair_path(light)},dark:${theme_pair_path(dark)}\n'
 
 	// Light
 	{
