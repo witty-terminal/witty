@@ -13,7 +13,8 @@ pub fn (d Driver) build_sparkle() !string {
 	archive := d.cache_path('downloads', 'Sparkle-2.8.0.zip')
 	if !os.exists(archive) {
 		os.mkdir_all(os.dir(archive))!
-		checked_process(d.cfg.root, ['curl', '--fail', '--location', '--silent', '--show-error',
+		checked_process(d.cfg.root, ['curl', '--fail', '--location', '--silent', '--show-error', '--retry', '5',
+			'--retry-all-errors',
 			'--output', archive, 'https://github.com/sparkle-project/Sparkle/releases/download/2.8.0/Sparkle-for-Swift-Package-Manager.zip'])!
 	}
 	data := os.read_bytes(archive)!

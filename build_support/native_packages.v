@@ -24,7 +24,8 @@ pub fn (d Driver) native_package(name string) !string {
 	if !os.exists(archive) {
 		os.mkdir_all(os.dir(archive))!
 		temporary := archive + '.partial'
-		checked_process(d.cfg.root, ['curl', '--fail', '--location', '--silent', '--show-error',
+		checked_process(d.cfg.root, ['curl', '--fail', '--location', '--silent', '--show-error', '--retry', '5',
+			'--retry-all-errors',
 			'--output', temporary, spec.url])!
 		if sha256.sum(os.read_bytes(temporary)!).hex() != spec.sha256 {
 			return error('${name} archive checksum mismatch')
@@ -39,7 +40,7 @@ pub fn (d Driver) native_package(name string) !string {
 		os.mkdir_all(path)!
 		// tar runs from the repo root; relative paths keep GNU tar (Git for
 		// Windows) from reading a `D:` drive prefix as a remote host.
-		checked_process(d.cfg.root, ['tar', 'xf', repo_relative(d.cfg.root, archive),
+		checked_process(d.cfg.root, [archive_tool(archive), 'xf', repo_relative(d.cfg.root, archive),
 			'--strip-components=1', '-C', repo_relative(d.cfg.root, path)])!
 		os.write_file(os.join_path(path, '.source-checksum'), spec.sha256)!
 	}
@@ -67,9 +68,15 @@ pub fn (d Driver) compile_native(name string, root string, sources []string, opt
 				'aarch64' { 'pe-aarch64-little' }
 				else { 'pe-i386' }
 			}
-			args = [os.getenv_opt('RC') or { 'windres' }, '--target=' + resource_target,
-				'-I' + os.join_path(root, 'include'), '--input', os.join_path(root, source), '--output',
-				output]
+			rc := os.getenv_opt('RC') or { 'windres' }
+			args = [rc]
+			// A target-prefixed windres (aarch64-w64-mingw32-windres) already
+			// targets its triple; LLVM's does not know every BFD target name.
+			if !os.file_name(rc).contains('-w64-mingw32') {
+				args << '--target=' + resource_target
+			}
+			args << ['-I' + os.join_path(root, 'include'), '--input', os.join_path(root, source),
+				'--output', output]
 		} else {
 			args << ['-c', os.join_path(root, source), '-o', output]
 		}
@@ -312,7 +319,21 @@ pub fn (d Driver) build_fontconfig(options NativeCompileOptions) !string {
 	return d.compile_native('fontconfig', root, native_sources('fontconfig')!, options, flags)
 }
 
+// Git for Windows' GNU tar cannot create a symlink before its target is
+// extracted (libxml2's test files); Windows' own bsdtar can. Server 2022's
+// bsdtar stalls on .tar.xz archives, which GNU tar extracts fine.
+fn archive_tool(archive string) string {
+	$if windows {
+		system := os.join_path(os.getenv('SystemRoot'), 'System32', 'tar.exe')
+		if !archive.ends_with('.xz') && os.is_file(system) { return system }
+	}
+	return 'tar'
+}
+
+// Forward slashes: Git for Windows' GNU tar treats backslashes as filename
+// characters, and every Windows tool used here also accepts `/`.
 fn repo_relative(root string, path string) string {
 	prefix := root.trim_right('/\\') + os.path_separator
-	return if path.starts_with(prefix) { path[prefix.len..] } else { path }
+	relative := if path.starts_with(prefix) { path[prefix.len..] } else { path }
+	return $if windows { relative.replace('\\', '/') } $else { relative }
 }
