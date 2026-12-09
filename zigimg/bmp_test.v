@@ -27,7 +27,17 @@ fn test_bmp_file_writes_retain_native_buffers_and_positional_roundtrip() {
 			assert buffer[..125] == disk[7..132]
 			assert buffer[125..] == [u8(165), 165, 165]
 		} else {
-			assert buffer == disk[21..149]
+			$if macos || windows {
+				// Darwin pwrite and Windows WriteFile drain only the buffered file
+				// header, so the info header and pixels refill the buffer.
+				assert buffer == disk[21..149]
+			} $else {
+				// pwritev drains the file header and the 124-byte info header
+				// together; only the pixels reuse the start of the buffer.
+				assert buffer[..4] == disk[145..149]
+				assert buffer[4..14] == disk[11..21]
+				assert buffer[14..] == []u8{len: 114, init: 165}
+			}
 		}
 		mut input_buffer := []u8{len: 124, init: 165}
 		mut reader := ReadStream.init_file(file, mut input_buffer)

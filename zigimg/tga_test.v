@@ -37,7 +37,14 @@ fn test_tga_file_encoding_preserves_extension_offsets_and_inactive_buffer_bytes(
 		}
 	})!
 	assert writer.get_pos() == 559 && writer.buffered().len == 0
-	assert buffer == [u8(0x90), 10, 5, 0, 15, 6, 1, 16]
+	$if macos || windows {
+		// Darwin pwrite and Windows WriteFile drain only the buffered prefix.
+		assert buffer == [u8(0x90), 10, 5, 0, 15, 6, 1, 16]
+	} $else {
+		// pwritev drains the buffered prefix with each overflowing write, so the
+		// buffer keeps a different mix of the last RLE packets.
+		assert buffer == [u8(10), 5, 0, 15, 11, 6, 1, 16]
+	}
 	bytes := os.read_bytes(path)!
 	assert bytes.len == 1024 && bytes[..7] == []u8{len: 7, init: 165}
 	assert bytes[25..28] == 'iii'.bytes()
@@ -88,8 +95,21 @@ fn test_tga_file_palette_rejection_keeps_pending_headers_through_retry_and_flush
 			failed = true
 		}
 		assert failed && writer.get_pos() == u64((attempt + 1) * 18)
-		assert writer.buffered() == header && buffer[18..] == []u8{len: 14, init: 165}
-		assert os.read_bytes(path)! == expected
+		$if macos || windows {
+			// Only the pending first header drains; the retry's header is buffered.
+			assert writer.buffered() == header && buffer[18..] == []u8{len: 14, init: 165}
+			assert os.read_bytes(path)! == expected
+		} $else {
+			// pwritev drains the pending first header together with the retry's.
+			assert buffer[..18] == header && buffer[18..] == []u8{len: 14, init: 165}
+			if attempt == 0 {
+				assert writer.buffered() == header
+			} else {
+				assert writer.buffered().len == 0
+				copy(mut expected[18..36], header)
+			}
+			assert os.read_bytes(path)! == expected
+		}
 		copy(mut expected[attempt * 18..(attempt + 1) * 18], header)
 	}
 	writer.flush()!

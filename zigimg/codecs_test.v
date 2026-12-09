@@ -37,7 +37,14 @@ fn test_binary_codecs_file_buffers_preserve_pixels_and_unread_qoi_marker() {
 			expected = 'qoif'.bytes()
 			expected << [u8(0), 0, 0, 1, 0, 0, 0, 1, 4, 1, 0xff, 19, 56, 93, 130, 0, 0, 0, 0, 0,
 				0, 0, 1]
-			assert output == [u8(0), 0, 0, 0, 0, 0, 0, 1]
+			$if macos || windows {
+				// Only the buffered QOI_OP_RGBA drains, so the end marker refills
+				// the buffer before the final flush.
+				assert output == [u8(0), 0, 0, 0, 0, 0, 0, 1]
+			} $else {
+				// pwritev drains the buffered op and the end marker together.
+				assert output == [u8(0xff), 19, 56, 93, 130, 165, 165, 165]
+			}
 		}
 		assert writer.get_pos() == u64(expected.len)
 		assert writer.buffered().len == 0

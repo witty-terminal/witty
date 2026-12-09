@@ -34,13 +34,25 @@ fn test_pam_file_header_preserves_pending_tail_and_caller_buffer() {
 		} else {
 			'P7\n#one\n#two\nWIDTH 1\nHEIGHT 1\nDEPTH 1\nMAXVAL 255\nTUPLTYPE GRAYSCALE\nENDHDR\n\x13'.bytes()
 		}
-		pending := if capacity == 8 { 8 } else { 9 }
+		// Darwin pwrite and Windows WriteFile drain only the buffered prefix, so
+		// the 16-byte buffer still holds `\nENDHDR\n` before the pixel. pwritev
+		// drains the prefix with each overflowing header line, leaving only the
+		// pixel pending over older header bytes.
+		pending := if capacity == 8 {
+			8
+		} else {
+			$if macos || windows { 9 } $else { 1 }
+		}
 		assert writer.get_pos() == u64(expected.len)
 		assert writer.buffered() == expected[expected.len - pending..]
-		assert buffer == if capacity == 8 {
-			'\nENDHDR\n'.bytes()
+		if capacity == 8 {
+			assert buffer == '\nENDHDR\n'.bytes()
 		} else {
-			'\nENDHDR\n\x13YPE AL '.bytes()
+			$if macos || windows {
+				assert buffer == '\nENDHDR\n\x13YPE AL '.bytes()
+			} $else {
+				assert buffer == '\x13RAYSCALE255\n\xa5\xa5\xa5'.bytes()
+			}
 		}
 		before := os.read_bytes(path)!
 		assert before[..expected.len - pending] == expected[..expected.len - pending]

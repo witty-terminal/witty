@@ -26,7 +26,11 @@ fn test_netpbm_file_writes_preserve_partial_comment_delimiters_and_pixel_buffers
 			codec.write(mut writer, Grayscale1Pixels{
 				data: [Grayscale1{ value: 0 }]
 			})!
-			expected = 'P1\n1 1\n1'.bytes()
+			$if macos || windows {
+				expected = 'P1\n1 1\n1'.bytes()
+			} $else {
+				expected = 'P1\n# Created by zigimg\n1 1\n1\n'.bytes()
+			}
 			expected_buffer = '1'.bytes()
 		} else if capacity == 4 {
 			mut codec := PGM{
@@ -41,8 +45,13 @@ fn test_netpbm_file_writes_preserve_partial_comment_delimiters_and_pixel_buffers
 			codec.write(mut writer, Grayscale16Pixels{
 				data: [Grayscale16{ value: 0x3813 }]
 			})!
-			expected = 'P5\n1 1\n1000\n\x38\x13'.bytes()
-			expected_buffer = [u8(10), 0x38, 0x13, `0`]
+			$if macos || windows {
+				expected = 'P5\n1 1\n1000\n\x38\x13'.bytes()
+				expected_buffer = [u8(10), 0x38, 0x13, `0`]
+			} $else {
+				expected = 'P5\n# Created by zigimg\n1 1\n1000\n\x38\x13'.bytes()
+				expected_buffer = [u8(10), 0x38, 0x13, 10]
+			}
 		} else {
 			mut codec := PPM{
 				header: NetpbmHeader{
@@ -56,9 +65,17 @@ fn test_netpbm_file_writes_preserve_partial_comment_delimiters_and_pixel_buffers
 			codec.write(mut writer, Rgb24Pixels{
 				data: [Rgb24{ r: 19, g: 56, b: 93 }]
 			})!
-			expected = 'P3\n1 1\n1000\n19 56 93\n'.bytes()
-			expected_buffer = '93\n 56 0'.bytes()
+			$if macos || windows {
+				expected = 'P3\n1 1\n1000\n19 56 93\n'.bytes()
+				expected_buffer = '93\n 56 0'.bytes()
+			} $else {
+				expected = 'P3\n# Created by zigimg\n1 1\n1000\n19 56 93\n'.bytes()
+				expected_buffer = '19 56 93'.bytes()
+			}
 		}
+		// Darwin pwrite and Windows WriteFile drain only the buffered prefix, so each
+		// single `write` of the comment and delimiters consumes nothing and is dropped.
+		// pwritev drains the prefix and the new bytes together, so they all land.
 		assert writer.get_pos() == u64(expected.len)
 		assert writer.buffered().len == 0
 		assert buffer == expected_buffer

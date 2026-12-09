@@ -39,7 +39,13 @@ fn test_writer_slice_file_retains_per_element_buffering() {
 		mut bytes := []u8{len: 3, init: 165}
 		mut writer := WriteStream.init_file(file, mut bytes)
 		writer.write_slice_endian[u16, BigEndian]([u16(0x1234), 0x5678], BigEndian{})!
-		assert writer.get_pos() == 4 && writer.buffered() == [u8(0x56), 0x78]
+		$if macos || windows {
+			// Only the buffered first element drains; the second element is buffered.
+			assert writer.get_pos() == 4 && writer.buffered() == [u8(0x56), 0x78]
+		} $else {
+			// pwritev drains the buffered first element and the second element together.
+			assert writer.get_pos() == 4 && writer.buffered().len == 0
+		}
 		writer.flush()!
 		file.close()
 		assert os.read_bytes(path)! == [u8(0x12), 0x34, 0x56, 0x78]

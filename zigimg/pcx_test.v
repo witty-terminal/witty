@@ -41,8 +41,16 @@ fn test_pcx_file_writer_retains_native_cross_block_run_and_header_buffer() {
 	assert disk[150..] == []u8{len: 874, init: 165}
 	// Native's fast encoder carries the count across distinct sixteen-byte blocks.
 	body := [u8(0xe0), 2, 0x0c, 0, 0, 0, 31, 71, 113, 62, 142, 226, 93, 213, 83]
-	assert disk[135..150] == body && buffer[..15] == body
-	assert buffer[15..] == disk[22..135]
+	$if macos || windows {
+		// Only the full 128-byte header buffer drains, so the whole body refills it.
+		assert disk[135..150] == body && buffer[..15] == body
+		assert buffer[15..] == disk[22..135]
+	} $else {
+		// pwritev drains the full header buffer together with the body's first byte;
+		// the other fourteen bytes reuse the start of the buffer.
+		assert disk[135..150] == body && buffer[..14] == body[1..]
+		assert buffer[14..] == disk[21..135]
+	}
 	assert image.raw_bytes() == expected_indices
 	assert (image.pixels.get_palette() or { panic('missing palette') }) == expected_palette
 }
