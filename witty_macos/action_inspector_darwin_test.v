@@ -46,7 +46,11 @@ fn test_native_inspector_metal_view_size_key_and_ime_consumers() {
  assert scroll.inspector_divider_color == 0x47637c
  host.set_appearance(NativeWindowConfig{ ...config, split_divider_color: u32(0xa85b66) }, view)
  assert scroll.inspector_divider_color == 0xa85b66
- msg_void1(msg_id(get_class('NSRunLoop'),'currentRunLoop'),'runUntilDate:',msg_id_f64(get_class('NSDate'),'dateWithTimeIntervalSinceNow:',0.03))
+ // Focus moves through a main-queue dispatch; loaded CI runners deliver it late.
+ for _ in 0 .. 500 {
+  msg_void1(msg_id(get_class('NSRunLoop'),'currentRunLoop'),'runUntilDate:',msg_id_f64(get_class('NSDate'),'dateWithTimeIntervalSinceNow:',0.01))
+  if msg_id(view_window(view),'firstResponder') == inspector.view { break }
+ }
  assert msg_id(view_window(view),'firstResponder') == inspector.view
  assert msg_u64(inspector.view,'preferredFramesPerSecond') == 30
  assert !msg_bool(inspector.view,'isPaused')
