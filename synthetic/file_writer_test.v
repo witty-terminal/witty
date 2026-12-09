@@ -15,8 +15,15 @@ fn test_file_writer_keeps_a_full_buffer_until_drain_and_flush() {
 	assert writer.end == 2048
 	assert os.file_size(path) == 0
 	source_write_all(mut writer, 'b'.bytes())!
-	assert writer.end == 1
-	assert os.file_size(path) == 2048
+	$if macos || windows {
+		// Darwin pwrite and Windows WriteFile drain only the buffered prefix.
+		assert writer.end == 1
+		assert os.file_size(path) == 2048
+	} $else {
+		// pwritev drains the buffered prefix and the new data together.
+		assert writer.end == 0
+		assert os.file_size(path) == 2049
+	}
 	writer.flush()!
 	assert writer.end == 0
 	mut expected := data.clone()
