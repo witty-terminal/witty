@@ -639,7 +639,13 @@ fn (mut self ThreadPoolEvent) wake(release_with u32, wake_threads u32) {
 
 	// Only wake threads sleeping in futex if the state is WAITING.
 	// Avoids unnecessary wake ups.
-	if state == thread_pool_event_waiting {
+	//
+	// Shutdown always wakes, unlike the source: a thread entering wait() can
+	// consume a notification with EMPTY while another thread still sleeps in
+	// the futex (the woken thread has not yet re-armed WAITING). A shutdown in
+	// that window would see EMPTY and leave the sleeper blocked forever, which
+	// hangs join(). Seen under load on Linux aarch64.
+	if state == thread_pool_event_waiting || release_with == thread_pool_event_shutdown {
 		thread_pool_futex_wake(&self.state, wake_threads)
 	}
 }
