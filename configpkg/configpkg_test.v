@@ -91,7 +91,10 @@ fn test_config_value_tag_layouts_and_source_ordinals() {
 	assert [BackgroundImageFit.contain, .cover, .stretch, .none_].map(u8(it)) == [u8(0), 1,
 		2, 3]
 
-	assert sizeof(FontStyleKind) == 1
+	// V reports sizeof(T) for an alias of an enum as the default int size,
+	// while the C type is the aliased u8 enum; measure a value instead.
+	font_style_kind := FontStyleKind.default_
+	assert sizeof(font_style_kind) == 1
 	assert [FontStyleKind.default_, .false_, .name].map(u8(it)) == [u8(0), 1, 2]
 }
 
