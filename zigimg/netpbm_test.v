@@ -96,7 +96,8 @@ fn test_netpbm_specializations_expose_instance_header_read_and_write_methods() {
 	}
 	mut ppm := PPM{}
 	reader = ReadStream.init_memory('P6\n1 1\n255\n\x01\x02\x03'.bytes())
-	assert ppm.read(mut reader)!.as_bytes() == [u8(1), 2, 3]
+	ppm_pixels := ppm.read(mut reader)!
+	assert ppm_pixels.as_bytes() == [u8(1), 2, 3]
 	assert ppm.pixel_format()! == .rgb24
 }
 

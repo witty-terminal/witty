@@ -39,7 +39,8 @@ fn test_fixed_storage_supports_independent_capacities_and_struct_elements() {
 	fixed_storage_test_size([17]u8{}, u8(43))
 	fixed_storage_test_size([513]u8{}, u8(44))
 	fixed_storage_test_size([11]u32{}, u32(0xabcdef01))
-	fixed_storage_test_size([3]Rgba32{}, Rgba32{ r: 1, g: 2, b: 3, a: 4 })
+	rgba_storage := [3]Rgba32{}
+	fixed_storage_test_size(rgba_storage, Rgba32{ r: 1, g: 2, b: 3, a: 4 })
 	mut empty := FixedStorage[u16, []u16]{}
 	empty.resize(0)
 	assert empty.data.len == 0 && empty.storage.len == 0

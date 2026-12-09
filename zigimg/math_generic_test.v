@@ -21,7 +21,8 @@ fn test_generic_one_component_and_signed_zero() {
 	assert sizeof(Matrix[MatrixOneRow]) == sizeof(f32)
 	minus_zero := f32(-0.0)
 	zeros := Matrix.from_array[MatrixOneRow, MatrixOneValue]([minus_zero]!)
-	result := zeros.mul_vector([f32(1)]!)
+	unit := [f32(1)]!
+	result := zeros.mul_vector(unit)
 	assert unsafe { *(&u32(&result[0])) } == 0x80000000
 	assert math.is_inf(zeros.inverse().matrix[0][0], -1)
 	assert vector == [f32(3)]!
