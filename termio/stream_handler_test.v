@@ -230,8 +230,15 @@ fn test_stream_handler_xtversion_uses_build_version() ! {
 	handler.report_xtversion()!
 
 	msg := ctx.mailbox.spsc.queue.pop() or { panic('expected XTVERSION response') }
-	assert msg.kind() == .write_small
-	assert (msg as WriteSmall).slice().bytestr() == '\x1bP>|witty ${build_meta.version_string}\x1b\\'
+	expected := '\x1bP>|witty ${build_meta.version_string}\x1b\\'
+	// The version embeds the git branch, so long branch names spill into an
+	// allocated write.
+	if expected.len <= 38 {
+		assert msg.kind() == .write_small
+	} else {
+		assert msg.kind() == .write_alloc
+	}
+	assert msg.write_slice().bytestr() == expected
 	ctx.assert_no_io_messages()
 }
 

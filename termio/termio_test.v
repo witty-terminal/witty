@@ -11,6 +11,20 @@ import terminal
 import term.termios
 import xev
 
+// Current V fails to emit generic BlockingQueue methods, and miscompiles the
+// option comparison, when they are only reached from assert expressions.
+fn mailbox_queue_len(mut queue MailboxQueue) int {
+	len := queue.len()
+	return len
+}
+
+fn mailbox_queue_pop_is_empty(mut queue MailboxQueue) bool {
+	if _ := queue.pop() {
+		return false
+	}
+	return true
+}
+
 fn test_backend_union_tag_source_layout() {
 	assert sizeof(BackendKind) == 1
 	assert u8(BackendKind.exec) == 0
@@ -64,7 +78,7 @@ fn test_mailbox_push_pop_fifo() {
 
 	assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'one' }, datastruct.blocking_queue_instant) > 0
 	assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'two' }, datastruct.blocking_queue_instant) > 0
-	assert mailbox.spsc.queue.len() == 2
+	assert mailbox_queue_len(mut mailbox.spsc.queue) == 2
 
 	first := mailbox.spsc.queue.pop() or {
 		assert false, 'expected first message'
@@ -76,7 +90,7 @@ fn test_mailbox_push_pop_fifo() {
 	}
 	assert (first as MessageWriteStable).data == 'one'
 	assert (second as MessageWriteStable).data == 'two'
-	assert mailbox.spsc.queue.pop() == none
+	assert mailbox_queue_pop_is_empty(mut mailbox.spsc.queue)
 }
 
 fn test_derived_config_converts_only_explicit_cursor_color() {
@@ -179,7 +193,7 @@ fn test_termio_queue_message_uses_mailbox() {
 
 	tio.queue_message(MessageFocused{ value: true }, .unlocked)
 
-	assert tio.mailbox.spsc.queue.len() == 1
+	assert mailbox_queue_len(mut tio.mailbox.spsc.queue) == 1
 	msg := tio.mailbox.spsc.queue.pop() or {
 		assert false, 'expected queued message'
 		return
@@ -283,14 +297,14 @@ fn test_mailbox_fill_drain_reuse() {
 	}
 
 	// Should have no values.
-	assert mailbox.spsc.queue.pop() == none
-	assert mailbox.spsc.queue.len() == 0
+	assert mailbox_queue_pop_is_empty(mut mailbox.spsc.queue)
+	assert mailbox_queue_len(mut mailbox.spsc.queue) == 0
 
 	// Push until we're full. Each push succeeds (returns 1) until capacity.
 	for i in 0 .. mailbox_capacity {
 		assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'm${i}' }, datastruct.blocking_queue_instant) > 0
 	}
-	assert mailbox.spsc.queue.len() == mailbox_capacity
+	assert mailbox_queue_len(mut mailbox.spsc.queue) == mailbox_capacity
 
 	// The next push fails because the queue is full.
 	assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'overflow' }, datastruct.blocking_queue_instant) == 0
@@ -303,12 +317,12 @@ fn test_mailbox_fill_drain_reuse() {
 		}
 		assert (msg as MessageWriteStable).data == 'm${i}'
 	}
-	assert mailbox.spsc.queue.pop() == none
-	assert mailbox.spsc.queue.len() == 0
+	assert mailbox_queue_pop_is_empty(mut mailbox.spsc.queue)
+	assert mailbox_queue_len(mut mailbox.spsc.queue) == 0
 
 	// Verify we can still push after fully draining (ring buffer wraps).
 	assert mailbox.spsc.queue.push(MessageWriteStable{ data: 'again' }, datastruct.blocking_queue_instant) > 0
-	assert mailbox.spsc.queue.len() == 1
+	assert mailbox_queue_len(mut mailbox.spsc.queue) == 1
 }
 
 // send() enqueues into the same underlying queue as push(). When no mutex is
@@ -320,7 +334,7 @@ fn test_mailbox_send_enqueues() {
 	}
 
 	mailbox.send(MessageFocused{ value: true }, unsafe { nil })
-	assert mailbox.spsc.queue.len() == 1
+	assert mailbox_queue_len(mut mailbox.spsc.queue) == 1
 
 	msg := mailbox.spsc.queue.pop() or {
 		assert false, 'expected sent message'
@@ -366,7 +380,7 @@ fn test_mailbox_send_waits_for_space_without_dropping_message() {
 	assert (first as MessageWriteStable).data == 'm0'
 	worker.wait()
 	assert <-done
-	assert mailbox.spsc.queue.len() == mailbox_capacity
+	assert mailbox_queue_len(mut mailbox.spsc.queue) == mailbox_capacity
 
 	for i in 1 .. mailbox_capacity {
 		msg := mailbox.spsc.queue.pop() or { panic('missing queued message ${i}') }
@@ -417,7 +431,7 @@ fn test_thread_drain_mailbox_updates_writer_state() ! {
 	assert writer.sync_reset_c.state() == .active
 	assert writer.coalesce_data.resize or { panic('missing coalesced resize') } == resize
 	assert writer.coalesce_c.state() == .active
-	assert tio.mailbox.spsc.queue.len() == 0
+	assert mailbox_queue_len(mut tio.mailbox.spsc.queue) == 0
 }
 
 fn test_thread_drain_mailbox_discards_messages_while_draining() ! {
@@ -432,7 +446,7 @@ fn test_thread_drain_mailbox_discards_messages_while_draining() ! {
 	tio.mailbox.spsc.queue.push(MessageInspector{ value: true }, datastruct.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	assert !writer.flags.has_inspector()
-	assert tio.mailbox.spsc.queue.len() == 0
+	assert mailbox_queue_len(mut tio.mailbox.spsc.queue) == 0
 }
 
 struct SelectionScrollProbe {
