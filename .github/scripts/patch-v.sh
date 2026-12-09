@@ -44,10 +44,8 @@ apply_patch v-gg-grow-text-atlas
 apply_patch v-gg-load-swapchain
 apply_patch v-gg-defer-font-init
 apply_patch v-sokol-macos-hidden-window
-if [[ "$os_name" != Windows ]]; then
-  # V emits some callback typedefs after their structs and can drop optional enum typedefs.
-  apply_patch v-c-declarations
-fi
+# V can drop optional enum typedefs.
+apply_patch v-c-declarations
 if [[ "$os_name" == macOS ]]; then
   # Backport vlang/v@533482141e for the progress tint's linear sRGB conversion.
   apply_patch v-image-color-oklab
