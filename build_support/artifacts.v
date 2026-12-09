@@ -59,14 +59,14 @@ pub fn (d Driver) v_arguments(artifact Artifact, deps NativeDeps) ![]string {
 	}
 	if !d.cfg.target.wasm() {
 		args << ['-os', if d.cfg.target.os == 'vinix' { 'linux' } else { d.cfg.target.os }]
+		// Recent Clang versions (LLVM MinGW, Vinix) reject the pointer aliases V
+		// emits for existing C bindings such as FreeType, Fontconfig and Win32 DWORDs.
+		args << ['-cflags', '-Wno-error=incompatible-pointer-types']
 	}
 	if d.cfg.target.os == 'vinix' {
 		args << ['-d', 'vinix', '-d', 'use_bundled_libgc']
 		if artifact == .exe && d.cfg.app_runtime == 'ui2' {
-			// Recent Clang versions reject the pointer aliases V emits for
-			// existing C bindings such as FreeType and pollfd.
-			args << ['-d', 'ui2_headless', '-ldflags', '-static',
-				'-cflags', '-Wno-error=incompatible-pointer-types']
+			args << ['-d', 'ui2_headless', '-ldflags', '-static']
 		}
 	}
 	if d.cfg.target.arch in ['aarch64', 'x86_64', 'x86'] {
