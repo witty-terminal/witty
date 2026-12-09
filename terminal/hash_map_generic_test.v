@@ -102,7 +102,10 @@ fn test_auto_offset_map_struct_padding_and_pointer_access() {
 	}
 	assert view.get(key)? == 999
 	assert *view.get_key_ptr(key)? == key
-	view.remove_by_ptr(view.get_key_ptr(key)?)
+	// Bind first: current V passes the address of the option temporary when a
+	// `?&K` result is unwrapped directly into a `&K` argument.
+	key_ptr := view.get_key_ptr(key)?
+	view.remove_by_ptr(key_ptr)
 	assert view.count() == 0
 }
 

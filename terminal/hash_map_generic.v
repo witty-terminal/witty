@@ -99,6 +99,9 @@ fn auto_hash_has_unique_representation[K](key K) bool {
 		return true
 	} $else $if K.unaliased_typ is $array_fixed {
 		return auto_hash_array_has_unique_representation(key[..])
+	} $else $if K.unaliased_typ is IError {
+		// Current V also matches interfaces with `$struct`; keep them out.
+		return false
 	} $else $if K.unaliased_typ is $struct {
 		$for method in K.methods {
 			$if method.name == 'source_auto_hash_bytes' { return false }
@@ -106,7 +109,8 @@ fn auto_hash_has_unique_representation[K](key K) bool {
 		mut sum_size := uint(0)
 		$for field in K.fields {
 			if !auto_hash_has_unique_representation(key.$(field.name)) { return false }
-			sum_size += sizeof(field.typ)
+			// Current V misreports `sizeof(field.typ)` in comptime field loops.
+			sum_size += sizeof(key.$(field.name))
 		}
 		return sizeof(K) == sum_size
 	} $else {
@@ -138,6 +142,12 @@ fn auto_hash_bytes[K](key K) []u8 {
 		mut bytes := auto_hash_bytes(uint(key.data))
 		bytes << auto_hash_bytes(uint(key.len))
 		return bytes
+	} $else $if K.unaliased_typ is IError {
+		// Checked before `$struct`, which current V also matches for interfaces.
+		code := key.code()
+		assert code > 0 && code <= 65535, 'source ErrorSet requires a nonzero u16 numeric error ID'
+		numeric := u16(code)
+		return unsafe { (&u8(&numeric)).vbytes(2).clone() }
 	} $else $if K.unaliased_typ is $struct {
 		$for method in K.methods {
 			$if method.name == 'source_auto_hash_bytes' { return key.source_auto_hash_bytes() }
@@ -170,16 +180,12 @@ fn auto_hash_bytes[K](key K) []u8 {
 			index++
 		}
 		panic('invalid tagged union')
-	} $else $if K.unaliased_typ is IError {
-		code := key.code()
-		assert code > 0 && code <= 65535, 'source ErrorSet requires a nonzero u16 numeric error ID'
-		numeric := u16(code)
-		return unsafe { (&u8(&numeric)).vbytes(2).clone() }
 	} $else $if K.unaliased_typ is $int || K.unaliased_typ is $enum || K.unaliased_typ is bool {
 		return unsafe { (&u8(&key)).vbytes(int(sizeof(K))).clone() }
 	} $else {
-		$compile_error('AutoOffsetHashMap key type is rejected by source std.hash.autoHash; supply an explicit context')
-		return []u8{}
+		// Current V reports a `$compile_error` here even for key types matched by
+		// an earlier `K.unaliased_typ` branch, so reject unsupported keys at run time.
+		panic('AutoOffsetHashMap key type is rejected by source std.hash.autoHash; supply an explicit context')
 	}
 }
 
