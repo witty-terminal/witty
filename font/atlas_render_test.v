@@ -23,8 +23,8 @@ fn test_atlas_format_contract() {
 	assert AtlasFormat.bgr.depth() == 3
 	assert AtlasFormat.bgra.depth() == 4
 	mut atlas := Atlas.init(4, .grayscale)!
-	assert typeof(atlas.modified.load()).name == 'usize'
-	assert typeof(atlas.resized.load()).name == 'usize'
+	assert typeof(atlas.modified.load()).name == 'uint'
+	assert typeof(atlas.resized.load()).name == 'uint'
 }
 
 fn test_atlas_init_tripwires() {
