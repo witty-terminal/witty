@@ -7539,6 +7539,13 @@ pub fn (mut c Config) load_recursive_files() ! {
 			continue
 		}
 		loaded[path] = true
+		$if windows {
+			// Windows cannot open a directory; report it like the file type check.
+			if os.is_dir(path) {
+				c.add_replay_diagnostic('config-file ${path}: not reading because file type is directory')
+				continue
+			}
+		}
 		mut file := os.open(path) or {
 			if err.code() != C.ENOENT || !optional {
 				message := if err.code() == C.ENOENT {
@@ -10070,6 +10077,13 @@ pub fn open_file_error_of(err IError) ?OpenFileError {
 // selection without depending on platform-specific filesystem errors.
 pub fn open(path string) !os.File {
 	assert os.is_abs_path(path)
+	$if windows {
+		// Windows cannot open a directory, so detect it before opening, where
+		// POSIX opens it and the file type check below rejects it.
+		if os.is_dir(path) {
+			return open_file_error(.not_a_file)
+		}
+	}
 	mut file := os.open(path) or {
 		if err.code() == int(C.ENOENT) {
 			return open_file_error(.file_not_found)
@@ -10781,7 +10795,14 @@ pub fn theme_pair_parse_cli(input ?string) !ThemePair {
 		return perr(ParseError.value_required)
 	}
 
-	if in_val.contains(',') || in_val.contains('=') || in_val.contains(':') {
+	mut is_pair := in_val.contains(',') || in_val.contains('=') || in_val.contains(':')
+	$if windows {
+		// The colon of a drive letter (C:\themes\mine) does not make a pair.
+		if !in_val.contains(',') && !in_val.contains('=') && os.is_abs_path(in_val.trim(' \t')) {
+			is_pair = false
+		}
+	}
+	if is_pair {
 		return cli_args.parse_auto_struct[ThemePair](in_val, ThemePair{}) or {
 			return perr(ParseError.invalid_value)
 		}
