@@ -384,7 +384,7 @@ pub fn (mut stream ReadStream) take_int[T, E](endian E) !T {
 }
 
 // Read the enum's native-width tag before checking its declared values.
-// @[nonexhaustive] carries Source's acceptance of unnamed integer tags.
+// @[non_exhaustive] carries Source's acceptance of unnamed integer tags.
 pub fn (mut stream ReadStream) take_enum[T, E](endian E) !T {
 	$if T.indirections >= 0 && (T.unaliased_typ is $enum) {
 		bytes := stream.take(int(sizeof(T)))!
@@ -400,7 +400,7 @@ pub fn (mut stream ReadStream) take_enum[T, E](endian E) !T {
 		}
 		value := unsafe { T(word) }
 		$for attribute in T.attributes {
-			if attribute.name == 'nonexhaustive' { return value }
+			if attribute.name == 'non_exhaustive' { return value }
 		}
 		$for entry in T.values {
 			if value == unsafe { T(entry.value) } { return value }
@@ -417,9 +417,9 @@ pub fn (mut stream ReadStream) take_enum_nonexhaustive[T, E](endian E) !T {
 	$if T.indirections >= 0 && (T.unaliased_typ is $enum) {
 		mut nonexhaustive := false
 		$for attribute in T.attributes {
-			if attribute.name == 'nonexhaustive' { nonexhaustive = true }
+			if attribute.name == 'non_exhaustive' { nonexhaustive = true }
 		}
-		if !nonexhaustive { panic('take_enum_nonexhaustive requires @[nonexhaustive]') }
+		if !nonexhaustive { panic('take_enum_nonexhaustive requires @[non_exhaustive]') }
 		return stream.take_enum[T, E](endian)
 	} $else {
 		$compile_error('take_enum_nonexhaustive requires an enum type')

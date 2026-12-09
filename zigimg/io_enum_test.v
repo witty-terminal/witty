@@ -12,7 +12,7 @@ enum ReaderSignedTag as i16 {
 	high = 32766
 }
 
-@[nonexhaustive]
+@[non_exhaustive]
 enum ReaderOpenTag as u64 {
 	zero = 0
 	high = 0xffffffffffffffff

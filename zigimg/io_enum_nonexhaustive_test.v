@@ -1,11 +1,11 @@
 module zigimg
 
-@[nonexhaustive]
+@[non_exhaustive]
 enum ReaderAnyByte as u8 {
 	zero = 0
 }
 
-@[nonexhaustive]
+@[non_exhaustive]
 enum ReaderAnySigned as i16 {
 	low  = -32768
 	zero = 0

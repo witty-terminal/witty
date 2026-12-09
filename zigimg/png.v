@@ -20,11 +20,11 @@ pub enum PngInterlaceMethod as u8 {
 	none  = 0
 	adam7 = 1
 }
-@['nonexhaustive']
+@[non_exhaustive]
 pub enum PngCompressionMethod as u8 {
 	deflate = 0
 }
-@['nonexhaustive']
+@[non_exhaustive]
 pub enum PngFilterMethod as u8 {
 	adaptive = 0
 }

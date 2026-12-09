@@ -78,7 +78,7 @@ fn io_value_enum[T](mut stream WriteStream, format string, options FormatOptions
 		}
 		if format == 't' { panic('invalid enum value') }
 		$for attribute in T.attributes {
-			if attribute.name == 'nonexhaustive' {
+			if attribute.name == 'non_exhaustive' {
 				stream.write_all('@enumFromInt('.bytes())!
 				minus_one, zero := i64(-1), i64(0)
 				if unsafe { T(minus_one) < T(zero) } {
