@@ -434,7 +434,7 @@ fn test_epoll_socket_accept_connect_send_recv_close() ! {
 
 	// Wait for the send/receive
 	loop.run(.until_done)!
-	assert (c_send.op as EpollSendOp).buffer.slice == recv_buf[..int(recv_len)]
+	assert ((c_send.op as EpollSendOp).buffer as WriteBufferSlice).slice == recv_buf[..int(recv_len)]
 
 	// Shutdown
 	mut shutdown := false

@@ -430,7 +430,7 @@ fn test_io_uring_socket_accept_connect_send_recv_close() ! {
 
 	// Wait for the send/receive
 	loop.run(.until_done)!
-	assert (c_send.op as IoUringSendOp).buffer.slice == recv_buf[..int(recv_len)]
+	assert ((c_send.op as IoUringSendOp).buffer as WriteBufferSlice).slice == recv_buf[..int(recv_len)]
 
 	// Shutdown
 	mut shutdown := false

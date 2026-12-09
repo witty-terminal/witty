@@ -295,8 +295,6 @@ fn test_kqueue_canceling_a_completed_operation() ! {
 	assert trigger.value? == .expiration
 }
 
-fn C.mach_port_deallocate(task u32, name u32) i32
-
 fn kqueue_test_accept(ud voidptr, _ &KqueueLoop, _ &KqueueCompletion, r KqueueResult) CallbackAction {
 	mut conn := unsafe { &int(ud) }
 	if _ := r.err {
@@ -461,7 +459,7 @@ fn test_kqueue_socket_accept_connect_send_recv_close() ! {
 
 	// Wait for the send/receive
 	loop.run(.until_done)!
-	assert (c_send.op as KqueueSendOp).buffer.slice == recv_buf[..int(recv_len)]
+	assert ((c_send.op as KqueueSendOp).buffer as WriteBufferSlice).slice == recv_buf[..int(recv_len)]
 
 	// Shutdown
 	mut shutdown := false
