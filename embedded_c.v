@@ -23,9 +23,9 @@ pub:
 
 pub struct InputKeyC {
 pub:
-	action              int
-	mods                int
-	consumed_mods       int
+	action              i32
+	mods                i32
+	consumed_mods       i32
 	keycode             u32
 	text                &char = unsafe { nil }
 	unshifted_codepoint u32
@@ -40,7 +40,7 @@ pub:
 
 pub struct SurfaceConfigC {
 pub mut:
-	platform_tag       int
+	platform_tag       i32
 	platform           voidptr
 	userdata           voidptr
 	scale_factor       f64
@@ -51,7 +51,7 @@ pub mut:
 	env_var_count      uint
 	initial_input      &char = unsafe { nil }
 	wait_after_command bool
-	context            int
+	context            i32
 }
 
 pub struct TextC {
@@ -66,8 +66,8 @@ pub mut:
 
 pub struct PointC {
 pub:
-	tag   int
-	coord int
+	tag   i32
+	coord i32
 	x     u32
 	y     u32
 }
@@ -108,8 +108,8 @@ fn input_key_from_c(event InputKeyC) ?apprt.CAPIKeyEvent {
 	}
 	return apprt.CAPIKeyEvent{
 		action: action
-		mods: event.mods
-		consumed_mods: event.consumed_mods
+		mods: int(event.mods)
+		consumed_mods: int(event.consumed_mods)
 		keycode: event.keycode
 		text: text
 		unshifted_codepoint: event.unshifted_codepoint
@@ -159,7 +159,7 @@ fn surface_options_from_c(opts &SurfaceConfigC) ?apprt.SurfaceOptions {
 		}
 	}
 	return apprt.SurfaceOptions{
-		platform_tag: opts.platform_tag
+		platform_tag: int(opts.platform_tag)
 		platform: apprt.PlatformC{
 			nsview: opts.platform
 			uiview: opts.platform
@@ -180,7 +180,7 @@ fn surface_options_to_c(mut surface apprt.Surface, opts apprt.SurfaceOptions) Su
 	mut result := SurfaceConfigC{
 		scale_factor: opts.scale_factor
 		font_size: opts.font_size
-		context: int(opts.context)
+		context: i32(opts.context)
 	}
 	if working_directory := opts.working_directory {
 		surface.capi_inherited_working_directory = working_directory.clone()

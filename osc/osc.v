@@ -203,7 +203,7 @@ pub:
 // ProgressReportC is the C ABI representation of ProgressReport.
 pub struct ProgressReportC {
 pub:
-	state    int
+	state    i32
 	progress i8
 }
 
@@ -216,7 +216,7 @@ pub fn (self ProgressReport) cval() ProgressReportC {
 		i8(-1)
 	}
 	return ProgressReportC{
-		state: int(self.state)
+		state: i32(self.state)
 		progress: progress
 	}
 }

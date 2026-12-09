@@ -195,7 +195,7 @@ fn test_osc9_conemu_progress_set_overflow() {
 
 fn test_progress_report_cval() {
 	assert ProgressReport{ state: .pause, progress: u8(250) }.cval() == ProgressReportC{
-		state: int(ProgressState.pause)
+		state: i32(ProgressState.pause)
 		progress: 100
 	}
 	assert ProgressReport{ state: .remove }.cval().progress == -1

@@ -21,7 +21,7 @@ pub:
 // for the C union and mods uses the public C enum's integer representation.
 pub struct InputTrigger {
 pub:
-	tag  int
+	tag  i32
 	key  u32
 	mods u32
 }
@@ -126,7 +126,7 @@ pub fn ghostty_config_trigger(config &configpkg.Config, action_text string) Inpu
 		input.TriggerKeyCatchAll { u32(0) }
 	}
 	return InputTrigger{
-		tag: int(trigger.key.tag())
+		tag: i32(trigger.key.tag())
 		key: key
 		mods: u32(trigger.mods.int())
 	}

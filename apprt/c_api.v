@@ -11,7 +11,7 @@ import osc
 // CAPITarget mirrors ghostty_target_s.
 pub struct CAPITarget {
 pub:
-	tag    int
+	tag    i32
 	target voidptr
 }
 
@@ -19,14 +19,14 @@ pub:
 // eight-byte aligned on the 64-bit targets supported by the embedded API.
 pub struct CAPIAction {
 pub mut:
-	tag    int
+	tag    i32
 	action [3]u64
 }
 
 // CAPIInputTrigger mirrors ghostty_input_trigger_s.
 pub struct CAPIInputTrigger {
 pub:
-	tag  int
+	tag  i32
 	key  u32
 	mods u32
 }
@@ -53,14 +53,14 @@ struct CActionSlice {
 }
 
 struct CActionTaggedSlice {
-	tag int
+	tag i32
 	ptr &u8
 	len uint
 }
 
 struct CActionResizeSplit {
 	amount    u16
-	direction int
+	direction i32
 }
 
 struct CActionMoveTab {
@@ -91,12 +91,12 @@ struct CActionKeySequence {
 }
 
 struct CActionKeyTable {
-	tag   int
+	tag   i32
 	value CActionSlice
 }
 
 struct CActionColorChange {
-	kind int
+	kind i32
 	r    u8
 	g    u8
 	b    u8
@@ -116,7 +116,7 @@ struct CActionChildExited {
 }
 
 struct CActionProgressReport {
-	state    int
+	state    i32
 	progress i8
 }
 
@@ -155,22 +155,22 @@ pub fn (target Target) capi() CAPITarget {
 // bytes are populated from small C-layout structs, matching each cval method in
 // Ghostty's action.zig.
 pub fn (runtime_action RuntimeAction) capi() CAPIAction {
-	tag := int(runtime_action.action)
+	tag := i32(runtime_action.action)
 	data := runtime_action.data
 	return match data {
-		CloseTabMode { capi_action_payload(tag, int(data)) }
-		SplitDirection { capi_action_payload(tag, int(data)) }
-		Fullscreen { capi_action_payload(tag, int(data)) }
+		CloseTabMode { capi_action_payload(tag, i32(data)) }
+		SplitDirection { capi_action_payload(tag, i32(data)) }
+		Fullscreen { capi_action_payload(tag, i32(data)) }
 		MoveTab {
 			capi_action_payload(tag, CActionMoveTab{ amount: int(data.amount) })
 		}
-		GotoTab { capi_action_payload(tag, int(data)) }
-		GotoSplit { capi_action_payload(tag, int(data)) }
-		GotoWindow { capi_action_payload(tag, int(data)) }
+		GotoTab { capi_action_payload(tag, i32(data)) }
+		GotoSplit { capi_action_payload(tag, i32(data)) }
+		GotoWindow { capi_action_payload(tag, i32(data)) }
 		ResizeSplit {
 			capi_action_payload(tag, CActionResizeSplit{
 				amount: data.amount
-				direction: int(data.direction)
+				direction: i32(data.direction)
 			})
 		}
 		SizeLimit {
@@ -200,7 +200,7 @@ pub fn (runtime_action RuntimeAction) capi() CAPIAction {
 				len: u64(data.len)
 			})
 		}
-		InspectorAction { capi_action_payload(tag, int(data)) }
+		InspectorAction { capi_action_payload(tag, i32(data)) }
 		DesktopNotificationValue {
 			capi_action_payload(tag, CActionTwoStrings{
 				first: &char(data.title.str)
@@ -210,20 +210,20 @@ pub fn (runtime_action RuntimeAction) capi() CAPIAction {
 		SetTitle {
 			capi_action_payload(tag, CActionString{ value: &char(data.title.str) })
 		}
-		PromptTitle { capi_action_payload(tag, int(data)) }
+		PromptTitle { capi_action_payload(tag, i32(data)) }
 		PwdValue { capi_action_payload(tag, CActionString{ value: &char(data.pwd.str) }) }
-		terminal.MouseShape { capi_action_payload(tag, int(data)) }
-		MouseVisibility { capi_action_payload(tag, int(data)) }
+		terminal.MouseShape { capi_action_payload(tag, i32(data)) }
+		MouseVisibility { capi_action_payload(tag, i32(data)) }
 		MouseOverLink {
 			capi_action_payload(tag, CActionSlice{
 				ptr: data.url.str
 				len: uint(data.url.len)
 			})
 		}
-		renderer.Health { capi_action_payload(tag, int(data)) }
-		QuitTimer { capi_action_payload(tag, int(data)) }
-		FloatWindow { capi_action_payload(tag, int(data)) }
-		SecureInput { capi_action_payload(tag, int(data)) }
+		renderer.Health { capi_action_payload(tag, i32(data)) }
+		QuitTimer { capi_action_payload(tag, i32(data)) }
+		FloatWindow { capi_action_payload(tag, i32(data)) }
+		SecureInput { capi_action_payload(tag, i32(data)) }
 		KeySequence {
 			capi_action_payload(tag, match data {
 				input.Trigger {
@@ -244,7 +244,7 @@ pub fn (runtime_action RuntimeAction) capi() CAPIAction {
 		KeyTable {
 			name := if data is KeyTableActivate { data.name } else { '' }
 			capi_action_payload(tag, CActionKeyTable{
-				tag: int(data.tag())
+				tag: i32(data.tag())
 				value: CActionSlice{
 					ptr: name.str
 					len: uint(name.len)
@@ -253,7 +253,7 @@ pub fn (runtime_action RuntimeAction) capi() CAPIAction {
 		}
 		ColorChange {
 			capi_action_payload(tag, CActionColorChange{
-				kind: int(data.kind)
+				kind: i32(data.kind)
 				r: data.r
 				g: data.g
 				b: data.b
@@ -267,7 +267,7 @@ pub fn (runtime_action RuntimeAction) capi() CAPIAction {
 		}
 		OpenUrl {
 			capi_action_payload(tag, CActionTaggedSlice{
-				tag: int(data.kind)
+				tag: i32(data.kind)
 				ptr: data.url.str
 				len: uint(data.url.len)
 			})
@@ -309,7 +309,7 @@ pub fn (runtime_action RuntimeAction) capi() CAPIAction {
 				value: optional_count_capi(data.selected)
 			})
 		}
-		Readonly { capi_action_payload(tag, int(data)) }
+		Readonly { capi_action_payload(tag, i32(data)) }
 		else { CAPIAction{ tag: tag } }
 	}
 }
@@ -325,7 +325,7 @@ fn optional_count_capi(value ?uint) int {
 	return -1
 }
 
-fn capi_action_payload[T](tag int, value T) CAPIAction {
+fn capi_action_payload[T](tag i32, value T) CAPIAction {
 	mut result := CAPIAction{ tag: tag }
 	// V 0.5.2 master cannot evaluate sizeof in a comptime $if.
 	if sizeof(T) > 24 {
@@ -344,7 +344,7 @@ fn trigger_capi(trigger input.Trigger) CAPIInputTrigger {
 		input.TriggerKeyCatchAll { u32(0) }
 	}
 	return CAPIInputTrigger{
-		tag: int(trigger.key.tag())
+		tag: i32(trigger.key.tag())
 		key: key
 		mods: u32(trigger.mods.int())
 	}
