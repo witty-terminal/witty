@@ -195,7 +195,12 @@ fn test_new_tab_undo_closes_after_the_undo_record_is_released() {
 	assert macos.native_undo()
 	assert !controller.closed
 	assert !standalone_runtime().undos.any(it.kind == .new_close)
-	gc_collect()
-	C.witty_tree_focus_pump(0.05)
+	// Release runs from a collector finalizer and a main-queue dispatch, which
+	// slow CI runners deliver late.
+	for _ in 0 .. 100 {
+		gc_collect()
+		C.witty_tree_focus_pump(0.05)
+		if controller.closed { break }
+	}
 	assert controller.closed
 }
