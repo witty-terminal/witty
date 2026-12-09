@@ -43,7 +43,7 @@ fn test_lut_tables_write_zig() {
 	mut writer := LutTestWriter{}
 	tables.write_zig(mut writer)!
 	output := writer.data.bytestr()
-	expected := '//! This file is auto-generated. Do not edit.\n\npub fn Tables(comptime Elem: type) type {\n    return struct {\npub const stage1: [1]u16 = .{\n0,\n};\n\npub const stage2: [1]u16 = .{\n0,};\n\npub const stage3: [1]Elem = .{\ntrue,};\n    };\n}\n'
+	expected := '//! This file is auto-generated. Do not edit.\n\npub fn Tables(comptime Elem: type) type {\n    return struct {\npub const stage1: [1]u16 = .{0,\n};\n\npub const stage2: [1]u16 = .{0,};\npub const stage3: [1]Elem = .{true,};\n    };\n}\n'
 	assert output == expected
 
 	property_tables := LutTables[Properties]{
