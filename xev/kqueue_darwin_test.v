@@ -39,7 +39,7 @@ fn test_kqueue_start_action_keeps_result_payload() {
 	assert actions[1] is KqueueStartTimer
 	assert actions[2] is KqueueStartCancel
 	assert actions[3] is KqueueStartThreadpool
-	assert actions[4] is KqueueStartResult
+	// `if` checks the final variant: an asserted `is` would smartcast it first.
 	if actions[4] is KqueueStartResult {
 		assert actions[4].value == -37
 	} else {
