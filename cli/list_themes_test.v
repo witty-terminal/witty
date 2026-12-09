@@ -164,7 +164,7 @@ fn test_color_from_palette() {
 	for index in [0, 1] {
 		expected := cfg.palette.value[index]
 		actual := color_from_palette(cfg, index)
-		assert actual.rgb == [expected.r, expected.g, expected.b]!
+		assert (actual as vaxis.ColorRgb).rgb == [expected.r, expected.g, expected.b]!
 	}
 }
 

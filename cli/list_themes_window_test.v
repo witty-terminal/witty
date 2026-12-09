@@ -137,7 +137,9 @@ fn test_preview_window_segments_wrap_with_reported_width() {
 		width:  6
 		height: 4
 	})
-	p := Preview{}
+	p := Preview{
+		text_input: vaxis.TextInput.new()
+	}
 	p.put_window_preview_segments(pane, 2, 1, 4, 8, 4, [PreviewSegment{
 		text: 'ABCDEF'
 	}])
