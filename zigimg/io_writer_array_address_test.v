@@ -12,13 +12,20 @@ struct ArrayAddressRecord {
 	value int
 }
 
+
+// Current V rejects `&[N]T(address)` casts, so fake array addresses are made
+// through a generic pointer type.
+fn array_address_pointer[T](address uint) &T {
+	return unsafe { &T(voidptr(address)) }
+}
+
 fn test_array_address_prefixes_do_not_read_zero_or_synthetic_pointers() ! {
 	mut buffer := []u8{len: 256}
 	mut writer := WriteStream.init_memory(mut buffer)
 	options := FormatOptions{ width: ~uint(0), precision: ~uint(0), fill: 0xff }
 	writer.print_value('*', options, unsafe { &ArrayAddressBytes(voidptr(uint(0x1234))) }, 0)!
-	writer.print_value('*', options, unsafe { &[1]f64(~uint(0)) }, ~uint(0))!
-	writer.print_value('*', options, unsafe { &[2][3]int(uint(0)) }, 0)!
+	writer.print_value('*', options, array_address_pointer[[1]f64](~uint(0)), ~uint(0))!
+	writer.print_value('*', options, array_address_pointer[[2][3]int](uint(0)), 0)!
 	writer.print_value('*', options, unsafe { &ArrayAddressWords(voidptr(uint(1))) }, 0)!
 	assert writer.buffered().bytestr() == '[3]u8@1234[1]f64@ffffffffffffffff[2][3]i32@0[3]i32@1'
 }
@@ -42,7 +49,7 @@ fn test_array_address_partial_writes_keep_type_and_digits_order() ! {
 		mut buffer := []u8{len: capacity, init: 0xa5}
 		mut writer := WriteStream.init_memory(mut buffer)
 		mut status := 'ok'
-		writer.print_value('*', FormatOptions{ width: ~uint(0) }, unsafe { &[2][3]int(uint(0x1234)) }, 0) or {
+		writer.print_value('*', FormatOptions{ width: ~uint(0) }, array_address_pointer[[2][3]int](uint(0x1234)), 0) or {
 			status = err.msg()
 		}
 		assert status == if capacity < expected.len { 'WriteFailed' } else { 'ok' }

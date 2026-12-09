@@ -8,6 +8,13 @@ struct ApiArrayRecord {
 	value int
 }
 
+
+// Current V rejects `&[N]T(address)` casts, so fake array addresses are made
+// through a generic pointer type.
+fn array_address_api_pointer[T](address uint) &T {
+	return unsafe { &T(voidptr(address)) }
+}
+
 fn api_array_borrowed[E](_ E, address uint, length int) []E {
 	return unsafe { array{ data: voidptr(address), len: length, cap: length, flags: .nofree, element_size: int(sizeof(E)) } }
 }
@@ -16,7 +23,7 @@ fn test_direct_array_pointer_addresses_never_read_pointees() ! {
 	mut buffer := []u8{len: 256}
 	mut writer := WriteStream.init_memory(mut buffer)
 	writer.print_address(unsafe { &ApiArrayBytes(voidptr(uint(0x1234))) })!
-	writer.print_address(unsafe { &[2][3]int(uint(0)) })!
+	writer.print_address(array_address_api_pointer[[2][3]int](uint(0)))!
 	writer.print_address(unsafe { &ApiArrayWords(voidptr(~uint(0))) })!
 	assert writer.buffered().bytestr() == '[3]u8@1234[2][3]i32@0[3]i32@ffffffffffffffff'
 }
@@ -50,7 +57,7 @@ fn test_direct_array_address_failures_preserve_type_and_digit_order() ! {
 			mut writer := WriteStream.init_memory(mut buffer)
 			mut status := 'ok'
 			if carrier == 0 {
-				writer.print_address(unsafe { &[2][3]int(uint(0x1234)) }) or { status = err.msg() }
+				writer.print_address(array_address_api_pointer[[2][3]int](uint(0x1234))) or { status = err.msg() }
 			} else {
 				writer.print_address(api_array_borrowed(witness, uint(0x1234), 0)) or { status = err.msg() }
 			}
