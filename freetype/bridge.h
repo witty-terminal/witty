@@ -6,6 +6,10 @@
 #include FT_TRUETYPE_TABLES_H
 #include <freetype/ftmm.h>
 #include <freetype/ftsnames.h>
+#include <freetype/ftoutln.h>
+#include <freetype/ftbbox.h>
+#include <stdint.h>
+#include <stdlib.h>
 
 static inline int witty_ft_has_fixed_sizes(FT_Face face) { return FT_HAS_FIXED_SIZES(face); }
 static inline int witty_ft_has_color(FT_Face face) { return FT_HAS_COLOR(face); }
@@ -69,6 +73,37 @@ static inline const char *witty_ft_mm_axis_name(FT_MM_Var *mm, FT_UInt i) { retu
 static inline FT_Fixed witty_ft_mm_axis_minimum(FT_MM_Var *mm, FT_UInt i) { return mm->axis[i].minimum; }
 static inline FT_Fixed witty_ft_mm_axis_default(FT_MM_Var *mm, FT_UInt i) { return mm->axis[i].def; }
 static inline FT_Fixed witty_ft_mm_axis_maximum(FT_MM_Var *mm, FT_UInt i) { return mm->axis[i].maximum; }
+
+// FT_Pos and FT_Fixed are C longs: 32 bits on Windows and 64 bits on LP64
+// hosts. These wrappers exchange them as int64_t with the V side.
+static inline void witty_ft_outline_get_bbox(FT_Outline *outline, int64_t *out) {
+  FT_BBox bbox = {0, 0, 0, 0};
+  FT_Outline_Get_BBox(outline, &bbox);
+  out[0] = bbox.xMin;
+  out[1] = bbox.yMin;
+  out[2] = bbox.xMax;
+  out[3] = bbox.yMax;
+}
+
+static inline FT_Error witty_ft_set_var_design_coordinates(FT_Face face, FT_UInt count, const int64_t *coords) {
+  FT_Fixed *fixed = (FT_Fixed *)malloc(count * sizeof(FT_Fixed));
+  if (!fixed) return FT_Err_Out_Of_Memory;
+  for (FT_UInt i = 0; i < count; i++) fixed[i] = (FT_Fixed)coords[i];
+  FT_Error err = FT_Set_Var_Design_Coordinates(face, count, fixed);
+  free(fixed);
+  return err;
+}
+
+static inline FT_Error witty_ft_get_var_design_coordinates(FT_Face face, FT_UInt count, int64_t *coords) {
+  FT_Fixed *fixed = (FT_Fixed *)malloc(count * sizeof(FT_Fixed));
+  if (!fixed) return FT_Err_Out_Of_Memory;
+  FT_Error err = FT_Get_Var_Design_Coordinates(face, count, fixed);
+  if (!err) {
+    for (FT_UInt i = 0; i < count; i++) coords[i] = fixed[i];
+  }
+  free(fixed);
+  return err;
+}
 
 static inline FT_Error witty_ft_get_sfnt_name(
     FT_Face face, FT_UInt index, FT_UShort *name_id, FT_UShort *platform_id,

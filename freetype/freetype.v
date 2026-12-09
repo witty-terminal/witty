@@ -244,17 +244,17 @@ fn C.FT_Get_MM_Var(face voidptr, amaster &voidptr) int
 // FT_Done_MM_Var frees a multiple-master / variation descriptor.
 fn C.FT_Done_MM_Var(library voidptr, amaster voidptr) int
 
-// FT_Set_Var_Design_Coordinates sets the variation axis coordinates.
-fn C.FT_Set_Var_Design_Coordinates(face voidptr, num_coords u32, coords &i64) int
+// witty_ft_set_var_design_coordinates wraps FT_Set_Var_Design_Coordinates.
+fn C.witty_ft_set_var_design_coordinates(face voidptr, num_coords u32, coords &i64) int
 
-// FT_Get_Var_Design_Coordinates reads the current variation coordinates.
-fn C.FT_Get_Var_Design_Coordinates(face voidptr, num_coords u32, coords &i64) int
+// witty_ft_get_var_design_coordinates wraps FT_Get_Var_Design_Coordinates.
+fn C.witty_ft_get_var_design_coordinates(face voidptr, num_coords u32, coords &i64) int
 
 // FT_Set_Transform sets the transform applied while loading glyphs.
 fn C.FT_Set_Transform(face voidptr, matrix voidptr, delta voidptr)
 
-// FT_Outline_Get_BBox computes the exact bounding box of an outline.
-fn C.FT_Outline_Get_BBox(outline voidptr, abbox voidptr) int
+// witty_ft_outline_get_bbox wraps FT_Outline_Get_BBox.
+fn C.witty_ft_outline_get_bbox(outline voidptr, out &i64)
 
 // FT_Outline_Embolden thickens an outline in place.
 fn C.FT_Outline_Embolden(outline voidptr, strength i64) int
@@ -1167,7 +1167,7 @@ pub fn (f Face) set_var_design_coordinates(coords []i64) ! {
 	if coords.len == 0 {
 		return
 	}
-	err := C.FT_Set_Var_Design_Coordinates(f.handle, u32(coords.len), unsafe { &coords[0] })
+	err := C.witty_ft_set_var_design_coordinates(f.handle, u32(coords.len), unsafe { &coords[0] })
 	int_to_error(err)!
 }
 
@@ -1176,7 +1176,7 @@ pub fn (f Face) get_var_design_coordinates(mut coords []i64) ! {
 	if coords.len == 0 {
 		return
 	}
-	err := C.FT_Get_Var_Design_Coordinates(f.handle, u32(coords.len), unsafe { &coords[0] })
+	err := C.witty_ft_get_var_design_coordinates(f.handle, u32(coords.len), unsafe { &coords[0] })
 	int_to_error(err)!
 }
 
@@ -1428,7 +1428,14 @@ pub fn bitmap_copy(lib Library, source &Bitmap, mut target Bitmap) ! {
 // we pass it straight through to FreeType, which writes into `bbox`.
 pub fn outline_get_bbox(outline &Outline, mut bbox BBox) {
 	if !isnil(outline.raw) {
-		C.FT_Outline_Get_BBox(outline.raw, voidptr(&bbox))
+		mut values := [4]i64{}
+		C.witty_ft_outline_get_bbox(outline.raw, &values[0])
+		bbox = BBox{
+			x_min: values[0]
+			y_min: values[1]
+			x_max: values[2]
+			y_max: values[3]
+		}
 	}
 }
 
