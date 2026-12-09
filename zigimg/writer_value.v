@@ -313,7 +313,8 @@ fn io_value_optional[T](mut stream WriteStream, format string, options FormatOpt
 			mut pointee := $zero(T.pointee_type)
 			mut normalized := &pointee
 			unsafe { vmemcpy(&normalized, &payload, int(sizeof(T))) }
-			return io_value_pointer(mut stream, remaining, options, normalized, max_depth)
+			return io_value_optional_native_pointer(mut stream, remaining, options, normalized,
+				max_depth)
 		} $else {
 			// Keep the optional carrier: forwarding a generic pointer takes its address in V.
 			return io_value_optional_pointer(mut stream, remaining, options, value, max_depth)

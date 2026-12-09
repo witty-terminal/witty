@@ -157,6 +157,11 @@ fn io_value_array_view[E](_ E, address voidptr, len int) []E {
 	return unsafe { array{ data: address, len: len, cap: len, flags: .nofree, element_size: int(sizeof(E)) } }
 }
 
+// Re-wrap a rebuilt native pointer so aliases share optional formatter dispatch.
+fn io_value_optional_native_pointer[T](mut stream WriteStream, format string, options FormatOptions, value &T, max_depth uint) ! {
+	return io_value_optional_pointer[T](mut stream, format, options, ?&T(value), max_depth)
+}
+
 fn io_value_optional_pointer[T](mut stream WriteStream, format string, options FormatOptions, value ?&T, max_depth uint) ! {
 	// Extract before pointee reflection: V cannot parse this unwrap inside that branch.
 	address := unsafe { uint(voidptr(value or { nil })) }
