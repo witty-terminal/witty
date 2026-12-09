@@ -156,7 +156,7 @@ pub enum Terminator as u8 {
 }
 
 // TerminatorC is the C ABI representation of Terminator.
-pub enum TerminatorC as int {
+pub enum TerminatorC as i32 {
 	st
 	bel
 }
