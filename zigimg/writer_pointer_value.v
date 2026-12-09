@@ -86,27 +86,27 @@ fn io_value_slice_address_name[E](_ []E) !string {
 	return '[]' + name
 }
 
-// Bind a separate scalar generic so aliases retain their unaliased pointee type.
+// Bind the pointee through a local zero witness so aliases name their native
+// pointee type. Current V keeps pointer aliases through `$zero(P.unaliased_typ)`.
 fn io_value_array_pointer_address_name[P](_ P) !string {
-	$if P is $alias {
-		normalized := $zero(P.unaliased_typ)
-		return io_value_array_pointer_address_name(normalized)
-	} $else $if P.indirections == 1 {
-		$if P.unaliased_typ is $array_fixed {
-			zero := unsafe { P(&$zero(P.pointee_type)) }
-			name := io_value_fixed_array_pointee_address_name(zero)!
-			return '*' + name
-		} $else {
-			zero := $zero(P.pointee_type)
-			name := io_value_pointer_pointee_address_name(zero)!
-			return '*' + name
-		}
-	} $else $if P.indirections > 1 {
-		zero := $zero(P.pointee_type)
-		name := io_value_array_pointer_address_name(zero)!
-		return '*' + name
+	$if P is $pointer {
+		mut pointee := $zero(P.pointee_type)
+		return io_value_pointee_witness_address_name(&pointee)
 	}
 	return error('unsupported print_value array-pointer address element')
+}
+
+fn io_value_pointee_witness_address_name[T](witness &T) !string {
+	$if T.unaliased_typ is $array_fixed && T !is $pointer {
+		name := io_value_fixed_array_pointee_address_name(witness)!
+		return '*' + name
+	} $else $if T is $pointer && T.unaliased_typ !is voidptr {
+		name := io_value_array_pointer_address_name(*witness)!
+		return '*' + name
+	} $else {
+		name := io_value_pointer_pointee_address_name(*witness)!
+		return '*' + name
+	}
 }
 
 // The pointer references a local zero witness, never caller-owned storage.
@@ -251,8 +251,16 @@ fn io_value_optional_address_dispatch[P](mut stream WriteStream, value ?P) ! {
 	} $else $if P !is $alias {
 		return io_value_optional_direct_address(mut stream, value)
 	} $else {
-		mut normalized := $zero(P.unaliased_typ)
-		unsafe { vmemcpy(&normalized, &payload, int(sizeof(P))) }
+		// Rebuild the native pointer from its pointee: current V keeps pointer
+		// aliases through `$zero(P.unaliased_typ)`.
+		// `$zero(P)` is not a null pointer for pointer aliases, so null is explicit.
+		mut pointee := $zero(P.pointee_type)
+		mut normalized := &pointee
+		if value == none {
+			normalized = unsafe { nil }
+		} else {
+			unsafe { vmemcpy(&normalized, &payload, int(sizeof(P))) }
+		}
 		return io_value_normalized_optional_address(mut stream, normalized)
 	}
 }

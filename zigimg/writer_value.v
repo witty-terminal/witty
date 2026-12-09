@@ -308,9 +308,12 @@ fn io_value_optional[T](mut stream WriteStream, format string, options FormatOpt
 	$if T is $pointer {
 		$if T is $alias {
 			// Normalize the unwrapped alias without interpreting V's optional layout.
-			mut normalized := $zero(T.unaliased_typ)
+			// The native pointer is rebuilt from its pointee: current V keeps pointer
+			// aliases through `$zero(T.unaliased_typ)`.
+			mut pointee := $zero(T.pointee_type)
+			mut normalized := &pointee
 			unsafe { vmemcpy(&normalized, &payload, int(sizeof(T))) }
-			return stream.print_value(remaining, options, normalized, max_depth)
+			return io_value_pointer(mut stream, remaining, options, normalized, max_depth)
 		} $else {
 			// Keep the optional carrier: forwarding a generic pointer takes its address in V.
 			return io_value_optional_pointer(mut stream, remaining, options, value, max_depth)
@@ -347,9 +350,12 @@ pub fn (mut stream WriteStream) print_value[T](format string, options FormatOpti
 			if format != '' && format != 'any' { return error('unsupported print_value pointer format') }
 			return io_value_pointer_bits(mut stream, options, 'anyopaque', uint(value))
 		} $else $if T is $alias {
-			mut normalized := $zero(T.unaliased_typ)
+			// `$zero(T.unaliased_typ)` keeps pointer aliases in current V, so rebuild
+			// the native pointer from its pointee type.
+			mut pointee := $zero(T.pointee_type)
+			mut normalized := &pointee
 			unsafe { vmemcpy(&normalized, &value, int(sizeof(T))) }
-			return stream.print_value(format, options, normalized, max_depth)
+			return io_value_pointer(mut stream, format, options, normalized, max_depth)
 		} $else {
 			return io_value_pointer(mut stream, format, options, value, max_depth)
 		}

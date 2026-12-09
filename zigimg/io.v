@@ -2192,9 +2192,12 @@ pub fn (mut stream WriteStream) print_address[P](value P) ! {
 		}
 	} $else $if P is $pointer {
 		$if P is $alias {
-			mut normalized := $zero(P.unaliased_typ)
+			// Rebuild the native pointer from its pointee: current V keeps pointer
+			// aliases through `$zero(P.unaliased_typ)`.
+			mut pointee := $zero(P.pointee_type)
+			mut normalized := &pointee
 			unsafe { vmemcpy(&normalized, &value, int(sizeof(P))) }
-			return stream.print_address(normalized)
+			return io_address_pointer(mut stream, normalized)
 		} $else {
 			return io_address_pointer(mut stream, value)
 		}
