@@ -774,6 +774,11 @@ fn test_stream_handler_report_pwd_forwards_decoded_path() ! {
 	defer { ctx.t.deinit() }
 
 	handler.report_pwd('file://localhost/tmp/translated%20path')!
+	$if windows {
+		// Like Ghostty, Windows does not report OSC 7 directories yet.
+		assert ctx.messages.len == 0
+		return
+	}
 
 	assert ctx.messages.len == 2
 	assert ctx.messages[0].kind() == .pwd_change
@@ -786,6 +791,11 @@ fn test_stream_handler_report_pwd_preserves_kitty_raw_path() ! {
 	defer { ctx.t.deinit() }
 
 	handler.report_pwd('kitty-shell-cwd://localhost/tmp/raw%20path??#fragment')!
+	$if windows {
+		// Like Ghostty, Windows does not report OSC 7 directories yet.
+		assert ctx.messages.len == 0
+		return
+	}
 
 	assert ctx.messages.len == 2
 	assert ctx.messages[0].kind() == .pwd_change
