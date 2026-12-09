@@ -1,5 +1,33 @@
 module fontconfig
 
+import os
+
+// The bundled fontconfig is built with Linux default paths (/etc/fonts).
+// Where that config is absent (macOS), point the library at a test-local
+// config that scans the platform font directories.
+fn testsuite_begin() {
+	if os.getenv('FONTCONFIG_FILE') != '' || os.exists('/etc/fonts/fonts.conf') {
+		return
+	}
+	dir := os.join_path(os.temp_dir(), 'witty-fontconfig-test-${os.getpid()}')
+	os.mkdir_all(dir) or { panic(err) }
+	dirs := ['/System/Library/Fonts', '/Library/Fonts', '/usr/share/fonts',
+		'/usr/local/share/fonts'].filter(os.is_dir(it))
+	conf := os.join_path(dir, 'fonts.conf')
+	os.write_file(conf, '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n' +
+		dirs.map('  <dir>${it}</dir>\n').join('') + '  <cachedir>${dir}/cache</cachedir>\n</fontconfig>\n') or {
+		panic(err)
+	}
+	os.setenv('FONTCONFIG_FILE', conf, true)
+}
+
+fn testsuite_end() {
+	dir := os.join_path(os.temp_dir(), 'witty-fontconfig-test-${os.getpid()}')
+	if os.is_dir(dir) {
+		os.rmdir_all(dir) or {}
+	}
+}
+
 fn test_c_enum_layouts_and_values_match_source() {
 	assert sizeof(SubstituteKind) == sizeof(u32)
 	assert u32(SubstituteKind.pattern) == 0
