@@ -79,6 +79,10 @@ fn test_descriptor_hash_exact_size_bits() {
 
 // test_fontconfig tests basic fontconfig discovery.
 fn test_fontconfig() {
+	// Source: skipped unless the build uses the fontconfig_freetype backend.
+	if Backend.selected_() != .fontconfig_freetype {
+		return
+	}
 	mut fc := FontconfigDiscovery.init()
 	defer { fc.deinit() }
 	mut it := fc.discover(Descriptor{ family: 'monospace', size: 12 }) or {
@@ -103,6 +107,10 @@ fn test_fontconfig() {
 
 // test_fontconfig_codepoint tests fontconfig discovery for a specific codepoint.
 fn test_fontconfig_codepoint() {
+	// Source: skipped unless the build uses the fontconfig_freetype backend.
+	if Backend.selected_() != .fontconfig_freetype {
+		return
+	}
 	mut fc := FontconfigDiscovery.init()
 	defer { fc.deinit() }
 	mut it := fc.discover(Descriptor{ codepoint: u32(0x41), size: 12 }) or {
