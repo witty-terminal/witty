@@ -35,7 +35,8 @@ fn TmpResourcesDir.init(shell Shell) !TmpResourcesDir {
 	relative_shell_path := 'shell-integration/${shell_name}'
 	os.mkdir_all(os.join_path(tmp_path, relative_shell_path))!
 
-	shell_path := os.join_path(tmp_path, relative_shell_path)
+	// Like Ghostty, the shell resources hang off the base with a slash.
+	shell_path := '${tmp_path}/${relative_shell_path}'
 
 	if shell == .bash {
 		bash_script := os.join_path(tmp_path, 'shell-integration/bash/witty.bash')
@@ -406,7 +407,7 @@ fn test_xdg_empty() {
 	assert setup_xdg_data_dirs(res.path, mut env) == true
 
 	assert env['GHOSTTY_SHELL_INTEGRATION_XDG_DIR'] == '${res.path}/shell-integration'
-	assert env['XDG_DATA_DIRS'] == '${res.path}/shell-integration:/usr/local/share:/usr/share'
+	assert env['XDG_DATA_DIRS'] == '${res.path}/shell-integration${os.path_delimiter}/usr/local/share:/usr/share'
 }
 
 fn test_xdg_existing() {
@@ -420,7 +421,7 @@ fn test_xdg_existing() {
 	assert setup_xdg_data_dirs(res.path, mut env) == true
 
 	assert env['GHOSTTY_SHELL_INTEGRATION_XDG_DIR'] == '${res.path}/shell-integration'
-	assert env['XDG_DATA_DIRS'] == '${res.path}/shell-integration:/opt/share'
+	assert env['XDG_DATA_DIRS'] == '${res.path}/shell-integration${os.path_delimiter}/opt/share'
 }
 
 fn test_xdg_missing_resources() {
