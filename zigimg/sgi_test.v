@@ -25,7 +25,15 @@ fn test_sgi_direct_file_rle_retains_unwritten_output_and_retry_state() {
 	codec.uncompress_bitmap(mut reader, mut output)!
 	assert output == [u8(0x12), 0x34, 165, 165, 165, 165]
 	assert reader.get_pos() == 14 && reader.buffered_len() == 0
-	assert buffer == [u8(165), 165, 165]
+	// Darwin pread (and Windows ReadFile) fill only the caller's destination for
+	// these direct reads. preadv also fills the unused buffer vector, which keeps
+	// the bytes after the RLE header even though none of them stay buffered.
+	expected_buffer := $if macos || windows {
+		[u8(165), 165, 165]
+	} $else {
+		[u8(127), 129, 0x12]
+	}
+	assert buffer == expected_buffer
 	mut failed := false
 	codec.uncompress_bitmap(mut reader, mut output) or {
 		assert err.msg() == 'EndOfStream'
@@ -34,7 +42,7 @@ fn test_sgi_direct_file_rle_retains_unwritten_output_and_retry_state() {
 	assert failed
 	assert output == [u8(0x12), 0x34, 165, 165, 165, 165]
 	assert reader.get_pos() == 14 && reader.buffered_len() == 0
-	assert buffer == [u8(165), 165, 165] && os.read_bytes(path)! == data
+	assert buffer == expected_buffer && os.read_bytes(path)! == data
 }
 
 fn test_sgi_file_no_op_writers_preserve_pending_prefix_until_caller_flush() {
