@@ -38,7 +38,7 @@ fn test_manpage_generators_cover_all_translated_records() {
 	assert config_file.contains('**`font-family-bold`**\n\n')
 
 	keybinds := gen_keybind_actions()
-	assert keybinds.count('**`') == 83
+	assert keybinds.count('**`') == 82
 	assert keybinds.contains('**`ignore`**')
 	assert keybinds.contains('**`crash`**')
 

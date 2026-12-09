@@ -5,16 +5,16 @@ fn test_binding_source_tag_layouts_and_ordinals() {
 	assert sizeof(TriggerKeyTag) == 4
 	assert [TriggerKeyTag.physical, .unicode, .catch_all].map(i32(it)) == [i32(0), 1, 2]
 
-	// Action is a source-inferred 83-case tagged union (u7 in Zig).
+	// Action is a source-inferred 82-case tagged union (u7 in Zig).
 	assert sizeof(ActionTag) == 1
 	mut action_count := 0
 	$for enum_value in ActionTag.values {
 		assert u8(enum_value.value) == u8(action_count)
 		action_count++
 	}
-	assert action_count == 83
+	assert action_count == 82
 	assert u8(ActionTag.ignore) == 0
-	assert u8(ActionTag.crash) == 82
+	assert u8(ActionTag.crash) == 81
 
 	assert sizeof(SplitDirection) == 1
 	assert [SplitDirection.right, .down, .left, .up, .auto_].map(u8(it)) == [u8(0), 1, 2, 3, 4]
