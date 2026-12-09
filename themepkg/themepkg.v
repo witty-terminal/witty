@@ -93,6 +93,9 @@ pub:
 // return none.
 pub fn open(theme string, mut diags diagnostics.DiagnosticList) ?OpenResult {
 	if os.is_abs_path(theme) {
+		if reject_windows_directory(theme, theme, mut diags) {
+			return none
+		}
 		mut file := open_absolute(theme, mut diags) or { return none }
 		file_stat := os.stat(theme) or {
 			file.close()
@@ -130,6 +133,9 @@ pub fn open(theme string, mut diags diagnostics.DiagnosticList) ?OpenResult {
 			theme
 		}
 		path := os.join_path(location.dir, filename)
+		if reject_windows_directory(theme, path, mut diags) {
+			return none
+		}
 		mut file := os.open(path) or {
 			if err.code() == int(C.ENOENT) {
 				continue
@@ -168,6 +174,21 @@ pub fn open(theme string, mut diags diagnostics.DiagnosticList) ?OpenResult {
 		})
 	}
 	return none
+}
+
+// reject_windows_directory reports a theme path that is a directory on Windows,
+// where opening a directory fails outright instead of yielding a handle that
+// the file type check after opening rejects.
+fn reject_windows_directory(theme string, path string, mut diags diagnostics.DiagnosticList) bool {
+	$if windows {
+		if os.is_dir(path) {
+			diags.append(diagnostics.Diagnostic{
+				message: 'not reading theme from "${theme}": it is a directory'
+			})
+			return true
+		}
+	}
+	return false
 }
 
 // open_absolute opens an absolute theme path and translates filesystem errors

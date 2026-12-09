@@ -28,8 +28,22 @@ fn test_location_user_uses_translated_xdg_resolution() {
 	assert Location.user.dir() or { '' } == os.join_path('/tmp/witty-theme-xdg', 'witty', 'themes')
 
 	os.unsetenv('XDG_CONFIG_HOME')
-	os.setenv('HOME', '/tmp/witty-theme-home/', true)
-	assert Location.user.dir() or { '' } == os.join_path('/tmp/witty-theme-home/', '.config', 'witty', 'themes')
+	$if windows {
+		// Windows falls back to LOCALAPPDATA instead of the home directory.
+		previous_local := os.getenv_opt('LOCALAPPDATA')
+		defer {
+			if value := previous_local {
+				os.setenv('LOCALAPPDATA', value, true)
+			} else {
+				os.unsetenv('LOCALAPPDATA')
+			}
+		}
+		os.setenv('LOCALAPPDATA', '/tmp/witty-theme-local/', true)
+		assert Location.user.dir() or { '' } == os.join_path('/tmp/witty-theme-local/', 'witty', 'themes')
+	} $else {
+		os.setenv('HOME', '/tmp/witty-theme-home/', true)
+		assert Location.user.dir() or { '' } == os.join_path('/tmp/witty-theme-home/', '.config', 'witty', 'themes')
+	}
 }
 
 fn test_location_iterator_order_and_reset() {
