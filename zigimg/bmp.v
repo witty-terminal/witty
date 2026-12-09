@@ -438,8 +438,8 @@ pub fn BMP.write_image(mut stream WriteStream, image ImageUnmanaged, options Bmp
 pub fn (codec BMP) write(mut stream WriteStream, pixels PixelStorage) ! {
 	stream.write_all(bmp_file_header_bytes(codec.file_header))!
 	match codec.info_header {
-		BitmapInfoHeaderV4 { stream.write_all(bmp_info_header_bytes(codec.info_header))! }
-		BitmapInfoHeaderV5 { stream.write_all(bmp_info_header_bytes(codec.info_header))! }
+		BitmapInfoHeaderV4 { stream.write_all(bmp_info_header_bytes[BitmapInfoHeaderV4](codec.info_header))! }
+		BitmapInfoHeaderV5 { stream.write_all(bmp_info_header_bytes[BitmapInfoHeaderV5](codec.info_header))! }
 		else { return error('InvalidData') }
 	}
 
