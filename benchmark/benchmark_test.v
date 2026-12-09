@@ -211,7 +211,14 @@ fn test_data_benchmarks_process_input() {
 		os.rm(path) or {}
 	}
 	quoted := '"${path}"'
-	run_cli('codepoint-width', '--mode=wcwidth --data=${quoted}')!
+	$if windows {
+		// wcwidth(3) is POSIX; the Windows step fails the benchmark.
+		mut failed := false
+		run_cli('codepoint-width', '--mode=wcwidth --data=${quoted}') or { failed = true }
+		assert failed
+	} $else {
+		run_cli('codepoint-width', '--mode=wcwidth --data=${quoted}')!
+	}
 	run_cli('codepoint-width', '--mode=table --data=${quoted}')!
 	run_cli('codepoint-width', '--mode=simd --data=${quoted}')!
 	run_cli('grapheme-break', '--mode=noop --data=${quoted}')!
