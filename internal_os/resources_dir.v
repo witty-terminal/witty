@@ -128,11 +128,11 @@ fn resources_dir_from_exe(exe_path string) ResourcesDir {
 }
 
 // maybe_dir checks if "base/sub/suffix" exists and returns "base/sub" when
-// it does. This translates Ghostty's maybeDir helper.
+// it does. This translates Ghostty's maybeDir helper; the result uses the
+// platform separator, like the resources path joined onto it.
 pub fn maybe_dir(base string, sub string, suffix string) ?string {
-	path := '${base}/${sub}/${suffix}'
-	if os.exists(path) {
-		return '${base}/${sub}'
+	if os.exists(os.join_path(base, sub, suffix)) {
+		return os.join_path(base, sub)
 	}
 	return none
 }
