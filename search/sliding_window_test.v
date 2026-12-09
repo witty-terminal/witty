@@ -340,7 +340,7 @@ fn sliding_test_node(lines []string, wraps []bool, cols u16, serial u64) &termin
 	mut page := terminal.Page.init(terminal.PageCapacity{
 		cols: cols
 		rows: u16(lines.len)
-	})!
+	}) or { panic(err) }
 	page.size.rows = u16(lines.len)
 	for y, line in lines {
 		for x, cp in line.runes() {
