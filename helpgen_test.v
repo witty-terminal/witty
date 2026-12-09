@@ -23,7 +23,7 @@ fn test_helpgen_extracts_keybind_docs() {
 	assert help.entries.len == 82
 	ignore := help.entries.filter(it.name == 'ignore')
 	assert ignore.len == 1
-	assert ignore[0].text.contains('Ghostty will not process this combination')
+	assert ignore[0].text.contains('Witty will not process this combination')
 	assert help.entries.any(it.name == 'crash')
 }
 
