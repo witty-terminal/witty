@@ -627,9 +627,12 @@ fn test_ensure_locale_initializes_libc() {
 }
 
 fn test_xdg_directories_with_cached_home() {
-	assert config(Options{ home: '/Users/test' })! == '/Users/test/.config'
-	assert cache(Options{ home: '/Users/test', subdir: 'ghostty' })! == '/Users/test/.cache/ghostty'
-	assert state(Options{ home: '/Users/test', subdir: 'ghostty' })! == '/Users/test/.local/state/ghostty'
+	// The directories are joined with the host separator.
+	assert config(Options{ home: '/Users/test' })! == os.join_path('/Users/test', '.config')
+	assert cache(Options{ home: '/Users/test', subdir: 'ghostty' })! == os.join_path('/Users/test',
+		'.cache', 'ghostty')
+	assert state(Options{ home: '/Users/test', subdir: 'ghostty' })! == os.join_path('/Users/test',
+		'.local', 'state', 'ghostty')
 }
 
 fn test_xdg_empty_environment_falls_back_to_home() {
@@ -647,10 +650,25 @@ fn test_xdg_empty_environment_falls_back_to_home() {
 			os.unsetenv('XDG_CACHE_HOME')
 		}
 	}
-	os.setenv('HOME', '/tmp/witty-test-home', true)
 	os.setenv('XDG_CACHE_HOME', '', true)
-	assert cache(Options{})! == '/tmp/witty-test-home/.cache'
-	assert cache(Options{ subdir: 'ghostty' })! == '/tmp/witty-test-home/.cache/ghostty'
+	$if windows {
+		// Windows falls back to LOCALAPPDATA before the home directory.
+		old_local := os.getenv_opt('LOCALAPPDATA')
+		defer {
+			if value := old_local {
+				os.setenv('LOCALAPPDATA', value, true)
+			} else {
+				os.unsetenv('LOCALAPPDATA')
+			}
+		}
+		os.setenv('LOCALAPPDATA', '/tmp/witty-test-local', true)
+		assert cache(Options{})! == '/tmp/witty-test-local'
+		assert cache(Options{ subdir: 'ghostty' })! == os.join_path('/tmp/witty-test-local', 'ghostty')
+	} $else {
+		os.setenv('HOME', '/tmp/witty-test-home', true)
+		assert cache(Options{})! == '/tmp/witty-test-home/.cache'
+		assert cache(Options{ subdir: 'ghostty' })! == '/tmp/witty-test-home/.cache/ghostty'
+	}
 }
 
 fn test_parse_terminal_exec() {
