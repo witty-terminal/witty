@@ -461,7 +461,7 @@ pub fn PngCustomReaderOptions1.init[P](processor P) PngCustomReaderOptions1[P] {
 	return png_custom_reader_options1_init[P](processor)
 }
 
-pub fn (mut options PngCustomReaderOptions1[P]) get[P]() PngReaderOptions {
+pub fn (mut options PngCustomReaderOptions1[P]) get() PngReaderOptions {
 	options.processors[0] = options.processor.processor()
 	mut processors := []PngReaderProcessor{}
 	unsafe {
@@ -493,7 +493,7 @@ pub fn PngCustomReaderOptions2.init[P, Q](processor1 P, processor2 Q) PngCustomR
 	return png_custom_reader_options2_init[P, Q](processor1, processor2)
 }
 
-pub fn (mut options PngCustomReaderOptions2[P, Q]) get[P, Q]() PngReaderOptions {
+pub fn (mut options PngCustomReaderOptions2[P, Q]) get() PngReaderOptions {
 	options.processors[0] = options.processor1.processor()
 	options.processors[1] = options.processor2.processor()
 	mut processors := []PngReaderProcessor{}

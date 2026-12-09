@@ -71,7 +71,7 @@ fn png_chunk_buffer_bytes[B](mut buffer B) []u8 {
 	}
 }
 
-pub fn (mut writer PngChunkWriter[B, W]) flush[B, W]() ! {
+pub fn (mut writer PngChunkWriter[B, W]) flush() ! {
 	writer.unbuffered_writer.write_int(u32(writer.end), BigEndian{})! // Source truncates usize to u32.
 	mut section := unsafe { writer.section_id[..] }
 	mut crc := crc32.sum(section)
@@ -85,7 +85,7 @@ pub fn (mut writer PngChunkWriter[B, W]) flush[B, W]() ! {
 	writer.end = 0
 }
 
-pub fn (mut writer PngChunkWriter[B, W]) write[B, W](bytes []u8) !uint {
+pub fn (mut writer PngChunkWriter[B, W]) write(bytes []u8) !uint {
 	mut storage := png_chunk_buffer_bytes[B](mut writer.buf)
 	if writer.end > ~uint(0) - uint(bytes.len) { panic('integer overflow') }
 	if writer.end + uint(bytes.len) > uint(storage.len) {

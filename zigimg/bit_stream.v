@@ -92,7 +92,7 @@ pub fn (mut stream BitReader[E]) read_bits_tuple[E, T](num u16) !(T, u16) {
 	return bit_value_from_bits[T](bit_working_value[T](out)), num
 }
 
-fn (mut stream BitReader[E]) remove_bits[E](num u8) u8 {
+fn (mut stream BitReader[E]) remove_bits(num u8) u8 {
 	if num > stream.count { panic('integer overflow') }
 	if num == 8 {
 		stream.count = 0
@@ -113,7 +113,7 @@ fn (mut stream BitReader[E]) remove_bits[E](num u8) u8 {
 	return bits
 }
 
-pub fn (mut stream BitReader[E]) align_to_byte[E]() {
+pub fn (mut stream BitReader[E]) align_to_byte() {
 	bit_check_endian[E]()
 	stream.bits = 0
 	stream.count = 0
@@ -171,7 +171,7 @@ pub fn (mut stream BitWriter[E]) write_bits[E, T](value T, num u16) ! {
 	stream.add_bits(u8(input), u8(in_count))
 }
 
-fn (mut stream BitWriter[E]) add_bits[E](bits u8, num u8) {
+fn (mut stream BitWriter[E]) add_bits(bits u8, num u8) {
 	if num == 8 {
 		stream.bits = bits
 	} else {
@@ -189,7 +189,7 @@ fn (mut stream BitWriter[E]) add_bits[E](bits u8, num u8) {
 	stream.count += num
 }
 
-pub fn (mut stream BitWriter[E]) flush_bits[E]() ! {
+pub fn (mut stream BitWriter[E]) flush_bits() ! {
 	bit_check_endian[E]()
 	if stream.count == 0 { return }
 	if endian_is_big[E]() {

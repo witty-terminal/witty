@@ -10,7 +10,7 @@ pub mut:
 	storage B
 }
 
-pub fn (mut buffer FixedStorage[T, B]) resize[T, B](size uint) {
+pub fn (mut buffer FixedStorage[T, B]) resize(size uint) {
 	$if B.indirections >= 0 && (B.unaliased_typ is []T) {
 		if buffer.storage.len != 0 {
 			panic('FixedStorage zero-capacity adapter requires empty storage')
@@ -48,7 +48,7 @@ pub mut:
 	storage [8]T
 }
 
-pub fn (mut buffer FixedStorage8[T]) resize[T](size uint) {
+pub fn (mut buffer FixedStorage8[T]) resize(size uint) {
 	if size > 8 { panic('index out of bounds: index ${size}, len 8') }
 	mut data := []T{}
 	unsafe {
@@ -68,7 +68,7 @@ pub mut:
 	storage [256]T
 }
 
-pub fn (mut buffer FixedStorage256[T]) resize[T](size uint) {
+pub fn (mut buffer FixedStorage256[T]) resize(size uint) {
 	if size > 256 { panic('index out of bounds: index ${size}, len 256') }
 	mut data := []T{}
 	unsafe {

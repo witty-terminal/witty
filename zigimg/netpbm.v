@@ -137,7 +137,7 @@ pub fn Netpbm.write_image[T](mut stream WriteStream, image ImageUnmanaged, optio
 	codec.write(mut stream, image.pixels)!
 }
 
-pub fn (codec Netpbm[T]) pixel_format[T]() !PixelFormat {
+pub fn (codec Netpbm[T]) pixel_format() !PixelFormat {
 	return match codec.header.format {
 		.bitmap {
 			PixelFormat.grayscale1
@@ -155,7 +155,7 @@ pub fn (codec Netpbm[T]) pixel_format[T]() !PixelFormat {
 	}
 }
 
-pub fn (mut codec Netpbm[T]) read[T](mut stream ReadStream) !PixelStorage {
+pub fn (mut codec Netpbm[T]) read(mut stream ReadStream) !PixelStorage {
 	// The pinned generic reader accepts all P1..P6 headers, independently of T.
 	codec.header = parse_netpbm_header(mut stream)!
 	header := codec.header
@@ -228,7 +228,7 @@ pub fn (mut codec Netpbm[T]) read[T](mut stream ReadStream) !PixelStorage {
 	return pixels
 }
 
-pub fn (mut codec Netpbm[T]) write[T](mut stream WriteStream, pixels PixelStorage) ! {
+pub fn (mut codec Netpbm[T]) write(mut stream WriteStream, pixels PixelStorage) ! {
 	header := codec.header
 	if header.format != netpbm_kind[T]() { return error('Unsupported') }
 	number := int(header.format) + 1 + if header.binary { 3 } else { 0 }

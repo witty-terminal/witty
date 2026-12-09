@@ -37,11 +37,11 @@ pub fn LzwDecoder.init[E](initial_code_size u8, early_change u8) !LzwDecoder[E] 
 	return lzw_decoder_init[E](initial_code_size, early_change)!
 }
 
-pub fn (mut decoder LzwDecoder[E]) deinit[E]() {
+pub fn (mut decoder LzwDecoder[E]) deinit() {
 	decoder.dictionary.clear()
 }
 
-fn (mut decoder LzwDecoder[E]) reset_dictionary[E]() ! {
+fn (mut decoder LzwDecoder[E]) reset_dictionary() ! {
 	decoder.dictionary.clear()
 	decoder.code_size = decoder.initial_code_size
 	if decoder.initial_code_size > 15 { panic('integer does not fit in destination type') }
@@ -54,7 +54,7 @@ fn (mut decoder LzwDecoder[E]) reset_dictionary[E]() ! {
 	// The pinned reset leaves previous_code and the partial-input fields alone.
 }
 
-fn (mut decoder LzwDecoder[E]) advance_code[E](bits_to_read u8) u8 {
+fn (mut decoder LzwDecoder[E]) advance_code(bits_to_read u8) u8 {
 	if decoder.next_code == 8191 { panic('integer overflow') }
 	decoder.next_code++
 	if decoder.code_size == 255 { panic('integer overflow') }
@@ -69,7 +69,7 @@ fn (mut decoder LzwDecoder[E]) advance_code[E](bits_to_read u8) u8 {
 	return bits_to_read
 }
 
-pub fn (mut decoder LzwDecoder[E]) decode[E](mut reader ReadStream, mut writer WriteStream) ! {
+pub fn (mut decoder LzwDecoder[E]) decode(mut reader ReadStream, mut writer WriteStream) ! {
 	mut bit_reader := BitReader[E]{
 		reader: unsafe { &reader }
 	}

@@ -66,19 +66,19 @@ pub fn Matrix.from_array[B, A](values A) Matrix[B] {
 	}
 }
 
-pub fn (value Matrix[B]) determinant[B]() f32 {
+pub fn (value Matrix[B]) determinant() f32 {
 	return matrix_determinant(value, matrix_dimension(value.matrix))
 }
 
-pub fn (value Matrix[B]) inverse[B]() Matrix[B] {
+pub fn (value Matrix[B]) inverse() Matrix[B] {
 	return matrix_inverse(value, matrix_dimension(value.matrix))
 }
 
-pub fn (value Matrix[B]) transpose[B]() Matrix[B] {
+pub fn (value Matrix[B]) transpose() Matrix[B] {
 	return matrix_transpose(value, matrix_dimension(value.matrix))
 }
 
-pub fn (value Matrix[B]) mul[B](right Matrix[B]) Matrix[B] {
+pub fn (value Matrix[B]) mul(right Matrix[B]) Matrix[B] {
 	return matrix_mul(value, right, matrix_dimension(value.matrix))
 }
 
