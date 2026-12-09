@@ -168,7 +168,11 @@ fn canonicalize_locale_enabled(mut buffer []u8, locale string) !string {
 	if buffer.len < math.max(16, locale.len + 1) { return error('NoSpaceLeft') }
 	copy(mut buffer[..locale.len], locale.bytes())
 	buffer[locale.len] = 0
-	C._libintl_locale_name_canonicalize(unsafe { &char(buffer.data) })
+	// Only the linked GNU libintl (macOS archive, FreeBSD -lintl) exports the
+	// gnulib canonicalizer; glibc does not. Ghostty only calls it on macOS.
+	$if macos || ios || freebsd {
+		C._libintl_locale_name_canonicalize(unsafe { &char(buffer.data) })
+	}
 	mut len := 0
 	for len < buffer.len && buffer[len] != 0 { len++ }
 	return buffer[..len].bytestr()
