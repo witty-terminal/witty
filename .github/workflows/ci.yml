@@ -5,6 +5,11 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      v_ref:
+        description: V commit or branch to build instead of the pinned one
+        type: string
+        default: ''
   workflow_call:
     inputs:
       release_tag:
@@ -17,14 +22,28 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ inputs.release_tag }}
+  WITTY_V_REF: ${{ inputs.v_ref }}
   V_C_ERROR_BUG_REPORT_DISABLED: '1'
   V_MACOS_V3_NO_FALLBACK: '1'
+  WITTY_BUILD_VERBOSE: '1'
   VFLAGS: -cc clang
 
 jobs:
   macos:
-    runs-on: macos-15
-    timeout-minutes: 120
+    name: macos (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The arm64 runner builds the released universal app.
+          - runner: macos-15
+            arch: arm64
+            release: true
+          - runner: macos-15-intel
+            arch: x86_64
+            release: false
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
@@ -79,17 +98,29 @@ jobs:
             sips -g format "$smoke_dir/terminal.png" | grep -E '^  format: png$'
           fi
       - name: Package release
-        if: inputs.release_tag != ''
+        if: inputs.release_tag != '' && matrix.release
         run: tar -czf "$RUNNER_TEMP/witty-macos-universal.tar.gz" -C "$RUNNER_TEMP" witty
       - uses: actions/upload-artifact@v7
+        if: matrix.release || inputs.release_tag == ''
         with:
-          name: witty-macos
+          name: ${{ matrix.release && 'witty-macos' || format('witty-macos-{0}', matrix.arch) }}
           path: ${{ inputs.release_tag != '' && format('{0}/witty-macos-universal.tar.gz', runner.temp) || format('{0}/witty', runner.temp) }}
           if-no-files-found: ${{ inputs.release_tag != '' && 'error' || 'warn' }}
+      - name: Test
+        run: bash .github/scripts/ci-test.sh
 
   linux:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    name: linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
@@ -131,25 +162,41 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: linux-screenshot-diagnostics
+          name: linux-${{ matrix.arch }}-screenshot-diagnostics
           path: ${{ runner.temp }}/linux-screenshot-smoke
           if-no-files-found: ignore
       - name: Package release
         if: inputs.release_tag != ''
-        run: tar -czf "$RUNNER_TEMP/witty-linux-x86_64.tar.gz" -C "$RUNNER_TEMP" witty
+        run: tar -czf "$RUNNER_TEMP/witty-linux-${{ matrix.arch }}.tar.gz" -C "$RUNNER_TEMP" witty
       - uses: actions/upload-artifact@v7
         with:
-          name: witty-linux
-          path: ${{ inputs.release_tag != '' && format('{0}/witty-linux-x86_64.tar.gz', runner.temp) || format('{0}/witty', runner.temp) }}
+          name: witty-linux-${{ matrix.arch }}
+          path: ${{ inputs.release_tag != '' && format('{0}/witty-linux-{1}.tar.gz', runner.temp, matrix.arch) || format('{0}/witty', runner.temp) }}
           if-no-files-found: ${{ inputs.release_tag != '' && 'error' || 'warn' }}
+      - name: Test
+        run: xvfb-run -a -s "-screen 0 1440x900x24" bash .github/scripts/ci-test.sh
 
   windows:
-    runs-on: windows-2022
-    timeout-minutes: 120
+    name: windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            arch: x86_64
+            cc: gcc
+          # The image's MinGW gcc is x86_64; LLVM MinGW builds native arm64.
+          - runner: windows-11-arm
+            arch: aarch64
+            cc: clang
     env:
-      # tools/build itself is compiled with MinGW gcc: clang's default MSVC
-      # target hits MSVC-only intrinsics (_udiv128) in V's runtime.
-      VFLAGS: -cc gcc
+      # On x86_64, tools/build itself is compiled with MinGW gcc: clang's
+      # default MSVC target hits MSVC-only intrinsics (_udiv128) in V's runtime.
+      # LLVM MinGW's clang targets aarch64-w64-windows-gnu by default.
+      VFLAGS: -cc ${{ matrix.cc }}
+      V_BOOTSTRAP_CC: ${{ matrix.cc }}
       # The build driver passes clang target triples (x86_64-w64-windows-gnu)
       # to the native and VT compiles, so those need clang.
       CC: clang
@@ -159,6 +206,20 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+      - name: Install LLVM MinGW
+        if: matrix.arch == 'aarch64'
+        run: |
+          release=20261202
+          name=llvm-mingw-$release-ucrt-aarch64
+          curl --fail --location --silent --show-error --output "$RUNNER_TEMP/$name.zip" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/$release/$name.zip"
+          echo "cd0f47fbc4ce22b9b584fc57e0b9a0107fca4230c462c26302415834fa880d0a  $RUNNER_TEMP/$name.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/$name.zip" -d "$RUNNER_TEMP"
+          # Only bin: busybox/ would shadow Git Bash's tools.
+          cygpath -w "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
+          # The target-prefixed wrapper preprocesses with the MinGW sysroot.
+          echo "RC=aarch64-w64-mingw32-windres" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/$name/bin/clang" -dumpmachine
       - name: Install V
         run: bash .github/scripts/install-v.sh
       - name: Install UI2
@@ -174,8 +235,15 @@ jobs:
         run: |
           exe="$RUNNER_TEMP/witty/bin/witty.exe"
           test -f "$exe"
-          "$exe" --version > "$RUNNER_TEMP/witty-version"
+          status=0
+          "$exe" --version > "$RUNNER_TEMP/witty-version" 2>&1 || status=$?
           cat "$RUNNER_TEMP/witty-version"
+          if [[ $status -ne 0 ]]; then
+            # Missing DLLs exit with 0xC0000135 and print nothing.
+            printf 'witty.exe --version exited with %s\n' "$status"
+            objdump -p "$exe" | grep 'DLL Name' || true
+            exit "$status"
+          fi
           grep -E 'app runtime +: ui2$' "$RUNNER_TEMP/witty-version"
           test -f "$RUNNER_TEMP/witty/lib/libwitty-vt.dll"
           test -z "$(find "$RUNNER_TEMP/witty" -iname '*ghostty*' -print -quit)"
@@ -188,10 +256,12 @@ jobs:
           New-Item -ItemType Directory -Path "$vt/share" -Force | Out-Null
           Copy-Item -Recurse "$install/include", "$install/lib" $vt
           Copy-Item -Recurse "$install/share/pkgconfig" "$vt/share"
-          Compress-Archive -Path $install -DestinationPath "$env:RUNNER_TEMP/witty-windows-x86_64.zip"
-          Compress-Archive -Path $vt -DestinationPath "$env:RUNNER_TEMP/witty-vt-windows-x86_64.zip"
+          Compress-Archive -Path $install -DestinationPath "$env:RUNNER_TEMP/witty-windows-${{ matrix.arch }}.zip"
+          Compress-Archive -Path $vt -DestinationPath "$env:RUNNER_TEMP/witty-vt-windows-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@v7
         with:
-          name: witty-windows
-          path: ${{ inputs.release_tag != '' && format('{0}/witty*-windows-x86_64.zip', runner.temp) || format('{0}/witty', runner.temp) }}
+          name: witty-windows-${{ matrix.arch }}
+          path: ${{ inputs.release_tag != '' && format('{0}/witty*-windows-{1}.zip', runner.temp, matrix.arch) || format('{0}/witty', runner.temp) }}
           if-no-files-found: ${{ inputs.release_tag != '' && 'error' || 'warn' }}
+      - name: Test
+        run: bash .github/scripts/ci-test.sh
