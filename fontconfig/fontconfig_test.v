@@ -3,7 +3,7 @@ module fontconfig
 import os
 
 // The bundled fontconfig is built with Linux default paths (/etc/fonts).
-// Where that config is absent (macOS), point the library at a test-local
+// Where that config is absent (macOS, Windows), point the library at a test-local
 // config that scans the platform font directories.
 fn testsuite_begin() {
 	if os.getenv('FONTCONFIG_FILE') != '' || os.exists('/etc/fonts/fonts.conf') {
@@ -11,8 +11,12 @@ fn testsuite_begin() {
 	}
 	dir := os.join_path(os.temp_dir(), 'witty-fontconfig-test-${os.getpid()}')
 	os.mkdir_all(dir) or { panic(err) }
-	dirs := ['/System/Library/Fonts', '/Library/Fonts', '/usr/share/fonts',
-		'/usr/local/share/fonts'].filter(os.is_dir(it))
+	mut candidates := ['/System/Library/Fonts', '/Library/Fonts', '/usr/share/fonts',
+		'/usr/local/share/fonts']
+	if windir := os.getenv_opt('WINDIR') {
+		candidates << os.join_path(windir, 'Fonts')
+	}
+	dirs := candidates.filter(os.is_dir(it))
 	conf := os.join_path(dir, 'fonts.conf')
 	os.write_file(conf, '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n' +
 		dirs.map('  <dir>${it}</dir>\n').join('') + '  <cachedir>${dir}/cache</cachedir>\n</fontconfig>\n') or {
