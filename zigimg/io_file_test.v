@@ -413,7 +413,13 @@ fn test_file_reader_preserves_positional_start_read_ahead_and_seek_by_workaround
 	assert reader.get_end_pos()! == 26
 	assert reader.take(5)!.bytestr() == '01234'
 	assert reader.file_pos == 8 && reader.get_pos() == 5
-	assert file.tell()! == 7
+	$if windows {
+		// ReadFile with an OVERLAPPED offset on a synchronous handle also moves the
+		// handle's file pointer to the end of that positional read.
+		assert file.tell()! == 8
+	} $else {
+		assert file.tell()! == 7
+	}
 	reader.seek_by(4)!
 	assert reader.get_pos() == 12 // source uses physical pos, not logical pos
 	assert reader.take(2)!.bytestr() == 'cd'
