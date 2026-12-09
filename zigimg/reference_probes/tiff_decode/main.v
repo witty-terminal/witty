@@ -83,7 +83,7 @@ fn initialize(mut pixels zigimg.PixelStorage) {
 		}
 		zigimg.IndexedStorage8 {
 			for mut index in pixels.indices {
-				index = 0xa5
+				index = u8(0xa5)
 			}
 		}
 		zigimg.Rgb24Pixels {

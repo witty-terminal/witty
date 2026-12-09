@@ -334,7 +334,7 @@ fn png_read_all_data(mut stream ReadStream, header &PngHeaderData, palette []Rgb
 			result_pass_bytes := png_reader_u32_mul(stride, pass_width)
 			deinterlace_stride := png_reader_u8_mul(increments_x[pass], stride)
 			for mut byte in previous {
-				byte = 0
+				byte = u8(0)
 			}
 			dest_x := png_reader_u8_mul(starts_x[pass], stride)
 			mut dest_y := starts_y[pass]

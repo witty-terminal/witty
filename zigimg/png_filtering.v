@@ -74,7 +74,7 @@ fn png_fill_scanline(pixels PixelStorage, mut scanline []u8, y uint, width uint)
 	match depth {
 		1, 2, 4 {
 			for mut byte in scanline {
-				byte = 0
+				byte = u8(0)
 			}
 			mut destination_index := 0
 			mut shift := 8 - int(depth)

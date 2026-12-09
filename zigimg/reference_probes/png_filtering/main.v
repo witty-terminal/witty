@@ -86,7 +86,7 @@ fn trapped(name string) {
 	pixels := zigimg.PixelStorage.init(format, count) or { panic('UNEXPECTED allocation ${err}') }
 	mut source := pixels.as_bytes()
 	for mut byte in source {
-		byte = 0
+		byte = u8(0)
 	}
 	mut bytes := []u8{len: 32, init: 0xa5}
 	mut writer := zigimg.WriteStream.init_memory(mut bytes)
