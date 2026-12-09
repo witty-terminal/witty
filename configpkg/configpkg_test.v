@@ -427,7 +427,9 @@ fn test_preferred_default_file_path_uses_platform_location() ! {
 		}
 	}
 
-	expected := $if macos { default_app_support_path()! } $else { os.join_path('/tmp/witty-config-home', 'witty', 'config.witty') }
+	// On macOS an existing previous or legacy Application Support config on
+	// the host wins over the new default path.
+	expected := $if macos { preferred_app_support_path()! } $else { os.join_path('/tmp/witty-config-home', 'witty', 'config.witty') }
 	assert preferred_default_file_path()! == expected
 }
 
