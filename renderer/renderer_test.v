@@ -1020,11 +1020,19 @@ fn test_rebuild_row_shapes_and_renders_text() ! {
 			terminal.RenderCell{ raw: terminal.CellData.init(u32(`F`)) },
 		]
 	}
-	render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 2]! }, &links)!
+	// Rebuild twice: a shaped run would be cached on its second shape.
+	for _ in 0 .. 2 {
+		render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 2]! }, &links)!
+	}
 	assert render.font_shaper_cache.count() == cache_count
 	assert grid.glyphs.len == 3
 
 	// Leaving preedit in the middle of a run advances the shared cell position.
+	// The cache stores a run only when it is shaped again, so the first shape
+	// of the remaining cells is not cached and the second one is.
+	render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 0]! }, &links)!
+	assert render.font_shaper_cache.count() == cache_count
+	assert grid.glyphs.len == 5
 	render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 0]! }, &links)!
 	assert render.font_shaper_cache.count() == cache_count + 1
 	assert grid.glyphs.len == 5
