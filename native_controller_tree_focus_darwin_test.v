@@ -151,7 +151,12 @@ fn test_queued_window_presentation_survives_collection() {
 	assert !macos.native_window_is_visible(fixture.window)
 	queue_new_controller_show(NewControllerShowTask{controller: fixture.controller}, show_new_controller)
 	gc_collect()
-	C.witty_tree_focus_pump(0.05)
+	for _ in 0 .. 500 {
+		C.witty_tree_focus_pump(0.01)
+		if macos.native_window_is_visible(fixture.window) {
+			break
+		}
+	}
 	assert macos.native_window_is_visible(fixture.window)
 }
 
@@ -168,7 +173,13 @@ fn test_restored_focus_retries_until_the_surface_reaches_its_window() {
 	controller.host.replace_tree(tree)
 	fixture.neutral_responder()
 	gc_collect()
-	C.witty_tree_focus_pump(0.1)
+	// The retry is a delayed main-queue task; wait for it rather than a fixed time.
+	for _ in 0 .. 500 {
+		C.witty_tree_focus_pump(0.01)
+		if C.witty_tree_focus_first_responder(fixture.window) == fixture.second.view {
+			break
+		}
+	}
 	assert C.witty_tree_focus_first_responder(fixture.window) == fixture.second.view
 }
 

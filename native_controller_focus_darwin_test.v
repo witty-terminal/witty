@@ -12,6 +12,27 @@ fn C.witty_controller_focus_test_responder(view voidptr, window voidptr) voidptr
 fn C.witty_controller_focus_test_first_responder(window voidptr) voidptr
 fn C.witty_controller_focus_test_calls() int
 
+
+fn controller_focus_mark_done(context voidptr) {
+	unsafe {
+		*(&bool(context)) = true
+	}
+}
+
+// The main queue is FIFO: once a marker queued now has run, so has every
+// block queued before it.
+fn controller_focus_drain_main_queue() {
+	mut done := false
+	macos.dispatch_main(controller_focus_mark_done, voidptr(&done))
+	for _ in 0 .. 1000 {
+		if done {
+			break
+		}
+		C.witty_controller_focus_test_pump(0.01)
+	}
+	assert done
+}
+
 fn test_close_sibling_tabs_undo_queues_only_window_keying() {
 	macos.app_init()
 	C.witty_controller_focus_test_launch()
@@ -41,6 +62,8 @@ fn test_close_sibling_tabs_undo_queues_only_window_keying() {
 	assert C.witty_controller_focus_test_first_responder(window) == responder
 	macos.focus_native_window(macos.view_window(other))
 	C.witty_controller_focus_test_pump(0.03)
+	// Finish the focus work queued so far before counting refocus calls.
+	controller_focus_drain_main_queue()
 	C.witty_controller_focus_test_track(window)
 	macos.clear_native_undo()
 	macos.native_undo_begin()
