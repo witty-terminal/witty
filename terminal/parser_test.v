@@ -181,7 +181,9 @@ fn test_csi_esc_bracket_1_4_h() {
 	assert d.params.len == 2
 	assert d.params[0] == u16(1)
 	assert d.params[1] == u16(4)
-	assert d.params.data == p.params.data
+	// V copies the parameter slice into the action (build_csi_action clones
+	// explicitly), unlike Ghostty's borrowed parser buffer.
+	assert d.params.data != p.params.data
 }
 
 // ============================================================
@@ -582,8 +584,9 @@ fn test_osc_color_operation_preserves_bel_terminator() {
 	}
 	a := dispatch_actions(p.next(0x07))
 	assert a.len == 1
-	assert (a[0] as osc.Command) is osc.ColorOperationCommand
-	assert ((a[0] as osc.Command) as osc.ColorOperationCommand).terminator == .bel
+	cmd := a[0] as osc.Command
+	assert cmd is osc.ColorOperationCommand
+	assert cmd.terminator == .bel
 }
 
 fn test_osc_kitty_color_preserves_st_terminator() {
@@ -595,8 +598,9 @@ fn test_osc_kitty_color_preserves_st_terminator() {
 	a := dispatch_actions(p.next(0x1b))
 	p.next(u8(`\\`))
 	assert a.len == 1
-	assert (a[0] as osc.Command) is osc.KittyColorOSC
-	assert ((a[0] as osc.Command) as osc.KittyColorOSC).terminator == .st
+	cmd := a[0] as osc.Command
+	assert cmd is osc.KittyColorOSC
+	assert cmd.terminator == .st
 }
 
 fn test_osc_raw_action_preserves_ignored_typed_payload() {
@@ -606,9 +610,10 @@ fn test_osc_raw_action_preserves_ignored_typed_payload() {
 	}
 	a := dispatch_actions(p.next(0x07))
 	assert a.len == 1
-	assert (a[0] as osc.Command) is osc.KittyTextSizing
-	assert ((a[0] as osc.Command) as osc.KittyTextSizing).scale == 2
-	assert ((a[0] as osc.Command) as osc.KittyTextSizing).text == 'hello'
+	cmd := a[0] as osc.Command
+	assert cmd is osc.KittyTextSizing
+	assert cmd.scale == 2
+	assert cmd.text == 'hello'
 }
 
 // ============================================================
