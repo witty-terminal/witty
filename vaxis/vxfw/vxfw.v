@@ -386,7 +386,7 @@ pub fn (surface Surface) trim_height(height u16) Surface {
 			height: height
 		}
 		widget:   surface.widget
-		buffer:   surface.buffer[..length].clone()
+		buffer:   unsafe { surface.buffer[..length] }
 		children: surface.children
 	}
 }
