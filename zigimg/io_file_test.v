@@ -6,14 +6,14 @@ import encoding.hex
 #flag -I @VMODROOT/zigimg/reference_probes/streams
 #include "fixture_shims.h"
 
-fn C.witty_stream_probe_pipe(&int) int
+fn C.witty_stream_probe_pipe(&i32) int
 fn C.witty_stream_probe_close(int) int
 fn C.witty_stream_probe_read(int, &u8, uint) int
 
 #flag -I @VMODROOT/zigimg
 #include "reference_probes/image_pipe/fixture_shims.h"
 
-fn C.witty_image_pipe_open(&int) int
+fn C.witty_image_pipe_open(&i32) int
 fn C.witty_image_pipe_close(int) int
 fn C.witty_image_pipe_valid(int) int
 fn C.witty_image_pipe_write(int, &u8, uint) int
@@ -309,7 +309,7 @@ fn test_public_image_fifo_write_paths_preserve_prefix_and_retry_each_open() {
 }
 
 fn image_pipe_check_public_reader(managed bool, decode bool) ! {
-	mut fds := [2]int{}
+	mut fds := [2]i32{}
 	assert C.witty_image_pipe_open(&fds[0]) == 0
 	defer {
 		C.witty_image_pipe_close(fds[0])
@@ -367,7 +367,7 @@ fn test_public_image_pipe_png_retries_streaming_transition_each_call() {
 		image := ImageUnmanaged.from_raw_pixels(4, 2, raw, .rgb24)!
 		managed := image.to_managed()
 		for use_managed in [false, true] {
-			mut fds := [2]int{}
+			mut fds := [2]i32{}
 			assert C.witty_image_pipe_open(&fds[0]) == 0
 			prefix := 'xyz'.bytes()
 			assert C.witty_image_pipe_write(fds[1], prefix.data, uint(prefix.len)) == prefix.len
@@ -547,7 +547,7 @@ fn test_file_writer_single_byte_retains_source_pending_buffer_on_darwin() {
 
 fn test_pipe_writer_preserves_zero_progress_transition_and_seek_errors() {
 	$if !windows {
-		mut fds := [2]int{}
+		mut fds := [2]i32{}
 		assert C.witty_stream_probe_pipe(&fds[0]) == 0
 		defer {
 			C.witty_stream_probe_close(fds[0])
@@ -572,7 +572,7 @@ fn test_pipe_writer_preserves_zero_progress_transition_and_seek_errors() {
 
 fn test_pipe_writer_flush_retries_mode_transition_with_pending_bytes() {
 	$if !windows {
-		mut fds := [2]int{}
+		mut fds := [2]i32{}
 		assert C.witty_stream_probe_pipe(&fds[0]) == 0
 		defer {
 			C.witty_stream_probe_close(fds[0])
@@ -592,7 +592,7 @@ fn test_pipe_writer_flush_retries_mode_transition_with_pending_bytes() {
 
 fn test_streaming_adapters_exchange_pipe_bytes_without_positional_transition() {
 	$if !windows {
-		mut fds := [2]int{}
+		mut fds := [2]i32{}
 		assert C.witty_stream_probe_pipe(&fds[0]) == 0
 		mut output_closed := false
 		defer {
