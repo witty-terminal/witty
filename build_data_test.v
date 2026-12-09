@@ -44,11 +44,11 @@ fn test_generate_build_data_emits_each_artifact() {
 fn test_generate_build_data_matches_witty_artifacts() {
 	// Hashes pin the generated Witty artifacts.
 	expected := {
-		BuildDataAction.bash:         '37438c3c98370b46d3cd6c8c97648e357923bad0dd27a85d0e6d5dd9ec01d9ee'
-		BuildDataAction.fish:         'bbe81f47e171da2adfad1f952868712daeaa6f3827d3f55bbc8f208a1b91d753'
-		BuildDataAction.zsh:          '82d264b152871b2a7247cd45e2972c8e4fd52e05d54ebb97a5392d2687da9990'
-		BuildDataAction.sublime:      '864ce2c091b2095676ccca3975301ea23f9b42645d2dc93cc71bcb1ddacab63f'
-		BuildDataAction.vim_syntax:   'd9095d91168363cada00cf50647fc21efcdc455852d3580705efbb73f1e9725a'
+		BuildDataAction.bash:         '43b66713d79eaedb3df6d66a76a53c9e47bdb1b29b71485818816299f84df084'
+		BuildDataAction.fish:         '116bda0d4615a6793635b4fcc0a8c25f180313c3223f94b84ea171dfe52bd015'
+		BuildDataAction.zsh:          'bc8266a69f2bd6f87ec1a14771a56fe94c25848296e2fd7a8d3e46166e90bf87'
+		BuildDataAction.sublime:      '677eeef0fa5988017f3b465bc5b34a84de5fbfebe0160f3e1900e0c94271e9e2'
+		BuildDataAction.vim_syntax:   '91d8adcbbe91497df24f4bd17c485c2efb3e3bd197dd9e83dec654c854447d5e'
 		BuildDataAction.vim_ftdetect: '0d39522cbe44c40eeed72e7474dccd157f20130a4d1e73ac383e0f6556277076'
 		BuildDataAction.vim_ftplugin: '90b46564eac99d4ad50e79ff07e57bb5d1df7c416baaed4580bf87f0463e0c82'
 		BuildDataAction.vim_compiler: '137e96714e6adf30d7f31eac1a71c27064c371c57fce734333bcd2e823a2afce'

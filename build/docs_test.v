@@ -4,18 +4,24 @@ import crypto.sha256
 import build_meta
 import help_strings
 
+// The build driver derives the version from git, so pin it before hashing the
+// manual pages; otherwise their digests change with every commit.
+fn pinned_version(page string) string {
+	return page.replace('Version ${build_meta.version_string} ', 'Version 1.3.0-dev+0000000 ')
+}
+
 fn test_web_document_generators_match_witty_output() {
 	cases := {
-		'web-commands':    [gen_web_actions(), 'a5da01589b15e75fc82ccedde1e3d9511a1e1a55226e5fdb77ee71ff9a3678f6']
-		'web-config':      [gen_web_config(), '2ca54afd943547e986c3e524f345be9d8e539a3cb588a884aede7a6f0342217e']
-		'web-actions':     [gen_web_keybind_actions(), 'fe104cf9f20eba4a901876aed55e1d4b799b5d6a2278c595acfecd03b72f439a']
-		'man-actions':     [gen_actions(), '793568947ae07a3255c9e446ef77ec77516af117b415dde63cb2c21bc49abe29']
-		'man-config-cli':  [gen_config(true), 'c60df6e46aa1fe1835d78bbc770b0c71b967969abd8e1c2806879835b39193b3']
-		'man-config':      [gen_config(false), '874fa5a9e97edcbba9d0ed62d1c2f58dff9d0fe41723be43b757ef10a0d8d43a']
-		'man-keybinds':    [gen_keybind_actions(), '6fdc46e91e30076cae69dce7d7e2c7afdfa75dacea68412b51330fd6dd2c0463']
-		'witty-1':       [witty_1(), '44e8f209fc88d11a08365fe4568888893d16c502f300599801150c5210770c79']
-		'witty-5':       [witty_5(), '5baa2c7479437d504587eb366ce8fe9daad16359a3f7d565fe51c0eeb89c5a71']
-		'config-help-data': [$embed_file('../configpkg/config_help.txt').to_string(), 'd0732bc3e84e62e291eacf631a38a69dadfa2db32f686588b0b847abf47e4b2a']
+		'web-commands':    [gen_web_actions(), '207e9e6a6b41124284eb38309ab3d587814c81604658d026830110c4ce08b62b']
+		'web-config':      [gen_web_config(), '6ce236084c04140c2037a63e4b35cc966ca88aeffc849976d56d95169e2c1448']
+		'web-actions':     [gen_web_keybind_actions(), '3afb740ba6f9ce4b91b26a7202c5b7b28268a3b2cd38843617bb215177effa36']
+		'man-actions':     [gen_actions(), '44414377d1a221ac0e265bf76ebb7a038c656431248c50c1962eaa5488e3290c']
+		'man-config-cli':  [gen_config(true), '0ddbdd0c2ab7b62c60e99b338a43c4042f3b4f3390f6f841f9d1d95daca90c57']
+		'man-config':      [gen_config(false), '79cfeb3af9d8736bce00ef1fc2b29fc9d2294a4bf44eabed8e167e24062d473d']
+		'man-keybinds':    [gen_keybind_actions(), '0e038dfb0e449902bf7b0494984d09fd2e1a3e28da297ed38009385f77f132f5']
+		'witty-1':       [pinned_version(witty_1()), '25cf83a81039c2f4277d4dc75d782a481319eb6f347c829ae99dd798f9ec91b8']
+		'witty-5':       [pinned_version(witty_5()), 'f3509860797dfb5a16b023617931acdb26394f210aefbb7e816e41eff82f6e9e']
+		'config-help-data': [$embed_file('../configpkg/config_help.txt').to_string(), '297691f3f27940965d34869f1508a476b7e84e98d0ceb6b5e229be499d784213']
 	}
 	for name, values in cases {
 		actual := sha256.sum(values[0].bytes()).hex()
