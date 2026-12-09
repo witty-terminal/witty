@@ -199,7 +199,12 @@ fn test_environment_access_preserves_missing_and_empty() {
 	assert getenv(key) == none
 	assert getenv_not_empty(key) == none
 	assert setenv(key, '') == 0
-	assert (getenv(key) or { 'missing' }) == ''
+	$if windows {
+		// _putenv_s removes a variable that is set to an empty value.
+		assert getenv(key) == none
+	} $else {
+		assert (getenv(key) or { 'missing' }) == ''
+	}
 	assert getenv_not_empty(key) == none
 	assert setenv(key, 'value') == 0
 	assert (getenv(key) or { '' }) == 'value'
