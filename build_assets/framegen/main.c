@@ -9,14 +9,48 @@
 #define SEPARATOR '\x01'
 #define CHUNK_SIZE 16384
 
-static int filter_frames(const struct dirent *entry) {
-    const char *name = entry->d_name;
+static int is_frame(const char *name) {
     size_t len = strlen(name);
     return len > 4 && strcmp(name + len - 4, ".txt") == 0;
 }
 
-static int compare_frames(const struct dirent **a, const struct dirent **b) {
-    return strcmp((*a)->d_name, (*b)->d_name);
+static int compare_frames(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+// Returns the sorted .txt names in dir, or -1. MinGW's dirent.h has no scandir.
+static int list_frames(const char *dir, char ***out) {
+    DIR *d = opendir(dir);
+    if (!d) {
+        return -1;
+    }
+    char **names = NULL;
+    int n = 0, cap = 0;
+    struct dirent *entry;
+    while ((entry = readdir(d)) != NULL) {
+        if (!is_frame(entry->d_name)) {
+            continue;
+        }
+        if (n == cap) {
+            cap = cap ? cap * 2 : 64;
+            char **grown = realloc(names, cap * sizeof(char *));
+            if (!grown) {
+                closedir(d);
+                return -1;
+            }
+            names = grown;
+        }
+        names[n] = strdup(entry->d_name);
+        if (!names[n]) {
+            closedir(d);
+            return -1;
+        }
+        n++;
+    }
+    closedir(d);
+    qsort(names, n, sizeof(char *), compare_frames);
+    *out = names;
+    return n;
 }
 
 static char *read_file(const char *path, size_t *out_size) {
@@ -54,8 +88,8 @@ int main(int argc, char **argv) {
     const char *frames_dir = argv[1];
     const char *output_file = argv[2];
 
-    struct dirent **namelist;
-    int n = scandir(frames_dir, &namelist, filter_frames, compare_frames);
+    char **namelist = NULL;
+    int n = list_frames(frames_dir, &namelist);
     if (n < 0) {
         fprintf(stderr, "Failed to scan directory %s: %s\n", frames_dir, strerror(errno));
         return 1;
@@ -72,7 +106,7 @@ int main(int argc, char **argv) {
 
     for (int i = 0; i < n; i++) {
         char path[4096];
-        snprintf(path, sizeof(path), "%s/%s", frames_dir, namelist[i]->d_name);
+        snprintf(path, sizeof(path), "%s/%s", frames_dir, namelist[i]);
         
         frame_contents[i] = read_file(path, &frame_sizes[i]);
         if (!frame_contents[i]) {
