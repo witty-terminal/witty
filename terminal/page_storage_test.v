@@ -41,7 +41,8 @@ fn test_page_caller_buffer_and_memcpy_relocation_own_all_storage() ! {
 	assert clone.memory == source.memory
 	// Modify all old storage. No cloned descriptor may keep the old base.
 	source.reinit()
-	mut rows := clone.rows[..2]
+	// A view, not a copy: rotating it must move the clone's row descriptors.
+	mut rows := unsafe { clone.rows[..2] }
 	rotate_row_views(mut rows, false)
 	assert clone.rows[1].cells[0].codepoint() == u32(`A`)
 	assert clone.lookup_grapheme_at(1, 0) or { panic('missing') } == [u32(0x301)]
