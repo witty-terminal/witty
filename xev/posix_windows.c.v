@@ -30,7 +30,7 @@ pub mut:
 	path   [108]u8
 }
 
-pub enum ShutdownHow as int {
+pub enum ShutdownHow as u8 {
 	recv
 	send
 	both
