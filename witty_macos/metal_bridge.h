@@ -12,6 +12,15 @@
 #if !defined(V3CACHE_NATIVE_INTERFACE) || defined(V3CACHE_NATIVE_OWNER)
 #include <dispatch/dispatch.h>
 #include <objc/message.h>
+#ifndef WITTY_OBJC_MSGSEND_STRET
+/* x86_64 returns structs larger than 16 bytes through objc_msgSend_stret;
+ * arm64 has no _stret variant and uses objc_msgSend for every return type. */
+#if defined(__x86_64__)
+#define WITTY_OBJC_MSGSEND_STRET objc_msgSend_stret
+#else
+#define WITTY_OBJC_MSGSEND_STRET objc_msgSend
+#endif
+#endif
 #include <Metal/Metal.h>
 #include <QuartzCore/QuartzCore.h>
 #include <IOSurface/IOSurface.h>
@@ -849,7 +858,7 @@ typedef struct witty_metal_layer_surface_task {
 #if !defined(V3CACHE_NATIVE_INTERFACE) || defined(V3CACHE_NATIVE_OWNER)
 static inline void witty_metal_iosurface_layer_set_surface_task(void* context) {
 	witty_metal_layer_surface_task* task = (witty_metal_layer_surface_task*)context;
-	CGRect bounds = ((CGRect (*)(void*, SEL))objc_msgSend)(task->layer, sel_registerName("bounds"));
+	CGRect bounds = ((CGRect (*)(void*, SEL))WITTY_OBJC_MSGSEND_STRET)(task->layer, sel_registerName("bounds"));
 	double scale = ((double (*)(void*, SEL))objc_msgSend)(task->layer, sel_registerName("contentsScale"));
 	size_t width = (size_t)(bounds.size.width * scale);
 	size_t height = (size_t)(bounds.size.height * scale);

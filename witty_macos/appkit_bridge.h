@@ -1,4 +1,13 @@
 #include "metal_bridge.h"
+#ifndef WITTY_OBJC_MSGSEND_STRET
+/* x86_64 returns structs larger than 16 bytes through objc_msgSend_stret;
+ * arm64 has no _stret variant and uses objc_msgSend for every return type. */
+#if defined(__x86_64__)
+#define WITTY_OBJC_MSGSEND_STRET objc_msgSend_stret
+#else
+#define WITTY_OBJC_MSGSEND_STRET objc_msgSend
+#endif
+#endif
 
 // Private CoreGraphics APIs used by Terminal.app and other terminals to set
 // the blur radius behind a translucent NSWindow.
@@ -34,10 +43,10 @@ static inline void* witty_macos_msg_super_id2(void* obj, void* selector, void* a
 	return ((void* (*)(struct objc_super*, SEL, id, id))objc_msgSendSuper)(&info, (SEL)selector, (id)a, (id)b);
 }
 static inline macos_rect witty_macos_msg_rect_rect_obj(void* obj, void* selector, macos_rect rect, void* other) {
-	return ((macos_rect (*)(id, SEL, macos_rect, id))objc_msgSend)((id)obj, (SEL)selector, rect, (id)other);
+	return ((macos_rect (*)(id, SEL, macos_rect, id))WITTY_OBJC_MSGSEND_STRET)((id)obj, (SEL)selector, rect, (id)other);
 }
 static inline macos_rect witty_macos_msg_rect_rect(void* obj, void* selector, macos_rect rect) {
-	return ((macos_rect (*)(id, SEL, macos_rect))objc_msgSend)((id)obj, (SEL)selector, rect);
+	return ((macos_rect (*)(id, SEL, macos_rect))WITTY_OBJC_MSGSEND_STRET)((id)obj, (SEL)selector, rect);
 }
 static inline void* witty_macos_key_event(void* original, unsigned long long flags, void* chars, void* ignoring) {
 	id event = (id)original;

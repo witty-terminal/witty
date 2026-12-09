@@ -2,6 +2,15 @@
 #if !defined(V3CACHE_NATIVE_INTERFACE) || defined(V3CACHE_NATIVE_OWNER)
 #include <objc/runtime.h>
 #include <objc/message.h>
+#ifndef WITTY_OBJC_MSGSEND_STRET
+/* x86_64 returns structs larger than 16 bytes through objc_msgSend_stret;
+ * arm64 has no _stret variant and uses objc_msgSend for every return type. */
+#if defined(__x86_64__)
+#define WITTY_OBJC_MSGSEND_STRET objc_msgSend_stret
+#else
+#define WITTY_OBJC_MSGSEND_STRET objc_msgSend
+#endif
+#endif
 #include <CoreGraphics/CoreGraphics.h>
 #include <QuartzCore/CABase.h>
 #endif
@@ -18,10 +27,10 @@ static inline void witty_action_add_tab(void* window, void* other, long order) {
  ((void(*)(id,SEL,id,long))objc_msgSend)((id)window,sel_registerName("addTabbedWindow:ordered:"),(id)other,order);
 }
 static inline void witty_macos_set_document_cursor(void* view, void* cursor) {
- ((void(*)(id,SEL,CGRect,id))objc_msgSend)((id)view,sel_registerName("addCursorRect:cursor:"),((CGRect(*)(id,SEL))objc_msgSend)((id)view,sel_registerName("bounds")),(id)cursor);
+ ((void(*)(id,SEL,CGRect,id))objc_msgSend)((id)view,sel_registerName("addCursorRect:cursor:"),((CGRect(*)(id,SEL))WITTY_OBJC_MSGSEND_STRET)((id)view,sel_registerName("bounds")),(id)cursor);
 }
 static inline void witty_action_show_popover(void* popover, void* view, unsigned long edge) {
- ((void(*)(id,SEL,CGRect,id,unsigned long))objc_msgSend)((id)popover,sel_registerName("showRelativeToRect:ofView:preferredEdge:"),((CGRect(*)(id,SEL))objc_msgSend)((id)view,sel_registerName("bounds")),(id)view,edge);
+ ((void(*)(id,SEL,CGRect,id,unsigned long))objc_msgSend)((id)popover,sel_registerName("showRelativeToRect:ofView:preferredEdge:"),((CGRect(*)(id,SEL))WITTY_OBJC_MSGSEND_STRET)((id)view,sel_registerName("bounds")),(id)view,edge);
 }
 static inline void witty_action_repeat_forever(void* animation) {
  ((void(*)(id,SEL,float))objc_msgSend)((id)animation,sel_registerName("setRepeatCount:"),__builtin_inff());
@@ -42,7 +51,7 @@ typedef struct witty_action_insets { double top,left,bottom,right; } witty_actio
 typedef struct witty_action_os_version { long major,minor,patch; } witty_action_os_version;
 static inline witty_action_os_version witty_action_os_current(void) {
  id info = ((id(*)(id,SEL))objc_msgSend)((id)objc_getClass("NSProcessInfo"),sel_registerName("processInfo"));
- return ((witty_action_os_version(*)(id,SEL))objc_msgSend)(info,sel_registerName("operatingSystemVersion"));
+ return ((witty_action_os_version(*)(id,SEL))WITTY_OBJC_MSGSEND_STRET)(info,sel_registerName("operatingSystemVersion"));
 }
 static inline long witty_action_os_major(void) { return witty_action_os_current().major; }
 static inline long witty_action_os_minor(void) { return witty_action_os_current().minor; }
@@ -58,7 +67,7 @@ static inline void* witty_action_inspector_new(void* cls,void* device,double wid
  return ((id(*)(id,SEL,CGRect,id))objc_msgSend)(obj,sel_registerName("initWithFrame:device:"),(CGRect){{0,0},{width,height}},(id)device);
 }
 static inline witty_action_inspector_size witty_action_to_backing(void* view,double width,double height) {
- CGRect rect=((CGRect(*)(id,SEL,CGRect))objc_msgSend)((id)view,sel_registerName("convertRectToBacking:"),(CGRect){{0,0},{width,height}}); return (witty_action_inspector_size){rect.size.width,rect.size.height};
+ CGRect rect=((CGRect(*)(id,SEL,CGRect))WITTY_OBJC_MSGSEND_STRET)((id)view,sel_registerName("convertRectToBacking:"),(CGRect){{0,0},{width,height}}); return (witty_action_inspector_size){rect.size.width,rect.size.height};
 }
 static inline void witty_action_layer_anchor(void* layer,double x,double y) { ((void(*)(id,SEL,CGPoint))objc_msgSend)((id)layer,sel_registerName("setAnchorPoint:"),(CGPoint){x,y}); }
 #endif
