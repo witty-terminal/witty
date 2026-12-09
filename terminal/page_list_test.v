@@ -727,11 +727,13 @@ fn test_page_pin_row_cell_grapheme_and_style_accessors() ! {
 	assert pin.cells(.left).len == 2
 	assert pin.cells(.right).len == 3
 	assert pin.grapheme(rac.cell) or { []u32{} } == [u32(0x0301)]
-	foreign := CellData{
-		content_tag: .codepoint_grapheme
-		codepoint:   u32(`z`)
-	}
-	assert pin.grapheme(&foreign) == none
+	// Page.key_for_cell asserts page ownership like Ghostty's getOffset, so
+	// probe an unmapped page-owned cell rather than a foreign stack cell.
+	mut unmapped := &page.rows[int(pin.y)].cells[int(pin.x) + 1]
+	unmapped.content_tag = .codepoint_grapheme
+	unmapped.codepoint = u32(`z`)
+	assert pin.grapheme(unmapped) == none
+	unmapped.content_tag = .codepoint
 	assert pin.style(rac.cell).eql(&style)
 	assert pin.style(&CellData{}).default()
 
