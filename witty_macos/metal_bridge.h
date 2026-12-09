@@ -428,6 +428,21 @@ static inline void witty_metal_texture_get_bytes(
 #endif
 
 #if !defined(V3CACHE_NATIVE_INTERFACE) || defined(V3CACHE_NATIVE_OWNER)
+// Copies a managed texture's GPU contents back to its CPU-visible storage,
+// which getBytes reads. Needed on GPUs without unified memory (Intel Macs).
+static inline void witty_metal_command_buffer_synchronize(void* command_buffer, void* resource) {
+	if (!command_buffer || !resource) return;
+	void* blit = ((void* (*)(void*, SEL))objc_msgSend)(command_buffer, sel_registerName("blitCommandEncoder"));
+	if (!blit) return;
+	((void (*)(void*, SEL, void*))objc_msgSend)(blit, sel_registerName("synchronizeResource:"), resource);
+	((void (*)(void*, SEL))objc_msgSend)(blit, sel_registerName("endEncoding"));
+}
+
+static inline bool witty_metal_device_has_unified_memory(void* device) {
+	if (!device) return true;
+	return ((BOOL (*)(void*, SEL))objc_msgSend)(device, sel_registerName("hasUnifiedMemory"));
+}
+
 static inline void witty_metal_command_buffer_commit(void* command_buffer) {
 	if (!command_buffer) return;
 	((void (*)(void*, SEL))objc_msgSend)(command_buffer, sel_registerName("commit"));

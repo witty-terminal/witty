@@ -22,10 +22,14 @@ $if macos && !renderer_opengl ? {
 		defer { ctx.metal_shutdown() }
 
 		width, height := u32(640), u32(460)
+		// Without unified memory (Intel Macs), render targets the CPU reads back
+		// must be managed and synchronized after rendering.
+		unified := macos.metal_device_has_unified_memory(device)
+		storage := if unified { u64(0) } else { u64(1) << 4 } // MTLResourceStorageModeManaged
 		gg_target := macos.metal_new_texture(device, u64(MetalPixelFormat.bgra8unorm),
-			width, height, 0, 4)
+			width, height, storage, 4)
 		native_target := macos.metal_new_texture(device, u64(MetalPixelFormat.bgra8unorm),
-			width, height, 0, 4)
+			width, height, storage, 4)
 		assert gg_target != unsafe { nil } && native_target != unsafe { nil }
 		defer {
 			macos.metal_release(native_target)
@@ -70,6 +74,10 @@ $if macos && !renderer_opengl ? {
 		assert command != unsafe { nil }
 		macos.inspector_retain_fallback_frame(command, native_pass)
 		ctx.metal_render(command, native_pass)
+		if !unified {
+			macos.metal_command_buffer_synchronize(command, gg_target)
+			macos.metal_command_buffer_synchronize(command, native_target)
+		}
 		macos.metal_command_buffer_commit(command)
 		macos.metal_command_buffer_wait(command)
 		assert macos.metal_command_buffer_status(command) == 4

@@ -165,6 +165,10 @@ $if macos || ios {
 
 	fn C.witty_metal_command_buffer_commit(command_buffer voidptr)
 
+	fn C.witty_metal_command_buffer_synchronize(command_buffer voidptr, resource voidptr)
+
+	fn C.witty_metal_device_has_unified_memory(device voidptr) bool
+
 	fn C.witty_metal_command_buffer_wait(command_buffer voidptr)
 
 	fn C.witty_metal_command_buffer_status(command_buffer voidptr) u64
@@ -781,6 +785,14 @@ $if macos || ios {
 
 	pub fn metal_command_buffer_commit(command_buffer voidptr) {
 		C.witty_metal_command_buffer_commit(command_buffer)
+	}
+
+	pub fn metal_command_buffer_synchronize(command_buffer voidptr, resource voidptr) {
+		C.witty_metal_command_buffer_synchronize(command_buffer, resource)
+	}
+
+	pub fn metal_device_has_unified_memory(device voidptr) bool {
+		return C.witty_metal_device_has_unified_memory(device)
 	}
 
 	pub fn metal_command_buffer_wait(command_buffer voidptr) {
