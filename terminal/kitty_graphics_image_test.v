@@ -512,6 +512,14 @@ fn test_kitty_temp_dir_uses_source_selection_and_realpath() ! {
 	os.setenv('TMP', '/witty-selected-temp', true)
 	assert is_path_in_temp_dir('/witty-selected-temp/tty-graphics-protocol')
 	assert !is_path_in_temp_dir('/var/tmp/tty-graphics-protocol')
+	assert is_path_in_temp_dir('/tmp/tty-graphics-protocol')
+	assert is_path_in_temp_dir('/dev/shm/tty-graphics-protocol')
+	$if windows {
+		// Windows selects only TMP, as the source does.
+		os.setenv('TMPDIR', '/witty-preferred-temp', true)
+		assert !is_path_in_temp_dir('/witty-preferred-temp/tty-graphics-protocol')
+		return
+	}
 	os.setenv('TMPDIR', '/witty-preferred-temp', true)
 	assert is_path_in_temp_dir('/witty-preferred-temp/tty-graphics-protocol')
 	assert !is_path_in_temp_dir('/witty-selected-temp/tty-graphics-protocol')
