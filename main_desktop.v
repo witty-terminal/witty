@@ -8,6 +8,11 @@ $if (linux || macos || windows) && app_runtime_ui2 ? && !app_runtime_none ? {
 	import os
 	import source_startup
 
+	// V gives GUI programs (they link gdi32) a wWinMain that sends stdout and
+	// stderr to NUL unless a parent console exists, which drops redirected CLI
+	// output. Keep the console entry; the PE still uses the GUI subsystem, and
+	// prepare_app attaches to a parent console when needed.
+	@[console]
 	fn main() {
 		source_startup.prepare_app()
 		mut screenshot := ScreenshotLaunch{}

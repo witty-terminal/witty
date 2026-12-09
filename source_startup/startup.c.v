@@ -8,7 +8,9 @@ $if gcboehm ? {
 }
 
 #include "@VMODROOT/source_startup/sigpipe.h"
+#include "@VMODROOT/source_startup/windows_console.h"
 fn C.witty_source_startup_sigpipe() int
+fn C.witty_windows_attach_parent_console()
 
 $if gcboehm ? {
 	fn C.GC_set_free_space_divisor(divisor uint)
@@ -21,6 +23,9 @@ pub fn prepare() {
 
 pub fn prepare_app() {
 	prepare()
+	$if windows {
+		C.witty_windows_attach_parent_console()
+	}
 	$if gcboehm ? {
 		// Collect earlier during terminal output bursts so the app carries
 		// less spare heap into idle time. Honor the collector's environment override.
