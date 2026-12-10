@@ -65,14 +65,15 @@ pub fn (d Driver) build_macos_app(native_only bool) !string {
 	info := os.join_path(contents, 'Info.plist')
 	d.write_macos_plist(info)!
 	asset_root := os.join_path(d.cfg.root, 'build_assets', 'macos')
+	asset_plist := d.cache_path('macos', 'assets.plist')
+	os.mkdir_all(os.dir(asset_plist))!
 	mut environment := map[string]string{}
 	if path := os.getenv_opt('PATH') { environment['PATH'] = path }
 	// Preserve Xcodebuild's empty external environment (PATH alone survives).
 	checked_process_env(d.cfg.root, ['xcrun', 'actool', '--compile', os.join_path(contents, 'Resources'),
 		'--platform', 'macosx', '--minimum-deployment-target', '13.0',
-		'--accent-color', 'AccentColor', '--output-partial-info-plist', d.cache_path('macos', 'assets.plist'),
+		'--accent-color', 'AccentColor', '--output-partial-info-plist', asset_plist,
 		os.join_path(asset_root, 'Assets.xcassets')], environment, true)!
-	asset_plist := d.cache_path('macos', 'assets.plist')
 	checked_process(d.cfg.root, ['/usr/libexec/PlistBuddy', '-c', 'Merge ' + asset_plist, info])!
 	os.cp(os.join_path(d.cfg.root, 'Witty.app', 'Contents', 'Resources', 'Witty.icns'),
 		os.join_path(contents, 'Resources', 'Witty.icns'))!
