@@ -7,4 +7,10 @@ root=$PWD
 if [[ "${RUNNER_OS:-}" == Windows ]]; then
   root=$(cygpath -am "$root")
 fi
+# On a release tag checkout, Git version detection rejects tags that are not
+# build.zig's vX.Y.Z. Tests are Debug builds of the tip channel, as on branches,
+# so give them a prerelease of the tag rather than the stable release version.
+if [[ -n "${RELEASE_TAG:-}" ]]; then
+  set -- "$@" "-Dversion-string=${RELEASE_TAG#v}-test"
+fi
 v -path "$root|@vlib|@vmodules" run tools/build test "$@"
