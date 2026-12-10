@@ -47,6 +47,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
+        # Keep the image's preinstalled formulae. Homebrew no longer ships Intel
+        # bottles, so upgrading them on macos-15-intel builds their whole
+        # dependency tree (Python, CMake, ICU) from source for over an hour.
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_UPGRADE: '1'
         run: brew install freetype harfbuzz fontconfig oniguruma pkg-config gettext
       - name: Install Metal toolchain
         # Xcode 26 ships the Metal compiler as a separate component.
