@@ -292,6 +292,11 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 			'-o', resource])!
 		args << ['-ldflags', '-Xlinker ' + compiler_argument(resource), '-ldflags',
 			'-Wl,--subsystem,windows', '-ldflags', '-static', '-ldflags', '-lwinpthread']
+		if d.cfg.mode == .release_fast {
+			// V's -prod compiles with -flto. MinGW's GNU ld cannot read LLVM
+			// bitcode; LLVM's lld (LLVM MinGW's default linker) can.
+			args << ['-ldflags', '-fuse-ld=lld']
+		}
 	}
 	output := d.artifact_path(buildcfg.cli_command + if d.cfg.target.os == 'windows' { '.exe' } else { '' })
 	os.mkdir_all(os.dir(output))!
