@@ -83,6 +83,14 @@ jobs:
             exit 1
           fi
           if [[ -n "$RELEASE_TAG" ]]; then
+            # Released binaries are built with -prod (ReleaseFast) and stripped.
+            grep -E 'build mode +: ReleaseFast$' "$RUNNER_TEMP/witty-version"
+            while IFS= read -r binary; do
+              if nm -arch all "$binary" | awk 'NF >= 2 && $(NF - 1) ~ /^[a-z]$/ { found = 1 } END { exit !found }'; then
+                printf 'Release binary has local symbols (not stripped): %s\n' "$binary"
+                exit 1
+              fi
+            done < <(printf '%s\n' "$exe"; find "$RUNNER_TEMP/witty/lib" -type f -name '*.dylib')
             smoke_dir=$(mktemp -d "$RUNNER_TEMP/witty-app-smoke.XXXXXX")
             ditto "$app" "$smoke_dir/${app##*/}"
             cd "$smoke_dir"
@@ -153,6 +161,16 @@ jobs:
           exe="$RUNNER_TEMP/witty/bin/witty"
           "$exe" --version | tee "$RUNNER_TEMP/witty-version"
           grep -E 'app runtime +: ui2$' "$RUNNER_TEMP/witty-version"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            # Released binaries are built with -prod (ReleaseFast) and stripped.
+            grep -E 'build mode +: ReleaseFast$' "$RUNNER_TEMP/witty-version"
+            while IFS= read -r binary; do
+              if readelf -S "$binary" | grep -qw '\.symtab'; then
+                printf 'Release binary has a symbol table (not stripped): %s\n' "$binary"
+                exit 1
+              fi
+            done < <(printf '%s\n' "$exe"; find "$RUNNER_TEMP/witty/lib" -type f -name '*.so*')
+          fi
       - name: Capture Linux terminal screenshots
         run: |
           xvfb-run -a -s "-screen 0 1440x900x24" \
@@ -246,6 +264,19 @@ jobs:
           fi
           grep -E 'app runtime +: ui2$' "$RUNNER_TEMP/witty-version"
           test -f "$RUNNER_TEMP/witty/lib/libwitty-vt.dll"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            # Released binaries are built with -prod (ReleaseFast) and stripped:
+            # the PE COFF header's NumberOfSymbols is zero.
+            grep -E 'build mode +: ReleaseFast$' "$RUNNER_TEMP/witty-version"
+            for binary in "$exe" "$RUNNER_TEMP/witty/lib/libwitty-vt.dll"; do
+              pe=$(od -An -t u4 -j 60 -N 4 "$binary" | tr -d ' ')
+              symbols=$(od -An -t u4 -j $((pe + 16)) -N 4 "$binary" | tr -d ' ')
+              if [[ "$symbols" != 0 ]]; then
+                printf 'Release binary has %s COFF symbols (not stripped): %s\n' "$symbols" "$binary"
+                exit 1
+              fi
+            done
+          fi
           test -z "$(find "$RUNNER_TEMP/witty" -iname '*ghostty*' -print -quit)"
       - name: Package release
         if: inputs.release_tag != ''
