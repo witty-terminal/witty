@@ -4,7 +4,7 @@ $if (linux || windows) && !vinix ? {
 	import apprt
 	import opengl
 	import stbi
-	import ui2
+	import ui
 
 	$if linux {
 		import renderer
@@ -16,9 +16,9 @@ $if (linux || windows) && !vinix ? {
 
 	fn (mut pane Pane) destroy_presentation() {}
 
-	fn initial_window_scale() f64 { return ui2.scale() }
+	fn initial_window_scale() f64 { return ui.scale() }
 
-	fn quit_window() { ui2.quit() }
+	fn quit_window() { ui.quit() }
 
 	fn (mut pane Pane) enable_presentation() {
 		pane.surface.renderer.api.texture_output = true
@@ -38,7 +38,7 @@ $if (linux || windows) && !vinix ? {
 
 	fn (mut pane Pane) present() !bool {
 		target := pane.surface.renderer.api.texture_target or { return false }
-		ui2.set_gl_surface_texture(pane.element_id(), target.texture, int(target.width), int(target.height))
+		ui.set_gl_surface_texture(pane.element_id(), target.texture, int(target.width), int(target.height))
 		return true
 	}
 

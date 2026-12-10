@@ -3,7 +3,7 @@ module ui2_runtime
 import apprt
 import renderer
 import sokol.gfx
-import ui2
+import ui
 
 struct PanePresentation {
 mut:
@@ -41,12 +41,12 @@ fn (mut pane Pane) destroy_presentation() {
 }
 
 fn (mut pane Pane) clear_presentation() {
-	ui2.clear_surface_image(pane.element_id())
+	ui.clear_surface_image(pane.element_id())
 	pane.presentation.deinit()
 	pane.presentation = PanePresentation{}
 }
 
-fn render_window_pane(id string, scale f64, swapchain gfx.Swapchain) ui2.WindowSurfaceResult {
+fn render_window_pane(id string, scale f64, swapchain gfx.Swapchain) ui.WindowSurfaceResult {
 	mut app := g_app
 	if app.screenshot != '' || app.runtime.config.background_opacity < 1
 		|| swapchain.color_format != .bgra8 || swapchain.sample_count != 1
@@ -90,7 +90,7 @@ fn (app &App) window_compute_overlay(pane &Pane, scale f64) ?renderer.WindowComp
 	if app.runtime.config.scrollbar != .never {
 		if rect := pane.scrollbar_frame() {
 			mut points := []f64{cap: 32}
-			ui2.window_solid_outline(mut points, rect, scrollbar_box.radius, scale)
+			ui.window_solid_outline(mut points, rect, scrollbar_box.radius, scale)
 			overlay.count = u32(points.len / 2)
 			if overlay.count > u32(overlay.points.len) { return none }
 			color := scrollbar_box.bg
@@ -121,7 +121,7 @@ fn (mut pane Pane) present() !bool {
 		pane.presentation.deinit()
 		pane.presentation = PanePresentation{ texture: target.texture, image: image }
 	}
-	ui2.set_surface_image(pane.element_id(), pane.presentation.image.id, int(target.width), int(target.height))
+	ui.set_surface_image(pane.element_id(), pane.presentation.image.id, int(target.width), int(target.height))
 	return true
 }
 

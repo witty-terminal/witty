@@ -9,8 +9,8 @@ install:
 	"$(V)" -path "$(CURDIR)|@vlib|@vmodules" run tools/build install
 
 check:
-	bash .github/scripts/install-ui2.sh
-	"$(V)" -path "$(CURDIR)|$(CURDIR)/.witty-build/ui2-modules|@vlib|@vmodules" -d managed_native -d app_runtime_ui2 -d ui2_custom_rendering -check .
+	bash .github/scripts/install-ui.sh
+	"$(V)" -path "$(CURDIR)|$(CURDIR)/.witty-build/ui-modules|@vlib|@vmodules" -d managed_native -d app_runtime_ui2 -d ui_custom_rendering -check .
 
 vinix:
 	"$(V)" -path "$(CURDIR)|@vlib|@vmodules" run tools/build install "-Dtarget=$(VINIX_TARGET)" --prefix "$(VINIX_PREFIX)"

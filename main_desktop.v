@@ -53,6 +53,6 @@ $if (linux || macos || windows) && app_runtime_ui2 ? && !app_runtime_none ? {
 	}
 } $else $if (linux || macos || windows) && !app_runtime_none ? && !test {
 	fn main() {
-		$compile_error('Run `make` to build Witty with UI2 and its native dependencies, or `make check` to check the source.')
+		$compile_error('Run `make` to build Witty with V UI and its native dependencies, or `make check` to check the source.')
 	}
 }

@@ -31,8 +31,8 @@ jobs:
             curl dbus-daemon less python3-pil tmux vim xauth xdotool x11-xserver-utils xvfb
       - name: Install V
         run: bash .github/scripts/install-v.sh
-      - name: Install UI2
-        run: bash .github/scripts/install-ui2.sh
+      - name: Install UI
+        run: bash .github/scripts/install-ui.sh
       - name: Build Witty
         run: |
           bash .github/scripts/ci-build.sh install --system \

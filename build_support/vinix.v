@@ -2,8 +2,8 @@ module build_support
 
 import os
 
-// Stage the compositor's hosted UI2 backend alongside the same pinned UI2
-// sources used by the desktop builds. The other UI2 cache remains untouched.
+// Stage the compositor's hosted UI backend alongside the same pinned UI
+// sources used by the desktop builds. The other UI cache remains untouched.
 fn (d Driver) prepare_vinix_ui2() ! {
 	root := os.getenv_opt('WITTY_VINIX_SOURCE') or { os.join_path(d.cfg.root, '..', 'vinix') }
 	tools := os.join_path(os.real_path(root), 'desktop', 'tools')
@@ -11,10 +11,10 @@ fn (d Driver) prepare_vinix_ui2() ! {
 	if !os.is_file(stage) {
 		return error('set WITTY_VINIX_SOURCE to a Vinix checkout with desktop/tools/stage_ui2')
 	}
-	checked_process(d.cfg.root, ['bash', '.github/scripts/install-ui2.sh'])!
-	upstream := d.cache_path('ui2-modules', 'ui2')
+	checked_process(d.cfg.root, ['bash', '.github/scripts/install-ui.sh'])!
+	upstream := d.cache_path('ui-modules', 'ui')
 	modules := d.vinix_module_dir()
-	destination := os.join_path(modules, 'ui2')
+	destination := os.join_path(modules, 'ui')
 	os.mkdir_all(os.dir(destination))!
 	checked_process_env(d.cfg.root, [stage, destination, upstream,
 		os.join_path(tools, 'ui2_vinix_backend.v')], {
@@ -22,16 +22,16 @@ fn (d Driver) prepare_vinix_ui2() ! {
 	}, false)!
 
 	assets := os.join_path(d.cfg.root, 'build_assets', 'vinix')
-	checked_process(destination, ['patch', '-f', '-p1', '-i', os.join_path(assets, 'ui2-hosted.patch')])!
-	os.cp(os.join_path(assets, 'ui2_callbacks.v.in'),
-		os.join_path(destination, 'ui', 'witty_vinix_callbacks.v'))!
-	// The upstream Linux clipboard launches Wayland/X11 clients. Hosted UI2
-	// keeps local clipboard text until the compositor exposes a UI2 service.
-	clipboard := os.join_path(destination, 'ui', 'clipboard_nix.v')
+	checked_process(destination, ['patch', '-f', '-p1', '-i', os.join_path(assets, 'ui-hosted.patch')])!
+	os.cp(os.join_path(assets, 'ui_callbacks.v.in'),
+		os.join_path(destination, 'core', 'witty_vinix_callbacks.v'))!
+	// The upstream Linux clipboard launches Wayland/X11 clients. Hosted UI
+	// keeps local clipboard text until the compositor exposes a UI service.
+	clipboard := os.join_path(destination, 'core', 'clipboard_nix.v')
 	os.rm(clipboard)!
-	os.cp(os.join_path(assets, 'ui2_clipboard.v.in'), clipboard)!
+	os.cp(os.join_path(assets, 'ui_clipboard.v.in'), clipboard)!
 	d.stage_vinix_graphics(modules)!
-	os.cp(os.join_path(upstream, '.witty-ui2'), os.join_path(destination, '.witty-ui2'))!
+	os.cp(os.join_path(upstream, '.witty-ui'), os.join_path(destination, '.witty-ui'))!
 }
 
 pub fn (d Driver) check_vinix() ! {
@@ -43,7 +43,7 @@ pub fn (d Driver) check_vinix() ! {
 	checked_process(d.cfg.root, [d.cfg.compiler, '-path', d.compiler_module_path()!, '-os', 'linux',
 		'-arch', if d.cfg.target.arch == 'aarch64' { 'arm64' } else { 'amd64' }, '-d', 'managed_native',
 		'-d', 'app_runtime_ui2', '-d', 'vinix', '-d', 'musl', '-d', 'renderer_software', '-d',
-		'ui2_headless', '-d', 'no_sokol_app', '-check', d.cfg.root])!
+		'ui_headless', '-d', 'no_sokol_app', '-check', d.cfg.root])!
 }
 
 // gg.canvas contains CPU drawing and platform GPU code in the same module.

@@ -1,5 +1,5 @@
---- a/ui/vinix_headless_backend.v
-+++ b/ui/vinix_headless_backend.v
+--- a/core/vinix_headless_backend.v
++++ b/core/vinix_headless_backend.v
 @@ -10,2 +10,3 @@
  import time
 +import sync.stdatomic

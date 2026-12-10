@@ -3,7 +3,7 @@ module ui2_runtime
 import gg
 import input
 import sokol.sapp
-import ui2
+import ui
 
 fn physical_key(code gg.KeyCode) input.Key {
 	n := int(code)
@@ -91,14 +91,14 @@ fn window_event(event &gg.Event) bool {
 			app.dialog = none
 			app.palette = false
 			app.context_menu = none
-			ui2.focus('')
+			ui.focus('')
 			return true
 		}
 	}
 	if app.dialog != none || app.palette || app.context_menu != none { return false }
 	if event.typ in [.key_down, .key_up, .char] {
 		if current := app.active_pane() {
-			if current.search && ui2.focused_id() == 'find-query' {
+			if current.search && ui.focused_id() == 'find-query' {
 				if event.typ == .key_down && event.key_code == .escape {
 					mut pane := unsafe { current }
 					pane.end_find()

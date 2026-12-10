@@ -1,21 +1,21 @@
 module ui2_runtime
 
 import apprt
-import ui2
+import ui
 
 fn supports_clipboard(_ voidptr, clipboard apprt.Clipboard) bool {
 	$if !linux {
 		if clipboard != .standard { return false }
 	}
-	return ui2.clipboard_supported()
+	return ui.clipboard_supported()
 }
 
 fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.ClipboardRequest) !bool {
 	mut pane := unsafe { &Pane(data) }
 	text := if clipboard == .standard {
-		ui2.clipboard_text() or { '' }
+		ui.clipboard_text() or { '' }
 	} else {
-		ui2.primary_selection_text() or { '' }
+		ui.primary_selection_text() or { '' }
 	}
 	pane.surface.complete_clipboard_request(request, text, false) or {
 		if err.msg() !in ['UnauthorizedPaste', 'UnsafePaste', 'BracketedPaste'] { return err }
@@ -32,7 +32,7 @@ fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.Clip
 			pane_id:   pane.id
 			clipboard: request
 		}
-		ui2.request_refresh()
+		ui.request_refresh()
 	}
 	return true
 }
@@ -51,12 +51,12 @@ fn set_clipboard(data voidptr, clipboard apprt.Clipboard, contents []apprt.Clipb
 				pane_id:   pane.id
 				clipboard: apprt.ClipboardRequestOsc52Write{ clipboard: clipboard }
 			}
-			ui2.request_refresh()
+			ui.request_refresh()
 		} else {
 			ok := if clipboard == .standard {
-				ui2.set_clipboard_text(content.data)
+				ui.set_clipboard_text(content.data)
 			} else {
-				ui2.set_primary_selection(content.data)
+				ui.set_primary_selection(content.data)
 			}
 			if !ok { return error('could not update the system clipboard') }
 		}

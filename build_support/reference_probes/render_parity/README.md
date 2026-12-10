@@ -7,7 +7,7 @@ Run this probe on Linux with an installed [Ghostty release](https://ghostty.org/
 The probe works with debug and release builds. This command builds Witty with the settings used by the on-demand parity workflow. The HiDPI probe also uses `xrdb`.
 
 ```sh
-bash .github/scripts/install-ui2.sh
+bash .github/scripts/install-ui.sh
 VFLAGS='-cc clang -nocache' v -path "$PWD|@vlib|@vmodules" run tools/build install \
   -Doptimize=ReleaseSafe --prefix "$PWD/.witty-build/render-parity-witty"
 ```

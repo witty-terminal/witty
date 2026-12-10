@@ -2,7 +2,7 @@ module ui2_runtime
 
 import input
 import log
-import ui2
+import ui
 
 // Hosted UI2 delivers terminal escape sequences or UTF-8 from the compositor.
 fn vinix_key(text string, normalized string) bool {
@@ -13,19 +13,19 @@ fn vinix_key(text string, normalized string) bool {
 			app.dialog = none
 			app.palette = false
 			app.context_menu = none
-			ui2.focus('')
-			ui2.request_refresh()
+			ui.focus('')
+			ui.request_refresh()
 			return true
 		}
 		if mut pane := app.active_pane() {
 			if pane.search {
 				pane.end_find()
-				ui2.request_refresh()
+				ui.request_refresh()
 				return true
 			}
 		}
 	}
-	if app.dialog != none || app.palette || app.context_menu != none || ui2.focused_id() == 'find-query' {
+	if app.dialog != none || app.palette || app.context_menu != none || ui.focused_id() == 'find-query' {
 		return false
 	}
 	if event := vinix_key_event(text, normalized) {

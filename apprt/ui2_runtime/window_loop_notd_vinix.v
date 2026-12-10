@@ -5,7 +5,7 @@ import log
 import renderer
 import sokol.sapp
 import terminal
-import ui2
+import ui
 
 fn run_window(mut app App) {
 	config := app.runtime.config
@@ -20,14 +20,14 @@ fn run_window(mut app App) {
 			}
 		}
 	}
-	ui2.on_window_ready(window_ready)
-	ui2.on_window_cleanup(window_cleanup)
-	ui2.set_window_event_filter(window_event)
-	ui2.set_gl_surface_renderer(render_pane)
+	ui.on_window_ready(window_ready)
+	ui.on_window_cleanup(window_cleanup)
+	ui.set_window_event_filter(window_event)
+	ui.set_gl_surface_renderer(render_pane)
 	$if macos {
-		ui2.set_window_surface_renderer(render_window_pane)
+		ui.set_window_surface_renderer(render_window_pane)
 	}
-	ui2.run_window_with_options(ui2.WindowOptions{
+	ui.run_window_with_options(ui.WindowOptions{
 		title:                'Witty'
 		width:                width
 		height:               height
@@ -70,7 +70,7 @@ fn (mut pane Pane) set_mouse_shape(shape terminal.MouseShape) {
 
 fn set_mouse_visible(visible bool) { sapp.show_mouse(visible) }
 
-fn render_pane(id string, _ ui2.Rect, scale f64, _ f64) {
+fn render_pane(id string, _ ui.Rect, scale f64, _ f64) {
 	mut app := g_app
 	if app.tabs.len == 0 { return }
 	// Backends using the previous layout may still report the old tab's panes.
@@ -96,7 +96,7 @@ fn (mut app App) draw(mut pane Pane, scale f64) ! {
 	if pane.present()! {
 		if app.screenshot != '' && !app.capture_started {
 			app.capture_started = true
-			ui2.after(app.screenshot_delay, mark_capture_due)
+			ui.after(app.screenshot_delay, mark_capture_due)
 		}
 		if app.capture_due {
 			pane.capture(app.screenshot)!
@@ -111,8 +111,8 @@ mut:
 	shape sapp.MouseCursor = .ibeam
 }
 
-fn pane_element(mut pane Pane, frame ui2.Rect) ui2.Element {
-	return ui2.opengl(pane.element_id(), frame)
+fn pane_element(mut pane Pane, frame ui.Rect) ui.Element {
+	return ui.opengl(pane.element_id(), frame)
 }
 
 fn update_mouse_cursor(cursor PaneCursor) { sapp.set_mouse_cursor(cursor.shape) }

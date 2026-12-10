@@ -31,8 +31,8 @@ fn (d Driver) compiler_runtime_path() !string {
 
 fn (d Driver) compiler_module_path() !string {
 	mut paths := [d.cfg.root]
-	modules := if d.cfg.target.os == 'vinix' { d.vinix_module_dir() } else { d.cache_path('ui2-modules') }
-	if os.exists(os.join_path(modules, 'ui2', '.witty-ui2')) {
+	modules := if d.cfg.target.os == 'vinix' { d.vinix_module_dir() } else { d.cache_path('ui-modules') }
+	if os.exists(os.join_path(modules, 'ui', '.witty-ui')) {
 		paths << modules
 	}
 	runtime := d.compiler_runtime_path()!

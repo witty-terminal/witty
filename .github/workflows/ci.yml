@@ -53,10 +53,10 @@ jobs:
         run: xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
       - name: Install V
         run: bash .github/scripts/install-v.sh
-      - name: Install UI2
-        run: bash .github/scripts/install-ui2.sh
+      - name: Install UI
+        run: bash .github/scripts/install-ui.sh
       - name: Check
-        run: v -path "$PWD|$PWD/.witty-build/ui2-modules|@vlib|@vmodules" -d app_runtime_ui2 -d ui2_custom_rendering -check .
+        run: v -path "$PWD|$PWD/.witty-build/ui-modules|@vlib|@vmodules" -d app_runtime_ui2 -d ui_custom_rendering -check .
       - name: Build
         # Universal (arm64 + x86_64) app, as released. The standalone XCFramework
         # is skipped: its iOS slices need a V whose iOS C output compiles.
@@ -222,13 +222,13 @@ jobs:
           "$RUNNER_TEMP/$name/bin/clang" -dumpmachine
       - name: Install V
         run: bash .github/scripts/install-v.sh
-      - name: Install UI2
-        run: bash .github/scripts/install-ui2.sh
+      - name: Install UI
+        run: bash .github/scripts/install-ui.sh
       - name: Check Windows frontend
         shell: bash
         run: |
           root=$(cygpath -am "$PWD")
-          v -path "$root|$root/.witty-build/ui2-modules|@vlib|@vmodules" -d managed_native -d app_runtime_ui2 -d ui2_custom_rendering -check .
+          v -path "$root|$root/.witty-build/ui-modules|@vlib|@vmodules" -d managed_native -d app_runtime_ui2 -d ui_custom_rendering -check .
       - name: Build Witty and libwitty-vt
         run: bash .github/scripts/ci-build.sh install
       - name: Verify installed executable and library

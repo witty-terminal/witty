@@ -4,7 +4,7 @@ import apprt
 import input
 import log
 import math
-import ui2
+import ui
 
 fn (mut app App) dispatch_key(event input.KeyEvent) {
 	if app.core.key_event(mut app.runtime, event) { return }
@@ -54,13 +54,13 @@ fn (mut app App) pointer_event(phase PointerPhase, button input.MouseButton, x f
 		app.pane_at(x, y) or { return false }
 	}
 	if phase == .down {
-		ui2.focus('')
+		ui.focus('')
 		app.focus_pane_id(pane.id)
 		if button == .right && !pane.surface.mouse_captured() {
-			bounds := ui2.bounds()
-			app.context_menu = ui2.rect(math.max(0, math.min(x, bounds.width - 180)),
+			bounds := ui.bounds()
+			app.context_menu = ui.rect(math.max(0, math.min(x, bounds.width - 180)),
 				math.max(0, math.min(y, bounds.height - 160)), 180, 160)
-			ui2.request_refresh()
+			ui.request_refresh()
 			return true
 		}
 		app.mouse_pane = pane.id

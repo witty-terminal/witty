@@ -3,32 +3,32 @@ module ui2_runtime
 import input
 import log
 import math
-import ui2
+import ui
 
-fn (app &App) palette_view(bounds ui2.Rect) ui2.Element {
+fn (app &App) palette_view(bounds ui.Rect) ui.Element {
 	width := math.max(1, math.min(bounds.width - 24, 460))
 	height := math.max(1, math.min(bounds.height - 24, 340))
-	mut rows := []ui2.Element{}
+	mut rows := []ui.Element{}
 	query := app.palette_query.to_lower()
 	for i, command in app.runtime.config.command_palette_entry.items {
 		if !command.title.to_lower().contains(query) && !command.description.to_lower().contains(query) {
 			continue
 		}
-		rows << ui2.button('palette-command-${i}', command.title,
-			ui2.rect(0, f64(rows.len) * 32, width - 24, 30), control, foreground)
+		rows << ui.button('palette-command-${i}', command.title,
+			ui.rect(0, f64(rows.len) * 32, width - 24, 30), control, foreground)
 	}
-	return ui2.view('palette-overlay', bounds, ui2.BoxStyle{ bg: 0x141518 }, [
-		ui2.view('palette', ui2.rect((bounds.width - width) / 2, 12, width, height), panel, [
-			ui2.text_field_with_change('palette-query', 'Find a command', app.palette_query,
-				ui2.rect(12, 12, width - 24, 32), control, foreground, 0),
-			ui2.scroll('palette-items', ui2.rect(12, 52, width - 24, height - 64), 0x25272b, rows),
+	return ui.view('palette-overlay', bounds, ui.BoxStyle{ bg: 0x141518 }, [
+		ui.view('palette', ui.rect((bounds.width - width) / 2, 12, width, height), panel, [
+			ui.text_field_with_change('palette-query', 'Find a command', app.palette_query,
+				ui.rect(12, 12, width - 24, 32), control, foreground, 0),
+			ui.scroll('palette-items', ui.rect(12, 52, width - 24, height - 64), 0x25272b, rows),
 		]),
 	])
 }
 
 fn (mut app App) select_command(id string) {
 	if id == 'palette-query' {
-		app.palette_query = ui2.text(id).clone()
+		app.palette_query = ui.text(id).clone()
 		return
 	}
 	if !id.starts_with('palette-command-') { return }
@@ -37,7 +37,7 @@ fn (mut app App) select_command(id string) {
 	if index >= commands.len { return }
 	action := commands[index].action
 	app.palette = false
-	ui2.focus('')
+	ui.focus('')
 	if action.scope() == .app {
 		app.core.perform_action(mut app.runtime, action) or { log.warn(err.msg()) }
 	} else if current := app.active_pane() {
@@ -46,16 +46,16 @@ fn (mut app App) select_command(id string) {
 	}
 }
 
-fn context_view(frame ui2.Rect, bounds ui2.Rect) ui2.Element {
+fn context_view(frame ui.Rect, bounds ui.Rect) ui.Element {
 	labels := ['Copy', 'Paste', 'Find…', 'New Tab', 'Split Right']
-	mut rows := []ui2.Element{}
+	mut rows := []ui.Element{}
 	for i, label in labels {
-		rows << ui2.button('context-${i}', label,
-			ui2.rect(4, f64(i) * 31 + 4, frame.width - 8, 29), control, foreground)
+		rows << ui.button('context-${i}', label,
+			ui.rect(4, f64(i) * 31 + 4, frame.width - 8, 29), control, foreground)
 	}
-	return ui2.view('', bounds, ui2.BoxStyle{ transparent: true }, [
-		ui2.button('context-dismiss', '', bounds, ui2.BoxStyle{ transparent: true }, foreground),
-		ui2.view('context-menu', frame, panel, rows),
+	return ui.view('', bounds, ui.BoxStyle{ transparent: true }, [
+		ui.button('context-dismiss', '', bounds, ui.BoxStyle{ transparent: true }, foreground),
+		ui.view('context-menu', frame, panel, rows),
 	])
 }
 

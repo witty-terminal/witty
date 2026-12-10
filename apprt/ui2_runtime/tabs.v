@@ -4,7 +4,7 @@ import apprt
 import datastruct
 import log
 import math
-import ui2
+import ui
 
 fn (app &App) active_pane() ?&Pane {
 	if app.tabs.len == 0 { return none }
@@ -98,7 +98,7 @@ fn (mut app App) apply_focus() {
 		set_window_title(pane.title)
 		pane.surface.focus_callback(app.focused) or { log.warn(err.msg()) }
 	}
-	ui2.request_refresh()
+	ui.request_refresh()
 }
 
 fn (mut app App) goto_split(direction apprt.GotoSplit) {
@@ -123,7 +123,7 @@ fn (mut app App) goto_split(direction apprt.GotoSplit) {
 fn (mut app App) resize_split(value apprt.ResizeSplit) {
 	if app.tabs.len == 0 { return }
 	mut tab := &app.tabs[app.active_tab]
-	bounds := ui2.bounds()
+	bounds := ui.bounds()
 	horizontal := value.direction in [.left, .right]
 	size := if horizontal { bounds.width } else { bounds.height }
 	if size <= 0 { return }
@@ -191,11 +191,11 @@ fn close_surface(data voidptr, confirm bool) {
 			action:  .close
 			pane_id: pane.id
 		}
-		ui2.request_refresh()
+		ui.request_refresh()
 	} else {
 		// The caller may still be inside a core.Surface method.
 		id := pane.id
-		ui2.after(0, fn [id] () { g_app.close_pane(id) })
+		ui.after(0, fn [id] () { g_app.close_pane(id) })
 	}
 }
 
@@ -225,11 +225,11 @@ fn (mut app App) close_tab(index int, mode apprt.CloseTabMode) {
 				action:  .close_tabs
 				panes:   ids
 			}
-			ui2.request_refresh()
+			ui.request_refresh()
 			return
 		}
 	}
-	ui2.after(0, fn [ids] () {
+	ui.after(0, fn [ids] () {
 		for id in ids { g_app.close_pane(id) }
 	})
 }

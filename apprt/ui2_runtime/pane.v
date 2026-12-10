@@ -5,7 +5,7 @@ import core
 import datastruct
 import math
 import terminal
-import ui2
+import ui
 
 @[heap]
 struct Pane {
@@ -14,7 +14,7 @@ mut:
 	surface      &core.Surface
 	host         &apprt.RuntimeSurface
 	surface_ref  &core.SurfaceRef = unsafe { nil }
-	frame        ui2.Rect
+	frame        ui.Rect
 	title        string = 'Terminal'
 	search       bool
 	query        string
@@ -44,7 +44,7 @@ fn (mut app App) create_pane(parent ?&Pane) !&Pane {
 	defer { restore_ui_state() }
 	app.next_id++
 	scale := f32(initial_window_scale())
-	frame := ui2.bounds()
+	frame := ui.bounds()
 	mut pane := &Pane{
 		id:      app.next_id
 		surface: &core.Surface{}
@@ -117,7 +117,7 @@ fn (mut app App) destroy_pane(mut pane Pane) {
 
 fn (pane &Pane) element_id() string { return 'terminal-${pane.id}' }
 
-fn size_in_pixels(frame ui2.Rect, scale f64) apprt.SurfaceSize {
+fn size_in_pixels(frame ui.Rect, scale f64) apprt.SurfaceSize {
 	return apprt.SurfaceSize{
 		width:  u32(math.max(1, math.round(frame.width * scale)))
 		height: u32(math.max(1, math.round(frame.height * scale)))

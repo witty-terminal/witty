@@ -3,7 +3,7 @@ module ui2_runtime
 import apprt
 import os
 import stbi
-import ui2
+import ui
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -71,16 +71,16 @@ fn new_presentation(size apprt.SurfaceSize) !PanePresentation {
 	return PanePresentation{ buffer: buffer, size: size, bytes: bytes, path: path }
 }
 
-fn pane_element(mut pane Pane, frame ui2.Rect) ui2.Element {
+fn pane_element(mut pane Pane, frame ui.Rect) ui.Element {
 	mut app := g_app
 	app.draw_software_pane(mut pane) or {
 		app.failure = err
 		quit_window()
 	}
 	if pane.presentation.path == '' {
-		return ui2.view('', frame, panel, [])
+		return ui.view('', frame, panel, [])
 	}
-	return ui2.image(pane.element_id(), 'vinix-surface:${pane.presentation.path}', frame)
+	return ui.image(pane.element_id(), 'vinix-surface:${pane.presentation.path}', frame)
 }
 
 fn (mut app App) draw_software_pane(mut pane Pane) ! {
@@ -102,7 +102,7 @@ fn (mut app App) draw_software_pane(mut pane Pane) ! {
 	buffer := presentation.buffer
 	index := C.witty_vinix_surface_next(buffer)
 	if index > 1 {
-		ui2.request_refresh()
+		ui.request_refresh()
 		return
 	}
 	pixels := C.witty_vinix_surface_pixels(buffer, index)
@@ -116,7 +116,7 @@ fn (mut app App) draw_software_pane(mut pane Pane) ! {
 		}
 		if app.screenshot != '' && !app.capture_started {
 			app.capture_started = true
-			ui2.after(app.screenshot_delay, mark_capture_due)
+			ui.after(app.screenshot_delay, mark_capture_due)
 		}
 	}
 	if app.capture_due {

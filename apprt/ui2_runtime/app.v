@@ -9,7 +9,7 @@ import input
 import internal_os
 import log
 import os
-import ui2
+import ui
 
 struct App {
 mut:
@@ -32,9 +32,9 @@ mut:
 	dialog           ?Dialog
 	palette          bool
 	palette_query    string
-	context_menu     ?ui2.Rect
+	context_menu     ?ui.Rect
 	toast            string
-	toast_timer      ui2.TimerId
+	toast_timer      ui.TimerId
 	pending_key      ?input.KeyEvent
 	mouse_pane       int
 	mouse_buttons    u32
@@ -94,12 +94,12 @@ fn window_ready(_ voidptr) {
 		return
 	}
 	if app.screenshot != '' {
-		ui2.after(10, capture_timeout)
+		ui.after(10, capture_timeout)
 	}
 	if text := config_diagnostics(&app.runtime.config) {
 		app.dialog = Dialog{ title: 'Configuration', message: text }
 	}
-	ui2.request_refresh()
+	ui.request_refresh()
 }
 
 fn config_diagnostics(config &configpkg.Config) ?string {
@@ -136,16 +136,16 @@ fn capture_timeout() {
 }
 
 fn wakeup(_ voidptr) {
-	ui2.request_refresh()
+	ui.request_refresh()
 }
 
-fn build_screen() ui2.Element {
+fn build_screen() ui.Element {
 	mut app := g_app
 	if app.ready {
 		app.flush_pending_key('')
 		app.core.tick(mut app.runtime) or { log.error('terminal update failed: ${err}') }
 	}
-	return app.screen(ui2.bounds())
+	return app.screen(ui.bounds())
 }
 
 fn (mut app App) confirm_close() {
@@ -156,7 +156,7 @@ fn (mut app App) confirm_close() {
 			button:  'Close window'
 			action:  .quit
 		}
-		ui2.request_refresh()
+		ui.request_refresh()
 		return
 	}
 	quit_window()

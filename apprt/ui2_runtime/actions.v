@@ -5,7 +5,7 @@ import configpkg
 import internal_os
 import osc
 import terminal
-import ui2
+import ui
 
 fn (app &App) action_pane(target apprt.Target) ?&Pane {
 	if target is apprt.SurfaceTarget {
@@ -27,12 +27,12 @@ fn (app &App) action_pane(target apprt.Target) ?&Pane {
 fn dispatch_action(data voidptr, action apprt.RuntimeAction) !bool {
 	mut app := unsafe { &App(data) }
 	if app.app_action(action)! {
-		ui2.request_refresh()
+		ui.request_refresh()
 		return true
 	}
 	mut pane := app.action_pane(action.target) or { return false }
 	result := app.pane_action(mut pane, action)!
-	if result { ui2.request_refresh() }
+	if result { ui.request_refresh() }
 	return result
 }
 
@@ -100,7 +100,7 @@ fn (mut app App) app_action(event apprt.RuntimeAction) !bool {
 			}
 		}
 		.toggle_fullscreen { return toggle_fullscreen() }
-		.toggle_maximize { return ui2.toggle_maximize_window() }
+		.toggle_maximize { return ui.toggle_maximize_window() }
 		.open_config {
 			path := configpkg.open_path()!
 			internal_os.open(.text, path)!
@@ -126,9 +126,9 @@ fn (mut app App) app_action(event apprt.RuntimeAction) !bool {
 			app.palette = !app.palette
 			if app.palette {
 				app.palette_query = ''
-				ui2.focus('palette-query')
+				ui.focus('palette-query')
 			} else {
-				ui2.focus('')
+				ui.focus('')
 			}
 		}
 		.config_change {
@@ -145,8 +145,8 @@ fn (mut app App) app_action(event apprt.RuntimeAction) !bool {
 		.desktop_notification {
 			if data is apprt.DesktopNotificationValue {
 				app.toast = '${data.title}  ${data.body}'
-				if app.toast_timer != ui2.TimerId(0) { ui2.cancel_timer(app.toast_timer) }
-				app.toast_timer = ui2.after(4, fn () { g_app.toast = '' })
+				if app.toast_timer != ui.TimerId(0) { ui.cancel_timer(app.toast_timer) }
+				app.toast_timer = ui.after(4, fn () { g_app.toast = '' })
 			}
 		}
 		else { return false }
@@ -171,12 +171,12 @@ fn (mut app App) pane_action(mut pane Pane, event apprt.RuntimeAction) !bool {
 			if data is apprt.StartSearch {
 				pane.query = data.needle.clone()
 				pane.search = true
-				ui2.focus('find-query')
+				ui.focus('find-query')
 			}
 		}
 		.end_search {
 			pane.search = false
-			ui2.focus('')
+			ui.focus('')
 		}
 		.search_total {
 			if data is apprt.SearchTotal { pane.matches = data.total }
@@ -211,8 +211,8 @@ fn (mut app App) pane_action(mut pane Pane, event apprt.RuntimeAction) !bool {
 		}
 		.ring_bell {
 			app.toast = 'Terminal bell'
-			if app.toast_timer != ui2.TimerId(0) { ui2.cancel_timer(app.toast_timer) }
-			app.toast_timer = ui2.after(1, fn () { g_app.toast = '' })
+			if app.toast_timer != ui.TimerId(0) { ui.cancel_timer(app.toast_timer) }
+			app.toast_timer = ui.after(1, fn () { g_app.toast = '' })
 		}
 		else { return false }
 	}

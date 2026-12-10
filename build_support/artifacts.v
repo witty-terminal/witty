@@ -35,7 +35,7 @@ pub fn (d Driver) v_arguments(artifact Artifact, deps NativeDeps) ![]string {
 		args << ['-d', 'no_sokol_app']
 	}
 	if d.cfg.app_runtime == 'ui2' && d.cfg.target.os in ['macos', 'windows'] {
-		args << ['-d', 'ui2_custom_rendering']
+		args << ['-d', 'ui_custom_rendering']
 	}
 	if artifact == .exe && d.cfg.app_runtime == 'ui2' && d.cfg.renderer != 'software' {
 		// UI2 uses the GPU atlas. Terminal captures read the pane texture directly.
@@ -66,7 +66,7 @@ pub fn (d Driver) v_arguments(artifact Artifact, deps NativeDeps) ![]string {
 	if d.cfg.target.os == 'vinix' {
 		args << ['-d', 'vinix', '-d', 'use_bundled_libgc']
 		if artifact == .exe && d.cfg.app_runtime == 'ui2' {
-			args << ['-d', 'ui2_headless', '-ldflags', '-static']
+			args << ['-d', 'ui_headless', '-ldflags', '-static']
 		}
 	}
 	if d.cfg.target.arch in ['aarch64', 'x86_64', 'x86'] {
@@ -254,7 +254,7 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 			return err
 		}
 	} else {
-		checked_process(d.cfg.root, ['bash', '.github/scripts/install-ui2.sh'])!
+		checked_process(d.cfg.root, ['bash', '.github/scripts/install-ui.sh'])!
 	}
 	defer {
 		if d.cfg.target.os == 'vinix' { os.rmdir_all(d.vinix_module_dir()) or {} }
