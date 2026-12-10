@@ -232,7 +232,13 @@ jobs:
           curl --fail --location --silent --show-error --output "$RUNNER_TEMP/$name.zip" \
             "https://github.com/mstorsjo/llvm-mingw/releases/download/$release/$name.zip"
           echo "cd0f47fbc4ce22b9b584fc57e0b9a0107fca4230c462c26302415834fa880d0a  $RUNNER_TEMP/$name.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/$name.zip" -d "$RUNNER_TEMP"
+          if command -v unzip >/dev/null; then
+            unzip -q "$RUNNER_TEMP/$name.zip" -d "$RUNNER_TEMP"
+          else
+            # Some windows-11-arm images lack unzip; Windows' bsdtar reads zip.
+            "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$RUNNER_TEMP/$name.zip")" -C "$(cygpath -w "$RUNNER_TEMP")"
+          fi
+          test -x "$RUNNER_TEMP/$name/bin/clang.exe"
           # Only bin: busybox/ would shadow Git Bash's tools.
           cygpath -w "$RUNNER_TEMP/$name/bin" >> "$GITHUB_PATH"
           # The target-prefixed wrapper preprocesses with the MinGW sysroot.
