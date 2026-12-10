@@ -10,7 +10,7 @@ $if !renderer_opengl ? {
 	fn C.witty_window_compute_make_pipeline(device voidptr, library voidptr) voidptr
 	fn C.witty_window_compute_present(pipeline voidptr, drawable voidptr, uniforms voidptr,
 		background voidptr, glyphs voidptr, offsets voidptr, indices voidptr, grayscale voidptr,
-		color voidptr, params voidptr, params_size usize) int
+		color voidptr, params voidptr, params_size uint) int
 
 	pub fn configure_ui2_window_compute(window voidptr) {
 		C.witty_window_compute_configure(window)

@@ -864,7 +864,7 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 	struct WindowRasterBuffer {
 	mut:
 		pixels   voidptr
-		capacity usize
+		capacity uint
 		failed   bool
 	}
 

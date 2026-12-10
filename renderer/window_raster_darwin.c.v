@@ -6,7 +6,7 @@ $if !renderer_opengl ? {
 	#include "@VMODROOT/renderer/window_compute.h"
 
 	fn C.witty_window_raster_cpu_writable(texture voidptr) bool
-	fn C.witty_window_raster_allocate(old voidptr, bytes usize) voidptr
+	fn C.witty_window_raster_allocate(old voidptr, bytes uint) voidptr
 	fn C.witty_window_raster_free(pixels voidptr)
 	fn C.witty_window_raster_overlay(frame &C.witty_raster_frame, overlay voidptr)
 	fn C.witty_window_raster_present(drawable voidptr, pixels voidptr) int
@@ -17,7 +17,7 @@ $if !renderer_opengl ? {
 		buffer.capacity = 0
 	}
 
-	fn (mut buffer WindowRasterBuffer) reserve(bytes usize) bool {
+	fn (mut buffer WindowRasterBuffer) reserve(bytes uint) bool {
 		if bytes == buffer.capacity { return true }
 		pixels := C.witty_window_raster_allocate(buffer.pixels, bytes)
 		if pixels == unsafe { nil } { return false }
@@ -30,8 +30,8 @@ $if !renderer_opengl ? {
 	// keeps per-glyph reads and writes away from the drawable's uncached pages.
 	fn (self &Renderer) draw_window_raster(mut buffer WindowRasterBuffer, uniforms &MetalUniforms,
 		request &WindowComputeRequest) WindowMetalDraw {
-		width := usize(self.size.screen.width)
-		if buffer.failed || !buffer.reserve(width * usize(self.size.screen.height) * 4) {
+		width := uint(self.size.screen.width)
+		if buffer.failed || !buffer.reserve(width * uint(self.size.screen.height) * 4) {
 			return .drawn
 		}
 
@@ -42,7 +42,7 @@ $if !renderer_opengl ? {
 			bg_cells:         self.cells.bg_cells.data
 			grayscale:        grid.atlas_grayscale.data.data
 			color:            grid.atlas_color.data.data
-			bg_count:         usize(self.cells.bg_cells.len)
+			bg_count:         uint(self.cells.bg_cells.len)
 			stride:           width
 			width:            i32(self.size.screen.width)
 			height:           i32(self.size.screen.height)

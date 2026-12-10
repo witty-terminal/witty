@@ -3,11 +3,11 @@ module witty_macos
 
 import gg.canvas
 
-fn C.witty_zoom_image_from_pdf(bytes &u8, count usize) ObjId
+fn C.witty_zoom_image_from_pdf(bytes &u8, count uint) ObjId
 
 fn test_reset_zoom_canvas_preserves_pdf_coverage_at_native_backing_scales() {
 	app_init()
-	source := C.witty_zoom_image_from_pdf(reset_zoom_pdf.data, usize(reset_zoom_pdf.len))
+	source := C.witty_zoom_image_from_pdf(reset_zoom_pdf.data, uint(reset_zoom_pdf.len))
 	template := reset_zoom_template()
 	assert !is_nil(source)
 	assert !is_nil(template)
