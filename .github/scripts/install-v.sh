@@ -5,7 +5,7 @@ set -euo pipefail
 # TinyCC. The pin keeps CI reproducible: V master changes semantics often
 # (e.g. implicit slice clones). Bump it after a green run with
 # WITTY_V_REF=master (the CI workflow's `v_ref` input).
-v_ref=${WITTY_V_REF:-1ce477b9f90f7914fc89fd3137753a41c2de13f9}
+v_ref=${WITTY_V_REF:-e83d5a08c41121a418b345bf2a88f47d84eef025}
 temp_root="$RUNNER_TEMP"
 if [[ "$RUNNER_OS" == Windows ]]; then
   temp_root=$(cygpath -u "$temp_root")
