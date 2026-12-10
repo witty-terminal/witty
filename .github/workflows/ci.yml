@@ -30,26 +30,15 @@ env:
 
 jobs:
   macos:
-    name: macos (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    # Witty ships for Apple silicon only.
+    name: macos (arm64)
+    runs-on: macos-15
     timeout-minutes: 180
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The arm64 runner builds the released universal app.
-          - runner: macos-15
-            arch: arm64
-            release: true
-          - runner: macos-15-intel
-            arch: x86_64
-            release: false
     steps:
       - uses: actions/checkout@v7
       - name: Install dependencies
-        # Keep the image's preinstalled formulae. Homebrew no longer ships Intel
-        # bottles, so upgrading them on macos-15-intel builds their whole
-        # dependency tree (Python, CMake, ICU) from source for over an hour.
+        # Keep the image's preinstalled formulae instead of upgrading them and
+        # their dependency trees on every run.
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
           HOMEBREW_NO_INSTALL_UPGRADE: '1'
@@ -64,14 +53,14 @@ jobs:
       - name: Check
         run: v -path "$PWD|$PWD/.witty-build/ui-modules|@vlib|@vmodules" -d app_runtime_ui2 -d ui_custom_rendering -check .
       - name: Build
-        # Universal (arm64 + x86_64) app, as released. The standalone XCFramework
+        # The arm64 app, as released. The standalone XCFramework
         # is skipped: its iOS slices need a V whose iOS C output compiles.
         # A cached build can omit declarations for specialized destructors.
         env:
           VFLAGS: -cc clang -nocache
         run: bash .github/scripts/ci-build.sh install -Demit-xcframework=false -Demit-macos-app=true
       - name: Verify app binary
-        # Universal, and not tied to the CI runner's V install (libgc.dylib).
+        # arm64 only, and not tied to the CI runner's V install (libgc.dylib).
         run: |
           exe="$RUNNER_TEMP/witty/Witty.app/Contents/MacOS/witty"
           app="${exe%/Contents/MacOS/*}"
@@ -79,8 +68,7 @@ jobs:
           test -z "$(find "$RUNNER_TEMP/witty" -iname '*ghostty*' -print -quit)"
           codesign --verify --deep --strict "$app"
           lipo -info "$exe"
-          lipo "$exe" -verify_arch arm64
-          lipo "$exe" -verify_arch x86_64
+          test "$(lipo -archs "$exe")" = arm64
           "$exe" --version | tee "$RUNNER_TEMP/witty-version"
           grep -E 'app runtime +: ui2$' "$RUNNER_TEMP/witty-version"
           libraries=$(otool -arch all -L "$exe")
@@ -112,13 +100,12 @@ jobs:
             sips -g format "$smoke_dir/terminal.png" | grep -E '^  format: png$'
           fi
       - name: Package release
-        if: inputs.release_tag != '' && matrix.release
-        run: tar -czf "$RUNNER_TEMP/witty-macos-universal.tar.gz" -C "$RUNNER_TEMP" witty
+        if: inputs.release_tag != ''
+        run: tar -czf "$RUNNER_TEMP/witty-macos-arm64.tar.gz" -C "$RUNNER_TEMP" witty
       - uses: actions/upload-artifact@v7
-        if: matrix.release || inputs.release_tag == ''
         with:
-          name: ${{ matrix.release && 'witty-macos' || format('witty-macos-{0}', matrix.arch) }}
-          path: ${{ inputs.release_tag != '' && format('{0}/witty-macos-universal.tar.gz', runner.temp) || format('{0}/witty', runner.temp) }}
+          name: witty-macos-arm64
+          path: ${{ inputs.release_tag != '' && format('{0}/witty-macos-arm64.tar.gz', runner.temp) || format('{0}/witty', runner.temp) }}
           if-no-files-found: ${{ inputs.release_tag != '' && 'error' || 'warn' }}
       - name: Test
         run: bash .github/scripts/ci-test.sh

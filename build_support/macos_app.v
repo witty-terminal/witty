@@ -55,25 +55,13 @@ pub fn (d Driver) build_macos_app(native_only bool) !string {
 	contents := os.join_path(app, 'Contents')
 	if os.exists(app) { os.rmdir_all(app)! }
 	for directory in ['MacOS', 'Resources', 'Frameworks'] { os.mkdir_all(os.join_path(contents, directory))! }
-	mut executable_slices := []string{}
-	architectures := if native_only || d.cfg.xcframework_target == 'native' { [host_target().arch] } else { ['aarch64', 'x86_64'] }
-	for architecture in architectures {
-		selected := Driver{cfg: d.cfg.retarget(Target{arch: architecture, os: 'macos', minimum: '13.0'})}
-		deps := selected.build_native_dependencies(false)!
-		executable := selected.build_executable(deps)!
-		slice_path := d.cache_path('macos', architecture, 'witty')
-		os.mkdir_all(os.dir(slice_path))!
-		os.cp(executable, slice_path)!
-		executable_slices << slice_path
-	}
+	// The app ships for Apple silicon only; `native` (and `run`) build for the host.
+	architecture := if native_only || d.cfg.xcframework_target == 'native' { host_target().arch } else { 'aarch64' }
+	selected := Driver{cfg: d.cfg.retarget(Target{arch: architecture, os: 'macos', minimum: '13.0'})}
+	deps := selected.build_native_dependencies(false)!
+	executable := selected.build_executable(deps)!
 	binary := os.join_path(contents, 'MacOS', 'witty')
-	if executable_slices.len == 1 { os.cp(executable_slices[0], binary)! }
-	else {
-		mut command := ['lipo', '-create']
-		command << executable_slices
-		command << ['-output', binary]
-		checked_process(d.cfg.root, command)!
-	}
+	os.cp(executable, binary)!
 	info := os.join_path(contents, 'Info.plist')
 	d.write_macos_plist(info)!
 	asset_root := os.join_path(d.cfg.root, 'build_assets', 'macos')
