@@ -1,6 +1,6 @@
-A translated fork of Ghostty
+# Witty Terminal
 
-`Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors`
+An independent, fast, GPU-accelerated cross-platform terminal emulator written in [V](https://vlang.io/), featuring Metal (macOS) and OpenGL 4.3 (Linux and Windows) rendering, FastC incremental builds, SIMD-accelerated VT parsing, optional Ghostty config compatibility, and signed multi-platform releases.
 
 Website and documentation: [https://witty-terminal.github.io/](https://witty-terminal.github.io/) | [Install](https://witty-terminal.github.io/install/) | [Benchmarks](https://witty-terminal.github.io/benchmarks/) | [Docs](https://witty-terminal.github.io/docs/)
 
@@ -80,3 +80,7 @@ xvfb-run -a ./v-out/bin/witty --screenshot=/tmp/witty.png -e /bin/ls --color=alw
 Set `SCREENSHOT_SETTLE_SECONDS` to change the default two-second wait before capture.
 
 The [render comparison probes](build_support/reference_probes/render_parity/README.md) replay common workloads and compare Witty’s screenshots with freshly captured Ghostty windows on Linux and recorded Ghostty reference hashes on macOS.
+
+## License and Attribution
+
+MIT License. Witty is an independent terminal emulator written in V with its own architecture and roadmap, and includes early MIT-licensed origins from [Ghostty](https://ghostty.org/) (`Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors`).
