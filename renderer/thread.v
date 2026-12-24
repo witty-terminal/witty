@@ -191,6 +191,7 @@ $if macos || ios {
 }
 
 const draw_interval = 8 // 120 FPS
+const burst_coalesce_interval = 16 // 60 Hz burst coalescing window
 const cursor_blink_interval_ms = 600
 const renderer_mailbox_capacity = 64
 
@@ -287,11 +288,13 @@ pub mut:
 	stop   xev.Async
 	stop_c xev.Completion
 
-	// The timer used for rebuilding a frame when a Kitty animation advances.
+	// The timer used for rebuilding a frame when a Kitty animation advances or
+	// coalescing rapid wakeup bursts to burst_coalesce_interval (60 Hz).
 	render_h        xev.Timer
 	render_c        xev.Completion
 	render_c_cancel xev.Completion
 	render_deadline u64
+	last_render_ns  i64
 
 	// The timer used for draw calls. Draw calls don't update from the
 	// terminal state so they're much cheaper. They're used for animation
@@ -743,13 +746,60 @@ fn renderer_thread_wakeup_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 
 	mut t := unsafe { &RendererThread(self_) }
 
+	// If a coalesced frame timer is already armed and no mailbox control
+	// messages are waiting, avoid redundant wakeup work during a burst.
+	if t.render_c.state() == .active && t.render_deadline == 0 && t.mailbox.len() == 0 {
+		return .rearm
+	}
+
 	// When we wake up, we check the mailbox. Mailbox producers should
 	// wake up our thread after publishing.
 	t.drain_mailbox() or { log.error('error draining mailbox err=${err}') }
 
-	// Render immediately
+	// If a coalesced frame timer is already armed, let it perform the render
+	// after the mailbox drain instead of invoking render_callback while &t.render_c
+	// is still active.
+	if t.render_c.state() == .active && t.render_deadline == 0 {
+		return .rearm
+	}
+
+	now_ns := i64(time.sys_mono_now())
+	interval_ns := i64(burst_coalesce_interval) * i64(time.millisecond)
+	if t.last_render_ns != 0 && (now_ns - t.last_render_ns) < interval_ns {
+		remaining_ns := interval_ns - (now_ns - t.last_render_ns)
+		remaining_ms := u64((remaining_ns + i64(time.millisecond) - 1) / i64(time.millisecond))
+		delay := if remaining_ms > 0 { remaining_ms } else { u64(1) }
+		if t.render_c.state() != .active {
+			t.render_deadline = 0
+			t.render_h.run(mut t.loop, &t.render_c, delay, t, renderer_thread_coalesced_render_callback)
+		} else if t.render_deadline != 0 && t.render_c_cancel.state() == .dead {
+			// A future Kitty animation timer is armed; reset it to fire at the
+			// coalesced frame deadline so terminal updates are not delayed.
+			t.render_deadline = 0
+			t.render_h.reset(mut t.loop, &t.render_c, &t.render_c_cancel, delay, t,
+				renderer_thread_coalesced_render_callback)
+		}
+		return .rearm
+	}
+
+	// Render immediately when idle so interactive typing has zero added latency.
 	_ = renderer_thread_render_callback(t, unsafe { nil }, unsafe { nil }, none)
 	return .rearm
+}
+
+fn renderer_thread_coalesced_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+	if err := r {
+		if err == .canceled {
+			return .disarm
+		}
+		log.warn('error in coalesced render timer err=${err}')
+		return .disarm
+	}
+	if self_ == unsafe { nil } {
+		log.warn('coalesced render callback fired without data set')
+		return .disarm
+	}
+	return renderer_thread_render_callback(self_, unsafe { nil }, unsafe { nil }, none)
 }
 
 fn renderer_thread_draw_now_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
@@ -807,6 +857,10 @@ fn renderer_thread_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 	// Draw
 	t.draw_frame(false)
 
+	// Record completion timestamp after update_frame and draw_frame so expensive
+	// software/shaped frames still enter the coalescing window afterward.
+	t.last_render_ns = i64(time.sys_mono_now())
+
 	return .disarm
 }
 
@@ -817,16 +871,19 @@ fn (mut t RendererThread) schedule_kitty_animation() {
 	deadline := t.renderer.kitty_animation_deadline or { return }
 	now := time.sys_mono_now() / u64(time.millisecond)
 	delay := if deadline > now { deadline - now } else { u64(1) }
-	if t.render_deadline != 0 && t.render_c.state() == .active {
-		if t.render_deadline <= deadline {
+	if t.render_c.state() == .active {
+		if t.render_deadline != 0 && t.render_deadline <= deadline {
 			return
 		}
-		t.render_h.reset(mut t.loop, &t.render_c, &t.render_c_cancel, delay, t,
-			renderer_thread_animation_callback)
+		if t.render_c_cancel.state() == .dead {
+			t.render_h.reset(mut t.loop, &t.render_c, &t.render_c_cancel, delay, t,
+				renderer_thread_animation_callback)
+			t.render_deadline = deadline
+		}
 	} else {
 		t.render_h.run(mut t.loop, &t.render_c, delay, t, renderer_thread_animation_callback)
+		t.render_deadline = deadline
 	}
-	t.render_deadline = deadline
 }
 
 fn renderer_thread_animation_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {

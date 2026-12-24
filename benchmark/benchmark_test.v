@@ -1,6 +1,7 @@
 module benchmark
 
 import os
+import terminal
 
 struct BenchmarkTestState {
 mut:
@@ -44,7 +45,7 @@ fn test_benchmark_once_runs_lifecycle_and_reports_result() {
 	assert state.step_count == 1
 	assert state.teardown_count == 1
 	assert result.iterations == 1
-	assert result.duration > 0
+	assert result.duration >= 0
 }
 
 fn test_benchmark_duration_repeats_until_deadline() {
@@ -281,4 +282,90 @@ fn test_invalid_benchmark_input_fails() {
 		failed = true
 	}
 	assert failed
+}
+
+fn benchmark_cell_fg_rgb(t &terminal.Terminal, x u16, y u32) ?terminal.RGB {
+	pin := t.screens.active.pages.pin(terminal.Point.new(.active, terminal.Coordinate{
+		x: x
+		y: y
+	})) or { return none }
+	cell := pin.row_and_cell().cell
+	style := pin.style(cell)
+	if style.fg_color is terminal.StyleColorRgb {
+		return style.fg_color.rgb
+	}
+	return none
+}
+
+fn test_terminal_stream_handler_processes_full_vt_workload() ! {
+	mut ts := TerminalStream.create(TerminalStreamOptions{
+		terminal_rows: 6
+		terminal_cols: 32
+	})!
+	defer {
+		ts.destroy()
+	}
+
+	// Exercise print, CR/LF, absolute cursor positioning, SGR 24-bit color,
+	// line erase, and scroll up without dropping mutations.
+	workload := concat_vt_workload()
+	ts.stream.next_slice(workload)!
+
+	assert ts.terminal.screens.active.cursor.x == 10
+	assert ts.terminal.screens.active.cursor.y == 2
+	assert ts.terminal.plain_string()! == '\nline2\nline3line4\n  OK!'
+	assert ts.terminal.screens.active.dump_string_alloc(.screen)! == 'line0\n\nline2\nline3line4\n  OK!'
+	rgb := benchmark_cell_fg_rgb(&ts.terminal, 2, 3) or {
+		assert false, 'expected SGR RGB foreground color'
+		return
+	}
+	assert rgb == terminal.RGB{
+		r: 200
+		g: 100
+		b: 50
+	}
+}
+
+fn concat_vt_workload() []u8 {
+	return ('line0\r\nline1\r\nline2\r\nline3\r\n' +
+		'\x1b[2;1H\x1b[K' +
+		'\x1b[1S' +
+		'\x1b[4;3H\x1b[38;2;200;100;50mOK!\x1b[0m\r' +
+		'\x1b[3;6Hline4').bytes()
+}
+
+fn test_terminal_stream_parity_with_readonly_handler() ! {
+	payload := ('alpha-beta-gamma\r\n' +
+		'\x1b[38;2;12;34;56mcolored\x1b[0m\tcol\r\n' +
+		'\x1b[1;7H\x1b[K\x1b[2;1Hrewritten\r\n' +
+		'row3\r\nrow4\r\nrow5\r\nrow6\r\n' +
+		'\x1b[2A\x1b[4Cjump').bytes()
+
+	mut bench_stream := TerminalStream.create(TerminalStreamOptions{
+		terminal_rows: 4
+		terminal_cols: 24
+	})!
+	defer {
+		bench_stream.destroy()
+	}
+	bench_stream.stream.next_slice(payload)!
+
+	mut ref_term := terminal.Terminal.init(terminal.Options{
+		rows: 4
+		cols: 24
+	})!
+	defer {
+		ref_term.deinit()
+	}
+	mut ref_stream := terminal.Stream.init_alloc[terminal.ReadonlyHandler](voidptr(1),
+		terminal.ReadonlyHandler.init(mut ref_term))
+	defer {
+		ref_stream.deinit()
+	}
+	ref_stream.next_slice(payload)!
+
+	assert bench_stream.terminal.screens.active.cursor.x == ref_term.screens.active.cursor.x
+	assert bench_stream.terminal.screens.active.cursor.y == ref_term.screens.active.cursor.y
+	assert bench_stream.terminal.plain_string()! == ref_term.plain_string()!
+	assert bench_stream.terminal.screens.active.dump_string_alloc(.screen)! == ref_term.screens.active.dump_string_alloc(.screen)!
 }

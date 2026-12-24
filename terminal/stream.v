@@ -583,11 +583,15 @@ pub:
 //
 // The source dispatches on a comptime key; V has no dependent comptime
 // parameters, so the key is a runtime enum and the value a sum type.
+const stream_cp_scratch_len = 65536
+
 pub struct Stream[H] {
 pub mut:
 	handler     H
 	parser      Parser
 	utf8decoder UTF8Decoder
+mut:
+	cp_scratch []u32
 }
 
 // Initialize an allocation-free stream. This will preallocate various
@@ -602,8 +606,9 @@ pub mut:
 // when the stream is deinitialized.
 pub fn Stream.init[H](h H) Stream[H] {
 	return Stream[H]{
-		handler: h
-		parser:  Parser.init()
+		handler:    h
+		parser:     Parser.init()
+		cp_scratch: []u32{len: stream_cp_scratch_len}
 	}
 }
 
@@ -617,34 +622,38 @@ pub fn Stream.init_alloc[H](allocator voidptr, h H) Stream[H] {
 	mut parser := Parser.init()
 	parser.osc_parser = osc.Parser.init(allocator)
 	return Stream[H]{
-		handler: h
-		parser:  parser
+		handler:    h
+		parser:     parser
+		cp_scratch: []u32{len: stream_cp_scratch_len}
 	}
 }
 
 pub fn (mut self Stream[H]) deinit() {
+	self.cp_scratch = []
 	self.parser.deinit()
 	self.handler.deinit()
 }
 
 // Process a string of characters.
 pub fn (mut self Stream[H]) next_slice(input []u8) ! {
-	// This is the maximum number of codepoints we can decode
-	// at one time for this function call. This is somewhat arbitrary
-	// so if someone can demonstrate a better number then we can switch.
-	mut codepoints := [4096]u32{}
-	mut cp_buf := lib_allocator.borrowed_array[u32](&codepoints[0], codepoints.len,
-		codepoints.len)
+	if input.len == 0 {
+		return
+	}
+	// Reuse a per-stream 64 KiB codepoint scratch buffer so a 64 KiB PTY read
+	// executes in a single pass without stack zero-fill.
+	if self.cp_scratch.len < stream_cp_scratch_len {
+		self.cp_scratch = []u32{len: stream_cp_scratch_len}
+	}
 
-	// Split the input into chunks that fit into cp_buf.
+	// Split the input into chunks that fit into cp_scratch.
 	mut i := uint(0)
 	for {
-		len := if uint(cp_buf.len) < uint(input.len) - i {
-			uint(cp_buf.len)
+		len := if uint(self.cp_scratch.len) < uint(input.len) - i {
+			uint(self.cp_scratch.len)
 		} else {
 			uint(input.len) - i
 		}
-		self.next_slice_capped(input[i..i + len], mut cp_buf)!
+		self.next_slice_capped(input[i..i + len], mut self.cp_scratch)!
 		i += len
 		if i >= uint(input.len) {
 			break
@@ -682,13 +691,44 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 	// If we're in the ground state then we can use SIMD to process
 	// input until we see an ESC (0x1B), since all other characters
 	// up to that point are just UTF-8.
+	has_print_run := stream_has_print_run[H]()
 	for self.parser.state == .ground && offset < uint(input.len) {
 		res := simd.utf8_decode_until_control_seq(input[offset..], mut cp_buf)
-		for cp in cp_buf[..res.decoded] {
-			if cp <= 0xF {
-				self.execute(u8(cp))!
-			} else {
-				self.print(cp)!
+		decoded := cp_buf[..res.decoded]
+		if has_print_run && decoded.len >= 4 {
+			mut idx := 0
+			for idx < decoded.len {
+				cp := decoded[idx]
+				if cp >= 0x20 && cp <= 0x7e {
+					mut run_end := idx + 1
+					for run_end < decoded.len && decoded[run_end] >= 0x20 && decoded[run_end] <= 0x7e {
+						run_end++
+					}
+					if run_end - idx >= 4 {
+						self.dispatch_print_run(decoded[idx..run_end])!
+						idx = run_end
+						continue
+					}
+					for idx < run_end {
+						self.print(decoded[idx])!
+						idx++
+					}
+					continue
+				}
+				if cp <= 0xF {
+					self.execute(u8(cp))!
+				} else {
+					self.print(cp)!
+				}
+				idx++
+			}
+		} else {
+			for cp in decoded {
+				if cp <= 0xF {
+					self.execute(u8(cp))!
+				} else {
+					self.print(cp)!
+				}
 			}
 		}
 		// Consume the bytes we just processed.
@@ -714,6 +754,36 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 	}
 }
 
+@[inline]
+fn stream_has_print_run[H]() bool {
+	$for method in H.methods {
+		$if method.name == 'vt_print_run' {
+			return true
+		}
+	}
+	return false
+}
+
+@[inline]
+fn stream_has_vt_raw[H]() bool {
+	$for method in H.methods {
+		$if method.name == 'vt_raw' {
+			return true
+		}
+	}
+	return false
+}
+
+@[inline]
+fn (mut self Stream[H]) dispatch_print_run(run []u32) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_print_run' {
+			self.handler.vt_print_run(run)!
+			return
+		}
+	}
+}
+
 // Parses back-to-back escape sequences until none are left.
 // Returns the number of bytes consumed from the provided input.
 //
@@ -721,7 +791,69 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 // if the stream may be in the middle of an escape sequence.
 fn (mut self Stream[H]) consume_all_escapes(input []u8) !uint {
 	mut offset := uint(0)
-	for input[offset] == 0x1B {
+	has_vt_raw := stream_has_vt_raw[H]()
+	for offset < uint(input.len) && input[offset] == 0x1B {
+		if !has_vt_raw && offset + 2 < uint(input.len) && input[offset + 1] == u8(`[`) {
+			mut p := offset + 2
+			mut acc := u16(0)
+			mut acc_idx := u8(0)
+			mut p_idx := 0
+			mut fast_done := false
+			for p < uint(input.len) {
+				b := input[p]
+				if b >= `0` && b <= `9` {
+					v := u32(acc) * 10 + u32(b - u8(`0`))
+					acc = if v > 0xFFFF { u16(0xFFFF) } else { u16(v) }
+					acc_idx |= 1
+					p += 1
+					continue
+				}
+				if b == `;` {
+					if p_idx >= max_params - 1 {
+						break
+					}
+					self.parser.params[p_idx] = acc
+					p_idx += 1
+					acc = 0
+					acc_idx = 0
+					p += 1
+					continue
+				}
+				if b >= 0x40 && b <= 0x7E {
+					if acc_idx > 0 {
+						if p_idx >= max_params {
+							break
+						}
+						self.parser.params[p_idx] = acc
+						p_idx += 1
+					}
+					self.parser.state = .ground
+					self.parser.intermediates_idx = 0
+					self.parser.params_sep = SepList.init_empty()
+					self.parser.params_idx = u8(p_idx)
+					self.parser.param_acc = 0
+					self.parser.param_acc_idx = 0
+					intermediates := lib_allocator.borrowed_array[u8](self.parser.intermediates.data,
+						0, max_intermediate)
+					params := lib_allocator.borrowed_array[u16](self.parser.params.data,
+						p_idx, max_params)
+					self.csi_dispatch(CSIAction{
+						intermediates: intermediates
+						params:        params
+						params_sep:    SepList.init_empty()
+						final_byte:    b
+					})!
+					offset = p + 1
+					fast_done = true
+					break
+				}
+				break
+			}
+			if fast_done {
+				continue
+			}
+		}
+
 		self.parser.state = .escape
 		self.parser.clear()
 		offset += 1
@@ -814,10 +946,55 @@ fn (mut self Stream[H]) next_non_utf8(c u8) ! {
 	at_ground := self.parser.state == .ground
 	assert !at_ground
 
+	has_vt_raw := stream_has_vt_raw[H]()
+
 	// Fast path for CSI entry.
 	if self.parser.state == .escape && c == u8(`[`) {
 		self.parser.state = .csi_entry
 		return
+	}
+	if !has_vt_raw && self.parser.state == .csi_entry {
+		match c {
+			`0`...`9` {
+				self.parser.state = .csi_param
+				self.parser.param_acc = u16(c - u8(`0`))
+				self.parser.param_acc_idx = 1
+				return
+			}
+			`;` {
+				self.parser.state = .csi_param
+				self.parser.params[0] = 0
+				self.parser.params_idx = 1
+				self.parser.param_acc = 0
+				self.parser.param_acc_idx = 0
+				return
+			}
+			`<`...`?` {
+				self.parser.state = .csi_param
+				if self.parser.intermediates_idx < max_intermediate {
+					self.parser.intermediates[self.parser.intermediates_idx] = c
+					self.parser.intermediates_idx += 1
+				}
+				return
+			}
+			0x40...0x7E {
+				self.parser.state = .ground
+				if c == u8(`m`) || self.parser.params_sep.count() == 0 {
+					intermediates := lib_allocator.borrowed_array[u8](self.parser.intermediates.data,
+						int(self.parser.intermediates_idx), max_intermediate)
+					params := lib_allocator.borrowed_array[u16](self.parser.params.data,
+						0, max_params)
+					self.csi_dispatch(CSIAction{
+						intermediates: intermediates
+						params:        params
+						params_sep:    self.parser.params_sep
+						final_byte:    c
+					})!
+				}
+				return
+			}
+			else {}
+		}
 	}
 	// Fast path for CSI params.
 	if self.parser.state == .csi_param {
@@ -863,6 +1040,32 @@ fn (mut self Stream[H]) next_non_utf8(c u8) ! {
 
 					self.parser.param_acc = 0
 					self.parser.param_acc_idx = 0
+				}
+			}
+			// CSI final byte dispatch using borrowed parser buffers when vt_raw is absent:
+			0x40...0x7E {
+				if !has_vt_raw {
+					self.parser.state = .ground
+					if self.parser.params_idx < max_params {
+						if self.parser.param_acc_idx > 0 {
+							self.parser.params[self.parser.params_idx] = self.parser.param_acc
+							self.parser.params_idx += 1
+						}
+						if c == u8(`m`) || self.parser.params_sep.count() == 0 {
+							intermediates := lib_allocator.borrowed_array[u8](self.parser.intermediates.data,
+								int(self.parser.intermediates_idx), max_intermediate)
+							params := lib_allocator.borrowed_array[u16](self.parser.params.data,
+								int(self.parser.params_idx), max_params)
+							self.csi_dispatch(CSIAction{
+								intermediates: intermediates
+								params:        params
+								params_sep:    self.parser.params_sep
+								final_byte:    c
+							})!
+						}
+					}
+				} else {
+					handled = false
 				}
 			}
 			// Explicitly ignored:
