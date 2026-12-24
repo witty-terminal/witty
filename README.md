@@ -2,8 +2,9 @@ A translated fork of Ghostty
 
 `Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors`
 
+Website and documentation: [https://witty-terminal.github.io/](https://witty-terminal.github.io/) | [Install](https://witty-terminal.github.io/install/) | [Benchmarks](https://witty-terminal.github.io/benchmarks/) | [Docs](https://witty-terminal.github.io/docs/)
 
-<img width="749" height="491" alt="Witty showing its build configuration and recent commits" src="docs/witty.png" />
+<img width="749" height="491" alt="Witty showing its build configuration and recent commits" src="https://witty-terminal.github.io/images/witty.png" />
 
 ## Building on Linux
 
