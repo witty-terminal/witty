@@ -937,9 +937,10 @@ pub mut:
 	target_config_modified   uint
 
 	// Reused per-frame scratch buffers to avoid heap allocations in update_frame.
-	links_scratch             terminal.CellSet = terminal.CellSet(map[u64]bool{})
-	search_highlights_scratch []terminal.RenderFlattenedHighlight
-	selected_highlight_scratch []terminal.RenderFlattenedHighlight = []terminal.RenderFlattenedHighlight{len: 1}
+	links_scratch              terminal.CellSet = terminal.CellSet(map[u64]bool{})
+	search_highlights_scratch  []terminal.RenderFlattenedHighlight
+	selected_highlight_scratch []terminal.RenderFlattenedHighlight
+	cells_staging              []u8
 
 	// Clean-frame skip state: avoids redundant rebuild_cells and GPU uploads
 	// when terminal state, cursor blink, focus, preedit, links, and overlay
@@ -1017,6 +1018,9 @@ pub fn (mut self Renderer) deinit() {
 		$if !vinix ? && !renderer_software ? { self.deinit_opengl_swap_chain() }
 	}
 	self.software_fb.deinit()
+	self.cells_staging = []u8{}
+	self.search_highlights_scratch = []
+	self.selected_highlight_scratch = []
 	self.shaders.deinit()
 
 	self.images.deinit()
@@ -1236,11 +1240,28 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 	self.kitty_animation_deadline = none
 	mut critical := self.update_frame_critical(state) or { return }
 
+	// Compute hovered OSC 8 link cells outside state.mutex since link_cells
+	// only reads our own snapshotted self.terminal_state and copied mouse state.
+	if self.links_scratch.len > 0 {
+		self.links_scratch.clear()
+	}
+	if vp := critical.mouse.point {
+		if critical.mouse.mods.equal(input.ctrl_or_super_mods(input.Mods{})) {
+			hover_links := self.terminal_state.link_cells(terminal.Coordinate{
+				x: u16(vp.x)
+				y: u32(vp.y)
+			})
+			for k, v in hover_links {
+				self.links_scratch[k] = v
+			}
+		}
+	}
+
 	// Outside the critical area we can update our links to contain
 	// our regex results.
 	if self.config.links.links.len > 0 {
 		self.config.links.render_cell_map(mut self.links_scratch, &self.terminal_state,
-			state.mouse.point, state.mouse.mods) or {
+			critical.mouse.point, critical.mouse.mods) or {
 			log.warn('error searching for regex links err=${err}')
 		}
 	}
@@ -1278,6 +1299,8 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 			}
 			self.terminal_state.update_highlights_flattened(u8(HighlightTag.search_match),
 				self.search_highlights_scratch)
+		} else if self.search_highlights_scratch.cap > 64 {
+			self.search_highlights_scratch = []
 		}
 	}
 
@@ -1297,7 +1320,7 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 		self.terminal_state.colors.background.b,
 		bg_alpha,
 	]!
-	preedit_hash := preedit_content_hash(critical.preedit)
+	preedit_hash := if p := critical.preedit { preedit_content_hash(&p) } else { u64(0) }
 	links_hash := links_content_hash(&self.links_scratch)
 	overlay_hash := if ov := self.overlay {
 		ov.content_hash(critical.overlay_features)
@@ -1363,11 +1386,13 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 
 // Convert the clamped background opacity to the byte used by the renderer
 // uniforms. Ghostty rounds here rather than truncating the fractional byte.
+@[inline]
 fn background_opacity_alpha(opacity f64) u8 {
 	return u8(math.round(opacity * 255.0))
 }
 
 // Glass materials draw their own background on macOS (generic.zig).
+@[inline]
 fn background_color_alpha(opacity f64, blur configpkg.BackgroundBlur) u8 {
 	$if macos {
 		if blur is configpkg.BackgroundBlurMacosGlassRegular || blur is configpkg.BackgroundBlurMacosGlassClear {
@@ -1414,12 +1439,12 @@ fn (mut self Renderer) update_frame_critical(state &RenderState) ?UpdateFrameCri
 		t.flags.set_search_viewport_dirty(true)
 	}
 
-	// Get our scrollbar out of the terminal. We synchronize
-	// the scrollbar read with frame data updates because this
-	// naturally limits the number of calls to this method (it
-	// can be expensive) and also makes it so we don't need another
-	// cross-thread mailbox message within the IO path.
-	scrollbar := t.screens.active.pages.scrollbar()
+	// Skip PageList scrollbar traversal when terminal state is clean.
+	scrollbar := if self.terminal_state.dirty != .false_ || !self.has_rendered_frame {
+		t.screens.active.pages.scrollbar()
+	} else {
+		self.scrollbar
+	}
 
 	// Get our preedit state
 	preedit := if p := state.preedit { ?RenderPreedit(p.clone()) } else { ?RenderPreedit(none) }
@@ -1446,24 +1471,6 @@ fn (mut self Renderer) update_frame_critical(state &RenderState) ?UpdateFrameCri
 		self.cells_rebuilt = true
 		if self.draw_mutex != unsafe { nil } {
 			self.draw_mutex.unlock()
-		}
-	}
-
-	// Get our OSC8 links we're hovering if we have a mouse.
-	// This requires terminal state because of URLs.
-	if self.links_scratch.len > 0 {
-		self.links_scratch.clear()
-	}
-	if vp := state.mouse.point {
-		// If the right mods aren't pressed, then we can't match.
-		if state.mouse.mods.equal(input.ctrl_or_super_mods(input.Mods{})) {
-			hover_links := self.terminal_state.link_cells(terminal.Coordinate{
-				x: u16(vp.x)
-				y: u32(vp.y)
-			})
-			for k, v in hover_links {
-				self.links_scratch[k] = v
-			}
 		}
 	}
 
@@ -2034,12 +2041,14 @@ struct PreeditRange {
 }
 
 // Compute the CellSet key matching terminal.cell_set_key: (y << 32) | x.
+@[inline; noalloc]
 fn cell_set_key(x u32, y u32) u64 {
 	return u64(y) << 32 | u64(x)
 }
 
 // Resolve a config TerminalColor to an RGB, given the cell's style-derived
 // foreground and background colors.
+@[inline; noalloc]
 fn resolve_terminal_color(tc configpkg.TerminalColor, inverse bool, fg_style terminal.RGB, bg_style terminal.RGB) terminal.RGB {
 	return match tc {
 		configpkg.TerminalColorColor {
@@ -2547,6 +2556,7 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 
 // Compute the final background color for a cell given its selection state
 // and style. Returns none if the cell should use the terminal background.
+@[inline]
 fn (self &Renderer) compute_cell_bg(selected CellSelected, style terminal.CellStyle, cell &terminal.CellData, bg_style_opt ?terminal.RGB, fg_style terminal.RGB) ?terminal.RGB {
 	state := &self.terminal_state
 	bg_style := bg_style_opt or { state.colors.background }
@@ -2586,6 +2596,7 @@ fn (self &Renderer) compute_cell_bg(selected CellSelected, style terminal.CellSt
 
 // Compute the final foreground color for a cell given its selection state
 // and style. Faithful translation of the `fg:` block in rebuildRow.
+@[inline]
 fn (self &Renderer) compute_cell_fg(selected CellSelected, style terminal.CellStyle, bg_style_opt ?terminal.RGB, fg_style terminal.RGB) terminal.RGB {
 	state := &self.terminal_state
 
@@ -2621,6 +2632,7 @@ fn (self &Renderer) compute_cell_fg(selected CellSelected, style terminal.CellSt
 
 // Determine the background alpha for a cell. Faithful translation of the
 // `bg_alpha:` block in rebuildRow.
+@[inline]
 fn (self &Renderer) compute_bg_alpha(selected CellSelected, style terminal.CellStyle, bg_style_opt ?terminal.RGB) u8 {
 	default := u8(255)
 
@@ -2764,6 +2776,9 @@ fn (mut self Renderer) add_glyph(x u16, y u16, color terminal.RGB, alpha u8, gly
 
 // Add a cursor to the cell rendering.
 fn (mut self Renderer) add_cursor(cursor_state &terminal.RenderCursor, cursor_style Style, cursor_color terminal.RGB) {
+	if self.font_grid == unsafe { nil } {
+		return
+	}
 	cursor_vp := cursor_state.viewport or { return }
 
 	// Add the cursor. We render the cursor over the wide character if
@@ -3041,10 +3056,11 @@ pub fn (mut r Renderer) display_unrealized() {
 	}
 }
 
-fn preedit_content_hash(preedit ?RenderPreedit) u64 {
-	p := preedit or { return 0 }
+@[direct_array_access; noalloc]
+fn preedit_content_hash(p &RenderPreedit) u64 {
 	mut h := u64(0xcbf29ce484222325)
-	for cp in p.codepoints {
+	for i in 0 .. p.codepoints.len {
+		cp := p.codepoints[i]
 		h ^= u64(cp.codepoint)
 		h *= 0x100000001b3
 		h ^= if cp.wide { u64(1) } else { u64(0) }

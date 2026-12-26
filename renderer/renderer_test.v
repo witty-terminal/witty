@@ -1,6 +1,7 @@
 module renderer
 
 import font
+import font.shaper as fontshaper
 import terminal
 import configpkg
 import datastruct
@@ -377,7 +378,7 @@ fn test_cell_contents_resize() ! {
 	assert cells.fg_rows.lists.len == 26
 	assert cells.fg_rows.lists[0].len == 0
 	assert cells.fg_rows.lists[0].cap >= 1
-	assert cells.fg_rows.lists[1].cap >= 80 * 3
+	assert cells.fg_rows.lists[1].cap >= 80
 	assert cells.fg_rows.lists[25].len == 0
 	assert cells.fg_rows.lists[25].cap >= 1
 }
@@ -1100,6 +1101,30 @@ fn test_background_color_alpha_uses_native_glass_material() {
 }
 
 fn test_clean_frame_skip_and_cursor_blink_invalidation() ! {
+	mut library := font.Library.init()!
+	defer { library.deinit() }
+	mut collection := font.Collection.init()
+	collection.load_options = font.LoadOptions{
+		library: library
+		size:    font.DesiredSize{
+			points: 12
+			xdpi:   96
+			ydpi:   96
+		}
+	}
+	load_opts := collection.load_options or { return error('missing font load options') }
+	collection.add(font.Face.init_mem(library, font.embedded_regular, load_opts.face_options())!, font.AddOptions{
+		style:           .regular
+		fallback:        false
+		size_adjustment: .none_
+	})!
+	mut grid := font.SharedGrid.init(font.CodepointResolver{
+		collection: collection
+	})!
+	defer { grid.deinit() }
+	mut font_shaper := fontshaper.NativeShaper.init_backend(grid.backend(), font.ShaperOptions{})!
+	mut font_shaper_cache := font.ShaperCache.init()
+
 	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
 	defer { term.deinit() }
 	state := RenderState{
@@ -1108,7 +1133,14 @@ fn test_clean_frame_skip_and_cursor_blink_invalidation() ! {
 	}
 	defer { state.mutex.destroy() }
 	mut render := Renderer{
-		images: ImageRenderState.empty()
+		font_grid:         &grid
+		font_shaper:       font_shaper
+		font_shaper_cache: font_shaper_cache
+		images:            ImageRenderState.empty()
+	}
+	defer {
+		render.font_shaper.deinit()
+		render.font_shaper_cache.deinit()
 	}
 
 	// First frame always builds cells.
@@ -1289,4 +1321,25 @@ fn test_background_opacity_preserves_translucent_alpha_in_uniforms_and_software(
 	assert w == 20 && h == 16
 	assert rgba.len == 20 * 16 * 4
 	assert rgba[3] == 128
+}
+
+fn test_cell_contents_right_sized_capacity_and_transient_trim() ! {
+	mut cells := CellContents{}
+	cells.resize(GridSize{ columns: 80, rows: 24 })!
+	// Foreground row lists start at 1x columns capacity instead of 3x worst-case,
+	// while still growing on demand for decorated/combining cells.
+	assert cells.fg_rows.lists[1].cap == 80
+	assert cells.fg_rows.lists[0].cap == 1
+	assert cells.fg_rows.lists[25].cap == 1
+
+	// Simulate a transient burst exceeding 8x columns and > 256 elements on row 0.
+	for i in 0 .. 700 {
+		cells.add(.text, CellText{
+			grid_pos: [u16(i % 80), 0]!
+		})!
+	}
+	assert cells.fg_rows.lists[1].cap >= 700
+	cells.clear(0)
+	assert cells.fg_rows.lists[1].len == 0
+	assert cells.fg_rows.lists[1].cap == 80
 }
