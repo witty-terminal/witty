@@ -2166,6 +2166,10 @@ pub fn Screen.init_alloc(allocator lib_allocator.Allocator, cols u32, rows u32, 
 	}
 }
 
+pub fn (mut self Screen) set_max_scrollback_lines(lines uint) {
+	self.pages.set_max_lines(lines)
+}
+
 pub fn (mut self Screen) deinit() {
 	self.kitty_images.deinit(mut self)
 	self.cursor.deinit()
@@ -2338,6 +2342,7 @@ pub fn (self &Screen) clone_alloc(allocator lib_allocator.Allocator, top Point, 
 		selection:     sel
 		dirty:         self.dirty
 	}
+	result.pages.bind_cold_cache()
 	result.assert_integrity()
 	return result
 }

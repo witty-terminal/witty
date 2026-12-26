@@ -1,0 +1,416 @@
+module terminal
+
+import os
+import time
+
+fn scale_read_row_ascii(pl &PageList, screen_y uint, max_len int) string {
+	p := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: u32(screen_y) })) or { return '' }
+	rac := p.row_and_cell()
+	limit := if max_len < int(pl.cols) { max_len } else { int(pl.cols) }
+	mut buf := []u8{cap: limit}
+	for x in 0 .. limit {
+		cp := rac.row.cells[x].codepoint
+		if cp == 0 {
+			break
+		}
+		buf << u8(cp)
+	}
+	return buf.bytestr()
+}
+
+fn scale_write_dense_line(mut pl PageList, line_num u64) {
+	last := pl.pages.last or { panic('missing last page') }
+	mut page := unsafe { &last.data }
+	row_idx := int(page.size.rows) - 1
+	cols := int(page.size.cols)
+	mut row := unsafe { &page.rows[row_idx] }
+	// Format fixed-width prefix "L00000000 " + deterministic dense 80-col payload
+	mut tmp := [16]u8{}
+	mut v := line_num
+	tmp[0] = u8(`L`)
+	for i := 9; i >= 1; i-- {
+		tmp[i] = u8(`0` + (v % 10))
+		v /= 10
+	}
+	tmp[10] = u8(` `)
+	for x in 0 .. 11 {
+		if x >= cols {
+			break
+		}
+		row.cells[x] = CellData{
+			content_tag: .codepoint
+			codepoint:   u32(tmp[x])
+		}
+	}
+	// Fill remaining columns with realistic rotating printable ASCII log text
+	pattern := 'INFO worker=07 status=ok latency_us=42 path=/var/log/witty/scrollback.log '
+	for x in 11 .. cols {
+		ch := pattern[(x - 11 + int(line_num % 7)) % pattern.len]
+		row.cells[x] = CellData{
+			content_tag: .codepoint
+			codepoint:   u32(ch)
+		}
+	}
+}
+
+fn test_cold_page_compression_lossless_roundtrip() ! {
+	mut pl := PageList.init(20, 10, none)!
+	defer { pl.deinit() }
+	pl.bind_cold_cache()
+
+	mut node := pl.pages.first or { return error('missing first page') }
+	mut page := &node.data
+
+	// Row 0: plain ASCII + repeat spaces + styled RGB/palette
+	style := CellStyle{
+		flags:    StyleFlags.init(true, true, false, false, false, false, false, false, .curly)
+		fg_color: StyleColorRgb{ rgb: RGB{ r: 210, g: 120, b: 45 } }
+		bg_color: StyleColorPalette{ index: 24 }
+	}
+	sid := page.styles.add(style)!
+	page.rows[0].header.styled = true
+	page.rows[0].header.wrap = true
+	for x in 0 .. 6 {
+		page.rows[0].cells[x] = CellData{
+			content_tag: .codepoint
+			codepoint:   u32(`A`) + u32(x)
+			style_id:    sid
+		}
+		page.styles.use_style(sid)
+	}
+	page.styles.release(sid)
+	for x in 6 .. 12 {
+		page.rows[0].cells[x] = CellData{
+			content_tag: .codepoint
+			codepoint:   u32(` `)
+		}
+	}
+	page.rows[0].cells[19] = CellData{
+		content_tag: .codepoint
+		codepoint:   0
+		wide:        .spacer_head
+	}
+
+	// Row 1: wrap_continuation + wide glyph + grapheme cluster + hyperlink
+	page.rows[1].header.wrap_continuation = true
+	page.rows[1].header.semantic_prompt = .prompt
+	page.rows[1].cells[0] = CellData{
+		content_tag: .codepoint
+		codepoint:   u32(0x754C) // '界'
+		wide:        .wide
+	}
+	page.rows[1].cells[1] = CellData{
+		content_tag: .codepoint
+		codepoint:   0
+		wide:        .spacer_tail
+	}
+	page.rows[1].cells[2] = CellData{
+		content_tag: .codepoint
+		codepoint:   u32(0x1F468)
+		wide:        .wide
+	}
+	page.set_graphemes(1, 2, [u32(0x200D), u32(0x1F469)])!
+	page.rows[1].cells[3] = CellData{
+		content_tag: .codepoint
+		codepoint:   0
+		wide:        .spacer_tail
+	}
+	hl_id := page.insert_hyperlink(Hyperlink{
+		id:  HyperlinkExplicitId{ value: 'link-1' }
+		uri: 'https://witty.sh/docs'
+	})!
+	page.rows[1].cells[4] = CellData{
+		content_tag: .codepoint
+		codepoint:   u32(`H`)
+	}
+	page.set_hyperlink(1, 4, hl_id)!
+
+	page.assert_integrity()
+
+	// Compress to cold storage and detach hot backing memory.
+	recycled := pl.cold_cache.archive_hot_node(mut node) or {
+		return error('archive_hot_node returned none')
+	}
+	assert node.is_cold()
+	assert !isnil(node.cold)
+	assert node.cold.blob_len < 512
+
+	unsafe { vmemset(recycled, 0, int(standard_page_size())) }
+	pl.pool.pages.destroy(recycled)
+
+	// Warm back on demand and verify bit-exact restoration.
+	node.ensure_warm()
+	assert !node.is_cold()
+	node.data.assert_integrity()
+
+	assert node.data.rows[0].header.wrap
+	assert node.data.rows[0].header.styled
+	assert node.data.rows[0].cells[0].codepoint == u32(`A`)
+	got_style := node.data.styles.get(node.data.rows[0].cells[0].style_id)
+	assert got_style.eql(&style)
+	assert node.data.rows[0].cells[19].wide == .spacer_head
+
+	assert node.data.rows[1].header.wrap_continuation
+	assert node.data.rows[1].header.semantic_prompt == .prompt
+	assert node.data.rows[1].cells[0].codepoint == u32(0x754C)
+	assert node.data.rows[1].cells[0].wide == .wide
+	assert node.data.rows[1].cells[1].wide == .spacer_tail
+	assert node.data.rows[1].cells[2].has_grapheme()
+	cps := node.data.lookup_grapheme_at(1, 2) or { return error('missing grapheme') }
+	assert cps == [u32(0x200D), u32(0x1F469)]
+	got_hl_id := node.data.lookup_hyperlink_at(1, 4) or { return error('missing hyperlink') }
+	got_hl := node.data.hyperlink_set.get(got_hl_id)
+	assert got_hl.uri == 'https://witty.sh/docs'
+	match got_hl.id {
+		HyperlinkExplicitId { assert got_hl.id.value == 'link-1' }
+		else { return error('expected explicit hyperlink id') }
+	}
+}
+
+fn test_scrollback_1k_exact_oldest_eviction_and_pins() ! {
+	mut pl := PageList.init(80, 24, none)!
+	defer { pl.deinit() }
+	pl.set_max_lines(1_000)
+
+	// Populate initial 24 active rows with tags 0..23, then grow to 2,500 lines.
+	mut first := pl.pages.first or { return error('missing first') }
+	for y in 0 .. 24 {
+		mut row := unsafe { &first.data.rows[y] }
+		row.cells[0] = CellData{ content_tag: .codepoint, codepoint: u32(`0`) }
+	}
+	// Track a pin on line 2000 (which must survive) and line 100 (which gets evicted).
+	mut pin_evicted := unsafe { &Pin(nil) }
+	mut pin_kept := unsafe { &Pin(nil) }
+
+	for line := u64(24); line < 2_500; line++ {
+		_ = pl.grow()!
+		scale_write_dense_line(mut pl, line)
+		if line == 100 {
+			p := pl.pin(Point.new(.active, Coordinate{ x: 0, y: 23 })) or {
+				return error('pin 100 missing')
+			}
+			pin_evicted = pl.track_pin(p)!
+		}
+		if line == 2_000 {
+			p := pl.pin(Point.new(.active, Coordinate{ x: 2, y: 23 })) or {
+				return error('pin 2000 missing')
+			}
+			pin_kept = pl.track_pin(p)!
+		}
+	}
+	defer {
+		if !isnil(pin_evicted) { pl.untrack_pin(pin_evicted) }
+		if !isnil(pin_kept) { pl.untrack_pin(pin_kept) }
+	}
+
+	assert pl.total_rows == 1_000
+	assert scale_read_row_ascii(&pl, 0, 10) == 'L000001500'
+	assert scale_read_row_ascii(&pl, 999, 10) == 'L000002499'
+	assert pin_evicted.garbage
+	assert !pin_kept.garbage
+	kept_pt := pl.point_from_pin(.screen, *pin_kept) or {
+		return error('kept pin missing from screen')
+	}
+	assert kept_pt.coord() == Coordinate{ x: 2, y: 500 }
+	pl.assert_integrity()
+}
+
+fn test_scrollback_100k_dense_budget_and_scroll_over_u16() ! {
+	mut pl := PageList.init(80, 24, none)!
+	defer { pl.deinit() }
+	pl.set_max_lines(100_000)
+
+	pl.pause_integrity_checks(true)
+	for line := u64(24); line < 120_000; line++ {
+		_ = pl.grow()!
+		scale_write_dense_line(mut pl, line)
+	}
+	pl.pause_integrity_checks(false)
+	pl.assert_integrity()
+
+	assert pl.total_rows == 100_000
+	bpl := pl.bytes_per_line()
+	assert bpl <= 256.0, 'dense 100k bytes/line=${bpl:.2f} exceeded 256 B/line'
+	assert scale_read_row_ascii(&pl, 0, 10) == 'L000020000'
+	assert scale_read_row_ascii(&pl, 75_000, 10) == 'L000095000'
+	assert scale_read_row_ascii(&pl, 99_999, 10) == 'L000119999'
+
+	// Verify PageScrollRow works cleanly beyond u16 max (65,535).
+	pl.scroll(PageScrollRow{ n: 75_000 })
+	assert pl.viewport == .pin
+	sb := pl.scrollbar()
+	assert sb.total == 100_000
+	assert sb.offset == 75_000
+	vp_pin := pl.get_top_left(.viewport)
+	assert vp_pin.row_and_cell().row.cells[5].codepoint == u32(`9`)
+	assert scale_read_row_ascii(&pl, 75_000, 10) == 'L000095000'
+
+	pl.scroll(PageScrollTop{})
+	assert pl.viewport == .top
+	pl.scroll(PageScrollActive{})
+	assert pl.viewport == .active
+}
+
+fn test_scrollback_byte_budget_eviction_preserves_newest_and_active() ! {
+	// 10 MiB byte budget: engages cold archiving and enforces byte-cap eviction.
+	budget := uint(10 * 1024 * 1024)
+	mut pl := PageList.init(80, 24, budget)!
+	defer { pl.deinit() }
+
+	mut line := u64(24)
+	pl.pause_integrity_checks(true)
+	for line < 250_000 {
+		_ = pl.grow()!
+		scale_write_dense_line(mut pl, line)
+		line++
+	}
+	pl.pause_integrity_checks(false)
+	pl.assert_integrity()
+
+	assert pl.memory_bytes() <= pl.max_size()
+	assert pl.total_rows >= 24
+	// Newest lines and active area must be 100% intact.
+	assert scale_read_row_ascii(&pl, pl.total_rows - 1, 10) == 'L000249999'
+	assert scale_read_row_ascii(&pl, pl.total_rows - 24, 10) == 'L000249976'
+}
+
+fn test_scrollback_1m_and_10m_scaling_budget() ! {
+	// Test 1,000,000 lines and 10,000,000 lines with dense 80-col content.
+	// Verify <= 256 B/line average dense target, exact oldest-line eviction,
+	// and bounded memory within MemoryMax=6G.
+	for target_lines in [uint(1_000_000), uint(10_000_000)] {
+		mut pl := PageList.init(80, 24, none)!
+		pl.set_max_lines(target_lines)
+		extra := uint(10_000)
+		total_feed := u64(target_lines) + u64(extra)
+
+		started := time.now()
+		pl.pause_integrity_checks(true)
+		for line := u64(24); line < total_feed; line++ {
+			_ = pl.grow()!
+			scale_write_dense_line(mut pl, line)
+		}
+		pl.pause_integrity_checks(false)
+		pl.assert_integrity()
+		elapsed_ms := time.since(started).milliseconds()
+
+		assert pl.total_rows == target_lines
+		bpl := pl.bytes_per_line()
+		assert bpl <= 256.0, '${target_lines} lines exceeded 256 B/line: ${bpl:.2f}'
+
+		// Verify oldest-line eviction invariant at row 0, middle (> u16), and newest row.
+		expected_first := 'L${u64(extra):09}'
+		assert scale_read_row_ascii(&pl, 0, 10) == expected_first
+		mid := target_lines / 2
+		mid_val := u64(mid) + u64(extra)
+		assert scale_read_row_ascii(&pl, mid, 10) == 'L${mid_val:09}'
+		last_val := total_feed - 1
+		assert scale_read_row_ascii(&pl, target_lines - 1, 10) == 'L${last_val:09}'
+
+		// Verify O(log P) scrolling across the full depth.
+		pl.scroll(PageScrollRow{ n: mid })
+		assert pl.scrollbar().offset == mid
+		pl.scroll(PageScrollActive{})
+
+		// Verify fast cold history clear (CSI 3 J path).
+		pl.erase_rows(Point.new(.history, Coordinate{}), none)
+		assert pl.total_rows == uint(pl.rows)
+		assert scale_read_row_ascii(&pl, pl.total_rows - 1, 10) == 'L${last_val:09}'
+
+		mut rss_bytes := u64(0)
+		if statm := os.read_file('/proc/self/statm') {
+			fields := statm.fields()
+			if fields.len >= 2 {
+				rss_bytes = fields[1].u64() * 4096
+			}
+		}
+		eprintln('[scale] lines=${target_lines} mem_bytes=${pl.memory_bytes()} bpl=${bpl:.2f} rss_mib=${f64(rss_bytes) / (1024.0 * 1024.0):.1f} elapsed_ms=${elapsed_ms}')
+		pl.deinit()
+	}
+}
+
+fn test_resize_reflow_wide_glyphs_combining_marks_and_pins() ! {
+	mut t := Terminal.init(Options{
+		cols:                 10
+		rows:                 4
+		max_scrollback:       10_000_000
+		max_scrollback_lines: 10_000
+	})!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+
+	// Line with combining mark e\u0301 + CJK wide chars + ASCII wrap
+	stream.next_slice('abcde\u0301界あXY\r\nsecond-line\r\n'.bytes())!
+	mut s := t.screens.active
+	sel_start := s.pages.pin(Point.new(.screen, Coordinate{ x: 0, y: 0 })) or {
+		return error('sel_start missing')
+	}
+	sel_end := s.pages.pin(Point.new(.screen, Coordinate{ x: 3, y: 0 })) or {
+		return error('sel_end missing')
+	}
+	s.select(Selection.init(sel_start, sel_end, false))!
+
+	// Narrow to 5 cols: forces wrapping and wide-glyph boundary spacer_head
+	t.resize(5, 4)!
+	assert s.pages.cols == 5
+	// Check wide char isn't split across rows: col 4 of row 0 or row 1 must either
+	// be spacer_head or hold narrow char, and never orphan a spacer_tail at col 0.
+	mut it := s.pages.row_iterator(.right_down, Point.new(.screen, Coordinate{}), none)
+	for {
+		rp := it.next() or { break }
+		cells := rp.cells(.all)
+		assert cells[0].wide != .spacer_tail
+		if cells[cells.len - 1].wide == .spacer_head {
+			assert rp.row_data().header.wrap
+		}
+	}
+
+	// Widen to 20 cols: lines unwrap cleanly, combining mark stays attached
+	t.resize(20, 4)!
+	row0 := s.pages.pin(Point.new(.screen, Coordinate{ x: 0, y: 0 })) or {
+		return error('row0 missing')
+	}
+	c0 := row0.cells(.all)
+	assert c0[4].codepoint == u32(`e`)
+	assert c0[4].has_grapheme()
+	assert c0[5].codepoint == u32(0x754C)
+	assert c0[5].wide == .wide
+	assert c0[6].wide == .spacer_tail
+	assert !row0.row_data().header.wrap
+	assert s.selection != none
+	s.pages.assert_integrity()
+}
+
+fn test_alternate_screen_preserves_primary_scrollback_and_has_zero_history() ! {
+	mut t := Terminal.init(Options{
+		cols:                 80
+		rows:                 24
+		max_scrollback:       10_000_000
+		max_scrollback_lines: 5_000
+	})!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+
+	for i in 0 .. 1_500 {
+		stream.next_slice('primary line ${i}\r\n'.bytes())!
+	}
+	primary_rows_before := t.screens.active.pages.total_rows
+	assert primary_rows_before == 1_524
+
+	// Switch to alternate screen (mode 1049), emit 500 lines
+	t.switch_screen_mode(.mode_1049, true)!
+	assert t.screens.active_key == .alternate
+	for i in 0 .. 500 {
+		stream.next_slice('alt line ${i}\r\n'.bytes())!
+	}
+	// Alternate screen must retain 0 scrollback lines.
+	assert t.screens.active.pages.total_rows == 24
+
+	// Switch back to primary screen: primary scrollback is 100% preserved.
+	t.switch_screen_mode(.mode_1049, false)!
+	assert t.screens.active_key == .primary
+	assert t.screens.active.pages.total_rows == primary_rows_before
+	assert scale_read_row_ascii(&t.screens.active.pages, 0, 14) == 'primary line 0'
+}

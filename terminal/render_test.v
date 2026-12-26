@@ -745,3 +745,31 @@ fn test_render_state_update_flattened_highlights() {
 	assert state.row_data[2].dirty
 	assert state.dirty == .partial
 }
+
+fn test_render_state_dirty_row_range_and_clean_skip() ! {
+	mut t := Terminal.init(Options{ cols: 10, rows: 5 })!
+	defer { t.deinit() }
+	mut s := t.vt_stream()
+	defer { s.deinit() }
+	mut state := RenderState.empty()
+	defer { state.deinit() }
+
+	state.update(mut t)
+	assert state.dirty == .full
+	assert (state.dirty_row_range() or { [u16(99), 99]! }) == [u16(0), 4]!
+
+	state.dirty = .false_
+	for mut r in state.row_data {
+		r.dirty = false
+	}
+	// Clean frame stays .false_ and dirty_row_range returns none.
+	state.update(mut t)
+	assert state.dirty == .false_
+	assert state.dirty_row_range() == none
+
+	// Dirty only row 2 and row 3; range should be [2, 3].
+	s.next_slice('\x1b[3;1HA\x1b[4;2HB'.bytes())!
+	state.update(mut t)
+	assert state.dirty == .partial
+	assert (state.dirty_row_range() or { [u16(99), 99]! }) == [u16(2), 3]!
+}

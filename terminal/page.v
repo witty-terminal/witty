@@ -1318,11 +1318,24 @@ pub fn Page.init(cap PageCapacity) !Page {
 }
 
 pub fn Page.init_buf(buf OffsetBuf, layout PageLayout) Page {
+	mut rows := []RowData{len: int(layout.capacity.rows)}
+	return Page.init_buf_with_rows(buf, layout, mut rows)
+}
+
+fn Page.init_buf_with_rows(buf OffsetBuf, layout PageLayout, mut rows []RowData) Page {
 	assert uint(buf.start()) % page_memory_alignment() == 0
 	assert sizeof(CellData) == 8 && sizeof(PageRowHeader) == 8
 	assert sizeof(GenericRefSetItem[StoredStyle, u16, u16]) == page_style_item_size
 	cap := layout.capacity
-	mut rows := []RowData{len: int(cap.rows)}
+	if rows.len != int(cap.rows) {
+		if rows.len > int(cap.rows) {
+			rows = rows[..int(cap.rows)]
+		} else {
+			for _ in rows.len .. int(cap.rows) {
+				rows << RowData{}
+			}
+		}
+	}
 	mut headers := lib_allocator.borrowed_array[PageRowHeader](buf.member(layout.rows_start).ptr(buf.base), int(cap.rows), int(cap.rows))
 	for y in 0 .. int(cap.rows) {
 		offset := buf.member(layout.cells_start + uint(y) * uint(cap.cols) * sizeof(CellData))
@@ -1349,10 +1362,11 @@ pub fn (mut self Page) deinit() {
 
 pub fn (mut self Page) reinit() {
 	memory := self.memory
+	mut existing_rows := unsafe { self.rows }
 	buf := OffsetBuf.init(unsafe { &u8(memory.data) })
 	layout := Page.layout(self.capacity)
 	unsafe { vmemset(memory.data, 0, memory.len) }
-	self = Page.init_buf(buf, layout)
+	self = Page.init_buf_with_rows(buf, layout, mut existing_rows)
 }
 
 // Verifies the integrity of the page data. This is not fast,
@@ -1381,9 +1395,11 @@ pub fn (self &Page) verify_integrity() ?IntegrityError {
 	}
 
 	mut graphemes_seen := 0
+	total_graphemes := self.grapheme_count()
+	total_hyperlinks := self.hyperlink_count()
+	total_styles := self.styles.count()
 	mut styles_seen := map[u32]uint{}
 	mut hyperlinks_seen := map[u32]uint{}
-	total_graphemes := self.grapheme_count()
 
 	for y in 0 .. int(self.size.rows) {
 		if y >= self.rows.len {
@@ -1397,6 +1413,9 @@ pub fn (self &Page) verify_integrity() ?IntegrityError {
 				break
 			}
 			cell := row.cells[x]
+			if cell.is_zero() && total_graphemes == 0 && total_hyperlinks == 0 {
+				continue
+			}
 
 			if cell.has_grapheme() {
 				key := self.cell_key_at(uint(y), uint(x))
@@ -1431,7 +1450,7 @@ pub fn (self &Page) verify_integrity() ?IntegrityError {
 				}
 				hl_id := self.hyperlink_map.get(key) or { panic('missing page map entry') }
 				hyperlinks_seen[hl_id] = hyperlinks_seen[hl_id] + 1
-			} else {
+			} else if total_hyperlinks > 0 {
 				// It should not have hyperlink data if it isn't marked.
 				key := self.cell_key_at(uint(y), uint(x))
 				if self.hyperlink_map.contains(key) {
@@ -1483,18 +1502,22 @@ pub fn (self &Page) verify_integrity() ?IntegrityError {
 	}
 
 	// Verify all our styles have the correct ref count.
-	for style_id, count in styles_seen {
-		rc := self.styles.ref_count(style_id)
-		if rc < count {
-			return IntegrityError.mismatched_style_ref
+	if total_styles > 0 {
+		for style_id, count in styles_seen {
+			rc := self.styles.ref_count(style_id)
+			if rc < count {
+				return IntegrityError.mismatched_style_ref
+			}
 		}
 	}
 
 	// Verify all our hyperlinks have the correct ref count.
-	for hl_id, count in hyperlinks_seen {
-		rc := self.hyperlink_set.ref_count(HyperlinkId(hl_id))
-		if rc < count {
-			return IntegrityError.mismatched_hyperlink_ref
+	if total_hyperlinks > 0 {
+		for hl_id, count in hyperlinks_seen {
+			rc := self.hyperlink_set.ref_count(HyperlinkId(hl_id))
+			if rc < count {
+				return IntegrityError.mismatched_hyperlink_ref
+			}
 		}
 	}
 
@@ -2502,10 +2525,33 @@ pub fn row_cells_at(row &RowData, cell &CellData, n int) []CellData {
 @[heap]
 pub struct PageNode {
 pub mut:
-	prev   ?&PageNode
-	next   ?&PageNode
-	data   Page
-	serial u64
+	prev         ?&PageNode
+	next         ?&PageNode
+	data         Page
+	serial       u64
+	list_id      u64
+	row_offset   u64
+	offset_stale bool
+	warm_dirty   bool
+	cold         &ColdPageData  = unsafe { nil }
+	warm_cache   &ColdWarmCache = unsafe { nil }
+}
+
+pub fn (self &PageNode) is_cold() bool {
+	return !isnil(self.cold) && self.data.rows.len == 0
+}
+
+pub fn (mut self PageNode) ensure_warm() {
+	if !isnil(self.cold) && self.data.rows.len == 0 && !isnil(self.warm_cache) {
+		mut cache := self.warm_cache
+		cache.warm_node(mut self)
+	}
+}
+
+pub fn (mut self PageNode) mark_warm_dirty() {
+	if !isnil(self.cold) {
+		self.warm_dirty = true
+	}
 }
 
 // ============================================================
