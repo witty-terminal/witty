@@ -1,5 +1,7 @@
 module terminal
 
+import security
+
 fn test_graphics_command_source_tag_layouts_and_ordinals() {
 	assert sizeof(CommandParserState) == 1
 	assert u8(CommandParserState.control_key) == 0
@@ -345,4 +347,15 @@ fn test_all_i32_values_v() {
 	v := command.control as Display
 	assert v.image_id == 1
 	assert v.vertical_offset == -1
+}
+
+fn test_command_parser_caps_apc_payload_growth() {
+	mut parser := CommandParser.init()
+	for c in 'a=t,f=24;'.bytes() {
+		parser.feed(c) or { panic(err) }
+	}
+	parser.data_buf = []u8{len: int(security.max_apc_payload_bytes)}
+	if _ := parser.feed(`A`) {
+		assert false, 'expected APC payload exceeding security.max_apc_payload_bytes to fail'
+	}
 }

@@ -8,6 +8,7 @@ module terminal
 // images and animations using escape sequences. This module implements
 // the parser for the command portion of the protocol.
 
+import security
 import simd
 import zig_fmt
 
@@ -136,6 +137,10 @@ pub fn (mut self CommandParser) feed(c u8) ! {
 			}
 		}
 		.data {
+			security.validate_apc_payload(uint(self.data_buf.len + 1))!
+			if self.data_buf.cap == 0 {
+				self.data_buf = []u8{cap: 64}
+			}
 			self.data_buf << c
 		}
 	}

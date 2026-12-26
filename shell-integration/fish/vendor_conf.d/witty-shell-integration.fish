@@ -3,8 +3,15 @@
 # a weird state. If you find a way to break this, please report a bug!
 
 function witty_restore_xdg_data_dir -d "restore the original XDG_DATA_DIR value"
+    set --function xdg_dir ""
+    if set -q WITTY_SHELL_INTEGRATION_XDG_DIR
+        set xdg_dir "$WITTY_SHELL_INTEGRATION_XDG_DIR"
+    else if set -q GHOSTTY_SHELL_INTEGRATION_XDG_DIR
+        set xdg_dir "$GHOSTTY_SHELL_INTEGRATION_XDG_DIR"
+    end
+
     # If we don't have our own data dir then we don't need to do anything.
-    if not set -q GHOSTTY_SHELL_INTEGRATION_XDG_DIR
+    if test -z "$xdg_dir"
         return
     end
 
@@ -17,7 +24,7 @@ function witty_restore_xdg_data_dir -d "restore the original XDG_DATA_DIR value"
     set --function --path xdg_data_dirs "$XDG_DATA_DIRS"
 
     # If our data dir is in the list then remove it.
-    if set --function index (contains --index "$GHOSTTY_SHELL_INTEGRATION_XDG_DIR" $xdg_data_dirs)
+    if set --function index (contains --index "$xdg_dir" $xdg_data_dirs)
         set --erase --function xdg_data_dirs[$index]
     end
 
@@ -28,6 +35,7 @@ function witty_restore_xdg_data_dir -d "restore the original XDG_DATA_DIR value"
         set --erase --global XDG_DATA_DIRS
     end
 
+    set --erase WITTY_SHELL_INTEGRATION_XDG_DIR
     set --erase GHOSTTY_SHELL_INTEGRATION_XDG_DIR
 end
 
@@ -49,7 +57,11 @@ status --is-interactive || witty_exit
 function __witty_setup --on-event fish_prompt -d "Setup witty integration"
     functions -e __witty_setup
 
-    set --local features (string split , $GHOSTTY_SHELL_FEATURES)
+    set --local raw_features "$WITTY_SHELL_FEATURES"
+    if test -z "$raw_features"
+        set raw_features "$GHOSTTY_SHELL_FEATURES"
+    end
+    set --local features (string split , $raw_features)
 
     # Parse the fish version for feature detection.
     # Default to 0.0 if version is unavailable or malformed.
@@ -87,8 +99,12 @@ function __witty_setup --on-event fish_prompt -d "Setup witty integration"
     end
 
     # Add Witty binary to PATH if the path feature is enabled
-    if contains path $features; and test -n "$GHOSTTY_BIN_DIR"
-        fish_add_path --global --path --append "$GHOSTTY_BIN_DIR"
+    set -l bin_dir "$WITTY_BIN_DIR"
+    if test -z "$bin_dir"
+        set bin_dir "$GHOSTTY_BIN_DIR"
+    end
+    if contains path $features; and test -n "$bin_dir"
+        fish_add_path --global --path --append "$bin_dir"
     end
 
     # When using sudo shell integration feature, ensure $TERMINFO is set
@@ -117,10 +133,13 @@ function __witty_setup --on-event fish_prompt -d "Setup witty integration"
     end
 
     # SSH Integration
-    set -l features (string split ',' -- "$GHOSTTY_SHELL_FEATURES")
     if contains ssh-env $features; or contains ssh-terminfo $features
         function ssh --wraps=ssh --description "SSH wrapper with Witty integration"
-            set -l features (string split ',' -- "$GHOSTTY_SHELL_FEATURES")
+            set -l raw_ssh_features "$WITTY_SHELL_FEATURES"
+            if test -z "$raw_ssh_features"
+                set raw_ssh_features "$GHOSTTY_SHELL_FEATURES"
+            end
+            set -l features (string split ',' -- "$raw_ssh_features")
             set -l ssh_term xterm-256color
             set -l ssh_opts
 
@@ -154,10 +173,16 @@ function __witty_setup --on-event fish_prompt -d "Setup witty integration"
                     set -l ssh_target "$ssh_user@$ssh_hostname"
 
                     set -l bin_name witty
-                    if test -n "$GHOSTTY_BIN_NAME"
+                    if test -n "$WITTY_BIN_NAME"
+                        set bin_name "$WITTY_BIN_NAME"
+                    else if test -n "$GHOSTTY_BIN_NAME"
                         set bin_name "$GHOSTTY_BIN_NAME"
                     end
-                    set -l witty "$GHOSTTY_BIN_DIR/$bin_name"
+                    set -l bin_dir "$WITTY_BIN_DIR"
+                    if test -z "$bin_dir"
+                        set bin_dir "$GHOSTTY_BIN_DIR"
+                    end
+                    set -l witty "$bin_dir/$bin_name"
 
                     # Check if terminfo is already cached
                     if test -x "$witty"; and "$witty" +ssh-cache --host="$ssh_target" >/dev/null 2>&1

@@ -2,6 +2,7 @@ module osc
 
 import lib_allocator
 import log
+import security
 $if ghostty_wasm_module ? { import wasm_log }
 
 // --- Original Ghostty Comments Start: src/terminal/osc.zig
@@ -897,6 +898,11 @@ pub fn (mut self Parser) write_byte(b u8) {
 		return
 	}
 	length := self.buf.len
+	is_clipboard := self.writer == .allocating && self.state == .s_52
+	security.validate_osc_payload(uint(length + 1), is_clipboard) or {
+		self.state = .invalid
+		return
+	}
 	if self.writer == .fixed {
 		if length >= max_buf { self.state = .invalid; return }
 		self.fixed[length] = b

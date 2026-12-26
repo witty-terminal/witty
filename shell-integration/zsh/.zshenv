@@ -23,9 +23,13 @@
 # we quote everything that can be quoted. Some aliases will still break us
 # though.
 
-# Restore the original ZDOTDIR value if GHOSTTY_ZSH_ZDOTDIR is set.
-# Otherwise, unset the ZDOTDIR that was set during shell injection.
-if [[ -n "${GHOSTTY_ZSH_ZDOTDIR+X}" ]]; then
+# Restore the original ZDOTDIR value if WITTY_ZSH_ZDOTDIR (or legacy
+# GHOSTTY_ZSH_ZDOTDIR) is set. Otherwise, unset the ZDOTDIR that was set during
+# shell injection.
+if [[ -n "${WITTY_ZSH_ZDOTDIR+X}" ]]; then
+    'builtin' 'export' ZDOTDIR="$WITTY_ZSH_ZDOTDIR"
+    'builtin' 'unset' 'WITTY_ZSH_ZDOTDIR' 'GHOSTTY_ZSH_ZDOTDIR'
+elif [[ -n "${GHOSTTY_ZSH_ZDOTDIR+X}" ]]; then
     'builtin' 'export' ZDOTDIR="$GHOSTTY_ZSH_ZDOTDIR"
     'builtin' 'unset' 'GHOSTTY_ZSH_ZDOTDIR'
 else

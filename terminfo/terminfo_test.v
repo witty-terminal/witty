@@ -81,4 +81,13 @@ fn test_witty_terminfo_entry() {
 	encoded := witty.encode()
 	assert encoded.starts_with('xterm-witty|witty|Witty,\n\tam,\n')
 	assert encoded.ends_with(',\n')
+
+	for required in ['\tTc,', '\tSu,', '\tfullkbd,', '\tSmulx=', '\tSetulc=', '\tMs=',
+		'\tSync=', '\tBE=', '\tBD=', '\tXM=', '\txm=', '\tsmcup=', '\trmcup=', '\tfe=', '\tfd='] {
+		assert encoded.contains(required), 'missing required capability ${required}'
+	}
+	tcap := witty.xtgettcap_map()
+	assert tcap[hexencode('TN')] == '\x1bP1+r544E=${hexencode("xterm-witty")}\x1b\\'
+	assert tcap[hexencode('Tc')] == '\x1bP1+r5463\x1b\\'
+	assert tcap[hexencode('RGB')] == '\x1bP1+r524742=38\x1b\\'
 }

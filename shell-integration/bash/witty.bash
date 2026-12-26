@@ -20,16 +20,16 @@ if [[ "$-" != *i* ]]; then builtin return; fi
 
 # When automatic shell integration is active, we were started in POSIX
 # mode and need to manually recreate the bash startup sequence.
-if [ -n "$GHOSTTY_BASH_INJECT" ]; then
+if [[ -n "${WITTY_BASH_INJECT:-${GHOSTTY_BASH_INJECT:-}}" ]]; then
   # Store a temporary copy of our startup flags and unset these global
   # environment variables so we can safely handle reentrancy.
-  builtin declare __witty_bash_flags="$GHOSTTY_BASH_INJECT"
-  builtin unset ENV GHOSTTY_BASH_INJECT
+  builtin declare __witty_bash_flags="${WITTY_BASH_INJECT:-${GHOSTTY_BASH_INJECT:-}}"
+  builtin unset ENV WITTY_BASH_INJECT GHOSTTY_BASH_INJECT
 
   # Restore an existing ENV that was replaced by the shell integration code.
-  if [[ -n "$GHOSTTY_BASH_ENV" ]]; then
-    builtin export ENV=$GHOSTTY_BASH_ENV
-    builtin unset GHOSTTY_BASH_ENV
+  if [[ -n "${WITTY_BASH_ENV:-${GHOSTTY_BASH_ENV:-}}" ]]; then
+    builtin export ENV="${WITTY_BASH_ENV:-${GHOSTTY_BASH_ENV:-}}"
+    builtin unset WITTY_BASH_ENV GHOSTTY_BASH_ENV
   fi
 
   # Restore bash's default 'posix' behavior. Also reset 'inherit_errexit',
@@ -38,9 +38,9 @@ if [ -n "$GHOSTTY_BASH_INJECT" ]; then
   builtin shopt -u inherit_errexit 2>/dev/null
 
   # Unexport HISTFILE if it was set by the shell integration code.
-  if [[ -n "$GHOSTTY_BASH_UNEXPORT_HISTFILE" ]]; then
+  if [[ -n "${WITTY_BASH_UNEXPORT_HISTFILE:-${GHOSTTY_BASH_UNEXPORT_HISTFILE:-}}" ]]; then
     builtin export -n HISTFILE
-    builtin unset GHOSTTY_BASH_UNEXPORT_HISTFILE
+    builtin unset WITTY_BASH_UNEXPORT_HISTFILE GHOSTTY_BASH_UNEXPORT_HISTFILE
   fi
 
   # Manually source the startup files. See INVOCATION in bash(1) and
@@ -69,25 +69,30 @@ if [ -n "$GHOSTTY_BASH_INJECT" ]; then
           break
         }
       done
-      if [[ -z "$GHOSTTY_BASH_RCFILE" ]]; then GHOSTTY_BASH_RCFILE="$HOME/.bashrc"; fi
-      [ -r "$GHOSTTY_BASH_RCFILE" ] && builtin source "$GHOSTTY_BASH_RCFILE"
+      builtin declare __witty_bash_rcfile="${WITTY_BASH_RCFILE:-${GHOSTTY_BASH_RCFILE:-$HOME/.bashrc}}"
+      [ -r "$__witty_bash_rcfile" ] && builtin source "$__witty_bash_rcfile"
     fi
   fi
 
   builtin unset __witty_rcfile
   builtin unset __witty_bash_flags
-  builtin unset GHOSTTY_BASH_RCFILE
+  builtin unset __witty_bash_rcfile
+  builtin unset WITTY_BASH_RCFILE GHOSTTY_BASH_RCFILE
 fi
 
+__witty_shell_features="${WITTY_SHELL_FEATURES:-${GHOSTTY_SHELL_FEATURES:-}}"
+__witty_bin_dir="${WITTY_BIN_DIR:-${GHOSTTY_BIN_DIR:-}}"
+__witty_bin_name="${WITTY_BIN_NAME:-${GHOSTTY_BIN_NAME:-witty}}"
+
 # Add Witty binary to PATH if the path feature is enabled
-if [[ "$GHOSTTY_SHELL_FEATURES" == *"path"* && -n "$GHOSTTY_BIN_DIR" ]]; then
-  if [[ ":$PATH:" != *":$GHOSTTY_BIN_DIR:"* ]]; then
-    export PATH="$PATH:$GHOSTTY_BIN_DIR"
+if [[ "$__witty_shell_features" == *"path"* && -n "$__witty_bin_dir" ]]; then
+  if [[ ":$PATH:" != *":$__witty_bin_dir:"* ]]; then
+    export PATH="$PATH:$__witty_bin_dir"
   fi
 fi
 
 # Sudo
-if [[ "$GHOSTTY_SHELL_FEATURES" == *"sudo"* && -n "$TERMINFO" ]]; then
+if [[ "$__witty_shell_features" == *"sudo"* && -n "$TERMINFO" ]]; then
   # Wrap `sudo` command to ensure Witty terminfo is preserved.
   #
   # This approach supports wrapping a `sudo` alias, but the alias definition
@@ -115,20 +120,23 @@ if [[ "$GHOSTTY_SHELL_FEATURES" == *"sudo"* && -n "$TERMINFO" ]]; then
 fi
 
 # SSH Integration
-if [[ "$GHOSTTY_SHELL_FEATURES" == *ssh-* ]]; then
+if [[ "$__witty_shell_features" == *ssh-* ]]; then
   function ssh() {
-    builtin local ssh_term ssh_opts
+    builtin local ssh_term ssh_opts _ssh_features _ssh_bin_dir _ssh_bin_name
+    _ssh_features="${WITTY_SHELL_FEATURES:-${GHOSTTY_SHELL_FEATURES:-}}"
+    _ssh_bin_dir="${WITTY_BIN_DIR:-${GHOSTTY_BIN_DIR:-}}"
+    _ssh_bin_name="${WITTY_BIN_NAME:-${GHOSTTY_BIN_NAME:-witty}}"
     ssh_term="xterm-256color"
     ssh_opts=()
 
     # Configure environment variables for remote session
-    if [[ "$GHOSTTY_SHELL_FEATURES" == *ssh-env* ]]; then
+    if [[ "$_ssh_features" == *ssh-env* ]]; then
       ssh_opts+=(-o "SetEnv COLORTERM=truecolor")
       ssh_opts+=(-o "SendEnv TERM_PROGRAM TERM_PROGRAM_VERSION")
     fi
 
     # Install terminfo on remote host if needed
-    if [[ "$GHOSTTY_SHELL_FEATURES" == *ssh-terminfo* ]]; then
+    if [[ "$_ssh_features" == *ssh-terminfo* ]]; then
       builtin local ssh_user ssh_hostname
 
       while IFS=' ' read -r ssh_key ssh_value; do
@@ -143,7 +151,7 @@ if [[ "$GHOSTTY_SHELL_FEATURES" == *ssh-* ]]; then
         builtin local ssh_target="${ssh_user}@${ssh_hostname}"
 
         # Check if terminfo is already cached
-        if "$GHOSTTY_BIN_DIR/${GHOSTTY_BIN_NAME:-witty}" +ssh-cache --host="$ssh_target" >/dev/null 2>&1; then
+        if "$_ssh_bin_dir/$_ssh_bin_name" +ssh-cache --host="$ssh_target" >/dev/null 2>&1; then
           ssh_term="xterm-witty"
         elif builtin command -v infocmp >/dev/null 2>&1; then
           builtin local ssh_terminfo ssh_cpath_dir ssh_cpath
@@ -166,7 +174,7 @@ if [[ "$GHOSTTY_SHELL_FEATURES" == *ssh-* ]]; then
               ssh_opts+=(-o "ControlPath=$ssh_cpath")
 
               # Cache successful installation
-              "$GHOSTTY_BIN_DIR/${GHOSTTY_BIN_NAME:-witty}" +ssh-cache --add="$ssh_target" >/dev/null 2>&1 || true
+              "$_ssh_bin_dir/$_ssh_bin_name" +ssh-cache --add="$ssh_target" >/dev/null 2>&1 || true
             else
               builtin echo "Warning: Failed to install terminfo." >&2
             fi
@@ -184,6 +192,8 @@ if [[ "$GHOSTTY_SHELL_FEATURES" == *ssh-* ]]; then
   }
 fi
 
+builtin unset __witty_shell_features __witty_bin_dir __witty_bin_name
+
 # Import bash-preexec, safe to do multiple times
 builtin source "$(dirname -- "${BASH_SOURCE[0]}")/bash-preexec.sh"
 
@@ -195,8 +205,9 @@ _witty_last_reported_cwd=""
 function __witty_precmd() {
   local ret="$?"
   if test "$_witty_executing" != "0"; then
-    _GHOSTTY_SAVE_PS1="$PS1"
-    _GHOSTTY_SAVE_PS2="$PS2"
+    _WITTY_SAVE_PS1="$PS1"
+    _WITTY_SAVE_PS2="$PS2"
+    builtin local __witty_shell_features="${WITTY_SHELL_FEATURES:-${GHOSTTY_SHELL_FEATURES:-}}"
 
     # Marks. We need to do fresh line (A) at the beginning of the prompt
     # since if the cursor is not at the beginning of a line, the terminal
@@ -215,13 +226,13 @@ function __witty_precmd() {
     fi
 
     # Cursor
-    if [[ "$GHOSTTY_SHELL_FEATURES" == *"cursor"* ]]; then
+    if [[ "$__witty_shell_features" == *"cursor"* ]]; then
       [[ "$PS1" != *'\[\e[5 q\]'* ]] && PS1=$PS1'\[\e[5 q\]' # input
       [[ "$PS0" != *'\[\e[0 q\]'* ]] && PS0=$PS0'\[\e[0 q\]' # reset
     fi
 
     # Title (working directory)
-    if [[ "$GHOSTTY_SHELL_FEATURES" == *"title"* ]]; then
+    if [[ "$__witty_shell_features" == *"title"* ]]; then
       PS1=$PS1'\[\e]2;\w\a\]'
     fi
   fi
@@ -246,12 +257,13 @@ function __witty_precmd() {
 
 function __witty_preexec() {
   builtin local cmd="$1"
+  builtin local __witty_shell_features="${WITTY_SHELL_FEATURES:-${GHOSTTY_SHELL_FEATURES:-}}"
 
-  PS1="$_GHOSTTY_SAVE_PS1"
-  PS2="$_GHOSTTY_SAVE_PS2"
+  PS1="$_WITTY_SAVE_PS1"
+  PS2="$_WITTY_SAVE_PS2"
 
   # Title (current command)
-  if [[ -n $cmd && "$GHOSTTY_SHELL_FEATURES" == *"title"* ]]; then
+  if [[ -n $cmd && "$__witty_shell_features" == *"title"* ]]; then
     builtin printf "\e]2;%s\a" "${cmd//[[:cntrl:]]/}"
   fi
 

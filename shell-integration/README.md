@@ -23,8 +23,9 @@ This also works for older versions of Bash.
 
 ```bash
 # Witty shell integration for Bash. This must be at the top of your bashrc!
-if [ -n "${GHOSTTY_RESOURCES_DIR}" ]; then
-    builtin source "${GHOSTTY_RESOURCES_DIR}/shell-integration/bash/witty.bash"
+# Uses WITTY_RESOURCES_DIR (with GHOSTTY_RESOURCES_DIR legacy fallback).
+if [ -n "${WITTY_RESOURCES_DIR:-${GHOSTTY_RESOURCES_DIR:-}}" ]; then
+    builtin source "${WITTY_RESOURCES_DIR:-${GHOSTTY_RESOURCES_DIR}}/shell-integration/bash/witty.bash"
 fi
 ```
 
@@ -37,7 +38,8 @@ fi
 
 ### Elvish
 
-For [Elvish](https://elv.sh), `$GHOSTTY_RESOURCES_DIR/src/shell-integration`
+For [Elvish](https://elv.sh), `$WITTY_RESOURCES_DIR/src/shell-integration`
+(legacy fallback: `$GHOSTTY_RESOURCES_DIR/src/shell-integration`)
 contains an `./elvish/lib/witty-integration.elv` file.
 
 Elvish, on startup, searches for paths defined in `XDG_DATA_DIRS`
@@ -45,8 +47,8 @@ variable for `./elvish/lib/*.elv` files and imports them. They are thus
 made available for use as modules by way of `use <filename>`.
 
 Witty launches Elvish, passing the environment with `XDG_DATA_DIRS` prepended
-with `$GHOSTTY_RESOURCES_DIR/src/shell-integration`. It contains
-`./elvish/lib/witty-integration.elv`. The user can then import it
+with `$WITTY_RESOURCES_DIR/src/shell-integration` (or legacy `$GHOSTTY_RESOURCES_DIR`).
+It contains `./elvish/lib/witty-integration.elv`. The user can then import it
 by `use witty-integration` every time after shell startup or
 autostart integration in `$XDG_CONFIG_HOME/elvish/rc.elv`,
 which will run the integration routines.
@@ -88,10 +90,12 @@ so our integration focuses on Witty-specific features like `sudo`,
 `ssh-env`, and `ssh-terminfo`.
 
 The shell integration is automatically enabled when running Nushell in Witty,
-but you can also load it manually is shell integration is disabled:
+but you can also load it manually if shell integration is disabled:
 
 ```nushell
-source $GHOSTTY_RESOURCES_DIR/shell-integration/nushell/vendor/autoload/witty.nu
+# Uses WITTY_RESOURCES_DIR (with GHOSTTY_RESOURCES_DIR legacy fallback).
+let res_dir = ($env.WITTY_RESOURCES_DIR? | default ($env.GHOSTTY_RESOURCES_DIR? | default ""))
+source $"($res_dir)/shell-integration/nushell/vendor/autoload/witty.nu"
 use witty *
 ```
 
@@ -109,9 +113,12 @@ loaded. In this case, the shell integration needs to be loaded manually.
 To load the Zsh shell integration manually:
 
 ```zsh
-if [[ -n $GHOSTTY_RESOURCES_DIR ]]; then
-  source "$GHOSTTY_RESOURCES_DIR"/shell-integration/zsh/witty-integration
+# Uses WITTY_RESOURCES_DIR (with GHOSTTY_RESOURCES_DIR legacy fallback).
+_witty_res_dir="${WITTY_RESOURCES_DIR:-${GHOSTTY_RESOURCES_DIR:-}}"
+if [[ -n $_witty_res_dir ]]; then
+  source "$_witty_res_dir"/shell-integration/zsh/witty-integration
 fi
+unset _witty_res_dir
 ```
 
 Shell integration requires Zsh 5.1+.

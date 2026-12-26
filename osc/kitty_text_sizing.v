@@ -130,21 +130,26 @@ fn parse_kitty_text_sizing(mut parser Parser, _ ?u8) ?Command {
 		text: payload
 	}
 
-	// Parse any arguments if given
+	// Parse any arguments if given without slice allocations.
 	if payload_start > 0 {
-		params := data_str[..payload_start]
-		kvs := params.split(':')
-		for kv in kvs {
-			parts := kv.split('=')
-			if parts.len < 2 {
-				continue
+		mut rem := data_str[..payload_start]
+		for {
+			colon := rem.index_u8(`:`)
+			kv := if colon >= 0 { rem[..colon] } else { rem }
+			eq := kv.index_u8(`=`)
+			if eq == 1 {
+				k := kv[0]
+				mut v := kv[eq + 1..]
+				extra := v.index_u8(`=`)
+				if extra >= 0 {
+					v = v[..extra]
+				}
+				result.update(k, v)
 			}
-			k := parts[0]
-			if k.len != 1 {
-				continue
+			if colon < 0 {
+				break
 			}
-			v := parts[1]
-			result.update(k[0], v)
+			rem = rem[colon + 1..]
 		}
 	}
 

@@ -195,6 +195,17 @@ struct PendingKittyFrame {
 fn exec_animation_frame(mut t Terminal, cmd &Command, transmission Transmission) Response {
 	mut storage := &t.screens.active.kitty_images
 	if mut loading := storage.loading {
+		validate_kitty_transmission_security(Transmission{
+			format_: loading.image.format
+			medium:  transmission.medium
+			width:   loading.image.width
+			height:  loading.image.height
+		}, uint(loading.data.len) + uint(cmd.data.len)) or {
+			mut reply := loading.response
+			encode_error(mut reply, err.msg())
+			storage.abort_loading()
+			return reply
+		}
 		loading.add_data(cmd.data) or {
 			mut reply := loading.response
 			encode_error(mut reply, err.msg())
@@ -212,6 +223,10 @@ fn exec_animation_frame(mut t Terminal, cmd &Command, transmission Transmission)
 	reply.frame = settings.edit_frame
 	img := animation_image(storage, reply) or {
 		reply.message = err.msg()
+		return reply
+	}
+	validate_kitty_transmission_security(transmission, uint(cmd.data.len)) or {
+		encode_error(mut reply, err.msg())
 		return reply
 	}
 	mut loading := LoadingImage.init_from_cmd(cmd) or {

@@ -2,14 +2,22 @@
   use platform
   use str
 
-  # Clean up XDG_DATA_DIRS by removing GHOSTTY_SHELL_INTEGRATION_XDG_DIR
+  # Clean up XDG_DATA_DIRS by removing WITTY_SHELL_INTEGRATION_XDG_DIR (or legacy GHOSTTY_SHELL_INTEGRATION_XDG_DIR)
+  if (and (has-env WITTY_SHELL_INTEGRATION_XDG_DIR) (has-env XDG_DATA_DIRS)) {
+    set-env XDG_DATA_DIRS (str:replace $E:WITTY_SHELL_INTEGRATION_XDG_DIR":" "" $E:XDG_DATA_DIRS)
+    unset-env WITTY_SHELL_INTEGRATION_XDG_DIR
+  }
   if (and (has-env GHOSTTY_SHELL_INTEGRATION_XDG_DIR) (has-env XDG_DATA_DIRS)) {
     set-env XDG_DATA_DIRS (str:replace $E:GHOSTTY_SHELL_INTEGRATION_XDG_DIR":" "" $E:XDG_DATA_DIRS)
     unset-env GHOSTTY_SHELL_INTEGRATION_XDG_DIR
   }
 
   # List of enabled shell integration features
-  var features = [(str:split ',' $E:GHOSTTY_SHELL_FEATURES)]
+  var raw-features = $E:WITTY_SHELL_FEATURES
+  if (eq $raw-features "") {
+    set raw-features = $E:GHOSTTY_SHELL_FEATURES
+  }
+  var features = [(str:split ',' $raw-features)]
 
   # helper used by `mark-*` functions
   fn set-prompt-state {|new| set-env __witty_prompt_state $new }
@@ -100,10 +108,18 @@
 
       if (not-eq $ssh-hostname "") {
         var bin-name = "witty"
-        if (has-env GHOSTTY_BIN_NAME) {
+        if (has-env WITTY_BIN_NAME) {
+          set bin-name = $E:WITTY_BIN_NAME
+        } elif (has-env GHOSTTY_BIN_NAME) {
           set bin-name = $E:GHOSTTY_BIN_NAME
         }
-        var witty = $E:GHOSTTY_BIN_DIR/$bin-name
+        var bin-dir = ""
+        if (has-env WITTY_BIN_DIR) {
+          set bin-dir = $E:WITTY_BIN_DIR
+        } elif (has-env GHOSTTY_BIN_DIR) {
+          set bin-dir = $E:GHOSTTY_BIN_DIR
+        }
+        var witty = $bin-dir/$bin-name
         var ssh-target = $ssh-user"@"$ssh-hostname
 
         # Check if terminfo is already cached
@@ -161,15 +177,21 @@
     set edit:before-readline = (conj $edit:before-readline $beam~)
     set edit:after-readline  = (conj $edit:after-readline {|_| block })
   }
-  if (and (has-value $features path) (has-env GHOSTTY_BIN_DIR)) {
-    if (not (has-value $paths $E:GHOSTTY_BIN_DIR)) {
-        set paths = [$@paths $E:GHOSTTY_BIN_DIR]
+  var bin-dir = ""
+  if (has-env WITTY_BIN_DIR) {
+    set bin-dir = $E:WITTY_BIN_DIR
+  } elif (has-env GHOSTTY_BIN_DIR) {
+    set bin-dir = $E:GHOSTTY_BIN_DIR
+  }
+  if (and (has-value $features path) (not-eq $bin-dir "")) {
+    if (not (has-value $paths $bin-dir)) {
+        set paths = [$@paths $bin-dir]
     }
   }
   if (and (has-value $features sudo) (not-eq "" $E:TERMINFO) (has-external sudo)) {
     edit:add-var sudo~ $sudo-with-terminfo~
   }
-  if (and (str:contains $E:GHOSTTY_SHELL_FEATURES ssh-) (has-external ssh)) {
+  if (and (str:contains $raw-features ssh-) (has-external ssh)) {
     edit:add-var ssh~ $ssh-integration~
   }
 

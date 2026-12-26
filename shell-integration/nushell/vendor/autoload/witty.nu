@@ -1,7 +1,8 @@
 # Witty shell integration
 export module witty {
   def has_feature [feature: string] {
-    $feature in ($env.GHOSTTY_SHELL_FEATURES | default "" | split row ',')
+    let raw = ($env.WITTY_SHELL_FEATURES? | default ($env.GHOSTTY_SHELL_FEATURES? | default ""))
+    $feature in ($raw | split row ',')
   }
 
   # Wrap `ssh` with Witty TERMINFO support
@@ -20,7 +21,9 @@ export module witty {
 
     # `ssh-terminfo`: auto-install xterm-witty terminfo on remote hosts
     if (has_feature "ssh-terminfo") {
-      let witty = ($env.GHOSTTY_BIN_DIR? | default "") | path join ($env.GHOSTTY_BIN_NAME? | default "witty")
+      let bin_dir = ($env.WITTY_BIN_DIR? | default ($env.GHOSTTY_BIN_DIR? | default ""))
+      let bin_name = ($env.WITTY_BIN_NAME? | default ($env.GHOSTTY_BIN_NAME? | default "witty"))
+      let witty = $bin_dir | path join $bin_name
 
       let ssh_cfg = ^ssh -G ...$args
         | lines
@@ -101,7 +104,13 @@ export module witty {
   }
 }
 
-# Clean up XDG_DATA_DIRS by removing GHOSTTY_SHELL_INTEGRATION_XDG_DIR
+# Clean up XDG_DATA_DIRS by removing WITTY_SHELL_INTEGRATION_XDG_DIR (or legacy GHOSTTY_SHELL_INTEGRATION_XDG_DIR)
+if 'WITTY_SHELL_INTEGRATION_XDG_DIR' in $env {
+  if 'XDG_DATA_DIRS' in $env {
+    $env.XDG_DATA_DIRS = ($env.XDG_DATA_DIRS | str replace $"($env.WITTY_SHELL_INTEGRATION_XDG_DIR):" "")
+  }
+  hide-env WITTY_SHELL_INTEGRATION_XDG_DIR
+}
 if 'GHOSTTY_SHELL_INTEGRATION_XDG_DIR' in $env {
   if 'XDG_DATA_DIRS' in $env {
     $env.XDG_DATA_DIRS = ($env.XDG_DATA_DIRS | str replace $"($env.GHOSTTY_SHELL_INTEGRATION_XDG_DIR):" "")

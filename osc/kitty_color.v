@@ -109,7 +109,10 @@ fn parse_kitty_color_protocol(mut parser Parser, terminator_ch ?u8) ?Command {
 	}
 	defer { parser.command = request }
 	data := parser.buffered().bytestr()
-	for kv in data.split(';') {
+	mut rem := data
+	for {
+		sep := rem.index_u8(`;`)
+		kv := if sep >= 0 { rem[..sep] } else { rem }
 		if request.list.len >= kitty_color_kind_max * 2 {
 			// exceeded limit for number of keys in kitty color protocol, ignoring
 			parser.state = .invalid
@@ -117,33 +120,35 @@ fn parse_kitty_color_protocol(mut parser Parser, terminator_ch ?u8) ?Command {
 		}
 		eq := kv.index_u8(`=`)
 		k := if eq >= 0 { kv[..eq] } else { kv }
-		if k.len == 0 {
-			// zero length key in kitty color protocol
-			continue
-		}
-		key := parse_kitty_color_kind(k) or {
-			// unknown key in kitty color protocol
-			continue
-		}
-		value := if eq >= 0 { kv[eq + 1..].trim(' ') } else { '' }
-		if value.len == 0 {
-			request.allocated.append(parser.allocator, KittyColorRequest(KittyColorReset{
-				key: key
-			})) or { continue }
-		} else if value == '?' {
-			request.allocated.append(parser.allocator, KittyColorRequest(KittyColorQuery{
-				key: key
-			})) or { continue }
-		} else {
-			request.allocated.append(parser.allocator, KittyColorRequest(KittyColorSet{
-				key:   key
-				color: parse_rgb(value) or {
-					// invalid color format in kitty color protocol
-					continue
+		if k.len > 0 {
+			if key := parse_kitty_color_kind(k) {
+				value := if eq >= 0 { kv[eq + 1..].trim(' ') } else { '' }
+				if value.len == 0 {
+					if _ := request.allocated.append(parser.allocator, KittyColorRequest(KittyColorReset{
+						key: key
+					})) {
+						request.list = request.allocated.items
+					}
+				} else if value == '?' {
+					if _ := request.allocated.append(parser.allocator, KittyColorRequest(KittyColorQuery{
+						key: key
+					})) {
+						request.list = request.allocated.items
+					}
+				} else if color := parse_rgb(value) {
+					if _ := request.allocated.append(parser.allocator, KittyColorRequest(KittyColorSet{
+						key:   key
+						color: color
+					})) {
+						request.list = request.allocated.items
+					}
 				}
-			})) or { continue }
+			}
 		}
-		request.list = request.allocated.items
+		if sep < 0 {
+			break
+		}
+		rem = rem[sep + 1..]
 	}
 	parser.command = request
 	return parser.command

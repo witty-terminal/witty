@@ -210,13 +210,22 @@ pub fn parse_rgb(spec string) ?RGB {
 
 // parse_rgb_colon parses "RR/GG/BB" format (1-4 hex digits per channel).
 fn parse_rgb_colon(s string) ?RGB {
-	parts := s.split('/')
-	if parts.len != 3 {
+	s1 := s.index_u8(`/`)
+	if s1 < 0 {
 		return none
 	}
-	r := parse_color_channel(parts[0]) or { return none }
-	g := parse_color_channel(parts[1]) or { return none }
-	b := parse_color_channel(parts[2]) or { return none }
+	rest := s[s1 + 1..]
+	s2 := rest.index_u8(`/`)
+	if s2 < 0 {
+		return none
+	}
+	part2 := rest[s2 + 1..]
+	if part2.index_u8(`/`) >= 0 {
+		return none
+	}
+	r := parse_color_channel(s[..s1]) or { return none }
+	g := parse_color_channel(rest[..s2]) or { return none }
+	b := parse_color_channel(part2) or { return none }
 	return RGB{
 		r: r
 		g: g
@@ -250,13 +259,22 @@ fn parse_hex(s string) ?u64 {
 
 // parse_rgbi parses "R.R/G.G/B.B" format (floating point intensity).
 fn parse_rgbi(s string) ?RGB {
-	parts := s.split('/')
-	if parts.len != 3 {
+	s1 := s.index_u8(`/`)
+	if s1 < 0 {
 		return none
 	}
-	r := parse_float_channel(parts[0]) or { return none }
-	g := parse_float_channel(parts[1]) or { return none }
-	b := parse_float_channel(parts[2]) or { return none }
+	rest := s[s1 + 1..]
+	s2 := rest.index_u8(`/`)
+	if s2 < 0 {
+		return none
+	}
+	part2 := rest[s2 + 1..]
+	if part2.index_u8(`/`) >= 0 {
+		return none
+	}
+	r := parse_float_channel(s[..s1]) or { return none }
+	g := parse_float_channel(rest[..s2]) or { return none }
+	b := parse_float_channel(part2) or { return none }
 	return RGB{
 		r: r
 		g: g

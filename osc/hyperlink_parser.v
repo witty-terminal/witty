@@ -22,11 +22,13 @@ fn parse_hyperlink(mut parser Parser, _ ?u8) ?Command {
 	params_str := data_str[..s]
 	uri := data_str[s + 1..]
 
-	// Parse key=value pairs from params (colon-separated)
+	// Parse key=value pairs from params (colon-separated) without slice allocation.
 	mut id := ?string(none)
 	if params_str.len > 0 {
-		kvs := params_str.split(':')
-		for kv in kvs {
+		mut rem := params_str
+		for {
+			colon := rem.index_u8(`:`)
+			kv := if colon >= 0 { rem[..colon] } else { rem }
 			eq := kv.index_u8(`=`)
 			if eq < 0 {
 				break
@@ -39,6 +41,10 @@ fn parse_hyperlink(mut parser Parser, _ ?u8) ?Command {
 				}
 			}
 			// Unknown keys are ignored per spec
+			if colon < 0 {
+				break
+			}
+			rem = rem[colon + 1..]
 		}
 	}
 

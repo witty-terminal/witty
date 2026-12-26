@@ -1,5 +1,8 @@
 module terminal
 
+import encoding.base64
+import os
+
 
 fn make_graphics_terminal() !Terminal {
 	mut t := Terminal.init(Options{
@@ -654,4 +657,66 @@ fn test_graphics_storage_follows_terminal_clear_and_scroll_lifecycle() ! {
 	assert storage.placement_count() == 0
 	assert storage.image_count() == 0
 	assert storage.dirty
+}
+
+fn test_graphics_execute_rejects_non_direct_mediums_by_default() ! {
+	mut t := make_graphics_terminal()!
+	defer {
+		t.deinit()
+	}
+
+	// Ensure a matching temporary file on disk is neither read nor unlinked.
+	tmp := os.join_path(os.temp_dir(), 'tty-graphics-protocol-witty-sec-${os.getpid()}.data')
+	os.write_file(tmp, 'AAA')!
+	defer {
+		os.rm(tmp) or {}
+	}
+	encoded_path := base64.encode_str(tmp)
+
+	for medium in ['f', 't', 's'] {
+		for action in ['t', 'T', 'q'] {
+			cmd := CommandParser.parse_string('a=${action},f=24,t=${medium},i=9,s=1,v=1;${encoded_path}')!
+			resp := kitty_graphics_execute(mut t, &cmd) or {
+				return error('expected error response for t=${medium} a=${action}')
+			}
+			assert !resp.ok()
+			assert resp.message == 'EINVAL: unsupported medium'
+		}
+	}
+
+	// Animation frame upload must also reject non-direct mediums.
+	base := CommandParser.parse_string('a=t,f=24,t=d,i=10,s=1,v=1;AAAA')!
+	assert (kitty_graphics_execute(mut t, &base) or { panic('expected base response') }).ok()
+	anim := CommandParser.parse_string('a=f,f=24,t=t,i=10,s=1,v=1;${encoded_path}')!
+	anim_resp := kitty_graphics_execute(mut t, &anim) or {
+		return error('expected error response for animation t=t')
+	}
+	assert !anim_resp.ok()
+	assert anim_resp.message == 'EINVAL: unsupported medium'
+
+	assert os.exists(tmp)
+	assert t.screens.active.kitty_images.image_count() == 1
+}
+
+fn test_graphics_execute_rejects_oversized_dimensions_and_decoded_bytes() ! {
+	mut t := make_graphics_terminal()!
+	defer {
+		t.deinit()
+	}
+
+	too_wide := CommandParser.parse_string('a=t,f=24,t=d,i=11,s=10001,v=1;AAAA')!
+	wide_resp := kitty_graphics_execute(mut t, &too_wide) or { panic('expected response') }
+	assert !wide_resp.ok()
+	assert wide_resp.message == 'EINVAL: dimensions too large'
+
+	too_tall := CommandParser.parse_string('a=q,f=24,t=d,i=12,s=1,v=10001;AAAA')!
+	tall_resp := kitty_graphics_execute(mut t, &too_tall) or { panic('expected response') }
+	assert !tall_resp.ok()
+	assert tall_resp.message == 'EINVAL: dimensions too large'
+
+	// 10000x10000 RGBA = 400 MiB exceeds the default 64 MiB security byte cap.
+	too_many_bytes := CommandParser.parse_string('a=t,f=32,t=d,i=13,s=10000,v=10000;AAAA')!
+	bytes_resp := kitty_graphics_execute(mut t, &too_many_bytes) or { panic('expected response') }
+	assert !bytes_resp.ok()
+	assert bytes_resp.message == 'EINVAL: image too large'
 }

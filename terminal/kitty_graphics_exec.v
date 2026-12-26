@@ -1,6 +1,7 @@
 module terminal
 
 import math
+import security
 
 // --- Original Ghostty Comments Start: src/terminal/kitty/graphics_exec.zig
 //
@@ -142,15 +143,30 @@ pub fn kitty_graphics_execute(mut t Terminal, cmd &Command) ?Response {
 						.ok, .failures { loading.quiet = cmd.quiet }
 					}
 				}
-				frame_upload := if loading := storage.loading {
-					loading.animation_frame != none
+				mut security_ok := true
+				mut security_reply := if loading := storage.loading {
+					loading.response
 				} else {
-					cmd.control is AnimationFrameLoading
+					transmission.response()
 				}
-				if frame_upload {
-					exec_animation_frame(mut t, cmd, transmission)
+				validate_kitty_transmission_security(transmission, uint(cmd.data.len)) or {
+					storage.abort_loading()
+					encode_error(mut security_reply, err.msg())
+					security_ok = false
+				}
+				if !security_ok {
+					security_reply
 				} else {
-					exec_transmit(mut t, cmd, transmission)
+					frame_upload := if loading := storage.loading {
+						loading.animation_frame != none
+					} else {
+						cmd.control is AnimationFrameLoading
+					}
+					if frame_upload {
+						exec_animation_frame(mut t, cmd, transmission)
+					} else {
+						exec_transmit(mut t, cmd, transmission)
+					}
 				}
 			}
 		}
@@ -215,6 +231,12 @@ fn exec_query(cmd &Command) Response {
 		id:           t.image_id
 		image_number: t.image_number
 		placement_id: t.placement_id
+	}
+
+	// Enforce default-deny on non-direct transmission mediums and dimension/size caps.
+	validate_kitty_transmission_security(t, uint(cmd.data.len)) or {
+		encode_error(mut result, err.msg())
+		return result
 	}
 
 	// Attempt to load the image. If we cannot, then set an appropriate error.
@@ -434,6 +456,12 @@ fn load_and_add_image(mut t Terminal, cmd &Command, transmission Transmission) !
 	mut storage := &t.screens.active.kitty_images
 
 	if mut loading_ptr := storage.loading {
+		validate_kitty_transmission_security(Transmission{
+			format_: loading_ptr.image.format
+			medium:  transmission.medium
+			width:   loading_ptr.image.width
+			height:  loading_ptr.image.height
+		}, uint(loading_ptr.data.len) + uint(cmd.data.len))!
 		loading_ptr.add_data(cmd.data)!
 		if transmission.more_chunks {
 			return LoadResult{
@@ -459,6 +487,7 @@ fn load_and_add_image(mut t Terminal, cmd &Command, transmission Transmission) !
 	if transmission.image_id > 0 {
 		storage.delete_by_id(mut t.screens.active, transmission.image_id, 0, true)
 	}
+	validate_kitty_transmission_security(transmission, uint(cmd.data.len))!
 	mut loading := LoadingImage.init_from_cmd(cmd)!
 
 	// If the image has no ID, we assign one.
@@ -514,9 +543,31 @@ fn encode_error(mut r Response, err_msg string) {
 		r.message = 'EINVAL: dimensions required'
 	} else if err_msg.contains('dimensions too large') {
 		r.message = 'EINVAL: dimensions too large'
+	} else if err_msg.contains('image payload too large') || err_msg.contains('decoded image size exceeds') {
+		r.message = 'EINVAL: image too large'
 	} else if err_msg.contains('invalid data') || err_msg.contains('InvalidData') {
 		r.message = 'EINVAL: invalid data'
 	} else {
 		r.message = 'EINVAL: internal error'
 	}
+}
+
+fn kitty_security_medium(medium TransmissionMedium) security.KittyMedium {
+	return match medium {
+		.direct { .direct }
+		.file { .file }
+		.temporary_file { .temporary_file }
+		.shared_memory { .shared_memory }
+	}
+}
+
+fn validate_kitty_transmission_security(transmission Transmission, payload_len uint) ! {
+	security.validate_kitty_transmission(security.KittyTransmissionRequest{
+		medium:      kitty_security_medium(transmission.medium)
+		width:       transmission.width
+		height:      transmission.height
+		bpp:         u32(transmission.format_.bpp())
+		payload_len: payload_len
+		is_png:      transmission.format_ == .png
+	}, security.KittyTransmissionPolicy{})!
 }
