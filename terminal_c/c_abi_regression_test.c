@@ -218,6 +218,93 @@ static void load_api(void *lib, VtApi *api) {
   LOAD_SYM(api, lib, string_free, "witty_vt_string_free");
 }
 
+static void test_null_guards(void *lib, const VtApi *api) {
+  WittyResult (*ghostty_ke_new)(const WittyAllocator *, WittyKeyEvent *) = NULL;
+  void (*ghostty_ke_free)(WittyKeyEvent) = NULL;
+  void (*ghostty_ke_set_action)(WittyKeyEvent, WittyKeyAction) = NULL;
+  WittyKeyAction (*ghostty_ke_get_action)(WittyKeyEvent) = NULL;
+  void (*ghostty_ke_set_key)(WittyKeyEvent, WittyKey) = NULL;
+  WittyKey (*ghostty_ke_get_key)(WittyKeyEvent) = NULL;
+  void (*ghostty_ke_set_mods)(WittyKeyEvent, WittyMods) = NULL;
+  WittyMods (*ghostty_ke_get_mods)(WittyKeyEvent) = NULL;
+  void (*ghostty_ke_set_cmods)(WittyKeyEvent, WittyMods) = NULL;
+  WittyMods (*ghostty_ke_get_cmods)(WittyKeyEvent) = NULL;
+  void (*ghostty_ke_set_comp)(WittyKeyEvent, bool) = NULL;
+  bool (*ghostty_ke_get_comp)(WittyKeyEvent) = NULL;
+  void (*ghostty_ke_set_utf8)(WittyKeyEvent, const char *, size_t) = NULL;
+  const char *(*ghostty_ke_get_utf8)(WittyKeyEvent, size_t *) = NULL;
+  void (*ghostty_ke_set_cp)(WittyKeyEvent, uint32_t) = NULL;
+  uint32_t (*ghostty_ke_get_cp)(WittyKeyEvent) = NULL;
+  void (*ghostty_osc_reset_fn)(WittyOscParser) = NULL;
+  void (*ghostty_osc_next_fn)(WittyOscParser, uint8_t) = NULL;
+  WittyOscCommand (*ghostty_osc_end_fn)(WittyOscParser, uint8_t) = NULL;
+  void (*ghostty_sgr_reset_fn)(WittySgrParser) = NULL;
+  void (*ghostty_rgb_get_fn)(WittyColorRgb, uint8_t *, uint8_t *, uint8_t *) = NULL;
+
+  struct { void **dst; const char *sym; } extra[] = {
+    { (void **)&ghostty_ke_new, "ghostty_key_event_new" },
+    { (void **)&ghostty_ke_free, "ghostty_key_event_free" },
+    { (void **)&ghostty_ke_set_action, "ghostty_key_event_set_action" },
+    { (void **)&ghostty_ke_get_action, "ghostty_key_event_get_action" },
+    { (void **)&ghostty_ke_set_key, "ghostty_key_event_set_key" },
+    { (void **)&ghostty_ke_get_key, "ghostty_key_event_get_key" },
+    { (void **)&ghostty_ke_set_mods, "ghostty_key_event_set_mods" },
+    { (void **)&ghostty_ke_get_mods, "ghostty_key_event_get_mods" },
+    { (void **)&ghostty_ke_set_cmods, "ghostty_key_event_set_consumed_mods" },
+    { (void **)&ghostty_ke_get_cmods, "ghostty_key_event_get_consumed_mods" },
+    { (void **)&ghostty_ke_set_comp, "ghostty_key_event_set_composing" },
+    { (void **)&ghostty_ke_get_comp, "ghostty_key_event_get_composing" },
+    { (void **)&ghostty_ke_set_utf8, "ghostty_key_event_set_utf8" },
+    { (void **)&ghostty_ke_get_utf8, "ghostty_key_event_get_utf8" },
+    { (void **)&ghostty_ke_set_cp, "ghostty_key_event_set_unshifted_codepoint" },
+    { (void **)&ghostty_ke_get_cp, "ghostty_key_event_get_unshifted_codepoint" },
+    { (void **)&ghostty_osc_reset_fn, "ghostty_osc_reset" },
+    { (void **)&ghostty_osc_next_fn, "ghostty_osc_next" },
+    { (void **)&ghostty_osc_end_fn, "ghostty_osc_end" },
+    { (void **)&ghostty_sgr_reset_fn, "ghostty_sgr_reset" },
+    { (void **)&ghostty_rgb_get_fn, "ghostty_color_rgb_get" },
+  };
+  for (size_t i = 0; i < sizeof(extra) / sizeof(extra[0]); i++) {
+    void *p = dlsym(lib, extra[i].sym);
+    assert(p != NULL);
+    *extra[i].dst = p;
+  }
+
+  assert(ghostty_ke_new(NULL, NULL) == WITTY_INVALID_VALUE);
+  ghostty_ke_free(NULL);
+  ghostty_ke_set_action(NULL, WITTY_KEY_ACTION_PRESS);
+  assert(ghostty_ke_get_action(NULL) == WITTY_KEY_ACTION_RELEASE);
+  ghostty_ke_set_key(NULL, GHOSTTY_KEY_A);
+  assert(ghostty_ke_get_key(NULL) == GHOSTTY_KEY_UNIDENTIFIED);
+  ghostty_ke_set_mods(NULL, WITTY_MODS_CTRL);
+  assert(ghostty_ke_get_mods(NULL) == 0);
+  ghostty_ke_set_cmods(NULL, WITTY_MODS_SHIFT);
+  assert(ghostty_ke_get_cmods(NULL) == 0);
+  ghostty_ke_set_comp(NULL, true);
+  assert(!ghostty_ke_get_comp(NULL));
+  ghostty_ke_set_utf8(NULL, "x", 1);
+  size_t utf8_len = 99;
+  assert(ghostty_ke_get_utf8(NULL, &utf8_len) == NULL && utf8_len == 0);
+  ghostty_ke_set_cp(NULL, 97);
+  assert(ghostty_ke_get_cp(NULL) == 0);
+
+  ghostty_osc_reset_fn(NULL);
+  ghostty_osc_next_fn(NULL, '0');
+  assert(ghostty_osc_end_fn(NULL, 7) == NULL);
+  assert(api->osc_command_type(NULL) == WITTY_OSC_COMMAND_INVALID);
+  assert(!api->osc_command_data(NULL, WITTY_OSC_DATA_CHANGE_WINDOW_TITLE_STR, NULL));
+
+  ghostty_sgr_reset_fn(NULL);
+  assert(api->sgr_new(NULL, NULL) == WITTY_INVALID_VALUE);
+  api->sgr_free(NULL);
+
+  uint8_t r = 0, b = 0;
+  WittyColorRgb rgb = { .r = 11, .g = 22, .b = 33 };
+  ghostty_rgb_get_fn(rgb, &r, NULL, &b);
+  assert(r == 11 && b == 33);
+  ghostty_rgb_get_fn(rgb, NULL, NULL, NULL);
+}
+
 static void test_sgr_tags(const VtApi *api, const WittyAllocator *alloc) {
   WittySgrParser parser = NULL;
   assert(api->sgr_new(alloc, &parser) == WITTY_SUCCESS);
@@ -431,6 +518,8 @@ int main(int argc, char **argv) {
   assert(strcmp(api.version_string(), "0.1.0") == 0);
   assert(api.paste_is_safe("echo ok", 7));
   assert(!api.paste_is_safe("echo\nbad", 8));
+
+  test_null_guards(lib, &api);
 
   AllocTracker tracker = {0};
   WittyAllocator alloc = {

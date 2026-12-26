@@ -78,6 +78,9 @@ fn witty_key_event_free_export(raw voidptr) {
 
 @[export: 'ghostty_key_event_set_action']
 fn ghostty_key_event_set_action_export(raw voidptr, action input.KeyAction) {
+	if isnil(raw) {
+		return
+	}
 	mut event := unsafe { &terminal_c.KeyEvent(raw) }
 	event.set_action(action)
 }
@@ -89,6 +92,9 @@ fn witty_key_event_set_action_export(raw voidptr, action input.KeyAction) {
 
 @[export: 'ghostty_key_event_get_action']
 fn ghostty_key_event_get_action_export(raw voidptr) input.KeyAction {
+	if isnil(raw) {
+		return .release
+	}
 	event := unsafe { &terminal_c.KeyEvent(raw) }
 	return event.get_action()
 }
@@ -100,6 +106,9 @@ fn witty_key_event_get_action_export(raw voidptr) input.KeyAction {
 
 @[export: 'ghostty_key_event_set_key']
 fn ghostty_key_event_set_key_export(raw voidptr, key input.Key) {
+	if isnil(raw) {
+		return
+	}
 	mut event := unsafe { &terminal_c.KeyEvent(raw) }
 	event.set_key(key)
 }
@@ -111,6 +120,9 @@ fn witty_key_event_set_key_export(raw voidptr, key input.Key) {
 
 @[export: 'ghostty_key_event_get_key']
 fn ghostty_key_event_get_key_export(raw voidptr) input.Key {
+	if isnil(raw) {
+		return .unidentified
+	}
 	event := unsafe { &terminal_c.KeyEvent(raw) }
 	return event.get_key()
 }
@@ -122,6 +134,9 @@ fn witty_key_event_get_key_export(raw voidptr) input.Key {
 
 @[export: 'ghostty_key_event_set_mods']
 fn ghostty_key_event_set_mods_export(raw voidptr, mods u16) {
+	if isnil(raw) {
+		return
+	}
 	mut event := unsafe { &terminal_c.KeyEvent(raw) }
 	event.set_mods(input.Mods.from_int(mods))
 }
@@ -133,6 +148,9 @@ fn witty_key_event_set_mods_export(raw voidptr, mods u16) {
 
 @[export: 'ghostty_key_event_get_mods']
 fn ghostty_key_event_get_mods_export(raw voidptr) u16 {
+	if isnil(raw) {
+		return 0
+	}
 	event := unsafe { &terminal_c.KeyEvent(raw) }
 	return event.get_mods().int()
 }
@@ -144,6 +162,9 @@ fn witty_key_event_get_mods_export(raw voidptr) u16 {
 
 @[export: 'ghostty_key_event_set_consumed_mods']
 fn ghostty_key_event_set_consumed_mods_export(raw voidptr, mods u16) {
+	if isnil(raw) {
+		return
+	}
 	mut event := unsafe { &terminal_c.KeyEvent(raw) }
 	event.set_consumed_mods(input.Mods.from_int(mods))
 }
@@ -155,6 +176,9 @@ fn witty_key_event_set_consumed_mods_export(raw voidptr, mods u16) {
 
 @[export: 'ghostty_key_event_get_consumed_mods']
 fn ghostty_key_event_get_consumed_mods_export(raw voidptr) u16 {
+	if isnil(raw) {
+		return 0
+	}
 	event := unsafe { &terminal_c.KeyEvent(raw) }
 	return event.get_consumed_mods().int()
 }
@@ -166,6 +190,9 @@ fn witty_key_event_get_consumed_mods_export(raw voidptr) u16 {
 
 @[export: 'ghostty_key_event_set_composing']
 fn ghostty_key_event_set_composing_export(raw voidptr, composing bool) {
+	if isnil(raw) {
+		return
+	}
 	mut event := unsafe { &terminal_c.KeyEvent(raw) }
 	event.set_composing(composing)
 }
@@ -177,6 +204,9 @@ fn witty_key_event_set_composing_export(raw voidptr, composing bool) {
 
 @[export: 'ghostty_key_event_get_composing']
 fn ghostty_key_event_get_composing_export(raw voidptr) bool {
+	if isnil(raw) {
+		return false
+	}
 	event := unsafe { &terminal_c.KeyEvent(raw) }
 	return event.get_composing()
 }
@@ -188,6 +218,9 @@ fn witty_key_event_get_composing_export(raw voidptr) bool {
 
 @[export: 'ghostty_key_event_set_utf8']
 fn ghostty_key_event_set_utf8_export(raw voidptr, utf8 &char, len uint) {
+	if isnil(raw) {
+		return
+	}
 	mut event := unsafe { &terminal_c.KeyEvent(raw) }
 	// The C API borrows this buffer. `tos` constructs the matching non-owning V
 	// string view; callers must keep it alive for the event's lifetime.
@@ -201,6 +234,14 @@ fn witty_key_event_set_utf8_export(raw voidptr, utf8 &char, len uint) {
 
 @[export: 'ghostty_key_event_get_utf8']
 fn ghostty_key_event_get_utf8_export(raw voidptr, len &uint) &char {
+	if isnil(raw) {
+		if !isnil(len) {
+			unsafe {
+				*len = 0
+			}
+		}
+		return &char(unsafe { nil })
+	}
 	event := unsafe { &terminal_c.KeyEvent(raw) }
 	if !isnil(len) {
 		unsafe {
@@ -220,6 +261,9 @@ fn witty_key_event_get_utf8_export(raw voidptr, len &uint) &char {
 
 @[export: 'ghostty_key_event_set_unshifted_codepoint']
 fn ghostty_key_event_set_unshifted_codepoint_export(raw voidptr, codepoint u32) {
+	if isnil(raw) {
+		return
+	}
 	mut event := unsafe { &terminal_c.KeyEvent(raw) }
 	event.set_unshifted_codepoint(codepoint)
 }
@@ -231,6 +275,9 @@ fn witty_key_event_set_unshifted_codepoint_export(raw voidptr, codepoint u32) {
 
 @[export: 'ghostty_key_event_get_unshifted_codepoint']
 fn ghostty_key_event_get_unshifted_codepoint_export(raw voidptr) u32 {
+	if isnil(raw) {
+		return 0
+	}
 	event := unsafe { &terminal_c.KeyEvent(raw) }
 	return event.get_unshifted_codepoint()
 }
@@ -370,6 +417,9 @@ fn witty_osc_free_export(raw voidptr) {
 @[export: 'ghostty_osc_reset']
 fn ghostty_osc_reset_export(raw voidptr) {
 	terminal_c.ensure_runtime_thread()
+	if isnil(raw) {
+		return
+	}
 	mut parser := unsafe { &terminal_c.OscParser(raw) }
 	parser.reset()
 }
@@ -382,6 +432,9 @@ fn witty_osc_reset_export(raw voidptr) {
 @[export: 'ghostty_osc_next']
 fn ghostty_osc_next_export(raw voidptr, byte u8) {
 	terminal_c.ensure_runtime_thread()
+	if isnil(raw) {
+		return
+	}
 	mut parser := unsafe { &terminal_c.OscParser(raw) }
 	parser.next(byte)
 }
@@ -394,6 +447,9 @@ fn witty_osc_next_export(raw voidptr, byte u8) {
 @[export: 'ghostty_osc_end']
 fn ghostty_osc_end_export(raw voidptr, terminator u8) voidptr {
 	terminal_c.ensure_runtime_thread()
+	if isnil(raw) {
+		return unsafe { nil }
+	}
 	mut parser := unsafe { &terminal_c.OscParser(raw) }
 	command := parser.end_ptr(terminator) or { return unsafe { nil } }
 	return voidptr(command)
@@ -460,10 +516,20 @@ fn witty_paste_is_safe_export(data &char, len uint) bool {
 @[export: 'ghostty_color_rgb_get']
 fn ghostty_color_rgb_get_export(color terminal_c.RGB, r &u8, g &u8, b &u8) {
 	red, green, blue := terminal_c.rgb_get(color)
-	unsafe {
-		*r = red
-		*g = green
-		*b = blue
+	if !isnil(r) {
+		unsafe {
+			*r = red
+		}
+	}
+	if !isnil(g) {
+		unsafe {
+			*g = green
+		}
+	}
+	if !isnil(b) {
+		unsafe {
+			*b = blue
+		}
 	}
 }
 
@@ -512,6 +578,9 @@ fn witty_sgr_free_export(raw voidptr) {
 @[export: 'ghostty_sgr_reset']
 fn ghostty_sgr_reset_export(raw voidptr) {
 	terminal_c.ensure_runtime_thread()
+	if isnil(raw) {
+		return
+	}
 	mut parser := unsafe { &terminal_c.SgrParser(raw) }
 	parser.reset()
 }
