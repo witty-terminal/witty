@@ -4,8 +4,12 @@
  * Memory management interface for libwitty-vt.
  */
 
+#ifndef WITTY_VT_ALLOCATOR_H
+#define WITTY_VT_ALLOCATOR_H
+
 #ifndef GHOSTTY_VT_ALLOCATOR_H
 #define GHOSTTY_VT_ALLOCATOR_H
+#endif
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -193,4 +197,7 @@ typedef struct GhosttyAllocator {
 
 /** @} */
 
-#endif /* GHOSTTY_VT_ALLOCATOR_H */
+typedef GhosttyAllocatorVtable WittyAllocatorVtable;
+typedef GhosttyAllocator WittyAllocator;
+
+#endif /* WITTY_VT_ALLOCATOR_H */

@@ -4,8 +4,12 @@
  * Key event encoding to terminal escape sequences.
  */
 
+#ifndef WITTY_VT_KEY_ENCODER_H
+#define WITTY_VT_KEY_ENCODER_H
+
 #ifndef GHOSTTY_VT_KEY_ENCODER_H
 #define GHOSTTY_VT_KEY_ENCODER_H
+#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -218,4 +222,34 @@ void ghostty_key_encoder_setopt(GhosttyKeyEncoder encoder, GhosttyKeyEncoderOpti
  */
 GhosttyResult ghostty_key_encoder_encode(GhosttyKeyEncoder encoder, GhosttyKeyEvent event, char *out_buf, size_t out_buf_size, size_t *out_len);
 
-#endif /* GHOSTTY_VT_KEY_ENCODER_H */
+typedef GhosttyKeyEncoder WittyKeyEncoder;
+typedef GhosttyOptionAsAlt WittyOptionAsAlt;
+typedef GhosttyKeyEncoderOption WittyKeyEncoderOption;
+
+GhosttyResult witty_key_encoder_new(const GhosttyAllocator *allocator, WittyKeyEncoder *encoder);
+void witty_key_encoder_free(WittyKeyEncoder encoder);
+void witty_key_encoder_setopt(WittyKeyEncoder encoder, WittyKeyEncoderOption option, const void *value);
+GhosttyResult witty_key_encoder_encode(WittyKeyEncoder encoder, WittyKeyEvent event, char *out_buf, size_t out_buf_size, size_t *out_len);
+
+#define WITTY_KITTY_KEY_DISABLED GHOSTTY_KITTY_KEY_DISABLED
+#define WITTY_KITTY_KEY_DISAMBIGUATE GHOSTTY_KITTY_KEY_DISAMBIGUATE
+#define WITTY_KITTY_KEY_REPORT_EVENTS GHOSTTY_KITTY_KEY_REPORT_EVENTS
+#define WITTY_KITTY_KEY_REPORT_ALTERNATES GHOSTTY_KITTY_KEY_REPORT_ALTERNATES
+#define WITTY_KITTY_KEY_REPORT_ALL GHOSTTY_KITTY_KEY_REPORT_ALL
+#define WITTY_KITTY_KEY_REPORT_ASSOCIATED GHOSTTY_KITTY_KEY_REPORT_ASSOCIATED
+#define WITTY_KITTY_KEY_ALL GHOSTTY_KITTY_KEY_ALL
+
+#define WITTY_OPTION_AS_ALT_FALSE GHOSTTY_OPTION_AS_ALT_FALSE
+#define WITTY_OPTION_AS_ALT_TRUE GHOSTTY_OPTION_AS_ALT_TRUE
+#define WITTY_OPTION_AS_ALT_LEFT GHOSTTY_OPTION_AS_ALT_LEFT
+#define WITTY_OPTION_AS_ALT_RIGHT GHOSTTY_OPTION_AS_ALT_RIGHT
+
+#define WITTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION GHOSTTY_KEY_ENCODER_OPT_CURSOR_KEY_APPLICATION
+#define WITTY_KEY_ENCODER_OPT_KEYPAD_KEY_APPLICATION GHOSTTY_KEY_ENCODER_OPT_KEYPAD_KEY_APPLICATION
+#define WITTY_KEY_ENCODER_OPT_IGNORE_KEYPAD_WITH_NUMLOCK GHOSTTY_KEY_ENCODER_OPT_IGNORE_KEYPAD_WITH_NUMLOCK
+#define WITTY_KEY_ENCODER_OPT_ALT_ESC_PREFIX GHOSTTY_KEY_ENCODER_OPT_ALT_ESC_PREFIX
+#define WITTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2 GHOSTTY_KEY_ENCODER_OPT_MODIFY_OTHER_KEYS_STATE_2
+#define WITTY_KEY_ENCODER_OPT_KITTY_FLAGS GHOSTTY_KEY_ENCODER_OPT_KITTY_FLAGS
+#define WITTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT
+
+#endif /* WITTY_VT_KEY_ENCODER_H */

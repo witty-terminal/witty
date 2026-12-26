@@ -4,8 +4,12 @@
  * Paste utilities - validate and encode paste data for terminal input.
  */
 
+#ifndef WITTY_VT_PASTE_H
+#define WITTY_VT_PASTE_H
+
 #ifndef GHOSTTY_VT_PASTE_H
 #define GHOSTTY_VT_PASTE_H
+#endif
 
 /** @defgroup paste Paste Utilities
  *
@@ -66,10 +70,12 @@ extern "C" {
  */
 bool ghostty_paste_is_safe(const char* data, size_t len);
 
+bool witty_paste_is_safe(const char* data, size_t len);
+
 #ifdef __cplusplus
 }
 #endif
 
 /** @} */
 
-#endif /* GHOSTTY_VT_PASTE_H */
+#endif /* WITTY_VT_PASTE_H */

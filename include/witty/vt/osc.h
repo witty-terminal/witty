@@ -4,8 +4,12 @@
  * OSC (Operating System Command) sequence parser and command handling.
  */
 
+#ifndef WITTY_VT_OSC_H
+#define WITTY_VT_OSC_H
+
 #ifndef GHOSTTY_VT_OSC_H
 #define GHOSTTY_VT_OSC_H
+#endif
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -228,6 +232,34 @@ GhosttyOscCommandType ghostty_osc_command_type(GhosttyOscCommand command);
  */
 bool ghostty_osc_command_data(GhosttyOscCommand command, GhosttyOscCommandData data, void *out);
 
+typedef GhosttyOscParser WittyOscParser;
+typedef GhosttyOscCommand WittyOscCommand;
+typedef GhosttyOscCommandType WittyOscCommandType;
+typedef GhosttyOscCommandData WittyOscCommandData;
+
+GhosttyResult witty_osc_new(const GhosttyAllocator *allocator, WittyOscParser *parser);
+void witty_osc_free(WittyOscParser parser);
+void witty_osc_reset(WittyOscParser parser);
+void witty_osc_next(WittyOscParser parser, uint8_t byte);
+WittyOscCommand witty_osc_end(WittyOscParser parser, uint8_t terminator);
+WittyOscCommandType witty_osc_command_type(WittyOscCommand command);
+bool witty_osc_command_data(WittyOscCommand command, WittyOscCommandData data, void *out);
+
+#define WITTY_OSC_COMMAND_INVALID GHOSTTY_OSC_COMMAND_INVALID
+#define WITTY_OSC_COMMAND_CHANGE_WINDOW_TITLE GHOSTTY_OSC_COMMAND_CHANGE_WINDOW_TITLE
+#define WITTY_OSC_COMMAND_CHANGE_WINDOW_ICON GHOSTTY_OSC_COMMAND_CHANGE_WINDOW_ICON
+#define WITTY_OSC_COMMAND_SEMANTIC_PROMPT GHOSTTY_OSC_COMMAND_SEMANTIC_PROMPT
+#define WITTY_OSC_COMMAND_CLIPBOARD_CONTENTS GHOSTTY_OSC_COMMAND_CLIPBOARD_CONTENTS
+#define WITTY_OSC_COMMAND_REPORT_PWD GHOSTTY_OSC_COMMAND_REPORT_PWD
+#define WITTY_OSC_COMMAND_MOUSE_SHAPE GHOSTTY_OSC_COMMAND_MOUSE_SHAPE
+#define WITTY_OSC_COMMAND_COLOR_OPERATION GHOSTTY_OSC_COMMAND_COLOR_OPERATION
+#define WITTY_OSC_COMMAND_KITTY_COLOR_PROTOCOL GHOSTTY_OSC_COMMAND_KITTY_COLOR_PROTOCOL
+#define WITTY_OSC_COMMAND_SHOW_DESKTOP_NOTIFICATION GHOSTTY_OSC_COMMAND_SHOW_DESKTOP_NOTIFICATION
+#define WITTY_OSC_COMMAND_HYPERLINK_START GHOSTTY_OSC_COMMAND_HYPERLINK_START
+#define WITTY_OSC_COMMAND_HYPERLINK_END GHOSTTY_OSC_COMMAND_HYPERLINK_END
+#define WITTY_OSC_DATA_INVALID GHOSTTY_OSC_DATA_INVALID
+#define WITTY_OSC_DATA_CHANGE_WINDOW_TITLE_STR GHOSTTY_OSC_DATA_CHANGE_WINDOW_TITLE_STR
+
 /** @} */
 
-#endif /* GHOSTTY_VT_OSC_H */
+#endif /* WITTY_VT_OSC_H */

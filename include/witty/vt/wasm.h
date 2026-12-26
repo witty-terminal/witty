@@ -4,8 +4,12 @@
  * WebAssembly utility functions for libwitty-vt.
  */
 
+#ifndef WITTY_VT_WASM_H
+#define WITTY_VT_WASM_H
+
 #ifndef GHOSTTY_VT_WASM_H
 #define GHOSTTY_VT_WASM_H
+#endif
 
 #ifdef __wasm__
 
@@ -156,4 +160,4 @@ void ghostty_wasm_free_usize(size_t *ptr);
 
 #endif /* __wasm__ */
 
-#endif /* GHOSTTY_VT_WASM_H */
+#endif /* WITTY_VT_WASM_H */

@@ -4,8 +4,12 @@
  * Result codes for libwitty-vt operations.
  */
 
+#ifndef WITTY_VT_RESULT_H
+#define WITTY_VT_RESULT_H
+
 #ifndef GHOSTTY_VT_RESULT_H
 #define GHOSTTY_VT_RESULT_H
+#endif
 
 /**
  * Result codes for libwitty-vt operations.
@@ -19,4 +23,9 @@ typedef enum {
     GHOSTTY_INVALID_VALUE = -2,
 } GhosttyResult;
 
-#endif /* GHOSTTY_VT_RESULT_H */
+typedef GhosttyResult WittyResult;
+#define WITTY_SUCCESS GHOSTTY_SUCCESS
+#define WITTY_OUT_OF_MEMORY GHOSTTY_OUT_OF_MEMORY
+#define WITTY_INVALID_VALUE GHOSTTY_INVALID_VALUE
+
+#endif /* WITTY_VT_RESULT_H */
