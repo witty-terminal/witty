@@ -108,6 +108,23 @@ $if !wasm32 && !renderer_webgl ? {
 				grid.lock.runlock()
 			}
 		}
+		row_count := int(u.grid_size[1])
+		can_partial := !force && !r.software_full_dirty && pixels == r.software_last_pixels
+			&& row_count > 0 && r.size.cell.height > 0
+			&& r.software_dirty_rows.len == row_count
+		mut has_dirty_row := !can_partial
+		if can_partial {
+			for dirty in r.software_dirty_rows {
+				if dirty != 0 {
+					has_dirty_row = true
+					break
+				}
+			}
+			if !has_dirty_row {
+				r.cells_rebuilt = false
+				return false
+			}
+		}
 		frame := C.witty_raster_frame{
 			pixels:           pixels
 			width:            i32(width)
@@ -131,16 +148,32 @@ $if !wasm32 && !renderer_webgl ? {
 			srgb_output:      true
 			bg_cells:         r.cells.bg_cells.data
 			bg_count:         uint(r.cells.bg_cells.len)
+			dirty_rows:       if can_partial { r.software_dirty_rows.data } else { unsafe { nil } }
+			dirty_rows_count: if can_partial { uint(r.software_dirty_rows.len) } else { uint(0) }
 			grayscale:        grid.atlas_grayscale.data.data
 			color:            grid.atlas_color.data.data
 			grayscale_size:   grid.atlas_grayscale.size
 			color_size:       grid.atlas_color.size
 		}
 		C.witty_window_raster_background(&frame)
-		for glyphs in r.cells.fg_rows.lists {
-			if glyphs.len > 0 {
-				C.witty_window_raster_glyphs(&frame, glyphs.data, uint(glyphs.len))
+		for y, glyphs in r.cells.fg_rows.lists {
+			if glyphs.len == 0 {
+				continue
 			}
+			if can_partial && y < row_count {
+				row_dirty := r.software_dirty_rows[y] != 0
+					|| (y > 0 && r.software_dirty_rows[y - 1] != 0)
+					|| (y + 1 < row_count && r.software_dirty_rows[y + 1] != 0)
+				if !row_dirty {
+					continue
+				}
+			}
+			C.witty_window_raster_glyphs(&frame, glyphs.data, uint(glyphs.len))
+		}
+		r.software_last_pixels = pixels
+		r.software_full_dirty = false
+		for mut dirty in r.software_dirty_rows {
+			dirty = 0
 		}
 		r.cells_rebuilt = false
 		return true
@@ -173,12 +206,59 @@ $if !wasm32 && !renderer_webgl ? {
 			r.update_screen_size_uniforms()
 		}
 		r.software_fb.reserve(width, height) or { return false }
+		u := &r.uniforms
+		row_count := int(u.grid_size[1])
+		cell_height := int(r.size.cell.height)
+		bg_y := int(u.grid_padding[0])
+		can_partial_swizzle := !force && !resized && r.software_fb.has_frame
+			&& !r.software_full_dirty && r.software_fb.pixels.data == r.software_last_pixels
+			&& row_count > 0 && cell_height > 0 && r.software_dirty_rows.len == row_count
+		mut min_px_y := int(height)
+		mut max_px_y := 0
+		if can_partial_swizzle {
+			for y in 0 .. row_count {
+				if r.software_dirty_rows[y] == 0 {
+					continue
+				}
+				mut band_top := if y == 0 { 0 } else { bg_y + y * cell_height }
+				if band_top < 0 {
+					band_top = 0
+				} else if band_top > int(height) {
+					band_top = int(height)
+				}
+				mut band_bottom := if y == row_count - 1 {
+					int(height)
+				} else {
+					bg_y + (y + 1) * cell_height
+				}
+				if band_bottom < 0 {
+					band_bottom = 0
+				} else if band_bottom > int(height) {
+					band_bottom = int(height)
+				}
+				if band_top < min_px_y {
+					min_px_y = band_top
+				}
+				if band_bottom > max_px_y {
+					max_px_y = band_bottom
+				}
+			}
+		}
 		drawn := r.draw_software_frame_locked(r.software_fb.pixels.data, width, height,
 			force || resized || !r.software_fb.has_frame)
 		if drawn {
-			pixel_count := uint(width) * uint(height)
-			C.witty_window_raster_bgra_to_rgba(r.software_fb.pixels.data, r.software_fb.rgba.data,
-				pixel_count)
+			if can_partial_swizzle && min_px_y < max_px_y {
+				pixel_offset := uint(min_px_y) * uint(width)
+				pixel_count := uint(max_px_y - min_px_y) * uint(width)
+				unsafe {
+					C.witty_window_raster_bgra_to_rgba(&u32(r.software_fb.pixels.data) + pixel_offset,
+						&u8(r.software_fb.rgba.data) + pixel_offset * 4, pixel_count)
+				}
+			} else {
+				pixel_count := uint(width) * uint(height)
+				C.witty_window_raster_bgra_to_rgba(r.software_fb.pixels.data, r.software_fb.rgba.data,
+					pixel_count)
+			}
 			r.software_fb.has_frame = true
 		}
 		return drawn

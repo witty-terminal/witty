@@ -369,3 +369,23 @@ fn test_terminal_stream_parity_with_readonly_handler() ! {
 	assert bench_stream.terminal.plain_string()! == ref_term.plain_string()!
 	assert bench_stream.terminal.screens.active.dump_string_alloc(.screen)! == ref_term.screens.active.dump_string_alloc(.screen)!
 }
+
+fn test_terminal_stream_cold_scrollback_mode() ! {
+	mut cold_stream := TerminalStream.create(TerminalStreamOptions{
+		mode:          .cold
+		terminal_rows: 24
+		terminal_cols: 80
+	})!
+	defer {
+		cold_stream.destroy()
+	}
+	assert cold_stream.terminal.screens.active.pages.cold_enabled()
+	assert cold_stream.terminal.screens.active.pages.max_lines == 1_000_000
+
+	path := os.join_path(os.temp_dir(), 'witty-benchmark-cold-${os.getpid()}')
+	os.write_file(path, 'cold scrollback smoke line\r\n'.repeat(100))!
+	defer {
+		os.rm(path) or {}
+	}
+	run_cli('terminal-stream', '--mode=cold --max-scrollback=16777216 --max-scrollback-lines=50000 --data="${path}"')!
+}

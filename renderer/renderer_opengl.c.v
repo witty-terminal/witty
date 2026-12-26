@@ -147,11 +147,8 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 
 	fn (mut self Renderer) draw_frame_opengl(sync_ bool) ! {
 		if self.software_fallback {
-			mut sw_w, mut sw_h := self.api.surface_size()
-			if sw_w == 0 || sw_h == 0 {
-				sw_w = self.size.screen.width
-				sw_h = self.size.screen.height
-			}
+			sw_w := self.size.screen.width
+			sw_h := self.size.screen.height
 			if sw_w > 0 && sw_h > 0 {
 				_ = self.draw_software_framebuffer_locked(sw_w, sw_h, sync_)
 			}
@@ -257,7 +254,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		frame_state.uniforms.sync_value(&gpu_uniforms)!
 		frame_state.cells_bg.sync_values(self.cells.bg_cells)!
 		fg_count := frame_state.cells.sync_from_array_lists_staged(self.cells.fg_rows.lists,
-			mut frame_state.cells_staging)!
+			mut self.cells_staging)!
 		if mut state := frame_state.custom_shader_state {
 			state.uniforms.sync_value(&self.custom_shader_uniforms)!
 			frame_state.custom_shader_state = state

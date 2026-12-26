@@ -31,6 +31,8 @@ fn C.fcntl(fd i32, cmd i32, arg ...voidptr) i32
 
 fn C.witty_pty_enable_utf8(fd int) int
 
+fn C.witty_pty_set_raw(fd int) int
+
 fn C.witty_pty_get_mode(fd int, canonical &i32, echo &i32) int
 
 fn C.witty_pty_get_size(fd int, row &u16, col &u16, xpixel &u16, ypixel &u16) int
@@ -122,6 +124,13 @@ pub fn (mut self Pty) close_slave() {
 	if self.slave >= 0 {
 		C.close(self.slave)
 		self.slave = -1
+	}
+}
+
+// set_raw switches the given pty descriptor (typically slave in tests) to raw mode.
+pub fn (self Pty) set_raw() ! {
+	if C.witty_pty_set_raw(self.slave) != 0 {
+		return error('tcsetattr raw failed')
 	}
 }
 

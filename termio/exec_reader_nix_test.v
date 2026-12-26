@@ -2,6 +2,7 @@ module termio
 
 import configpkg
 import internal_os
+import pty
 import renderer
 import sync
 import terminal
@@ -346,6 +347,151 @@ fn test_thread_main_posix_ring_handles_interactive_burst_and_eof() ! {
 		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
 		reader.wait()
 		C.close(data_pipe[0])
+		C.close(quit_pipe[1])
+	}
+}
+
+fn test_thread_main_posix_pty_throughput_coalescing_and_latency() ! {
+	$if !windows ? {
+		mut probe := BatchWakeupProbe{}
+		mut loop := xev.Loop.init(xev.Options{})!
+		defer {
+			loop.deinit()
+		}
+		mut wakeup := xev.Async.init()!
+		defer {
+			wakeup.deinit()
+		}
+		c := &xev.Completion{}
+		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
+
+		mut tio := Termio{}
+		tio.init(make_batch_nix_termio_opts(wakeup))!
+		defer {
+			tio.deinit()
+		}
+
+		mut p := pty.Pty.open(pty.Winsize{
+			ws_row: 40
+			ws_col: 120
+		})!
+		defer {
+			p.deinit()
+			p.close_slave()
+		}
+		p.set_raw()!
+
+		mut quit_pipe := internal_os.pipe()!
+		reader := spawn thread_main_posix(p.master, quit_pipe[0], &tio)
+
+		// First measure interactive idle-ring burst latency across the live PTY.
+		burst := 'INTERACTIVE_OK'
+		burst_start := time.sys_mono_now()
+		pipe_write_all(p.slave, burst.bytes())
+		mut saw_burst := false
+		burst_deadline := time.now().add(5 * time.second)
+		for time.now() < burst_deadline {
+			loop.run(.no_wait)!
+			tio.renderer_state.mutex.lock()
+			txt := tio.terminal.plain_string() or { '' }
+			tio.renderer_state.mutex.unlock()
+			if txt == burst && probe.count >= 1 {
+				saw_burst = true
+				break
+			}
+			time.sleep(500 * time.microsecond)
+		}
+		burst_ms := f64(time.sys_mono_now() - burst_start) / 1e6
+		assert saw_burst, 'expected interactive PTY burst to drain promptly'
+		assert burst_ms < 250.0, 'interactive burst latency too high: ${burst_ms:.2f} ms'
+
+		// Stream a >640 KiB mixed VT flood (dense ASCII, SGR 24-bit color,
+		// multi-byte UTF-8 graphemes, and alt-screen cursor updates) spanning
+		// multiple 64 KiB reads and >512 KiB coalesced drain batches while a
+		// concurrent RenderState reader contends on renderer_state.mutex.
+		mut payload := []u8{cap: 640 * 1024 + 256}
+		dense := '000001 abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\r\n'
+		sgr := '\x1b[38;2;120;200;40;48;5;23mCOLORED_SEGMENT_0123456789\x1b[0m\r\n'
+		uni := '日本語 café e\u0301 👨‍👩‍👧‍👦 한글 🚀✨ naïve\r\n'
+		for payload.len < 600 * 1024 {
+			payload << dense.bytes()
+			payload << sgr.bytes()
+		}
+		for payload.len < 604 * 1024 {
+			payload << uni.bytes()
+		}
+		payload << '\x1b[?1049h\x1b[2J\x1b[H'.bytes()
+		alt := '\x1b[5;10H\x1b[32mALT_FRAME_0123456789abcdef\x1b[K\x1b[0m'
+		for payload.len < 640 * 1024 {
+			payload << alt.bytes()
+		}
+		payload << '\x1b[?1049l\x1b[2J\x1b[1;1H\x1b[38;2;17;123;231mPTY_FLOOD_DONE\x1b[20h'.bytes()
+
+		mut stop_render := false
+		stop_ptr := &stop_render
+		mut render_updates := 0
+		updates_ptr := &render_updates
+		render_thr := spawn fn (tio_ptr &Termio, stop_p &bool, upd_p &int) {
+			mut rs := terminal.RenderState{}
+			defer {
+				rs.deinit()
+			}
+			mut tio_mut := unsafe { tio_ptr }
+			for !unsafe { *stop_p } {
+				tio_mut.renderer_state.mutex.lock()
+				rs.update(mut tio_mut.terminal)
+				tio_mut.renderer_state.mutex.unlock()
+				unsafe { (*upd_p)++ }
+				time.sleep(4 * time.millisecond)
+			}
+		}(&tio, stop_ptr, updates_ptr)
+
+		wakeups_before := probe.count
+		flood_start := time.sys_mono_now()
+		writer := spawn fn (sfd int, data []u8) {
+			pipe_write_all(sfd, data)
+		}(p.slave, payload)
+		writer.wait()
+
+		mut saw_done := false
+		flood_deadline := time.now().add(30 * time.second)
+		for time.now() < flood_deadline {
+			loop.run(.no_wait)!
+			tio.renderer_state.mutex.lock()
+			done := tio.terminal.modes.get(.linefeed)
+			tio.renderer_state.mutex.unlock()
+			if done {
+				saw_done = true
+				break
+			}
+			time.sleep(500 * time.microsecond)
+		}
+		flood_elapsed_ns := time.sys_mono_now() - flood_start
+		unsafe { *stop_ptr = true }
+		render_thr.wait()
+		loop.run(.no_wait)!
+
+		assert saw_done, 'expected 2 MiB PTY flood sentinel to complete'
+		assert render_updates >= 1
+		assert tio.terminal.plain_string()! == 'PTY_FLOOD_DONE'
+		rgb := read_cell_fg_rgb(&tio.terminal, 0, 0) or {
+			assert false, 'expected RGB foreground after 2 MiB PTY flood'
+			return
+		}
+		assert rgb == terminal.RGB{
+			r: 17
+			g: 123
+			b: 231
+		}
+		// Coalescing should avoid a 1:1 wakeup per 64 KiB chunk across >640 KiB (10 chunks).
+		flood_wakeups := probe.count - wakeups_before
+		assert flood_wakeups >= 1
+		assert flood_wakeups <= 10, 'expected coalesced wakeups during >640 KiB flood, got ${flood_wakeups}'
+		_ = flood_elapsed_ns
+
+		quit_byte := u8(1)
+		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
+		reader.wait()
 		C.close(quit_pipe[1])
 	}
 }

@@ -181,20 +181,24 @@ mut:
 	value u8
 }
 
+@[inline; noalloc]
 pub fn cell_text_bools(no_min_contrast bool, is_cursor_glyph bool) CellTextBools {
 	return CellTextBools{
 		value: u8(no_min_contrast) | (u8(is_cursor_glyph) << 1)
 	}
 }
 
+@[inline; noalloc]
 pub fn (self CellTextBools) no_min_contrast() bool {
 	return self.value & 0x01 != 0
 }
 
+@[inline; noalloc]
 pub fn (self CellTextBools) is_cursor_glyph() bool {
 	return self.value & 0x02 != 0
 }
 
+@[inline; noalloc]
 pub fn (self CellTextBools) packed() u8 {
 	return self.value
 }
@@ -254,36 +258,46 @@ pub fn (mut c CellContents) resize(size GridSize) ! {
 	c.size = size
 	total := int(size.columns) * int(size.rows)
 	c.bg_cells = []CellBg{len: total}
-	// Ghostty keeps two extra lists around the screen rows so cursor ordering
-	// is represented by the container itself rather than reconstructed by each
-	// renderer backend.
-	mut fg_rows := datastruct.ArrayListCollection.init[CellText](uint(size.rows) + 2, uint(size.columns) * 3)
+	// Reserve 1x columns per row initially (matching typical 1-glyph-per-cell
+	// text) instead of 3x worst-case; rows with underlines, strikethroughs, or
+	// combining clusters grow dynamically on demand.
+	mut fg_rows := datastruct.ArrayListCollection.init[CellText](uint(size.rows) + 2, uint(size.columns))
 	fg_rows.lists[0] = []CellText{cap: 1}
 	fg_rows.lists[int(size.rows) + 1] = []CellText{cap: 1}
 	c.fg_rows = fg_rows
 }
 
 // Reset all cell contents (clear everything).
+@[direct_array_access]
 pub fn (mut c CellContents) reset() {
-	// Clear all background cells to transparent
-	zero := CellBg([u8(0), 0, 0, 0]!)
-	for i in 0 .. c.bg_cells.len {
-		c.bg_cells[i] = zero
+	// Clear all background cells to transparent in one memset.
+	if c.bg_cells.len > 0 {
+		unsafe {
+			vmemset(c.bg_cells.data, 0, c.bg_cells.len * int(sizeof(CellBg)))
+		}
 	}
 	// Clear all foreground rows
 	c.fg_rows.reset()
 }
 
 // Clear a specific row's foreground cells.
+@[direct_array_access]
 pub fn (mut c CellContents) clear(row u16) {
 	assert row < c.size.rows
-	c.fg_rows.lists[int(row) + 1].clear()
+	row_idx := int(row) + 1
+	// Release oversized backing buffers from transient combining/decoration bursts.
+	if c.fg_rows.lists[row_idx].cap > int(c.size.columns) * 8 && c.fg_rows.lists[row_idx].cap > 256 {
+		c.fg_rows.lists[row_idx] = []CellText{cap: int(c.size.columns)}
+	} else {
+		c.fg_rows.lists[row_idx].clear()
+	}
 	// Also clear bg cells for this row
 	start := int(row) * int(c.size.columns)
-	end := start + int(c.size.columns)
-	zero := CellBg([u8(0), 0, 0, 0]!)
-	for i in start .. end {
-		c.bg_cells[i] = zero
+	count := int(c.size.columns)
+	if count > 0 {
+		unsafe {
+			vmemset(voidptr(&c.bg_cells[start]), 0, count * int(sizeof(CellBg)))
+		}
 	}
 }
 
@@ -292,6 +306,7 @@ pub fn (mut c CellContents) clear(row u16) {
 // The opaque pointer is a V binding adaptation: the fallback compiler emits a
 // fixed array by value when a function returns `&CellBg`, even though CellBg
 // aliases Ghostty's `[4]u8` GPU value.
+@[direct_array_access; inline; noalloc]
 pub fn (mut c CellContents) bg_cell(row uint, col uint) voidptr {
 	return voidptr(&c.bg_cells[row * uint(c.size.columns) + col])
 }
@@ -503,24 +518,29 @@ mut:
 	value u8 = 4
 }
 
+@[inline; noalloc]
 pub fn bg_image_info(position BgImagePosition, fit BgImageFit, repeat bool) BgImageInfo {
 	return BgImageInfo{
 		value: u8(position) | (u8(fit) << 4) | (u8(repeat) << 6)
 	}
 }
 
+@[inline; noalloc]
 pub fn (self BgImageInfo) position() BgImagePosition {
 	return unsafe { BgImagePosition(self.value & 0x0f) }
 }
 
+@[inline; noalloc]
 pub fn (self BgImageInfo) fit() BgImageFit {
 	return unsafe { BgImageFit((self.value >> 4) & 0x03) }
 }
 
+@[inline; noalloc]
 pub fn (self BgImageInfo) repeats() bool {
 	return self.value & 0x40 != 0
 }
 
+@[inline; noalloc]
 pub fn (self BgImageInfo) packed() u8 {
 	return self.value
 }
@@ -549,6 +569,7 @@ pub:
 // Returns true if a codepoint for a cell is a covering character. A covering
 // character is a character that covers the entire cell. This is used to
 // make window-padding-color=extend work better. See #2099.
+@[inline; noalloc]
 pub fn is_covering(cp u32) bool {
 	return match cp {
 		// U+2588 FULL BLOCK
@@ -574,6 +595,7 @@ pub fn is_covering(cp u32) bool {
 //
 // The generated Unicode property table is shared with the terminal and is
 // emitted from Ghostty's pinned uucode configuration.
+@[inline]
 pub fn is_symbol(cp u32) bool {
 	return unicode.is_symbol(cp)
 }
@@ -581,6 +603,7 @@ pub fn is_symbol(cp u32) bool {
 // Returns the appropriate constraint_width for the provided cell when
 // rendering its glyph(s). cells is the rendered row, x is the
 // cell index, and cols is the number of columns in the screen.
+@[direct_array_access]
 fn constraint_width(cells []terminal.RenderCell, x int, cols int) u8 {
 	cell := &cells[x].raw
 	cp := cell.codepoint()
@@ -629,12 +652,14 @@ fn constraint_width(cells []terminal.RenderCell, x int, cols int) u8 {
 
 // Whether min contrast should be disabled for a given glyph. True
 // for graphics elements such as blocks and Powerline glyphs.
+@[inline; noalloc]
 pub fn no_min_contrast(cp u32) bool {
 	return is_graphics_element(cp)
 }
 
 // Some general spaces, others intentionally kept
 // to force the font to render as a fixed width.
+@[inline; noalloc]
 fn is_space(cp u32) bool {
 	return match cp {
 		0x0020, // SPACE
@@ -649,29 +674,34 @@ fn is_space(cp u32) bool {
 
 // Returns true if the codepoint is used for terminal graphics, such
 // as box drawing characters, block elements, and Powerline glyphs.
+@[inline; noalloc]
 fn is_graphics_element(cp u32) bool {
 	return is_box_drawing(cp) || is_block_element(cp) || is_legacy_computing(cp)
 		|| is_powerline(cp)
 }
 
 // Returns true if the codepoint is a box drawing character.
+@[inline; noalloc]
 fn is_box_drawing(cp u32) bool {
 	return cp >= 0x2500 && cp <= 0x257F
 }
 
 // Returns true if the codepoint is a block element.
+@[inline; noalloc]
 fn is_block_element(cp u32) bool {
 	return cp >= 0x2580 && cp <= 0x259F
 }
 
 // Returns true if the codepoint is in a Symbols for Legacy
 // Computing block, including supplements.
+@[inline; noalloc]
 fn is_legacy_computing(cp u32) bool {
 	return (cp >= 0x1FB00 && cp <= 0x1FBFF)
 		|| (cp >= 0x1CC00 && cp <= 0x1CEBF) // Supplement introduced in Unicode 16.0
 }
 
 // Returns true if the codepoint is a part of the Powerline range.
+@[inline; noalloc]
 fn is_powerline(cp u32) bool {
 	return cp >= 0xE0B0 && cp <= 0xE0D7
 }

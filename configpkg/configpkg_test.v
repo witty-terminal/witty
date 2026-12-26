@@ -3810,6 +3810,45 @@ fn test_load_default_files_loads_both_witty_config_and_config_witty_in_order() !
 	assert preferred_xdg_path()! == override_path
 }
 
+fn test_load_default_files_skips_ghostty_when_witty_exists_and_warns_gtk_compat() ! {
+	dir := os.join_path(os.temp_dir(), 'witty-ghostty-skip-${os.getpid()}')
+	witty_dir := os.join_path(dir, 'witty')
+	ghostty_dir := os.join_path(dir, 'ghostty')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(witty_dir)!
+	os.mkdir_all(ghostty_dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	old_xdg := os.getenv_opt('XDG_CONFIG_HOME')
+	os.setenv('XDG_CONFIG_HOME', dir, true)
+	defer {
+		if value := old_xdg {
+			os.setenv('XDG_CONFIG_HOME', value, true)
+		} else {
+			os.unsetenv('XDG_CONFIG_HOME')
+		}
+	}
+
+	ghostty_path := os.join_path(ghostty_dir, 'config')
+	witty_path := os.join_path(witty_dir, 'config.witty')
+	os.write_file(ghostty_path, 'gtk-toolbar-style = flat\ngtk-custom-css = custom.css\nfont-size = 14\n')!
+
+	// Without a Witty config, fallback loads Ghostty cleanly without failing on gtk-* keys.
+	mut fallback_cfg := Config.default_config()
+	fallback_cfg.load_default_files()!
+	assert fallback_cfg.font_size == 14
+	assert fallback_cfg.diagnostics.len == 0
+
+	// Once Witty's own config exists, Ghostty's config is skipped completely.
+	os.write_file(witty_path, 'font-size = 18\n')!
+	mut witty_cfg := Config.default_config()
+	witty_cfg.load_default_files()!
+	assert witty_cfg.font_size == 18
+	assert witty_cfg.diagnostics.len == 0
+	assert ghostty_path !in witty_cfg.loaded_sources
+}
+
 fn expect_open_file_error(path string, want OpenFileError) {
 	mut file := open(path) or {
 		got := open_file_error_of(err) or {

@@ -7,12 +7,14 @@ import sync
 
 struct IpcServerState {
 mut:
-	server_fd   int = -1
-	socket_path string
-	running     bool
-	mu          &sync.Mutex = unsafe { nil }
-	pending     []apprt.IpcAction
-	worker      ?thread
+	server_fd    int = -1
+	stop_read_fd int = -1
+	stop_write_fd int = -1
+	socket_path  string
+	running      bool
+	mu           &sync.Mutex = unsafe { nil }
+	pending      []apprt.IpcAction
+	worker       ?thread
 }
 
 fn (mut s IpcServerState) init_sync() {
@@ -46,15 +48,27 @@ fn (mut s IpcServerState) drain_actions() []apprt.IpcAction {
 
 $if !windows && !vinix ? {
 	#include <sys/socket.h>
+	#include "@VMODROOT/apprt/ui_runtime/ipc_nix.h"
 
 	fn C.shutdown(sockfd int, how int) int
+	fn C.witty_ipc_open_stop_pipe(read_fd &int, write_fd &int) int
+	fn C.witty_ipc_signal_stop_pipe(write_fd int)
+	fn C.witty_ipc_wait_accept(server_fd int, stop_read_fd int) int
 
 	fn (mut app App) start_ipc_server(class_name string, wake fn ()) ! {
 		valid_class := apprt.validate_ipc_class(class_name)!
 		sock_path := apprt.ipc_socket_path(valid_class)!
 		fd := apprt.listen_secure_ipc_socket(sock_path)!
+		mut rfd := -1
+		mut wfd := -1
+		if C.witty_ipc_open_stop_pipe(&rfd, &wfd) != 0 {
+			os.fd_close(fd)
+			return error('failed to open IPC stop pipe')
+		}
 		app.ipc_server.init_sync()
 		app.ipc_server.server_fd = fd
+		app.ipc_server.stop_read_fd = rfd
+		app.ipc_server.stop_write_fd = wfd
 		app.ipc_server.socket_path = sock_path
 		app.ipc_server.running = true
 		app.ipc_server.worker = spawn ipc_accept_loop(&app, wake)
@@ -63,19 +77,9 @@ $if !windows && !vinix ? {
 	fn ipc_accept_loop(app_ptr &App, wake fn ()) {
 		mut app := unsafe { app_ptr }
 		for app.ipc_server.running && app.ipc_server.server_fd >= 0 {
-			mut pfd := C.pollfd{
-				fd:     i32(app.ipc_server.server_fd)
-				events: i16(C.POLLIN)
-			}
-			ready := C.witty_posix_poll(voidptr(&pfd), 1, 50)
-			if ready < 0 {
-				if C.errno == C.EINTR {
-					continue
-				}
+			ready := C.witty_ipc_wait_accept(app.ipc_server.server_fd, app.ipc_server.stop_read_fd)
+			if ready <= 0 {
 				break
-			}
-			if ready == 0 {
-				continue
 			}
 			if !app.ipc_server.running || app.ipc_server.server_fd < 0 {
 				break
@@ -105,6 +109,9 @@ $if !windows && !vinix ? {
 
 	fn (mut app App) stop_ipc_server() {
 		app.ipc_server.running = false
+		if app.ipc_server.stop_write_fd >= 0 {
+			C.witty_ipc_signal_stop_pipe(app.ipc_server.stop_write_fd)
+		}
 		if app.ipc_server.server_fd >= 0 {
 			fd := app.ipc_server.server_fd
 			app.ipc_server.server_fd = -1
@@ -114,6 +121,14 @@ $if !windows && !vinix ? {
 		if worker := app.ipc_server.worker {
 			worker.wait()
 			app.ipc_server.worker = none
+		}
+		if app.ipc_server.stop_read_fd >= 0 {
+			os.fd_close(app.ipc_server.stop_read_fd)
+			app.ipc_server.stop_read_fd = -1
+		}
+		if app.ipc_server.stop_write_fd >= 0 {
+			os.fd_close(app.ipc_server.stop_write_fd)
+			app.ipc_server.stop_write_fd = -1
 		}
 		if app.ipc_server.socket_path.len > 0 {
 			os.rm(app.ipc_server.socket_path) or {}

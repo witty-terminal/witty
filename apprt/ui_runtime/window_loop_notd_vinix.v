@@ -17,6 +17,27 @@ pub fn effective_x11_instance_name(config &configpkg.Config) string {
 	return config.x11_instance_name or { 'witty' }
 }
 
+pub fn effective_window_title(config &configpkg.Config) string {
+	if title := config.title {
+		if title.len > 0 {
+			return title
+		}
+	}
+	return 'Witty'
+}
+
+pub fn effective_window_alpha(config &configpkg.Config) bool {
+	if config.background_opacity < 1.0 {
+		return true
+	}
+	$if linux {
+		if os.getenv('WAYLAND_DISPLAY').len > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 fn run_window(mut app App) {
 	config := app.runtime.config
 	path := app.screenshot
@@ -44,7 +65,7 @@ fn run_window(mut app App) {
 		ui.set_window_surface_renderer(render_window_pane)
 	}
 	mut window_opts := ui.WindowOptions{
-		title:                'Witty'
+		title:                effective_window_title(&config)
 		width:                width
 		height:               height
 		sample_count:         1
@@ -61,7 +82,7 @@ fn run_window(mut app App) {
 		defer_font_init:      true
 		render_root_surfaces: $if macos { true } $else { false }
 	}
-	want_alpha := config.background_opacity < 1.0
+	want_alpha := effective_window_alpha(&config)
 	$for field in ui.WindowOptions.fields {
 		$if field.name == 'alpha' {
 			window_opts = ui.WindowOptions{

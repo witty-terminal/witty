@@ -225,6 +225,8 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		req_bytes := total_len * uint($sizeof(T))
 		if staging.len < int(req_bytes) {
 			staging = []u8{len: int(req_bytes)}
+		} else if staging.len > 256 * 1024 && staging.len > int(req_bytes) * 4 {
+			staging = []u8{len: int(req_bytes) * 2}
 		}
 		mut offset := uint(0)
 		for list in lists {
@@ -1043,7 +1045,6 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		bg_image_buffer_modified uint
 		custom_shader_state      ?GLCustomShaderState
 		fence                    opengl.Sync
-		cells_staging            []u8
 	}
 
 	pub fn GLFrameState.init(api &OpenGLAPI, custom_shaders bool) !GLFrameState {
@@ -1139,7 +1140,6 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 
 	pub fn (mut self GLFrameState) deinit() {
 		self.fence.destroy()
-		self.cells_staging = []u8{}
 		self.target.deinit()
 		self.uniforms.deinit()
 		self.cells.deinit()
@@ -1246,6 +1246,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		reserved2         [8]u8
 	}
 
+	@[inline; noalloc]
 	pub fn gl_uniforms(value Uniforms) GLUniforms {
 		mut padding_extend := u32(0)
 		if value.padding_extend.left {
@@ -1380,10 +1381,6 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			return expanded.replace('#version 330 core', '#version 430 core\n#define WITTY_GL_430 1')
 		}
 		return expanded
-	}
-
-	fn expand_gl_shader(source string) string {
-		return expand_gl_shader_for_tier(source, .gl33)
 	}
 
 	fn gl_builtin_pipeline(vertex_source string, fragment_source string, attributes []GLVertexAttribute, stride uint, step_function GLVertexStepFunction, blending_enabled bool, tier opengl.GLShaderTier) !GLPipeline {

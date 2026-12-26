@@ -27,6 +27,13 @@ static inline int witty_pty_enable_utf8(int fd) {
     return tcsetattr(fd, TCSANOW, &attrs);
 }
 
+static inline int witty_pty_set_raw(int fd) {
+    struct termios attrs;
+    if (tcgetattr(fd, &attrs) != 0) return -1;
+    cfmakeraw(&attrs);
+    return tcsetattr(fd, TCSANOW, &attrs);
+}
+
 static inline int witty_pty_get_mode(int fd, int *canonical, int *echo) {
     struct termios attrs;
     if (tcgetattr(fd, &attrs) != 0) return -1;

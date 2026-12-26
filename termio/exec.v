@@ -620,7 +620,7 @@ fn (self ArgsFormatter) str() string {
 // Add our executable directory to the child environment. Flatpak commands run
 // on the host, where a binary inside the sandbox cannot be reached.
 fn add_executable_to_path(mut env map[string]string, executable string, flatpak bool) {
-	if flatpak || executable.len == 0 {
+	if flatpak || executable == '' {
 		return
 	}
 

@@ -65,6 +65,19 @@ pub fn (self &Discover) discover(desc Descriptor) !DiscoverIterator {
 	}
 }
 
+pub fn (self &Discover) discover_fallback_cached(desc Descriptor) ?DeferredFaceValue {
+	if self.backend.has_fontconfig() {
+		return self.fontconfig.discover_fallback_cached(desc)
+	}
+	return none
+}
+
+pub fn (self &Discover) record_fallback_cache(desc Descriptor, face &DeferredFace) {
+	if self.backend.has_fontconfig() {
+		self.fontconfig.record_fallback_cache(desc, face)
+	}
+}
+
 pub fn (self &Discover) discover_fallback(mut collection Collection, desc Descriptor) !DiscoverIterator {
 	if self.backend.has_fontconfig() {
 		return DiscoverIterator{

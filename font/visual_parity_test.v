@@ -115,6 +115,16 @@ fn test_visual_parity_color_vs_text_emoji_atlases() {
 		size_adjustment: .none_
 	})!
 	c.add_pending_embedded(PendingEmbeddedFace{
+		kind: .text_style
+		data: embedded_regular
+		opts: AddOptions{
+			style:           .bold
+			fallback:        true
+			size_adjustment: .none_
+		}
+	})
+	c.add_pending_embedded(PendingEmbeddedFace{
+		kind: .emoji_color
 		data: embedded_emoji
 		opts: AddOptions{
 			style:           .regular
@@ -123,6 +133,7 @@ fn test_visual_parity_color_vs_text_emoji_atlases() {
 		}
 	})
 	c.add_pending_embedded(PendingEmbeddedFace{
+		kind: .emoji_text
 		data: embedded_emoji_text
 		opts: AddOptions{
 			style:           .regular
@@ -141,12 +152,18 @@ fn test_visual_parity_color_vs_text_emoji_atlases() {
 	assert a_res.has_value && a_res.index.idx() == 0
 	assert grid.resolver.collection.has_pending_embedded()
 
+	// Bold ASCII lookup materializes only the bold text face, keeping emoji unloaded.
+	bold_res := grid.get_index(u32(`A`), .bold, none)!
+	assert bold_res.has_value && bold_res.index.style() == .bold
+	assert grid.resolver.collection.has_pending_embedded()
+
 	// L1 cache hit returns identical result.
 	a_res2 := grid.get_index(u32(`A`), .regular, none)!
 	assert a_res2.has_value && a_res2.index.int() == a_res.index.int()
 
-	// VS15/VS16 triggers lazy materialization and routes to distinct atlases.
+	// VS15/VS16 triggers granular lazy materialization (text emoji first, then color emoji).
 	text_idx := grid.get_index(0x270c, .regular, Presentation.text)!
+	assert grid.resolver.collection.has_pending_embedded()
 	emoji_idx := grid.get_index(0x270c, .regular, Presentation.emoji)!
 	assert !grid.resolver.collection.has_pending_embedded()
 	assert text_idx.has_value && emoji_idx.has_value
