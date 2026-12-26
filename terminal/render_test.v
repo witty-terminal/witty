@@ -754,6 +754,9 @@ fn test_render_state_dirty_row_range_and_clean_skip() ! {
 	mut state := RenderState.empty()
 	defer { state.deinit() }
 
+	// Park cursor on row 2 before establishing clean baseline so moving off row 0
+	// doesn't dirty row 0 on the partial-update step.
+	s.next_slice('\x1b[3;1H'.bytes())!
 	state.update(mut t)
 	assert state.dirty == .full
 	assert (state.dirty_row_range() or { [u16(99), 99]! }) == [u16(0), 4]!
@@ -768,9 +771,14 @@ fn test_render_state_dirty_row_range_and_clean_skip() ! {
 	assert state.dirty_row_range() == none
 
 	// Dirty only row 2 and row 3; range should be [2, 3].
-	s.next_slice('\x1b[3;1HA\x1b[4;2HB'.bytes())!
+	s.next_slice('A\x1b[4;2HB'.bytes())!
 	state.update(mut t)
 	assert state.dirty == .partial
+	assert !state.row_data[0].dirty
+	assert !state.row_data[1].dirty
+	assert state.row_data[2].dirty
+	assert state.row_data[3].dirty
+	assert !state.row_data[4].dirty
 	assert (state.dirty_row_range() or { [u16(99), 99]! }) == [u16(2), 3]!
 }
 

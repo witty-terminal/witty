@@ -366,7 +366,7 @@ pub fn (mut self SgrParser) next() ?SgrAttribute {
 		return none
 	}
 
-	slice := self.params[int(self.idx)..]
+	slice := unsafe { self.params[int(self.idx)..] }
 	colon := self.params_sep.is_set(self.idx)
 	self.idx += 1
 

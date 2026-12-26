@@ -146,13 +146,14 @@ fn test_cold_page_compression_lossless_roundtrip() ! {
 	page.assert_integrity()
 
 	// Compress to cold storage and detach hot backing memory.
-	recycled := pl.cold_cache.archive_hot_node(mut node) or {
+	archive_res := pl.cold_cache.archive_hot_node(mut node) or {
 		return error('archive_hot_node returned none')
 	}
 	assert node.is_cold()
 	assert !isnil(node.cold)
 	assert node.cold.blob_len < 512
 
+	recycled := archive_res.recycled or { return error('expected recycled standard page buffer') }
 	unsafe { vmemset(recycled, 0, int(standard_page_size())) }
 	pl.pool.pages.destroy(recycled)
 
@@ -325,6 +326,16 @@ fn test_scrollback_1m_and_10m_scaling_budget() ! {
 		last_val := total_feed - 1
 		assert scale_read_row_ascii(&pl, target_lines - 1, 10) == 'L${last_val:09}'
 
+		mut rss_bytes := u64(0)
+		if statm := os.read_file('/proc/self/statm') {
+			fields := statm.fields()
+			if fields.len >= 2 {
+				rss_bytes = fields[1].u64() * 4096
+			}
+		}
+		live_mem_bytes := pl.memory_bytes()
+		eprintln('[scale] lines=${target_lines} mem_bytes=${live_mem_bytes} bpl=${bpl:.2f} rss_mib=${f64(rss_bytes) / (1024.0 * 1024.0):.1f} elapsed_ms=${elapsed_ms}')
+
 		// Verify O(log P) scrolling across the full depth.
 		pl.scroll(PageScrollRow{ n: mid })
 		assert pl.scrollbar().offset == mid
@@ -335,14 +346,6 @@ fn test_scrollback_1m_and_10m_scaling_budget() ! {
 		assert pl.total_rows == uint(pl.rows)
 		assert scale_read_row_ascii(&pl, pl.total_rows - 1, 10) == 'L${last_val:09}'
 
-		mut rss_bytes := u64(0)
-		if statm := os.read_file('/proc/self/statm') {
-			fields := statm.fields()
-			if fields.len >= 2 {
-				rss_bytes = fields[1].u64() * 4096
-			}
-		}
-		eprintln('[scale] lines=${target_lines} mem_bytes=${pl.memory_bytes()} bpl=${bpl:.2f} rss_mib=${f64(rss_bytes) / (1024.0 * 1024.0):.1f} elapsed_ms=${elapsed_ms}')
 		pl.deinit()
 	}
 }
@@ -415,7 +418,9 @@ fn test_alternate_screen_preserves_primary_scrollback_and_has_zero_history() ! {
 		stream.next_slice('primary line ${i}\r\n'.bytes())!
 	}
 	primary_rows_before := t.screens.active.pages.total_rows
-	assert primary_rows_before == 1_524
+	// 24 initial active rows absorb the first 23 newlines before scrolling,
+	// so 1,500 lines yield 24 + (1,500 - 23) = 1,501 total rows.
+	assert primary_rows_before == 1_501
 
 	// Switch to alternate screen (mode 1049), emit 500 lines
 	t.switch_screen_mode(.mode_1049, true)!
@@ -479,9 +484,12 @@ fn test_pin_invalidated_when_page_node_recycled() ! {
 	assert stale_pin.node_gen == second.gen
 	assert pages.pin_is_valid(stale_pin)
 
-	// Erase the second page so its PageNode returns to pool.nodes, then grow to
-	// allocate a fresh page that recycles the same PageNode pointer.
-	pages.erase_page(second)
+	// Erase all rows of the second page so its PageNode returns to pool.nodes,
+	// then grow to allocate a fresh page that recycles the same PageNode pointer.
+	erase_start := uint(first.data.size.rows)
+	erase_end := erase_start + uint(second.data.size.rows) - 1
+	pages.erase_rows(Point.new(.screen, Coordinate{ y: u32(erase_start) }),
+		Point.new(.screen, Coordinate{ y: u32(erase_end) }))
 	assert !pages.pin_is_valid(stale_pin)
 	assert pages.point_from_pin(.screen, stale_pin) == none
 
