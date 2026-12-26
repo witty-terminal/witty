@@ -949,7 +949,7 @@ pub mut:
 	last_focused_for_frame    bool = true
 	last_preedit_hash         u64
 	last_links_hash           u64
-	last_overlay_active       bool
+	last_overlay_hash         u64
 
 	// Desktop CPU software fallback state (used when GL 3.3+ is unavailable
 	// or when built with -d renderer_software / -d vinix).
@@ -1247,6 +1247,7 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 
 	// Clear our highlight state and update. The order matters: selected
 	// highlights are appended first and therefore take visual priority.
+	had_search_matches_dirty := self.search_matches_dirty
 	if self.search_matches_dirty || self.terminal_state.dirty != .false_ {
 		self.search_matches_dirty = false
 
@@ -1298,17 +1299,21 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 	]!
 	preedit_hash := preedit_content_hash(critical.preedit)
 	links_hash := links_content_hash(&self.links_scratch)
-	overlay_active := self.overlay != none
+	overlay_hash := if ov := self.overlay {
+		ov.content_hash(critical.overlay_features)
+	} else {
+		u64(0)
+	}
 	grid_size_diff := self.cells.size.rows != self.terminal_state.rows
 		|| self.cells.size.columns != self.terminal_state.cols
 	bg_color_changed := new_bg_color != self.uniforms.bg_color
 
 	can_skip_rebuild := self.has_rendered_frame && self.terminal_state.dirty == .false_
-		&& !grid_size_diff && !self.search_matches_dirty
+		&& !grid_size_diff && !had_search_matches_dirty
 		&& cursor_blink_visible == self.last_cursor_blink_visible
 		&& self.focused == self.last_focused_for_frame
 		&& preedit_hash == self.last_preedit_hash && links_hash == self.last_links_hash
-		&& overlay_active == self.last_overlay_active && !bg_color_changed
+		&& overlay_hash == self.last_overlay_hash && !bg_color_changed
 
 	if !can_skip_rebuild {
 		// Build our GPU cells.
@@ -1322,12 +1327,15 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 			// cells. In this case, we continue with our old buffer.
 			log.warn('error rebuilding GPU cells err=${err}')
 		}
+		if overlay_hash != self.last_overlay_hash {
+			self.images.overlay_update(self.overlay)
+		}
 		self.has_rendered_frame = true
 		self.last_cursor_blink_visible = cursor_blink_visible
 		self.last_focused_for_frame = self.focused
 		self.last_preedit_hash = preedit_hash
 		self.last_links_hash = links_hash
-		self.last_overlay_active = overlay_active
+		self.last_overlay_hash = overlay_hash
 	}
 
 	// The scrollbar is only emitted during draws so we also check the
@@ -1339,10 +1347,6 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 
 	// Update our background color.
 	self.uniforms.bg_color = new_bg_color
-
-	// Prepare the rebuilt overlay image for upload, or unload the prior image
-	// when every overlay feature has been disabled.
-	self.images.overlay_update(self.overlay)
 
 	// Update custom shader uniforms that depend on terminal state.
 	self.update_custom_shader_uniforms_from_state()
