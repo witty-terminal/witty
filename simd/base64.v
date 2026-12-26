@@ -1,7 +1,9 @@
 module simd
 
 import log
-$if ghostty_wasm_module ? { import wasm_log }
+$if ghostty_wasm_module ? {
+	import wasm_log
+}
 
 // Base64 routines translated from src/simd/base64.zig.
 
