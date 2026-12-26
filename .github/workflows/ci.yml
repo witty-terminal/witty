@@ -39,6 +39,8 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install dependencies
         # Keep the image's preinstalled formulae instead of upgrading them and
         # their dependency trees on every run.
@@ -51,10 +53,18 @@ jobs:
         run: xcrun -f metal || xcodebuild -downloadComponent MetalToolchain
       - name: Install V
         run: bash .github/scripts/install-v.sh
-      - name: Install UI
-        run: bash .github/scripts/install-ui.sh
+      - name: Verify toolchain doctor, version sync, and xfail hygiene
+        run: |
+          make doctor
+          v -b c -path "$PWD|@vlib|@vmodules" run tools/build version
+          if [[ -f build_support/known_test_failures.txt ]]; then
+            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' build_support/known_test_failures.txt; then
+              echo "::error::build_support/known_test_failures.txt must be empty" >&2
+              exit 1
+            fi
+          fi
       - name: Check
-        run: v -b c -path "$PWD|$PWD/.witty-build/ui-modules|@vlib|@vmodules" -d app_runtime_ui -d ui_custom_rendering -check .
+        run: make check
       - name: Build
         # The arm64 app, as released. The standalone XCFramework
         # is skipped: its iOS slices need a V whose iOS C output compiles.
@@ -62,12 +72,16 @@ jobs:
         env:
           VFLAGS: -cc clang -nocache
         run: bash .github/scripts/ci-build.sh install -Demit-xcframework=false -Demit-macos-app=true
-      - name: Verify app binary
+      - name: Verify app binary and libwitty-vt
         # arm64 only, and not tied to the CI runner's V install (libgc.dylib).
         run: |
           exe="$RUNNER_TEMP/witty/Witty.app/Contents/MacOS/witty"
           app="${exe%/Contents/MacOS/*}"
+          vt_lib="$RUNNER_TEMP/witty/lib/libwitty-vt.dylib"
           test -f "$RUNNER_TEMP/witty/Witty.app/Contents/Resources/Witty.icns"
+          test -f "$RUNNER_TEMP/witty/include/witty/vt.h"
+          test -f "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
+          test -f "$vt_lib"
           test -z "$(find "$RUNNER_TEMP/witty" -iname '*ghostty*' -print -quit)"
           codesign --verify --deep --strict "$app"
           lipo -info "$exe"
@@ -79,6 +93,80 @@ jobs:
             printf '%s\n' "$libraries"
             exit 1
           fi
+          vt_libraries=$(otool -arch all -L "$vt_lib")
+          if [[ "$vt_libraries" == *libgc* ]]; then
+            printf '%s\n' "$vt_libraries"
+            exit 1
+          fi
+          synced_version=$(v -b c -path "$PWD|@vlib|@vmodules" run tools/build version)
+          grep -Fxq "Version: ${synced_version}" "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
+          python3 build_support/reference_probes/vt_examples/check.py "$RUNNER_TEMP/witty"
+          dl_tmp=$(mktemp -d "$RUNNER_TEMP/vt-dlopen.XXXXXX")
+          trap 'rm -rf "$dl_tmp"' EXIT
+          cat > "$dl_tmp/dlopen_check.c" <<'EOF'
+          #include <assert.h>
+          #include <dlfcn.h>
+          #include <stdbool.h>
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <witty/vt.h>
+
+          int main(int argc, char **argv) {
+            if (argc != 2) return 2;
+            void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+            if (!lib) {
+              fprintf(stderr, "dlopen(%s) failed: %s\n", argv[1], dlerror());
+              return 1;
+            }
+            uint32_t (*abi_ver)(void) = NULL;
+            const char *(*ver_str)(void) = NULL;
+            WittyResult (*term_new)(const WittyAllocator *, const WittyTerminalOptions *, WittyTerminal *) = NULL;
+            void (*term_free)(WittyTerminal) = NULL;
+            WittyResult (*term_feed)(WittyTerminal, const uint8_t *, size_t) = NULL;
+            const char *(*term_title)(WittyTerminal, size_t *) = NULL;
+            WittyResult (*sgr_new)(const WittyAllocator *, WittySgrParser *) = NULL;
+            void (*sgr_free)(WittySgrParser) = NULL;
+            WittyResult (*sgr_set)(WittySgrParser, const uint16_t *, const char *, size_t) = NULL;
+            bool (*sgr_next)(WittySgrParser, WittySgrAttribute *) = NULL;
+            void *p;
+            p = dlsym(lib, "witty_vt_abi_version"); assert(p); memcpy(&abi_ver, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_version_string"); assert(p); memcpy(&ver_str, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_terminal_new"); assert(p); memcpy(&term_new, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_terminal_free"); assert(p); memcpy(&term_free, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_terminal_feed"); assert(p); memcpy(&term_feed, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_terminal_get_title"); assert(p); memcpy(&term_title, &p, sizeof(p));
+            p = dlsym(lib, "ghostty_sgr_new"); assert(p); memcpy(&sgr_new, &p, sizeof(p));
+            p = dlsym(lib, "ghostty_sgr_free"); assert(p); memcpy(&sgr_free, &p, sizeof(p));
+            p = dlsym(lib, "ghostty_sgr_set_params"); assert(p); memcpy(&sgr_set, &p, sizeof(p));
+            p = dlsym(lib, "ghostty_sgr_next"); assert(p); memcpy(&sgr_next, &p, sizeof(p));
+            uint32_t abi = abi_ver();
+            const char *ver = ver_str();
+            assert(abi == WITTY_VT_ABI_VERSION);
+            assert(ver != NULL && strlen(ver) > 0);
+            WittyTerminal term = NULL;
+            assert(term_new(NULL, NULL, &term) == WITTY_SUCCESS);
+            const char *seq = "\x1b]0;DlopenTitle\x07ok";
+            assert(term_feed(term, (const uint8_t *)seq, strlen(seq)) == WITTY_SUCCESS);
+            size_t title_len = 0;
+            const char *title = term_title(term, &title_len);
+            assert(title_len == 11 && memcmp(title, "DlopenTitle", 11) == 0);
+            term_free(term);
+            WittySgrParser sgr = NULL;
+            assert(sgr_new(NULL, &sgr) == WITTY_SUCCESS);
+            uint16_t red = 31;
+            assert(sgr_set(sgr, &red, NULL, 1) == WITTY_SUCCESS);
+            WittySgrAttribute attr;
+            assert(sgr_next(sgr, &attr));
+            assert(attr.tag == WITTY_SGR_ATTR_FG_8 && WITTY_SGR_ATTR_FG_8 == 25);
+            sgr_free(sgr);
+            printf("dlopen(RTLD_NOW | RTLD_LOCAL) check passed (abi=0x%08x ver=%s)\n", abi, ver);
+            dlclose(lib);
+            return 0;
+          }
+          EOF
+          clang -std=c11 -I"$RUNNER_TEMP/witty/include" "$dl_tmp/dlopen_check.c" -ldl -o "$dl_tmp/dlopen_check"
+          "$dl_tmp/dlopen_check" "$vt_lib"
           metallib_src=".witty-build/native/witty.metallib"
           metallib_res="$app/Contents/Resources/witty.metallib"
           test -s "$metallib_src"
@@ -102,10 +190,15 @@ jobs:
           PY
           if [[ -n "$RELEASE_TAG" ]]; then
             expected_version="${RELEASE_TAG#v}"
+            expected_base="${expected_version%%[-+]*}"
             version_text=$(tr -d '\r' < "$RUNNER_TEMP/witty-version")
             grep -Fxq "Witty ${expected_version}" <<< "$version_text"
             grep -Fxq "  - version: ${expected_version}" <<< "$version_text"
-            grep -Eq "^[[:space:]]*version:[[:space:]]*'0\.0\.1'" v.mod
+            if [[ "$expected_version" == *-* ]]; then
+              test "$synced_version" = "$expected_version" -o "$synced_version" = "$expected_base"
+            else
+              test "$synced_version" = "$expected_version"
+            fi
             # Released binaries are built with -prod (ReleaseFast) and stripped.
             grep -E 'build mode +: ReleaseFast$' <<< "$version_text"
             while IFS= read -r binary; do
@@ -118,7 +211,7 @@ jobs:
             ditto "$app" "$smoke_dir/${app##*/}"
             cd "$smoke_dir"
             # Debug builds can fall back to reading assets by absolute source path.
-            trap 'if [[ -d "$smoke_dir/checkout" ]]; then mv "$smoke_dir/checkout" "$GITHUB_WORKSPACE"; fi' EXIT
+            trap 'rm -rf "$dl_tmp"; if [[ -d "$smoke_dir/checkout" ]]; then mv "$smoke_dir/checkout" "$GITHUB_WORKSPACE"; fi' EXIT
             mv "$GITHUB_WORKSPACE" "$smoke_dir/checkout"
             smoke_exe="./${app##*/}/Contents/MacOS/${exe##*/}"
             "$smoke_exe" --version
@@ -153,6 +246,8 @@ jobs:
             arch: aarch64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -164,6 +259,16 @@ jobs:
             python3-pil xauth xclip xdotool xvfb
       - name: Install V
         run: bash .github/scripts/install-v.sh
+      - name: Verify toolchain doctor, version sync, and xfail hygiene
+        run: |
+          make doctor
+          v -b c -path "$PWD|@vlib|@vmodules" run tools/build version
+          if [[ -f build_support/known_test_failures.txt ]]; then
+            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' build_support/known_test_failures.txt; then
+              echo "::error::build_support/known_test_failures.txt must be empty" >&2
+              exit 1
+            fi
+          fi
       - name: Check
         run: make check
       - name: Verify standalone build generators
@@ -177,18 +282,107 @@ jobs:
           test -s "$RUNNER_TEMP/witty.vim"
       - name: Build
         run: bash .github/scripts/ci-build.sh install
-      - name: Verify installed executable
+      - name: Verify installed executable and libwitty-vt
         run: |
           test -z "$(find "$RUNNER_TEMP/witty" -iname '*ghostty*' -print -quit)"
           exe="$RUNNER_TEMP/witty/bin/witty"
+          vt_lib="$RUNNER_TEMP/witty/lib/libwitty-vt.so"
+          test -x "$exe"
+          test -f "$vt_lib"
+          test -f "$RUNNER_TEMP/witty/include/witty/vt.h"
+          test -f "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
           "$exe" --version | tee "$RUNNER_TEMP/witty-version"
           grep -E 'app runtime +: ui$' "$RUNNER_TEMP/witty-version"
+          if ldd "$exe" | grep -q 'not found'; then
+            ldd "$exe"
+            exit 1
+          fi
+          ldd_vt=$(ldd -r "$vt_lib" 2>&1)
+          printf '%s\n' "$ldd_vt"
+          if grep -qE 'undefined symbol|not found' <<< "$ldd_vt"; then
+            exit 1
+          fi
+          synced_version=$(v -b c -path "$PWD|@vlib|@vmodules" run tools/build version)
+          grep -Fxq "Version: ${synced_version}" "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
+          python3 build_support/reference_probes/vt_examples/check.py "$RUNNER_TEMP/witty"
+          dl_tmp=$(mktemp -d "$RUNNER_TEMP/vt-dlopen.XXXXXX")
+          trap 'rm -rf "$dl_tmp"' EXIT
+          cat > "$dl_tmp/dlopen_check.c" <<'EOF'
+          #define _POSIX_C_SOURCE 200809L
+          #include <assert.h>
+          #include <dlfcn.h>
+          #include <stdbool.h>
+          #include <stdint.h>
+          #include <stdio.h>
+          #include <string.h>
+          #include <witty/vt.h>
+
+          int main(int argc, char **argv) {
+            if (argc != 2) return 2;
+            void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+            if (!lib) {
+              fprintf(stderr, "dlopen(%s) failed: %s\n", argv[1], dlerror());
+              return 1;
+            }
+            uint32_t (*abi_ver)(void) = NULL;
+            const char *(*ver_str)(void) = NULL;
+            WittyResult (*term_new)(const WittyAllocator *, const WittyTerminalOptions *, WittyTerminal *) = NULL;
+            void (*term_free)(WittyTerminal) = NULL;
+            WittyResult (*term_feed)(WittyTerminal, const uint8_t *, size_t) = NULL;
+            const char *(*term_title)(WittyTerminal, size_t *) = NULL;
+            WittyResult (*sgr_new)(const WittyAllocator *, WittySgrParser *) = NULL;
+            void (*sgr_free)(WittySgrParser) = NULL;
+            WittyResult (*sgr_set)(WittySgrParser, const uint16_t *, const char *, size_t) = NULL;
+            bool (*sgr_next)(WittySgrParser, WittySgrAttribute *) = NULL;
+            void *p;
+            p = dlsym(lib, "witty_vt_abi_version"); assert(p); memcpy(&abi_ver, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_version_string"); assert(p); memcpy(&ver_str, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_terminal_new"); assert(p); memcpy(&term_new, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_terminal_free"); assert(p); memcpy(&term_free, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_terminal_feed"); assert(p); memcpy(&term_feed, &p, sizeof(p));
+            p = dlsym(lib, "witty_vt_terminal_get_title"); assert(p); memcpy(&term_title, &p, sizeof(p));
+            p = dlsym(lib, "ghostty_sgr_new"); assert(p); memcpy(&sgr_new, &p, sizeof(p));
+            p = dlsym(lib, "ghostty_sgr_free"); assert(p); memcpy(&sgr_free, &p, sizeof(p));
+            p = dlsym(lib, "ghostty_sgr_set_params"); assert(p); memcpy(&sgr_set, &p, sizeof(p));
+            p = dlsym(lib, "ghostty_sgr_next"); assert(p); memcpy(&sgr_next, &p, sizeof(p));
+            uint32_t abi = abi_ver();
+            const char *ver = ver_str();
+            assert(abi == WITTY_VT_ABI_VERSION);
+            assert(ver != NULL && strlen(ver) > 0);
+            WittyTerminal term = NULL;
+            assert(term_new(NULL, NULL, &term) == WITTY_SUCCESS);
+            const char *seq = "\x1b]0;DlopenTitle\x07ok";
+            assert(term_feed(term, (const uint8_t *)seq, strlen(seq)) == WITTY_SUCCESS);
+            size_t title_len = 0;
+            const char *title = term_title(term, &title_len);
+            assert(title_len == 11 && memcmp(title, "DlopenTitle", 11) == 0);
+            term_free(term);
+            WittySgrParser sgr = NULL;
+            assert(sgr_new(NULL, &sgr) == WITTY_SUCCESS);
+            uint16_t red = 31;
+            assert(sgr_set(sgr, &red, NULL, 1) == WITTY_SUCCESS);
+            WittySgrAttribute attr;
+            assert(sgr_next(sgr, &attr));
+            assert(attr.tag == WITTY_SGR_ATTR_FG_8 && WITTY_SGR_ATTR_FG_8 == 25);
+            sgr_free(sgr);
+            printf("dlopen(RTLD_NOW | RTLD_LOCAL) check passed (abi=0x%08x ver=%s)\n", abi, ver);
+            dlclose(lib);
+            return 0;
+          }
+          EOF
+          clang -std=c11 -I"$RUNNER_TEMP/witty/include" "$dl_tmp/dlopen_check.c" -ldl -o "$dl_tmp/dlopen_check"
+          "$dl_tmp/dlopen_check" "$vt_lib"
           if [[ -n "$RELEASE_TAG" ]]; then
             expected_version="${RELEASE_TAG#v}"
+            expected_base="${expected_version%%[-+]*}"
             version_text=$(tr -d '\r' < "$RUNNER_TEMP/witty-version")
             grep -Fxq "Witty ${expected_version}" <<< "$version_text"
             grep -Fxq "  - version: ${expected_version}" <<< "$version_text"
-            grep -Eq "^[[:space:]]*version:[[:space:]]*'0\.0\.1'" v.mod
+            if [[ "$expected_version" == *-* ]]; then
+              test "$synced_version" = "$expected_version" -o "$synced_version" = "$expected_base"
+            else
+              test "$synced_version" = "$expected_version"
+            fi
             # Released binaries are built with -prod (ReleaseFast) and stripped.
             grep -E 'build mode +: ReleaseFast$' <<< "$version_text"
             while IFS= read -r binary; do
@@ -212,7 +406,15 @@ jobs:
           if-no-files-found: ignore
       - name: Package release
         if: inputs.release_tag != ''
-        run: tar -czf "$RUNNER_TEMP/witty-linux-${{ matrix.arch }}.tar.gz" -C "$RUNNER_TEMP" witty
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          tar -czf "$RUNNER_TEMP/witty-linux-${ARCH}.tar.gz" -C "$RUNNER_TEMP" witty
+          smoke_tar=$(mktemp -d "$RUNNER_TEMP/witty-linux-tar.XXXXXX")
+          trap 'rm -rf "$smoke_tar"' EXIT
+          tar -xzf "$RUNNER_TEMP/witty-linux-${ARCH}.tar.gz" -C "$smoke_tar"
+          test -x "$smoke_tar/witty/bin/witty"
+          (cd "$smoke_tar" && ./witty/bin/witty --version >/dev/null)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: witty-linux-${{ matrix.arch }}
@@ -251,6 +453,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Install LLVM MinGW
         if: matrix.arch == 'aarch64'
         run: |
@@ -275,10 +479,31 @@ jobs:
         run: bash .github/scripts/install-v.sh
       - name: Install UI
         run: bash .github/scripts/install-ui.sh
-      - name: Check that glslang's SpvBuilder header compiles on its own
+      - name: Verify version sync and xfail hygiene
         run: |
-          "$CXX" --target=${{ matrix.arch }}-w64-windows-gnu -std=c++17 -fsyntax-only \
+          root=$(cygpath -am "$PWD")
+          v -b c -path "$root|@vlib|@vmodules" run tools/build version
+          if [[ -f build_support/known_test_failures.txt ]]; then
+            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' build_support/known_test_failures.txt; then
+              echo "::error::build_support/known_test_failures.txt must be empty" >&2
+              exit 1
+            fi
+          fi
+      - name: Check that glslang's SpvBuilder header compiles on its own
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          "$CXX" --target="${TARGET_ARCH}-w64-windows-gnu" -std=c++17 -fsyntax-only \
             -Ithirdparty/glslang -Ithirdparty/glslang/override -x c++ - <<< '#include "SPIRV/SpvBuilder.h"'
+      - name: Verify standalone build generators on Windows
+        run: |
+          root=$(cygpath -am "$PWD")
+          v -b c -path "$root|@vlib|@vmodules" run tools/helpgen > "$RUNNER_TEMP/helpgen.zig"
+          v -b c -path "$root|@vlib|@vmodules" run tools/docgen mdgen_witty_1 > "$RUNNER_TEMP/witty.1.md"
+          v -b c -path "$root|@vlib|@vmodules" run tools/build_data +vim-syntax > "$RUNNER_TEMP/witty.vim"
+          test -s "$RUNNER_TEMP/helpgen.zig"
+          test -s "$RUNNER_TEMP/witty.1.md"
+          test -s "$RUNNER_TEMP/witty.vim"
       - name: Check Windows frontend
         shell: bash
         run: |
@@ -301,12 +526,22 @@ jobs:
           fi
           grep -E 'app runtime +: ui$' "$RUNNER_TEMP/witty-version"
           test -f "$RUNNER_TEMP/witty/lib/libwitty-vt.dll"
+          test -f "$RUNNER_TEMP/witty/include/witty/vt.h"
+          test -f "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
+          root=$(cygpath -am "$PWD")
+          synced_version=$(v -b c -path "$root|@vlib|@vmodules" run tools/build version | tr -d '\r')
+          grep -Fxq "Version: ${synced_version}" "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
           if [[ -n "$RELEASE_TAG" ]]; then
             expected_version="${RELEASE_TAG#v}"
+            expected_base="${expected_version%%[-+]*}"
             version_text=$(tr -d '\r' < "$RUNNER_TEMP/witty-version")
             grep -Fxq "Witty ${expected_version}" <<< "$version_text"
             grep -Fxq "  - version: ${expected_version}" <<< "$version_text"
-            grep -Eq "^[[:space:]]*version:[[:space:]]*'0\.0\.1'" v.mod
+            if [[ "$expected_version" == *-* ]]; then
+              test "$synced_version" = "$expected_version" -o "$synced_version" = "$expected_base"
+            else
+              test "$synced_version" = "$expected_version"
+            fi
             # Released binaries are built with -prod (ReleaseFast) and stripped:
             # the PE COFF header's NumberOfSymbols is zero.
             grep -E 'build mode +: ReleaseFast$' <<< "$version_text"
@@ -323,14 +558,16 @@ jobs:
       - name: Package release
         if: inputs.release_tag != ''
         shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           $install = "$env:RUNNER_TEMP/witty"
           $vt = "$env:RUNNER_TEMP/witty-vt"
           New-Item -ItemType Directory -Path "$vt/share" -Force | Out-Null
           Copy-Item -Recurse "$install/include", "$install/lib" $vt
           Copy-Item -Recurse "$install/share/pkgconfig" "$vt/share"
-          Compress-Archive -Path $install -DestinationPath "$env:RUNNER_TEMP/witty-windows-${{ matrix.arch }}.zip"
-          Compress-Archive -Path $vt -DestinationPath "$env:RUNNER_TEMP/witty-vt-windows-${{ matrix.arch }}.zip"
+          Compress-Archive -Path $install -DestinationPath "$env:RUNNER_TEMP/witty-windows-$env:ARCH.zip"
+          Compress-Archive -Path $vt -DestinationPath "$env:RUNNER_TEMP/witty-vt-windows-$env:ARCH.zip"
       - name: Launch the Windows terminal and verify the child shell
         if: matrix.arch == 'x86_64'
         run: |
@@ -346,3 +583,64 @@ jobs:
           if-no-files-found: ${{ inputs.release_tag != '' && 'error' || 'warn' }}
       - name: Test
         run: bash .github/scripts/ci-test.sh
+
+  wasm:
+    name: wasm (wasm32_emscripten)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      WITTY_FASTC_REF: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang pkg-config
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+        with:
+          version: '4.0.10'
+      - name: Install V
+        run: bash .github/scripts/install-v.sh
+      - name: Verify version sync and xfail hygiene
+        run: |
+          v -b c -path "$PWD|@vlib|@vmodules" run tools/build version
+          if [[ -f build_support/known_test_failures.txt ]]; then
+            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' build_support/known_test_failures.txt; then
+              echo "::error::build_support/known_test_failures.txt must be empty" >&2
+              exit 1
+            fi
+          fi
+      - name: Build libwitty-vt WASM module (-gc none)
+        run: |
+          v -b c -path "$PWD|@vlib|@vmodules" run tools/build lib-vt \
+            -Dtarget=wasm32-freestanding --prefix "$RUNNER_TEMP/witty-wasm"
+          test -s "$RUNNER_TEMP/witty-wasm/bin/witty-vt.wasm"
+          test -s "$RUNNER_TEMP/witty-wasm/bin/witty-vt.js"
+      - name: Run WASM C-ABI parity test suite
+        run: node wasm_log/lib_vt_wasm_test.js "$RUNNER_TEMP/witty-wasm/bin/witty-vt.js"
+      - name: Verify direct emcc wasm_log parity (-os wasm32_emscripten -gc none)
+        run: |
+          wasm_tmp=$(mktemp -d "$RUNNER_TEMP/wasm-log.XXXXXX")
+          trap 'rm -rf "$wasm_tmp"' EXIT
+          v -b c -path "$PWD|@vlib|@vmodules" -os wasm32_emscripten -gc none \
+            -d ghostty_wasm_module -d no_simd -d no_sentry -d no_i18n \
+            -cc emcc \
+            -ldflags '-sSTANDALONE_WASM=1 --no-entry -sMODULARIZE=1 -sGLOBAL_BASE=65536 -sEXPORTED_FUNCTIONS=_probe_log --js-library='"$PWD"'/wasm_log/host.js' \
+            -o "$wasm_tmp/log.js" build_support/reference_probes/wasm_vt/log.v
+          test -s "$wasm_tmp/log.wasm"
+          test -s "$wasm_tmp/log.js"
+          node -e '
+            const assert = require("node:assert/strict");
+            const path = require("node:path");
+            (async () => {
+              const logs = [];
+              const mod = await require(path.resolve(process.argv[1]))({ ghosttyLog: (t) => logs.push(t) });
+              for (let i = 0; i <= 5; i++) mod._probe_log(i);
+              assert.ok(logs.length >= 6, "expected 6+ wasm_log messages");
+            })().catch((e) => { console.error(e); process.exit(1); });
+          ' "$wasm_tmp/log.js"

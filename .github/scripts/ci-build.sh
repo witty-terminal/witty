@@ -2,9 +2,9 @@
 set -euo pipefail
 
 if [[ -n "${RELEASE_TAG:-}" ]]; then
-  # Optimized FastC panics on terminal input on both Linux architectures.
+  # Release builds default to the C backend on Linux for portable ReleaseFast output.
   if [[ "${RUNNER_OS:-$(uname -s)}" == Linux ]]; then
-    export WITTY_BACKEND=c
+    export WITTY_BACKEND="${WITTY_BACKEND:-c}"
   fi
   set -- "$@" "-Dversion-string=${RELEASE_TAG#v}" -Doptimize=ReleaseFast -Dstrip=true
 fi
