@@ -7,6 +7,7 @@ import font
 import font.shaper as fontshaper
 import highlight
 import log
+import os
 import sync
 import terminal
 
@@ -27,31 +28,41 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			font_shaper.deinit()
 			return err
 		}
-		_ = api.refresh_capabilities()
-		glsl_ver := if api.tier == .gl33 { u32(330) } else { u32(430) }
-		post_shaders := load_from_files_for_glsl_version(opts.config.custom_shaders, .glsl,
-			glsl_ver) or {
-			log.warn('error loading custom shaders err=${err}')
-			[]string{}
-		}
-		mut shaders := api.init_shaders(post_shaders) or {
-			api.deinit()
-			font_shaper.deinit()
-			return err
-		}
-		has_custom_shaders := shaders.post_pipelines.len > 0
-		mut frames := []GLFrameState{cap: opengl_swap_chain_count}
-		for _ in 0 .. opengl_swap_chain_count {
-			frame := GLFrameState.init(&api, has_custom_shaders) or {
-				for mut initialized in frames {
-					initialized.deinit()
-				}
-				shaders.deinit()
+		software_requested := os.getenv('WITTY_RENDERER') == 'software'
+		detected_tier := api.refresh_capabilities()
+		use_software_fallback := software_requested || api.caps.major == 0
+			|| detected_tier == .unsupported
+		mut shaders := GLShaders{}
+		mut has_custom_shaders := false
+		mut frames := []GLFrameState{}
+		if !use_software_fallback {
+			glsl_ver := if api.tier == .gl33 { u32(330) } else { u32(430) }
+			post_shaders := load_from_files_for_glsl_version(opts.config.custom_shaders, .glsl,
+				glsl_ver) or {
+				log.warn('error loading custom shaders err=${err}')
+				[]string{}
+			}
+			shaders = api.init_shaders(post_shaders) or {
 				api.deinit()
 				font_shaper.deinit()
 				return err
 			}
-			frames << frame
+			has_custom_shaders = shaders.post_pipelines.len > 0
+			frames = []GLFrameState{cap: opengl_swap_chain_count}
+			for _ in 0 .. opengl_swap_chain_count {
+				frame := GLFrameState.init(&api, has_custom_shaders) or {
+					for mut initialized in frames {
+						initialized.deinit()
+					}
+					shaders.deinit()
+					api.deinit()
+					font_shaper.deinit()
+					return err
+				}
+				frames << frame
+			}
+		} else if opts.config.custom_shaders.items.len > 0 {
+			log.warn('Custom shaders require OpenGL 3.3+; software fallback active')
 		}
 
 		mut display_link := unsafe { &DisplayLink(nil) }
@@ -77,7 +88,12 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			images:                 ImageRenderState.empty()
 			shaders:                shaders
 			frames:                 frames
-			frame_sema:             sync.new_semaphore_init(u32(opengl_swap_chain_count))
+			frame_sema:             if use_software_fallback {
+				unsafe { nil }
+			} else {
+				sync.new_semaphore_init(u32(opengl_swap_chain_count))
+			}
+			software_fallback:      use_software_fallback
 			config:                 opts.config
 			grid_metrics:           metrics
 			size:                   opts.size
@@ -122,7 +138,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		if self.swap_chain_defunct {
 			return
 		}
-		self.drain_frame_semaphore(opengl_swap_chain_count)
+		self.drain_frame_semaphore(self.frames.len)
 		for mut frame in self.frames {
 			frame.deinit()
 		}

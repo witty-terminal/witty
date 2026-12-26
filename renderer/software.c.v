@@ -100,8 +100,14 @@ $if !wasm32 && !renderer_webgl ? {
 		p := u.padding_extend
 		padding := u32(p.left) | (u32(p.right) << 1) | (u32(p.up) << 2) | (u32(p.down) << 3)
 		mut grid := r.font_grid
-		grid.lock.rlock()
-		defer { grid.lock.runlock() }
+		if grid.lock != unsafe { nil } {
+			grid.lock.rlock()
+		}
+		defer {
+			if grid.lock != unsafe { nil } {
+				grid.lock.runlock()
+			}
+		}
 		frame := C.witty_raster_frame{
 			pixels:           pixels
 			width:            i32(width)

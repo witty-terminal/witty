@@ -2,6 +2,7 @@ module renderer
 
 import font
 import opengl
+import os
 
 fn C.witty_gl_test_resolver_pointer() voidptr
 fn C.witty_gl_test_resolver_gl33_pointer() voidptr
@@ -310,5 +311,72 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ?|| ( !renderer_metal ?
 		}
 		assert bg.opacity == 0.5
 		assert bg.info.packed() == u8(8 | (2 << 4) | (1 << 6))
+	}
+
+	fn test_renderer_init_falls_back_cleanly_on_gl21_or_witty_renderer_software() ! {
+		mut library := font.Library.init()!
+		defer { library.deinit() }
+		mut collection := font.Collection.init()
+		collection.load_options = font.LoadOptions{
+			library: library
+			size:    font.DesiredSize{
+				points: 12
+				xdpi:   96
+				ydpi:   96
+			}
+		}
+		load_opts := collection.load_options or { return error('missing font load options') }
+		collection.add(font.Face.init_mem(library, font.embedded_regular, load_opts.face_options())!, font.AddOptions{
+			style:           .regular
+			fallback:        false
+			size_adjustment: .none_
+		})!
+		mut grid := font.SharedGrid.init(font.CodepointResolver{
+			collection: collection
+		})!
+		defer { grid.deinit() }
+
+		// 1. Mock OpenGL 2.1 loaded -> Renderer.init must auto-switch to software
+		// fallback without invoking GL 3.3/4.3 entry points, draw, and deinit cleanly.
+		_ = opengl.load(C.witty_gl_test_resolver_gl21_pointer())!
+		defer { opengl.unload() }
+		mut render_gl21 := Renderer.init(RendererOpts{
+			font_grid: &grid
+			size:      Size{
+				screen: ScreenSize{ width: 32, height: 16 }
+				cell:   CellSize{ width: 8, height: 16 }
+			}
+		})!
+		assert render_gl21.is_software_fallback()
+		assert render_gl21.is_software()
+		assert render_gl21.frames.len == 0
+		render_gl21.draw_frame(false)!
+		rgba21, w21, h21 := render_gl21.software_framebuffer_rgba()
+		assert w21 == 32 && h21 == 16 && rgba21.len == 32 * 16 * 4
+		render_gl21.deinit()
+
+		// 2. WITTY_RENDERER=software with unloaded GL -> surface_init & Renderer.init
+		// must succeed in software fallback without touching GL.
+		opengl.unload()
+		old := os.getenv_opt('WITTY_RENDERER')
+		os.setenv('WITTY_RENDERER', 'software', true)
+		defer {
+			if prev := old {
+				os.setenv('WITTY_RENDERER', prev, true)
+			} else {
+				os.unsetenv('WITTY_RENDERER')
+			}
+		}
+		surface_init()!
+		mut render_sw := Renderer.init(RendererOpts{
+			font_grid: &grid
+			size:      Size{
+				screen: ScreenSize{ width: 24, height: 16 }
+				cell:   CellSize{ width: 8, height: 16 }
+			}
+		})!
+		assert render_sw.is_software_fallback()
+		render_sw.draw_frame(false)!
+		render_sw.deinit()
 	}
 }

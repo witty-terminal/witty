@@ -1279,7 +1279,9 @@ fn test_background_opacity_preserves_translucent_alpha_in_uniforms_and_software(
 	// Verify software rasterizer also preserves premultiplied translucent alpha.
 	mut grid := font.SharedGrid{
 		metrics: font.Metrics{ cell_width: 10, cell_height: 16 }
+		lock:    sync.new_rwmutex()
 	}
+	defer { grid.lock.destroy() }
 	render.font_grid = &grid
 	render.enable_software_fallback()
 	assert render.draw_software_framebuffer(20, 16, true)
