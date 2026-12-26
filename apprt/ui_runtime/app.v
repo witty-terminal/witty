@@ -51,14 +51,35 @@ mut:
 
 __global g_app = &App(unsafe { nil })
 
+pub fn has_linux_display_env_for_backend(display string, wayland_display string, has_wayland bool) bool {
+	has_x11 := display.trim_space().len > 0
+	if has_wayland {
+		return has_x11 || wayland_display.trim_space().len > 0
+	}
+	return has_x11
+}
+
 pub fn has_linux_display_env(display string, wayland_display string) bool {
-	return display.trim_space().len > 0 || wayland_display.trim_space().len > 0
+	has_wayland := $if sokol_wayland ? { true } $else { false }
+	return has_linux_display_env_for_backend(display, wayland_display, has_wayland)
+}
+
+fn linux_display_error(display string, wayland_display string, has_wayland bool) ?string {
+	if has_linux_display_env_for_backend(display, wayland_display, has_wayland) {
+		return none
+	}
+	if !has_wayland && wayland_display.trim_space().len > 0 {
+		return 'WAYLAND_DISPLAY is set, but DISPLAY is unset and this binary was built without native Wayland support (-Dwayland=true)'
+	}
+	return 'no display server found (neither DISPLAY nor WAYLAND_DISPLAY is set); cannot launch Witty GUI'
 }
 
 fn check_display_available() ! {
 	$if linux && !vinix ? && !headless ? && !ui_headless ? {
-		if !has_linux_display_env(os.getenv('DISPLAY'), os.getenv('WAYLAND_DISPLAY')) {
-			return error('no display server found (neither DISPLAY nor WAYLAND_DISPLAY is set); cannot launch Witty GUI')
+		has_wayland := $if sokol_wayland ? { true } $else { false }
+		if msg := linux_display_error(os.getenv('DISPLAY'), os.getenv('WAYLAND_DISPLAY'),
+			has_wayland) {
+			return error(msg)
 		}
 	}
 }

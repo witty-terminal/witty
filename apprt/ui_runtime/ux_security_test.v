@@ -513,11 +513,33 @@ fn test_premap_window_options_honor_cli_class_title_and_opacity() ! {
 }
 
 fn test_no_display_preflight_guard_checks_display_and_wayland_env() {
-	assert !has_linux_display_env('', '')
-	assert !has_linux_display_env('   ', '\t')
+	assert !has_linux_display_env_for_backend('', '', false)
+	assert !has_linux_display_env_for_backend('   ', '\t', false)
+	assert !has_linux_display_env_for_backend('', '', true)
+	assert !has_linux_display_env_for_backend('', 'wayland-0', false)
+	assert has_linux_display_env_for_backend('', 'wayland-0', true)
+	assert has_linux_display_env_for_backend(':0', '', false)
+	assert has_linux_display_env_for_backend(':0', '', true)
+	assert has_linux_display_env_for_backend(':1', 'wayland-1', false)
+	assert has_linux_display_env_for_backend(':1', 'wayland-1', true)
+
+	pure_wl_err := linux_display_error('', 'wayland-0', false) or {
+		panic('expected pure-Wayland error for X11-only build')
+	}
+	assert pure_wl_err.contains('WAYLAND_DISPLAY is set')
+	assert pure_wl_err.contains('-Dwayland=true')
+	assert linux_display_error('', 'wayland-0', true) == none
+	no_disp_err := linux_display_error('', '', false) or {
+		panic('expected error when neither DISPLAY nor WAYLAND_DISPLAY is set')
+	}
+	assert no_disp_err.contains('no display server found')
+
+	$if sokol_wayland ? {
+		assert has_linux_display_env('', 'wayland-1')
+	} $else {
+		assert !has_linux_display_env('', 'wayland-1')
+	}
 	assert has_linux_display_env(':0', '')
-	assert has_linux_display_env('', 'wayland-1')
-	assert has_linux_display_env(':1', 'wayland-1')
 }
 
 fn test_reload_config_updates_font_size_and_family_live() ! {
