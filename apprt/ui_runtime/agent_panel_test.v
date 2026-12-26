@@ -217,3 +217,63 @@ fn test_agent_panel_has_zero_network_imports() {
 	}
 	assert !src.contains('import net')
 }
+
+fn test_live_pwd_command_finished_wiring_and_destroy_pane_cleanup() ! {
+	clear_agent_states()
+	mut h := new_agent_panel_harness()!
+	defer {
+		h.close()
+	}
+
+	target := apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&h.surf) })
+	assert !has_agent_state(h.pane.id)
+	assert !agent_panel_visible(h.pane.id)
+
+	// Live .pwd action updates the pane's BlockTracker cwd.
+	assert dispatch_action(voidptr(h.app), apprt.RuntimeAction{
+		action: .pwd
+		target: target
+		data:   apprt.ActionValue(apprt.PwdValue{ pwd: '/tmp/live-project' })
+	})!
+	assert has_agent_state(h.pane.id)
+	assert agent_state_for_pane(h.pane.id).tracker.current_cwd() == '/tmp/live-project'
+
+	// Feed real OSC 133 A/B/C/D semantic prompt zones into the terminal screen.
+	mut stream := h.term.vt_stream()
+	defer {
+		stream.deinit()
+	}
+	stream.next_slice('\x1b]133;A\x07$ \x1b]133;B\x07echo hello\x1b]133;C\x07\r\nhello world\r\n\x1b]133;D;7\x07'.bytes())!
+
+	assert dispatch_action(voidptr(h.app), apprt.RuntimeAction{
+		action: .command_finished
+		target: target
+		data:   apprt.ActionValue(apprt.CommandFinished{
+			exit_code: u8(7)
+			duration:  configpkg.Duration{ duration: u64(125_000_000) }
+		})
+	})!
+
+	state := agent_state_for_pane(h.pane.id)
+	assert state.tracker.block_count() == 1
+	block := state.tracker.last_completed() or {
+		assert false, 'expected completed block from live .command_finished'
+		return
+	}
+	assert block.cwd == '/tmp/live-project'
+	assert block.command == 'echo hello'
+	assert block.output.contains('hello world')
+	assert block.exit_code? == 7
+	assert block.duration_ms == 125
+	assert block.failed()
+
+	// Closing/destroying the pane must remove its agent state from agent_registry.states.
+	pane_id := h.pane.id
+	h.app.destroy_pane(mut h.pane)
+	assert !has_agent_state(pane_id)
+	mut reg := agent_registry_mut()
+	reg.mu.lock()
+	leaked := pane_id in reg.states
+	reg.mu.unlock()
+	assert !leaked
+}

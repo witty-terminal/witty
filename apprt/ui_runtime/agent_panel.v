@@ -5,8 +5,11 @@ import agent
 import apprt
 import input
 import math
+import osc
 import security
 import sync
+import terminal
+import time
 import ui
 
 pub enum AgentBlockFilter as u8 {
@@ -72,6 +75,27 @@ pub fn remove_agent_state(pane_id int) {
 		reg.mu.unlock()
 	}
 	reg.states.delete(pane_id)
+}
+
+pub fn has_agent_state(pane_id int) bool {
+	mut reg := agent_registry_mut()
+	reg.mu.lock()
+	defer {
+		reg.mu.unlock()
+	}
+	return pane_id in reg.states
+}
+
+pub fn agent_panel_visible(pane_id int) bool {
+	mut reg := agent_registry_mut()
+	reg.mu.lock()
+	defer {
+		reg.mu.unlock()
+	}
+	if state := reg.states[pane_id] {
+		return state.open
+	}
+	return false
 }
 
 pub fn clear_agent_states() {
@@ -211,6 +235,103 @@ pub fn (mut app App) toggle_agent_panel() bool {
 	opened := state.toggle()
 	ui.request_refresh()
 	return opened
+}
+
+// record_finished_command captures a completed command block from a live
+// terminal surface's semantic prompt zones and CommandFinished payload.
+pub fn record_finished_command(mut pane Pane, finished apprt.CommandFinished) {
+	mut state := agent_state_for_pane(pane.id)
+	mut cmd_text := ''
+	mut out_text := ''
+	mut prompt_row := i64(0)
+	mut output_row := i64(0)
+	mut end_row := i64(0)
+
+	if !isnil(pane.surface) && !isnil(pane.surface.renderer_state.mutex)
+		&& !isnil(pane.surface.renderer_state.terminal_) {
+		pane.surface.renderer_state.mutex.lock()
+		t := pane.surface.renderer_state.terminal_
+		if pwd := t.get_pwd() {
+			if pwd.len > 0 {
+				state.tracker.set_cwd(pwd)
+			}
+		}
+		screen := t.screens.active
+		if br := screen.pages.get_bottom_right(.screen) {
+			limit := br.up(512) or { screen.pages.get_top_left(.screen) }
+			mut pit := screen.cursor.page_pin.prompt_iterator(.left_up, limit)
+			if prompt_pin := pit.next() {
+				if pt := screen.pages.point_from_pin(.screen, prompt_pin) {
+					prompt_row = i64(pt.coord().y)
+					output_row = prompt_row
+					end_row = prompt_row
+				}
+				if in_hl := screen.pages.highlight_semantic_content(prompt_pin, .input) {
+					cmd_text = screen.dump_string(terminal.DumpStringOptions{
+						tl:     in_hl.start
+						br:     in_hl.end
+						unwrap: true
+					}) or { '' }
+				}
+				if out_hl := screen.pages.highlight_semantic_content(prompt_pin, .output) {
+					if pt := screen.pages.point_from_pin(.screen, out_hl.start) {
+						output_row = i64(pt.coord().y)
+					}
+					if pt := screen.pages.point_from_pin(.screen, out_hl.end) {
+						end_row = i64(pt.coord().y)
+					}
+					mut bounded_end := out_hl.end
+					if end_row > output_row + 512 {
+						if capped := out_hl.start.down(512) {
+							bounded_end = capped
+						}
+					}
+					out_text = screen.dump_string(terminal.DumpStringOptions{
+						tl:     out_hl.start
+						br:     bounded_end
+						unwrap: true
+					}) or { '' }
+				}
+			}
+		}
+		pane.surface.renderer_state.mutex.unlock()
+	}
+
+	duration_ms := i64(finished.duration.duration / 1_000_000)
+	now_ms := i64(time.sys_mono_now() / 1_000_000)
+	start_ms := if now_ms >= duration_ms && now_ms - duration_ms > 0 {
+		now_ms - duration_ms
+	} else {
+		i64(1)
+	}
+	finish_ms := start_ms + duration_ms
+
+	if state.tracker.active_block() == none {
+		state.tracker.handle_osc133(osc.SemanticPrompt{
+			action: .fresh_line_new_prompt
+		}, start_ms, prompt_row)
+		state.tracker.handle_osc133(osc.SemanticPrompt{
+			action: .end_prompt_start_input
+		}, start_ms, prompt_row)
+	}
+	if cmd_text.len > 0 {
+		state.tracker.set_command_text(cmd_text)
+	}
+	state.tracker.handle_osc133(osc.SemanticPrompt{
+		action: .end_input_start_output
+	}, start_ms, output_row)
+	if out_text.len > 0 {
+		state.tracker.append_output(out_text)
+	}
+	exit_opts := if code := finished.exit_code {
+		'${code}'
+	} else {
+		''
+	}
+	state.tracker.handle_osc133(osc.SemanticPrompt{
+		action:              .end_command
+		options_unvalidated: exit_opts
+	}, finish_ms, end_row)
 }
 
 // jump_prev_prompt navigates backward in tracked command blocks and forwards

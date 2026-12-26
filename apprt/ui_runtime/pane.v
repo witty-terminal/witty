@@ -114,9 +114,14 @@ fn startup_size(data voidptr, size apprt.InitialSize, minimum apprt.SizeLimit) ?
 
 fn (mut app App) destroy_pane(mut pane Pane) {
 	defer { restore_ui_state() }
+	remove_agent_state(pane.id)
 	pane.destroy_presentation()
-	app.core.delete_surface(pane.surface_ref)
-	pane.surface.deinit()
+	if !isnil(pane.surface_ref) {
+		app.core.delete_surface(pane.surface_ref)
+	}
+	if !isnil(pane.surface) && pane.surface.renderer_os_thread != none {
+		pane.surface.deinit()
+	}
 }
 
 fn (pane &Pane) element_id() string { return 'terminal-${pane.id}' }
