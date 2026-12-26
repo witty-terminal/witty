@@ -342,6 +342,69 @@ static void test_sgr_tags(const VtApi *api, const WittyAllocator *alloc) {
   api->sgr_free(parser);
 }
 
+static void test_terminal_size_limits(const VtApi *api, const WittyAllocator *alloc) {
+  static const struct {
+    uint16_t cols;
+    uint16_t rows;
+  } invalid_sizes[] = {
+    { 10000, 10000 },
+    { 4097, 1 },
+    { 1, 4097 },
+    { 2000, 2000 },
+    { 0, 24 },
+    { 80, 0 },
+  };
+
+  for (size_t i = 0; i < sizeof(invalid_sizes) / sizeof(invalid_sizes[0]); i++) {
+    WittyTerminalOptions opts = {
+      .cols = invalid_sizes[i].cols,
+      .rows = invalid_sizes[i].rows,
+    };
+    WittyTerminal bad = (WittyTerminal)(uintptr_t)0x1;
+    assert(api->terminal_new(alloc, &opts, &bad) == WITTY_INVALID_VALUE);
+    assert(bad == NULL);
+  }
+
+  // NULL opts with default allocator/options also validates cleanly and caps resize.
+  WittyTerminal term = NULL;
+  WittyTerminalOptions init_opts = { .cols = 80, .rows = 24 };
+  assert(api->terminal_new(alloc, &init_opts, &term) == WITTY_SUCCESS);
+  assert(term != NULL);
+
+  for (size_t i = 0; i < sizeof(invalid_sizes) / sizeof(invalid_sizes[0]); i++) {
+    assert(api->terminal_resize(term, invalid_sizes[i].cols, invalid_sizes[i].rows) == WITTY_INVALID_VALUE);
+    uint16_t cols = 0, rows = 0;
+    api->terminal_get_size(term, &cols, &rows);
+    assert(cols == 80 && rows == 24);
+  }
+
+  // Valid large boundary sizes within caps (<= 4096 cols/rows, <= 1,000,000 cells).
+  assert(api->terminal_resize(term, 4096, 200) == WITTY_SUCCESS);
+  uint16_t cols = 0, rows = 0;
+  api->terminal_get_size(term, &cols, &rows);
+  assert(cols == 4096 && rows == 200);
+
+  assert(api->terminal_resize(term, 200, 4096) == WITTY_SUCCESS);
+  api->terminal_get_size(term, &cols, &rows);
+  assert(cols == 200 && rows == 4096);
+  api->terminal_free(term);
+
+  // Verify terminal_new succeeds directly at valid boundary sizes too.
+  WittyTerminalOptions wide_opts = { .cols = 4096, .rows = 200 };
+  WittyTerminal wide_term = NULL;
+  assert(api->terminal_new(alloc, &wide_opts, &wide_term) == WITTY_SUCCESS);
+  api->terminal_get_size(wide_term, &cols, &rows);
+  assert(cols == 4096 && rows == 200);
+  api->terminal_free(wide_term);
+
+  WittyTerminalOptions tall_opts = { .cols = 200, .rows = 4096 };
+  WittyTerminal tall_term = NULL;
+  assert(api->terminal_new(alloc, &tall_opts, &tall_term) == WITTY_SUCCESS);
+  api->terminal_get_size(tall_term, &cols, &rows);
+  assert(cols == 200 && rows == 4096);
+  api->terminal_free(tall_term);
+}
+
 static void run_terminal_exercise(const VtApi *api, const WittyAllocator *alloc, int thread_id) {
   WittyTerminalOptions opts = {
     .cols = 24,
@@ -528,6 +591,7 @@ int main(int argc, char **argv) {
   };
 
   test_sgr_tags(&api, &alloc);
+  test_terminal_size_limits(&api, &alloc);
   run_terminal_exercise(&api, &alloc, 0);
 
   pthread_t threads[4];

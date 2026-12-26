@@ -11,6 +11,19 @@ pub const vt_abi_version = (vt_abi_version_major << 16) | (vt_abi_version_minor 
 pub const vt_version_str = '0.1.0'
 
 pub const default_max_scrollback_bytes = uint(10 * 1024 * 1024)
+pub const max_terminal_cols = u16(4096)
+pub const max_terminal_rows = u16(4096)
+pub const max_terminal_cells = u64(1_000_000)
+
+fn valid_terminal_size(cols u16, rows u16) bool {
+	if cols == 0 || rows == 0 {
+		return false
+	}
+	if cols > max_terminal_cols || rows > max_terminal_rows {
+		return false
+	}
+	return u64(cols) * u64(rows) <= max_terminal_cells
+}
 
 pub const terminal_opt_has_fg_rgb = u32(1 << 0)
 pub const terminal_opt_has_bg_rgb = u32(1 << 1)
@@ -375,9 +388,15 @@ pub fn terminal_new_alloc(allocator ?&lib_allocator.Allocator, opts ?&TerminalOp
 		if (o.cols == 0 && o.rows != 0) || (o.cols != 0 && o.rows == 0) {
 			return .invalid_value, unsafe { nil }
 		}
+		if o.cols > 0 && !valid_terminal_size(o.cols, o.rows) {
+			return .invalid_value, unsafe { nil }
+		}
 	}
 	selected := lib_allocator.default(allocator)
 	t_opts := build_terminal_options(opts)
+	if !valid_terminal_size(t_opts.cols, t_opts.rows) {
+		return .invalid_value, unsafe { nil }
+	}
 	term := terminal.Terminal.init(t_opts) or {
 		return .out_of_memory, unsafe { nil }
 	}
@@ -465,7 +484,7 @@ pub fn (mut self TerminalHandle) feed(bytes &u8, len uint) Result {
 }
 
 pub fn (mut self TerminalHandle) resize(cols u16, rows u16) Result {
-	if cols == 0 || rows == 0 {
+	if !valid_terminal_size(cols, rows) {
 		return .invalid_value
 	}
 	self.term.resize(cols, rows) or {

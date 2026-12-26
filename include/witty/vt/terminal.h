@@ -26,6 +26,10 @@ typedef struct WittyTerminal* WittyTerminal;
 #define WITTY_TERMINAL_OPT_HAS_CURSOR_RGB (1u << 2)
 #define WITTY_TERMINAL_OPT_NO_SCROLLBACK (1u << 3)
 
+#define WITTY_TERMINAL_MAX_COLS 4096u
+#define WITTY_TERMINAL_MAX_ROWS 4096u
+#define WITTY_TERMINAL_MAX_CELLS 1000000u
+
 typedef enum {
   WITTY_SCREEN_PRIMARY = 0,
   WITTY_SCREEN_ALTERNATE = 1,
@@ -142,6 +146,14 @@ typedef struct {
   uint16_t style_flags;
 } WittyCell;
 
+/**
+ * Create a new terminal instance.
+ *
+ * When opts is NULL or both opts->cols and opts->rows are 0, defaults to 80x24.
+ * Returns WITTY_INVALID_VALUE if only one of cols/rows is 0, or if the viewport
+ * exceeds WITTY_TERMINAL_MAX_COLS (4096), WITTY_TERMINAL_MAX_ROWS (4096), or
+ * cols * rows > WITTY_TERMINAL_MAX_CELLS (1000000).
+ */
 GhosttyResult witty_vt_terminal_new(const GhosttyAllocator* allocator,
                                     const WittyTerminalOptions* opts,
                                     WittyTerminal* out);
@@ -154,6 +166,13 @@ GhosttyResult witty_vt_terminal_feed(WittyTerminal term,
                                      const uint8_t* bytes,
                                      size_t len);
 
+/**
+ * Resize the terminal viewport.
+ *
+ * Returns WITTY_INVALID_VALUE if cols == 0, rows == 0, cols > WITTY_TERMINAL_MAX_COLS
+ * (4096), rows > WITTY_TERMINAL_MAX_ROWS (4096), or
+ * (size_t)cols * (size_t)rows > WITTY_TERMINAL_MAX_CELLS (1000000).
+ */
 GhosttyResult witty_vt_terminal_resize(WittyTerminal term,
                                        uint16_t cols,
                                        uint16_t rows);
