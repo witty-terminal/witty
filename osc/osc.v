@@ -3,7 +3,9 @@ module osc
 import lib_allocator
 import log
 import security
-$if ghostty_wasm_module ? { import wasm_log }
+$if ghostty_wasm_module ? {
+	import wasm_log
+}
 
 // --- Original Ghostty Comments Start: src/terminal/osc.zig
 //
