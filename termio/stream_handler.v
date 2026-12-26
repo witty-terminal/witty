@@ -170,6 +170,56 @@ pub fn (mut self StreamHandler) vt_print_run(run []u32) ! {
 	self.terminal.print_ascii_run(run)!
 }
 
+@[inline]
+pub fn (mut self StreamHandler) vt_print_ascii_bytes(run []u8) ! {
+	self.terminal.print_ascii_bytes(run)!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_linefeed() ! {
+	self.linefeed()!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_carriage_return() {
+	self.terminal.carriage_return()
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_backspace() {
+	self.terminal.backspace()
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_horizontal_tab(count u16) {
+	self.horizontal_tab(count)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_cursor_up(value u16) {
+	self.terminal.cursor_up(value)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_cursor_down(value u16) {
+	self.terminal.cursor_down(value)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_cursor_left(value u16) {
+	self.terminal.cursor_left(value)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_cursor_right(value u16) {
+	self.terminal.cursor_right(value)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_cursor_pos(row u16, col u16) {
+	self.terminal.set_cursor_pos(row, col)
+}
+
 @[noinline]
 fn log_sgr_unknown(attr terminal.SgrAttribute) {
 	log.warn('unimplemented or unknown SGR attribute: ${attr}')
@@ -863,6 +913,7 @@ fn (mut self StreamHandler) bell() {
 	self.surface_message_writer(apprt.SurfaceMessageRingBell{})
 }
 
+@[inline]
 fn (mut self StreamHandler) horizontal_tab(count u16) {
 	for _ in 0 .. int(count) {
 		x := self.terminal.screens.active.cursor.x
