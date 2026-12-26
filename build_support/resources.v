@@ -203,12 +203,16 @@ fn (d Driver) install_linux_resources() ! {
 		'witty_dolphin.desktop': 'share/kio/servicemenus/com.witty_terminal.witty.desktop'
 		'witty_nautilus.py': 'share/nautilus-python/extensions/witty.py'
 	} { d.install_file(os.join_path(d.cfg.root, 'build_assets', 'dist', 'linux', source), destination)! }
-	mut icons := {'16': '16x16', '32': '32x32', '128': '128x128', '256': '256x256', '512': '512x512'}
+	mut icons := {'16': '16x16', '32': '32x32', '64': '64x64', '128': '128x128', '256': '256x256', '512': '512x512'}
 	if !d.cfg.flatpak { icons['1024'] = '1024x1024' }
 	for source, size in icons {
 		d.install_file(os.join_path(d.cfg.root, 'images', 'gnome', '${source}.png'),
 			'share/icons/hicolor/${size}/apps/com.witty_terminal.witty.png')!
 	}
+	d.install_file(os.join_path(d.cfg.root, 'build_assets', 'dist', 'linux', '48.png'),
+		'share/icons/hicolor/48x48/apps/com.witty_terminal.witty.png')!
+	d.install_file(os.join_path(d.cfg.root, 'build_assets', 'dist', 'linux', 'com.witty_terminal.witty.svg'),
+		'share/icons/hicolor/scalable/apps/com.witty_terminal.witty.svg')!
 	for source, size in {'32': '16x16@2'} {
 		d.install_file(os.join_path(d.cfg.root, 'images', 'gnome', '${source}.png'),
 			'share/icons/hicolor/${size}/apps/com.witty_terminal.witty.png')!
