@@ -3,7 +3,7 @@ module benchmark
 import witty_macos as macos
 fn benchmark_signpost_begin(ptr voidptr) BenchmarkSignpost {
 	macos.signpost_init()
-	log := macos.OSLog.create('com.alexander.witty', macos.signpost_category_points_of_interest)
+	log := macos.OSLog.create('com.witty_terminal.witty', macos.signpost_category_points_of_interest)
 	if isnil(log) {
 		return BenchmarkSignpost{}
 	}

@@ -879,7 +879,7 @@ const std_capacity = PageCapacity{
 }
 
 // Number of pages to preheat the pool with.
-const page_preheat = 4
+const page_preheat = 1
 
 // StyleSet is the page-facing specialization of Ghostty's bounded,
 // reference-counted style set. The adapter keeps Page's u32 style-ID API

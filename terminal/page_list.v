@@ -3654,7 +3654,7 @@ pub fn PageList.init(cols u16, rows u16, max_size ?uint) !PageList {
 pub fn PageList.init_alloc(allocator lib_allocator.Allocator, page_allocator lib_allocator.Allocator, cols u16, rows u16, max_size ?uint) !PageList {
 	mut tw := page_list_init_tripwire()
 	tw.check(.init_memory_pool)!
-	mut pool := MemoryPool.init(allocator, page_allocator, 4)!
+	mut pool := MemoryPool.init(allocator, page_allocator, page_preheat)!
 	mut pool_ready := false
 	defer { if !pool_ready { pool.deinit() } }
 	tw.check(.init_pages)!

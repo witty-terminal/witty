@@ -750,6 +750,59 @@ pub fn (mut self TerminalStreamHandler) vt_print_run(run []u32) ! {
 	self.t.print_ascii_run(run)!
 }
 
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_print_ascii_bytes(run []u8) ! {
+	self.t.print_ascii_bytes(run)!
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_linefeed() ! {
+	self.t.linefeed()!
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_carriage_return() {
+	self.t.carriage_return()
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_backspace() {
+	self.t.backspace()
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_horizontal_tab(count u16) {
+	if self.readonly.terminal == unsafe { nil } && self.t != unsafe { nil } {
+		self.readonly.terminal = self.t
+	}
+	self.readonly.vt_horizontal_tab(count)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_cursor_up(value u16) {
+	self.t.cursor_up(value)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_cursor_down(value u16) {
+	self.t.cursor_down(value)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_cursor_left(value u16) {
+	self.t.cursor_left(value)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_cursor_right(value u16) {
+	self.t.cursor_right(value)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_cursor_pos(row u16, col u16) {
+	self.t.set_cursor_pos(row, col)
+}
+
 pub fn (mut self TerminalStreamHandler) vt(action terminal.ActionKey, value terminal.ActionValue) ! {
 	if self.readonly.terminal == unsafe { nil } && self.t != unsafe { nil } {
 		self.readonly.terminal = self.t

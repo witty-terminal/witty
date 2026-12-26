@@ -150,6 +150,56 @@ pub fn (mut self ReadonlyHandler) vt_print_run(run []u32) ! {
 }
 
 @[inline]
+pub fn (mut self ReadonlyHandler) vt_print_ascii_bytes(run []u8) ! {
+	self.terminal.print_ascii_bytes(run)!
+}
+
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_linefeed() ! {
+	self.terminal.linefeed()!
+}
+
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_carriage_return() {
+	self.terminal.carriage_return()
+}
+
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_backspace() {
+	self.terminal.backspace()
+}
+
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_horizontal_tab(count u16) {
+	self.horizontal_tab(count)
+}
+
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_cursor_up(value u16) {
+	self.terminal.cursor_up(value)
+}
+
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_cursor_down(value u16) {
+	self.terminal.cursor_down(value)
+}
+
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_cursor_left(value u16) {
+	self.terminal.cursor_left(value)
+}
+
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_cursor_right(value u16) {
+	self.terminal.cursor_right(value)
+}
+
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_cursor_pos(row u16, col u16) {
+	self.terminal.set_cursor_pos(row, col)
+}
+
+@[inline]
 pub fn (mut self ReadonlyHandler) vt_set_attribute(attr SgrAttribute) ! {
 	match attr {
 		SgrUnknown {}

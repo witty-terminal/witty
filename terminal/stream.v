@@ -692,35 +692,55 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 	// If we're in the ground state then we can use SIMD to process
 	// input until we see an ESC (0x1B), since all other characters
 	// up to that point are just UTF-8.
+	has_print_ascii_bytes := stream_has_print_ascii_bytes[H]()
 	has_print_run := stream_has_print_run[H]()
 	for self.parser.state == .ground && offset < uint(input.len) {
-		// Fast inline path for short printable ASCII runs (common between SGR
-		// sequences) to avoid C-FFI + Highway/simdutf setup overhead.
-		if input[offset] >= 0x20 && input[offset] <= 0x7e {
-			mut p := offset + 1
-			limit := if offset + 16 < uint(input.len) { offset + 16 } else { uint(input.len) }
-			for p < limit && input[p] >= 0x20 && input[p] <= 0x7e {
-				p += 1
-			}
-			if p == uint(input.len) || input[p] == 0x1b {
+		// Direct ASCII byte-to-cell fast path: process pure-ASCII (< 0x80) text,
+		// C0 controls, and ESC sequences directly from []u8 without widening
+		// into u32 cp_buf or invoking SIMD UTF-8 decoding until a byte >= 0x80.
+		for self.parser.state == .ground && offset < uint(input.len) && input[offset] < 0x80 {
+			b0 := input[offset]
+			if b0 >= 0x20 && b0 <= 0x7e {
+				mut p := offset + 1
+				for p < uint(input.len) && input[p] >= 0x20 && input[p] <= 0x7e {
+					p += 1
+				}
 				run_len := int(p - offset)
-				if has_print_run && run_len >= 4 {
-					for k in 0 .. run_len {
-						cp_buf[k] = u32(input[int(offset) + k])
+				if has_print_ascii_bytes && run_len >= 8 {
+					self.dispatch_print_ascii_bytes(input[offset..p])!
+				} else if has_print_run && run_len >= 8 {
+					mut run_off := int(offset)
+					for run_off < int(p) {
+						rem := int(p) - run_off
+						chunk := if rem < cp_buf.len { rem } else { cp_buf.len }
+						for k in 0 .. chunk {
+							cp_buf[k] = u32(input[run_off + k])
+						}
+						self.dispatch_print_run(cp_buf[..chunk])!
+						run_off += chunk
 					}
-					self.dispatch_print_run(cp_buf[..run_len])!
 				} else {
 					for k in int(offset) .. int(p) {
 						self.print(u32(input[k]))!
 					}
 				}
 				offset = p
-				if offset >= uint(input.len) {
-					return
-				}
+				continue
+			}
+			if b0 == 0x1b {
 				offset += self.consume_all_escapes(input[offset..])!
 				continue
 			}
+			if b0 <= 0x0f {
+				self.execute(b0)!
+				offset += 1
+				continue
+			}
+			self.print(u32(b0))!
+			offset += 1
+		}
+		if offset >= uint(input.len) || self.parser.state != .ground {
+			return
 		}
 
 		res := simd.utf8_decode_until_control_seq(input[offset..], mut cp_buf)
@@ -795,6 +815,16 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 }
 
 @[inline]
+fn stream_has_print_ascii_bytes[H]() bool {
+	$for method in H.methods {
+		$if method.name == 'vt_print_ascii_bytes' {
+			return true
+		}
+	}
+	return false
+}
+
+@[inline]
 fn stream_has_print_run[H]() bool {
 	$for method in H.methods {
 		$if method.name == 'vt_print_run' {
@@ -815,6 +845,16 @@ fn stream_has_vt_raw[H]() bool {
 }
 
 @[inline]
+fn (mut self Stream[H]) dispatch_print_ascii_bytes(run []u8) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_print_ascii_bytes' {
+			self.handler.vt_print_ascii_bytes(run)!
+			return
+		}
+	}
+}
+
+@[inline]
 fn (mut self Stream[H]) dispatch_print_run(run []u32) ! {
 	$for method in H.methods {
 		$if method.name == 'vt_print_run' {
@@ -822,6 +862,108 @@ fn (mut self Stream[H]) dispatch_print_run(run []u32) ! {
 			return
 		}
 	}
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_linefeed() ! {
+	$for method in H.methods {
+		$if method.name == 'vt_linefeed' {
+			self.handler.vt_linefeed()!
+			return
+		}
+	}
+	self.handler.vt(.linefeed, ActionVoid{})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_carriage_return() ! {
+	$for method in H.methods {
+		$if method.name == 'vt_carriage_return' {
+			self.handler.vt_carriage_return()
+			return
+		}
+	}
+	self.handler.vt(.carriage_return, ActionVoid{})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_backspace() ! {
+	$for method in H.methods {
+		$if method.name == 'vt_backspace' {
+			self.handler.vt_backspace()
+			return
+		}
+	}
+	self.handler.vt(.backspace, ActionVoid{})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_horizontal_tab(count u16) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_horizontal_tab' {
+			self.handler.vt_horizontal_tab(count)
+			return
+		}
+	}
+	self.handler.vt(.horizontal_tab, count)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_cursor_pos(row u16, col u16) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_cursor_pos' {
+			self.handler.vt_cursor_pos(row, col)
+			return
+		}
+	}
+	self.handler.vt(.cursor_pos, ActionCursorPos{
+		row: row
+		col: col
+	})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_cursor_up(value u16) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_cursor_up' {
+			self.handler.vt_cursor_up(value)
+			return
+		}
+	}
+	self.handler.vt(.cursor_up, ActionCursorMovement{ value: value })!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_cursor_down(value u16) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_cursor_down' {
+			self.handler.vt_cursor_down(value)
+			return
+		}
+	}
+	self.handler.vt(.cursor_down, ActionCursorMovement{ value: value })!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_cursor_left(value u16) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_cursor_left' {
+			self.handler.vt_cursor_left(value)
+			return
+		}
+	}
+	self.handler.vt(.cursor_left, ActionCursorMovement{ value: value })!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_cursor_right(value u16) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_cursor_right' {
+			self.handler.vt_cursor_right(value)
+			return
+		}
+	}
+	self.handler.vt(.cursor_right, ActionCursorMovement{ value: value })!
 }
 
 @[inline]
@@ -1532,19 +1674,19 @@ pub fn (mut self Stream[H]) execute(c u8) ! {
 		}
 		0x08 {
 			// BS
-			self.handler.vt(.backspace, ActionVoid{})!
+			self.emit_backspace()!
 		}
 		0x09 {
 			// HT
-			self.handler.vt(.horizontal_tab, u16(1))!
+			self.emit_horizontal_tab(u16(1))!
 		}
 		0x0A, 0x0B, 0x0C {
 			// LF, VT, FF
-			self.handler.vt(.linefeed, ActionVoid{})!
+			self.emit_linefeed()!
 		}
 		0x0D {
 			// CR
-			self.handler.vt(.carriage_return, ActionVoid{})!
+			self.emit_carriage_return()!
 		}
 		0x0E {
 			// SO
@@ -1598,20 +1740,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`A`, `k` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.cursor_up, ActionCursorMovement{
-						value: match input.params.len {
-							0 {
-								u16(1)
-							}
-							1 {
-								input.params[0]
-							}
-							else {
-								// invalid cursor up command
-								return
-							}
-						}
-					})!
+					val := match input.params.len {
+						0 { u16(1) }
+						1 { input.params[0] }
+						else { return }
+					}
+					self.emit_cursor_up(val)!
 				}
 				else {
 					// ignoring unimplemented CSI A with intermediates
@@ -1623,20 +1757,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`B` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.cursor_down, ActionCursorMovement{
-						value: match input.params.len {
-							0 {
-								u16(1)
-							}
-							1 {
-								input.params[0]
-							}
-							else {
-								// invalid cursor down command
-								return
-							}
-						}
-					})!
+					val := match input.params.len {
+						0 { u16(1) }
+						1 { input.params[0] }
+						else { return }
+					}
+					self.emit_cursor_down(val)!
 				}
 				else {
 					// ignoring unimplemented CSI B with intermediates
@@ -1648,20 +1774,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`C` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.cursor_right, ActionCursorMovement{
-						value: match input.params.len {
-							0 {
-								u16(1)
-							}
-							1 {
-								input.params[0]
-							}
-							else {
-								// invalid cursor right command
-								return
-							}
-						}
-					})!
+					val := match input.params.len {
+						0 { u16(1) }
+						1 { input.params[0] }
+						else { return }
+					}
+					self.emit_cursor_right(val)!
 				}
 				else {
 					// ignoring unimplemented CSI C with intermediates
@@ -1673,20 +1791,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`D`, `j` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.cursor_left, ActionCursorMovement{
-						value: match input.params.len {
-							0 {
-								u16(1)
-							}
-							1 {
-								input.params[0]
-							}
-							else {
-								// invalid cursor left command
-								return
-							}
-						}
-					})!
+					val := match input.params.len {
+						0 { u16(1) }
+						1 { input.params[0] }
+						else { return }
+					}
+					self.emit_cursor_left(val)!
 				}
 				else {
 					// ignoring unimplemented CSI D with intermediates
@@ -1698,21 +1808,13 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`E` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.cursor_down, ActionCursorMovement{
-						value: match input.params.len {
-							0 {
-								u16(1)
-							}
-							1 {
-								input.params[0]
-							}
-							else {
-								// invalid cursor up command
-								return
-							}
-						}
-					})!
-					self.handler.vt(.carriage_return, ActionVoid{})!
+					val := match input.params.len {
+						0 { u16(1) }
+						1 { input.params[0] }
+						else { return }
+					}
+					self.emit_cursor_down(val)!
+					self.emit_carriage_return()!
 				}
 				else {
 					// ignoring unimplemented CSI E with intermediates
@@ -1724,21 +1826,13 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`F` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.cursor_up, ActionCursorMovement{
-						value: match input.params.len {
-							0 {
-								u16(1)
-							}
-							1 {
-								input.params[0]
-							}
-							else {
-								// invalid cursor down command
-								return
-							}
-						}
-					})!
-					self.handler.vt(.carriage_return, ActionVoid{})!
+					val := match input.params.len {
+						0 { u16(1) }
+						1 { input.params[0] }
+						else { return }
+					}
+					self.emit_cursor_up(val)!
+					self.emit_carriage_return()!
 				}
 				else {
 					// ignoring unimplemented CSI F with intermediates
@@ -1777,31 +1871,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`H`, `f` {
 			match input.intermediates.len {
 				0 {
-					pos := match input.params.len {
-						0 {
-							ActionCursorPos{
-								row: 1
-								col: 1
-							}
-						}
-						1 {
-							ActionCursorPos{
-								row: input.params[0]
-								col: 1
-							}
-						}
-						2 {
-							ActionCursorPos{
-								row: input.params[0]
-								col: input.params[1]
-							}
-						}
-						else {
-							// invalid CUP command
-							return
-						}
+					match input.params.len {
+						0 { self.emit_cursor_pos(1, 1)! }
+						1 { self.emit_cursor_pos(input.params[0], 1)! }
+						2 { self.emit_cursor_pos(input.params[0], input.params[1])! }
+						else { return }
 					}
-					self.handler.vt(.cursor_pos, pos)!
 				}
 				else {
 					// ignoring unimplemented CSI H with intermediates
@@ -1813,18 +1888,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`I` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.horizontal_tab, match input.params.len {
-						0 {
-							u16(1)
-						}
-						1 {
-							input.params[0]
-						}
-						else {
-							// invalid horizontal tab command
-							return
-						}
-					})!
+					val := match input.params.len {
+						0 { u16(1) }
+						1 { input.params[0] }
+						else { return }
+					}
+					self.emit_horizontal_tab(val)!
 				}
 				else {
 					// ignoring unimplemented CSI I with intermediates
