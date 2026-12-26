@@ -7,26 +7,41 @@ module datastruct
 // Ghostty uses std.SegmentedList for pointer stability. V arrays may relocate,
 // so the direct equivalent is an array of individually stable heap pointers.
 // This is not thread safe.
+pub struct SegmentedPoolStats {
+pub:
+	total_items     uint
+	available_items uint
+	in_use_items    uint
+	slab_count      uint
+}
+
 pub struct SegmentedPool[T] {
 mut:
 	i         uint
 	available uint
 	values    []&T
+	slabs     [][]T
 }
 
 pub fn SegmentedPool.init[T](prealloc uint) SegmentedPool[T] {
+	if prealloc == 0 {
+		return SegmentedPool[T]{}
+	}
 	mut values := []&T{cap: int(prealloc)}
-	for _ in 0 .. int(prealloc) {
-		values << $new(T)
+	mut slab := []T{len: int(prealloc)}
+	for i in 0 .. int(prealloc) {
+		values << unsafe { &slab[i] }
 	}
 	return SegmentedPool[T]{
 		available: prealloc
 		values:    values
+		slabs:     [slab]
 	}
 }
 
 pub fn (mut self SegmentedPool[T]) deinit() {
 	self.values = []&T{}
+	self.slabs = [][]T{}
 	self.i = 0
 	self.available = 0
 }
@@ -52,9 +67,14 @@ pub fn (mut self SegmentedPool[T]) get_grow() !&T {
 
 fn (mut self SegmentedPool[T]) grow() {
 	old_len := self.values.len
-	for _ in 0 .. old_len {
-		self.values << $new(T)
+	if old_len == 0 {
+		return
 	}
+	mut slab := []T{len: old_len}
+	for i in 0 .. old_len {
+		self.values << unsafe { &slab[i] }
+	}
+	self.slabs << slab
 	self.i = uint(old_len)
 	self.available = uint(old_len)
 }
@@ -64,4 +84,15 @@ fn (mut self SegmentedPool[T]) grow() {
 pub fn (mut self SegmentedPool[T]) put() {
 	self.available++
 	assert self.available <= uint(self.values.len)
+}
+
+pub fn (self &SegmentedPool[T]) stats() SegmentedPoolStats {
+	total := uint(self.values.len)
+	in_use := if total >= self.available { total - self.available } else { uint(0) }
+	return SegmentedPoolStats{
+		total_items:     total
+		available_items: self.available
+		in_use_items:    in_use
+		slab_count:      uint(self.slabs.len)
+	}
 }

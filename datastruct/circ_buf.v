@@ -1,6 +1,7 @@
 module datastruct
 
-import fastmem
+@[noalloc]
+fn C.memcpy(dest voidptr, source voidptr, length uint) voidptr
 
 // CircBufDirection selects iteration from the oldest or newest value.
 pub enum CircBufDirection as u8 {
@@ -65,9 +66,19 @@ pub fn (mut self CircBuf[T]) append_assume_capacity(value T) {
 }
 
 pub fn (mut self CircBuf[T]) append_slice_assume_capacity(values []T) {
+	if values.len == 0 {
+		return
+	}
 	mut slices := self.get_ptr_slice(self.len(), values.len)
-	fastmem.copy(mut slices.first, values[..slices.first.len])
-	fastmem.copy(mut slices.second, values[slices.first.len..])
+	unsafe {
+		if slices.first.len > 0 {
+			C.memcpy(slices.first.data, values.data, uint(slices.first.len) * uint(sizeof(T)))
+		}
+		if slices.second.len > 0 {
+			C.memcpy(slices.second.data, &u8(values.data) + uint(slices.first.len) * uint(sizeof(T)),
+				uint(slices.second.len) * uint(sizeof(T)))
+		}
+	}
 }
 
 pub fn (mut self CircBuf[T]) clear() {
@@ -106,13 +117,20 @@ pub fn (mut self CircBuf[T]) ensure_unused_capacity(amount int) {
 // to zero before reallocating so its order is retained across a wrap.
 pub fn (mut self CircBuf[T]) resize(size int) {
 	assert size >= 0
-	self.rotate_to_zero()
 	previous_len := self.len()
 	previous_capacity := self.storage.len
 	mut storage := []T{len: size, init: self.default_value}
 	copy_len := if previous_capacity < size { previous_capacity } else { size }
-	for i in 0 .. copy_len {
-		storage[i] = self.storage[i]
+	if self.tail == 0 {
+		for i in 0 .. copy_len {
+			storage[i] = self.storage[i]
+		}
+	} else {
+		for i in 0 .. copy_len {
+			storage[i] = self.storage[(self.tail + i) % previous_capacity]
+		}
+		self.head = previous_len % previous_capacity
+		self.tail = 0
 	}
 	self.storage = storage
 
@@ -122,18 +140,28 @@ pub fn (mut self CircBuf[T]) resize(size int) {
 	}
 }
 
-// rotate_to_zero aligns the oldest element with storage index zero.
+fn (mut self CircBuf[T]) reverse_range(start int, end int) {
+	mut lo := start
+	mut hi := end - 1
+	for lo < hi {
+		tmp := self.storage[lo]
+		self.storage[lo] = self.storage[hi]
+		self.storage[hi] = tmp
+		lo++
+		hi--
+	}
+}
+
+// rotate_to_zero aligns the oldest element with storage index zero in place.
 pub fn (mut self CircBuf[T]) rotate_to_zero() {
 	if self.tail == 0 {
 		return
 	}
 	length := self.len()
 	capacity := self.storage.len
-	mut storage := []T{len: capacity, init: self.default_value}
-	for i in 0 .. capacity {
-		storage[i] = self.storage[(self.tail + i) % capacity]
-	}
-	self.storage = storage
+	self.reverse_range(0, self.tail)
+	self.reverse_range(self.tail, capacity)
+	self.reverse_range(0, capacity)
 	self.head = length % capacity
 	self.tail = 0
 }

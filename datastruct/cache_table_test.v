@@ -102,3 +102,20 @@ fn test_u64_cache_table_clear() {
 	assert table.count() == 0
 	assert table.get(1) == none
 }
+
+fn test_u64_cache_table_churn_and_promotion() {
+	mut table := U64CacheTable.init_with_buckets[int](16)
+	for i in 0 .. 2000 {
+		_ = table.put(u64(i), i * 3)
+		if i >= 10 {
+			_ = table.get(u64(i - 1))
+			_ = table.get(u64(i - 2))
+		}
+	}
+	// Each of the 16 buckets holds at most 8 entries (128 total).
+	assert table.count() == 128
+	assert table.get(1999)? == 1999 * 3
+	assert table.get(0) == none
+	table.clear()
+	assert table.count() == 0
+}

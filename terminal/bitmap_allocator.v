@@ -137,6 +137,7 @@ fn (mut self BitmapAllocator) reset() {
 // bytes_required returns the number of bytes required to allocate n elements
 // of size element_size. This accounts for the chunk size alignment used by
 // the bitmap allocator.
+@[noalloc]
 pub fn (self &BitmapAllocator) bytes_required(element_size uint, n uint) uint {
 	byte_count := element_size * n
 	return align_forward(byte_count, uint(self.chunk_size))
@@ -194,6 +195,7 @@ pub fn (mut self BitmapAllocator) release(start uint, n_bytes uint) {
 }
 
 // capacity_bytes returns the total capacity in bytes.
+@[noalloc]
 pub fn (self &BitmapAllocator) capacity_bytes() uint {
 	return uint(self.bitmaps.len) * bitmap_bit_size * uint(self.chunk_size)
 }
@@ -348,6 +350,7 @@ fn find_free_chunks(mut bitmaps []u64, n uint) ?uint {
 }
 
 // align_forward aligns val up to the given alignment.
+@[noalloc]
 fn align_forward(val uint, alignment uint) uint {
 	if alignment == 0 {
 		return val
@@ -356,11 +359,13 @@ fn align_forward(val uint, alignment uint) uint {
 }
 
 // div_ceil divides a by b, rounding up.
+@[noalloc]
 fn div_ceil(a uint, b uint) uint {
 	return a / b + uint(a % b != 0)
 }
 
 // min_usize returns the smaller of two usize values.
+@[noalloc]
 fn min_usize(a uint, b uint) uint {
 	if a < b {
 		return a
