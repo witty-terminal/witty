@@ -170,6 +170,29 @@ pub fn (mut self Overlay) reset() {
 	self.surface.clear(0)
 }
 
+// content_hash computes a lightweight FNV-1a hash of the overlay dimensions,
+// enabled features, and rasterized pixels for clean-frame skip detection.
+pub fn (self &Overlay) content_hash(features []OverlayFeature) u64 {
+	mut h := u64(0xcbf29ce484222325)
+	h ^= u64(self.surface.width)
+	h *= 0x100000001b3
+	h ^= u64(self.surface.height)
+	h *= 0x100000001b3
+	h ^= u64(self.cell_size.width)
+	h *= 0x100000001b3
+	h ^= u64(self.cell_size.height)
+	h *= 0x100000001b3
+	for f in features {
+		h ^= u64(f) + 1
+		h *= 0x100000001b3
+	}
+	for pixel in self.surface.pixels {
+		h ^= u64(pixel)
+		h *= 0x100000001b3
+	}
+	return if h == 0 { u64(1) } else { h }
+}
+
 // Apply the given features to this overlay. This will draw on top of
 // any pre-existing content in the overlay.
 pub fn (mut self Overlay) apply_features(state &terminal.RenderState, features []OverlayFeature) {

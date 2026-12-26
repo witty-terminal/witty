@@ -1157,3 +1157,92 @@ fn test_software_fallback_framebuffer_lifecycle() ! {
 	assert fb.pixels.len == 0
 	assert fb.rgba.len == 0
 }
+
+struct MockInspectorOverlayHost {
+	bridge   InspectorOverlayBridge
+mut:
+	features []OverlayFeature
+}
+
+fn mock_inspector_overlay_features(ptr voidptr) []OverlayFeature {
+	host := unsafe { &MockInspectorOverlayHost(ptr) }
+	return host.features.clone()
+}
+
+fn test_search_matches_dirty_invalidates_clean_frame_skip() ! {
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
+	defer { term.deinit() }
+	state := RenderState{
+		mutex:     sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+	mut render := Renderer{
+		images: ImageRenderState.empty()
+	}
+
+	render.update_frame(&state, true)!
+	assert render.cells_rebuilt
+	render.cells_rebuilt = false
+
+	// Clean frame skips rebuild.
+	render.update_frame(&state, true)!
+	assert !render.cells_rebuilt
+
+	// Marking search_matches_dirty on an otherwise clean terminal must NOT skip.
+	render.search_matches_dirty = true
+	render.update_frame(&state, true)!
+	assert !render.search_matches_dirty
+	assert render.cells_rebuilt
+}
+
+fn test_open_inspector_overlay_updates_invalidate_clean_frame_skip() ! {
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
+	defer { term.deinit() }
+	mut host := MockInspectorOverlayHost{
+		bridge:   InspectorOverlayBridge{
+			overlay_features_fn: mock_inspector_overlay_features
+		}
+		features: [.semantic_prompts]
+	}
+	mut state := RenderState{
+		mutex:     sync.new_mutex()
+		terminal_: &term
+		inspector: voidptr(&host)
+	}
+	defer { state.mutex.destroy() }
+	mut render := Renderer{
+		images: ImageRenderState.empty()
+		size:   Size{
+			screen: ScreenSize{ width: 40, height: 32 }
+			cell:   CellSize{ width: 10, height: 16 }
+		}
+	}
+
+	// Open overlay on frame 1.
+	render.update_frame(&state, true)!
+	assert render.cells_rebuilt
+	assert render.overlay != none
+	assert render.last_overlay_hash != 0
+	render.cells_rebuilt = false
+
+	// Unchanged open overlay skips clean frame.
+	render.update_frame(&state, true)!
+	assert !render.cells_rebuilt
+
+	// Changing overlay features while overlay stays open (overlay_active == true
+	// on both frames) must invalidate clean-frame skip and update overlay hash.
+	prev_hash := render.last_overlay_hash
+	host.features = [.semantic_prompts, .highlight_hyperlinks]
+	render.update_frame(&state, true)!
+	assert render.cells_rebuilt
+	assert render.last_overlay_hash != prev_hash
+	render.cells_rebuilt = false
+
+	// Closing the overlay must also invalidate clean-frame skip.
+	host.features = []
+	render.update_frame(&state, true)!
+	assert render.cells_rebuilt
+	assert render.overlay == none
+	assert render.last_overlay_hash == 0
+}
