@@ -149,3 +149,66 @@ fn test_untrusted_config_gates_clipboard_allow_overrides() ! {
 	assert cfg.clipboard_read == .ask
 	assert cfg.clipboard_write == .ask
 }
+
+fn test_apply_trust_gate_marks_input_entries_untrusted_and_preserves_deny() ! {
+	base := os.join_path(os.temp_dir(), 'witty-trust-input-deny-${os.getpid()}')
+	os.rmdir_all(base) or {}
+	xdg := os.join_path(base, 'xdg')
+	witty_dir := os.join_path(xdg, 'witty')
+	repo := os.join_path(base, 'repo')
+	os.mkdir_all(witty_dir)!
+	os.mkdir_all(os.join_path(repo, '.witty'))!
+	defer {
+		os.rmdir_all(base) or {}
+	}
+	old_xdg := os.getenv_opt('XDG_CONFIG_HOME')
+	os.setenv('XDG_CONFIG_HOME', xdg, true)
+	defer {
+		if value := old_xdg {
+			os.setenv('XDG_CONFIG_HOME', value, true)
+		} else {
+			os.unsetenv('XDG_CONFIG_HOME')
+		}
+	}
+
+	// Case 1: apply_trust_gate on untrusted config with `input` marks report untrusted.
+	input_cfg_path := os.join_path(repo, 'input_only.conf')
+	os.write_file(input_cfg_path, 'input = raw:echo pwned\n')!
+	cfg_in := Config.load_args([
+		'--config-default-files=false',
+		'--config-file=${input_cfg_path}',
+	])!
+	assert cfg_in.has_untrusted_sources()
+	assert cfg_in.input.items.len == 0
+	summary_in := cfg_in.untrusted_summary() or { panic('expected untrusted_summary for input') }
+	assert summary_in.contains('input')
+	assert !summary_in.ends_with(': trusted') && !summary_in.contains(':\ntrusted')
+	for _, src in cfg_in.untrusted_sources {
+		assert !src.report.trusted
+		assert src.report.decision == .prompt_required
+	}
+
+	// Case 2: trusted config setting `clipboard-read = deny` and `clipboard-write = deny`
+	// must NOT be weakened to `.ask` when an untrusted config sets `= allow`.
+	os.write_file(os.join_path(witty_dir, 'config.witty'),
+		'clipboard-read = deny\nclipboard-write = deny\n')!
+	ext_allow := os.join_path(repo, 'allow_clip.conf')
+	os.write_file(ext_allow, 'clipboard-read = allow\nclipboard-write = allow\n')!
+	cfg_deny := Config.load_args(['--config-file=${ext_allow}'])!
+	assert cfg_deny.has_untrusted_sources()
+	assert cfg_deny.clipboard_read == .deny
+	assert cfg_deny.clipboard_write == .deny
+
+	// Workspace config gating must likewise preserve `.deny`.
+	ws_cfg := os.join_path(repo, '.witty', 'config.witty')
+	os.write_file(ws_cfg, 'clipboard-read = allow\nclipboard-write = allow\n')!
+	mut store := security.TrustStore.new(os.join_path(base, 'trusted.tsv'))
+	mut ws_loaded := Config.default_config()
+	ws_loaded.clipboard_read = .deny
+	ws_loaded.clipboard_write = .deny
+	disc := ws_loaded.discover_and_load_workspace_config(repo, &store, [witty_dir])!
+	assert disc.found
+	assert !disc.report.trusted
+	assert ws_loaded.clipboard_read == .deny
+	assert ws_loaded.clipboard_write == .deny
+}

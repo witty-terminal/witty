@@ -113,14 +113,15 @@ $if !windows && !vinix ? {
 			C.witty_ipc_signal_stop_pipe(app.ipc_server.stop_write_fd)
 		}
 		if app.ipc_server.server_fd >= 0 {
-			fd := app.ipc_server.server_fd
-			app.ipc_server.server_fd = -1
-			C.shutdown(fd, C.SHUT_RDWR)
-			os.fd_close(fd)
+			C.shutdown(app.ipc_server.server_fd, C.SHUT_RDWR)
 		}
 		if worker := app.ipc_server.worker {
 			worker.wait()
 			app.ipc_server.worker = none
+		}
+		if app.ipc_server.server_fd >= 0 {
+			os.fd_close(app.ipc_server.server_fd)
+			app.ipc_server.server_fd = -1
 		}
 		if app.ipc_server.stop_read_fd >= 0 {
 			os.fd_close(app.ipc_server.stop_read_fd)

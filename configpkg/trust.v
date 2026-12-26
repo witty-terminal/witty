@@ -328,10 +328,10 @@ fn (mut c Config) gate_sensitive_fields_from_untrusted(fields ParsedTrustFields)
 	if fields.input_entries > 0 {
 		c.input = RepeatableReadableIO{}
 	}
-	if fields.clipboard_read_allow {
+	if fields.clipboard_read_allow && c.clipboard_read != .deny {
 		c.clipboard_read = .ask
 	}
-	if fields.clipboard_write_allow {
+	if fields.clipboard_write_allow && c.clipboard_write != .deny {
 		c.clipboard_write = .ask
 	}
 	for env_key in fields.env_keys {
@@ -343,12 +343,36 @@ fn (mut c Config) gate_sensitive_fields_from_untrusted(fields ParsedTrustFields)
 	}
 }
 
+// trusted_clipboard_deny_flags inspects all trusted loaded sources to determine
+// whether a trusted config explicitly set clipboard-read=deny or
+// clipboard-write=deny prior to untrusted overrides.
+fn (c &Config) trusted_clipboard_deny_flags(store &security.TrustStore, trusted_roots []string) (bool, bool) {
+	mut trusted_cfg := Config.default_config()
+	mut paths := c.loaded_sources.keys()
+	paths.sort()
+	for raw_path in paths {
+		content := c.loaded_sources[raw_path] or { continue }
+		canon_path := security.canonicalize_path(raw_path) or { raw_path }
+		is_trusted_source := security.is_path_within_trusted_roots(canon_path, trusted_roots)
+			|| store.is_path_trusted(canon_path)
+			|| store.is_config_trusted(canon_path, content)
+		if !is_trusted_source {
+			continue
+		}
+		trusted_cfg.load_string_with_path(content.bytestr(), canon_path)
+	}
+	return trusted_cfg.clipboard_read == .deny, trusted_cfg.clipboard_write == .deny
+}
+
 // apply_trust_gate checks all file sources loaded into Config against store
 // and trusted_roots, stripping sensitive overrides from untrusted sources.
 pub fn (mut c Config) apply_trust_gate(store &security.TrustStore, trusted_roots []string) []UntrustedConfigSource {
 	mut gated := []UntrustedConfigSource{}
 	mut paths := c.loaded_sources.keys()
 	paths.sort()
+	mut checked_trusted_deny := false
+	mut trusted_read_deny := false
+	mut trusted_write_deny := false
 	for raw_path in paths {
 		content := c.loaded_sources[raw_path] or { continue }
 		canon_path := security.canonicalize_path(raw_path) or { raw_path }
@@ -360,9 +384,16 @@ pub fn (mut c Config) apply_trust_gate(store &security.TrustStore, trusted_roots
 		fields := parse_trust_fields(canon_path, content)
 		input := build_trust_input_from_fields(canon_path, content, false, fields)
 		mut report := security.validate_config_trust(input, store, trusted_roots)
-		if (fields.clipboard_read_allow || fields.clipboard_write_allow) && report.trusted
+		if (fields.input_entries > 0 || fields.clipboard_read_allow || fields.clipboard_write_allow)
 			&& !store.is_config_trusted(canon_path, content) {
 			mut issues := report.issues.clone()
+			if fields.input_entries > 0 {
+				issues << security.UntrustedConfigIssue{
+					key:    'input'
+					value:  '${fields.input_entries} entries'
+					reason: 'untrusted config cannot inject startup PTY input without approval'
+				}
+			}
 			if fields.clipboard_read_allow {
 				issues << security.UntrustedConfigIssue{
 					key:    'clipboard-read'
@@ -386,6 +417,19 @@ pub fn (mut c Config) apply_trust_gate(store &security.TrustStore, trusted_roots
 		if report.trusted && fields.input_entries == 0 && !fields.clipboard_read_allow
 			&& !fields.clipboard_write_allow {
 			continue
+		}
+		if fields.clipboard_read_allow || fields.clipboard_write_allow {
+			if !checked_trusted_deny {
+				trusted_read_deny, trusted_write_deny = c.trusted_clipboard_deny_flags(store,
+					trusted_roots)
+				checked_trusted_deny = true
+			}
+			if fields.clipboard_read_allow && trusted_read_deny {
+				c.clipboard_read = .deny
+			}
+			if fields.clipboard_write_allow && trusted_write_deny {
+				c.clipboard_write = .deny
+			}
 		}
 		c.gate_sensitive_fields_from_untrusted(fields)
 		src := UntrustedConfigSource{
