@@ -3,6 +3,7 @@
 #define WITTY_LIB_C_ALLOCATOR_H
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
 #if defined(__APPLE__)
 /* V's generated C can suppress the SDK's typed malloc declarations. */
 extern size_t malloc_size(const void *ptr);
@@ -64,6 +65,10 @@ static size_t witty_c_aligned_size(void *ptr) {
     (void)raw; (void)delta;
     return 0;
 #endif
+}
+
+static inline void witty_memfill(void *p, int val, size_t n) {
+    if (p && n) memset(p, val, n);
 }
 
 /* Decommits OS pages strictly inside [ptr + page, align_down(ptr + len, page))

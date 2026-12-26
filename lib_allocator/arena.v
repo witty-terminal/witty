@@ -260,11 +260,14 @@ pub fn (mut self ArenaAllocator) free_bytes(memory voidptr, memory_len uint) {
 }
 
 @[noalloc]
+fn C.witty_memfill(voidptr, int, uint)
+
+@[noalloc]
 pub fn (mut self ArenaAllocator) zero_payloads() {
 	mut it := self.first
 	for !isnil(it) {
-		unsafe { vmemset(voidptr(uint(it) + sizeof(ArenaBufNode)), 0,
-			int(it.data - sizeof(ArenaBufNode))) }
+		unsafe { C.witty_memfill(voidptr(uint(it) + sizeof(ArenaBufNode)), 0,
+			it.data - sizeof(ArenaBufNode)) }
 		it = it.next
 	}
 }

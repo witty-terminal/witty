@@ -1,7 +1,6 @@
 module datastruct
 
-@[noalloc]
-fn C.memcpy(dest voidptr, source voidptr, length uint) voidptr
+import fastmem
 
 // CircBufDirection selects iteration from the oldest or newest value.
 pub enum CircBufDirection as u8 {
@@ -72,10 +71,10 @@ pub fn (mut self CircBuf[T]) append_slice_assume_capacity(values []T) {
 	mut slices := self.get_ptr_slice(self.len(), values.len)
 	unsafe {
 		if slices.first.len > 0 {
-			C.memcpy(slices.first.data, values.data, uint(slices.first.len) * uint(sizeof(T)))
+			fastmem.copy_raw(slices.first.data, values.data, uint(slices.first.len) * uint(sizeof(T)))
 		}
 		if slices.second.len > 0 {
-			C.memcpy(slices.second.data, &u8(values.data) + uint(slices.first.len) * uint(sizeof(T)),
+			fastmem.copy_raw(slices.second.data, &u8(values.data) + uint(slices.first.len) * uint(sizeof(T)),
 				uint(slices.second.len) * uint(sizeof(T)))
 		}
 	}
