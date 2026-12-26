@@ -7,7 +7,7 @@ Run this probe on Linux with an installed [Ghostty release](https://ghostty.org/
 The probe works with debug and release builds. This command builds Witty with the settings used by the on-demand parity workflow. The HiDPI probe also uses `xrdb`.
 
 ```sh
-bash .github/scripts/install-ui.sh
+v run .github/scripts/install_ui.vsh
 VFLAGS='-cc clang -nocache' v -path "$PWD|@vlib|@vmodules" run tools/build install \
   -Doptimize=ReleaseSafe --prefix "$PWD/.witty-build/render-parity-witty"
 ```
@@ -54,7 +54,7 @@ The regular Linux CI build checks the initial PTY and a full-width colored erase
 The [Linux render parity workflow](../../../.github/workflows/render-parity.yml) runs on demand in GitHub Actions. It builds Witty on Ubuntu 26.04, verifies and installs the pinned Ghostty 1.4.0 reference package, and uploads the screenshots, logs, and report. On Ubuntu 26.04 with the capture dependencies installed, the same script can compare an existing Witty build locally.
 
 ```sh
-bash .github/scripts/linux-render-parity.sh \
+v run .github/scripts/linux_render_parity.vsh \
   .witty-build/render-parity-witty/bin/witty .witty-build/render-parity/ubuntu-26-hidpi --scale 2
 ```
 

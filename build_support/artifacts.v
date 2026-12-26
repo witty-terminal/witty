@@ -454,7 +454,7 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 			return err
 		}
 	} else {
-		checked_process(d.cfg.root, ['bash', '.github/scripts/install-ui.sh'])!
+		checked_process(d.cfg.root, [d.cfg.compiler, 'run', '.github/scripts/install_ui.vsh'])!
 	}
 	defer {
 		if d.cfg.target.os == 'vinix' { os.rmdir_all(d.vinix_module_dir()) or {} }
