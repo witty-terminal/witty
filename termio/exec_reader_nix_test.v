@@ -1,6 +1,7 @@
 module termio
 
 import configpkg
+import internal_os
 import renderer
 import sync
 import terminal
@@ -217,7 +218,7 @@ fn test_thread_main_posix_multi_batch_pipe_integrity() ! {
 		}
 
 		quit_byte := u8(1)
-		_ = C.write(quit_pipe[1], &quit_byte, 1)
+		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
 		reader.wait()
 		C.close(data_pipe[0])
 		C.close(quit_pipe[1])
@@ -231,5 +232,120 @@ fn test_thread_main_posix_multi_batch_pipe_integrity() ! {
 		for idx, want in expected {
 			assert lines[idx] == want
 		}
+	}
+}
+
+fn test_process_output_batch_releases_mutex_between_slices_under_contention() ! {
+	$if !windows ? {
+		mut probe := BatchWakeupProbe{}
+		mut loop := xev.Loop.init(xev.Options{})!
+		defer { loop.deinit() }
+		mut wakeup := xev.Async.init()!
+		defer { wakeup.deinit() }
+		c := &xev.Completion{}
+		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
+
+		mut tio := Termio{}
+		tio.init(make_batch_nix_termio_opts(wakeup))!
+		defer { tio.deinit() }
+
+		// Build a 1 MiB SGR+ASCII payload spanning multiple 32 KiB lock slices
+		// and verify vt_set_attribute + slice handoff preserve exact grid state
+		// while a concurrent RenderState reader acquires the mutex repeatedly.
+		mut payload := []u8{cap: 1024 * 1024}
+		line := '\x1b[38;2;12;34;56mchunk-row-0123456789abcdef0123456789abcdef\x1b[0m\r\n'
+		for payload.len < 960 * 1024 {
+			payload << line.bytes()
+		}
+		payload << '\x1b[2J\x1b[1;1H\x1b[38;2;99;144;210mSLICE_OK'.bytes()
+
+		mut stop_reader := false
+		stop_ptr := &stop_reader
+		mut updates := 0
+		updates_ptr := &updates
+
+		render_thr := spawn fn (tio_ptr &Termio, stop_p &bool, upd_p &int) {
+			mut rs := terminal.RenderState{}
+			defer { rs.deinit() }
+			mut tio_mut := unsafe { tio_ptr }
+			for !unsafe { *stop_p } {
+				tio_mut.renderer_state.mutex.lock()
+				rs.update(mut tio_mut.terminal)
+				tio_mut.renderer_state.mutex.unlock()
+				unsafe { (*upd_p)++ }
+				time.sleep(200 * time.microsecond)
+			}
+		}(&tio, stop_ptr, updates_ptr)
+
+		tio.process_output_batch(payload)
+		unsafe { *stop_ptr = true }
+		render_thr.wait()
+
+		loop.run(.no_wait)!
+		assert probe.count == 1
+		assert updates >= 1
+		assert tio.terminal.plain_string()! == 'SLICE_OK'
+		rgb := read_cell_fg_rgb(&tio.terminal, 0, 0) or {
+			assert false, 'expected RGB foreground from vt_set_attribute'
+			return
+		}
+		assert rgb == terminal.RGB{
+			r: 99
+			g: 144
+			b: 210
+		}
+	}
+}
+
+fn test_thread_main_posix_ring_handles_interactive_burst_and_eof() ! {
+	$if !windows ? {
+		mut probe := BatchWakeupProbe{}
+		mut loop := xev.Loop.init(xev.Options{})!
+		defer { loop.deinit() }
+		mut wakeup := xev.Async.init()!
+		defer { wakeup.deinit() }
+		c := &xev.Completion{}
+		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
+
+		mut tio := Termio{}
+		tio.init(make_batch_nix_termio_opts(wakeup))!
+		defer { tio.deinit() }
+
+		mut data_pipe := [2]i32{}
+		mut quit_pipe := [2]i32{}
+		assert C.pipe(&data_pipe[0]) == 0
+		assert C.pipe(&quit_pipe[0]) == 0
+
+		reader := spawn thread_main_posix(data_pipe[0], quit_pipe[0], &tio)
+
+		// Send a single small interactive burst and verify the consumer drains
+		// and wakes the renderer immediately without waiting for more data.
+		msg := 'echo-ready'
+		pipe_write_all(data_pipe[1], msg.bytes())
+
+		mut saw_ready := false
+		deadline := time.now().add(5 * time.second)
+		for time.now() < deadline {
+			loop.run(.no_wait)!
+			tio.renderer_state.mutex.lock()
+			txt := tio.terminal.plain_string() or { '' }
+			tio.renderer_state.mutex.unlock()
+			if txt == msg && probe.count >= 1 {
+				saw_ready = true
+				break
+			}
+			time.sleep(2 * time.millisecond)
+		}
+		assert saw_ready
+
+		// Now close data_pipe[1] so thread_main_posix sees EOF+POLLHUP and exits
+		// first, then signal quit_pipe[1] to verify SIGPIPE-safe shutdown.
+		C.close(data_pipe[1])
+		time.sleep(20 * time.millisecond)
+		quit_byte := u8(1)
+		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
+		reader.wait()
+		C.close(data_pipe[0])
+		C.close(quit_pipe[1])
 	}
 }

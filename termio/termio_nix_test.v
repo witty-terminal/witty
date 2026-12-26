@@ -124,3 +124,24 @@ fn test_exec_termios_timer_stops_unfocused_and_restarts_on_focus() ! {
 	tio.backend.focus_gained(mut td, true)!
 	assert td.backend.exec.termios_timer_c.state() == .active
 }
+
+fn test_exec_termios_timer_backs_off_when_idle() {
+	now := i64(10_000_000_000)
+	mut exec := ExecThreadData{
+		termios_last_activity_ns: now - 5_000_000_000
+		termios_idle_ticks:       0
+	}
+	// First ticks stay responsive (200 ms).
+	assert exec_termios_poll_interval_ms(&exec, now) == u64(termios_poll_ms)
+
+	// Recent activity within the 2 s window stays at 200 ms even after idle ticks.
+	exec.termios_idle_ticks = 5
+	exec.termios_last_activity_ns = now - 500_000_000
+	assert exec_termios_poll_interval_ms(&exec, now) == u64(termios_poll_ms)
+
+	// Beyond the activity window, polling backs off to <= 1 wakeup/s (1000 ms).
+	exec.termios_last_activity_ns = now - 3_000_000_000
+	interval := exec_termios_poll_interval_ms(&exec, now)
+	assert interval >= 1000
+	assert interval == u64(termios_poll_idle_ms)
+}

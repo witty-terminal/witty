@@ -21,3 +21,16 @@ fn test_pipe_returns_distinct_fds() {
 	assert C.read(fds[0], &received, 1) == 1
 	assert received == byte
 }
+
+fn test_pipe_write_nosigpipe_returns_epipe_without_crashing() {
+	fds := pipe() or { panic(err) }
+	os.fd_close(fds[0])
+	defer {
+		os.fd_close(fds[1])
+	}
+
+	byte := u8(`x`)
+	n := pipe_write_nosigpipe(fds[1], &byte, 1)
+	assert n < 0
+	assert C.errno == C.EPIPE
+}

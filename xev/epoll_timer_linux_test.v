@@ -157,3 +157,21 @@ fn test_epoll_timer_watcher_timer_cancel() ! {
 	assert canceled
 	assert cancel_confirm
 }
+
+fn test_epoll_timer_wait_ms_rounds_up_sub_millisecond_deltas() {
+	now := Timespec{
+		tv_sec:  10
+		tv_nsec: 400_000
+	}
+	same_ms_future := Timespec{
+		tv_sec:  10
+		tv_nsec: 900_000
+	}
+	cross_sec_future := Timespec{
+		tv_sec:  11
+		tv_nsec: 100_000
+	}
+	assert epoll_timer_wait_ms(now, now) == 0
+	assert epoll_timer_wait_ms(now, same_ms_future) == 1
+	assert epoll_timer_wait_ms(now, cross_sec_future) == 1000
+}

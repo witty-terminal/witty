@@ -42,11 +42,11 @@ pub fn thread_main_windows(fd pty.Fd, quit internal_os.PipeFd, io &Termio) {
 	}
 	defer { if io != unsafe { nil } { crash.clear_thread_state() } }
 	mut tio := unsafe { io }
-	mut buf := [1024]u8{}
+	mut buf := []u8{len: 65536}
 	for {
 		for {
 			mut n := u32(0)
-			if !C.ReadFile(fd, &buf[0], 1024, &n, unsafe { nil }) {
+			if !C.ReadFile(fd, &buf[0], u32(buf.len), &n, unsafe { nil }) {
 				code := C.GetLastError()
 				if code == 995 { break } // ERROR_OPERATION_ABORTED
 				if code in [38, 109, 232] { return } // EOF or closed pipe
@@ -55,7 +55,7 @@ pub fn thread_main_windows(fd pty.Fd, quit internal_os.PipeFd, io &Termio) {
 			}
 			if n == 0 { return }
 			if tio != unsafe { nil } {
-				tio.process_output(unsafe { buf[..int(n)].clone() })
+				tio.process_output_batch(unsafe { (&buf[0]).vbytes(int(n)) })
 			}
 		}
 		mut quit_bytes := u32(0)

@@ -22,8 +22,12 @@ import xev
 
 const log_tag = 'io_exec'
 
-// The termios poll rate in milliseconds.
+// Adaptive termios polling intervals in milliseconds: responsive (200 ms)
+// immediately after focus or PTY write activity, backing off to 1000 ms
+// (<= 1 wakeup/s) when steady-state idle.
 const termios_poll_ms = 200
+const termios_poll_idle_ms = 1000
+const termios_activity_window_ns = i64(2_000_000_000)
 
 // PtyFds holds the read and write file descriptors returned on subprocess start.
 pub struct PtyFds {
@@ -226,7 +230,7 @@ pub fn (mut self Exec) thread_exit(mut td ThreadData) {
 		}
 	} $else {
 		quit_byte := [u8(`x`)]
-		if C.write(exec.read_thread_pipe, quit_byte.data, 1) < 0 {
+		if internal_os.pipe_write_nosigpipe(exec.read_thread_pipe, quit_byte.data, 1) < 0 {
 			if C.errno != C.EPIPE {
 				log.warn('error writing to read thread quit pipe err=${os.posix_get_error_msg(C.errno)}')
 			}
@@ -257,6 +261,8 @@ pub fn (mut self Exec) focus_gained(mut td ThreadData, focused bool) ! {
 		// if we don't set this unconditionally the timer will end on
 		// the next iteration.
 		execdata.termios_timer_running = true
+		execdata.termios_last_activity_ns = i64(time.sys_mono_now())
+		execdata.termios_idle_ticks = 0
 
 		// If we're focused, we want to start our termios timer. We
 		// only do this if it isn't already running. We use the termios
@@ -299,6 +305,18 @@ fn exec_process_exit(td_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKi
 	return .disarm
 }
 
+@[noalloc]
+fn exec_termios_poll_interval_ms(exec &ExecThreadData, now_ns i64) u64 {
+	if exec.termios_idle_ticks < 2 {
+		return u64(termios_poll_ms)
+	}
+	if exec.termios_last_activity_ns > 0
+		&& (now_ns - exec.termios_last_activity_ns) < termios_activity_window_ns {
+		return u64(termios_poll_ms)
+	}
+	return u64(termios_poll_idle_ms)
+}
+
 fn exec_termios_timer(td_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
 	// log.debug("termios timer fired", .{});
 
@@ -325,6 +343,7 @@ fn exec_termios_timer(td_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorK
 
 	mut td := unsafe { &ThreadData(td_) }
 	mut exec := &td.backend.exec
+	now_ns := i64(time.sys_mono_now())
 
 	$if !windows {
 		// This is kind of hacky but we rebuild a Pty struct to get the
@@ -343,6 +362,8 @@ fn exec_termios_timer(td_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorK
 		if mode != exec.termios_mode {
 			log.debug('termios change mode=${mode}')
 			exec.termios_mode = mode
+			exec.termios_idle_ticks = 0
+			exec.termios_last_activity_ns = now_ns
 
 			// We assume we're in some sort of password input if we're
 			// in canonical mode and not echoing. This is a heuristic.
@@ -362,12 +383,15 @@ fn exec_termios_timer(td_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorK
 				td.surface_mailbox.push(apprt.SurfaceMessagePasswordInput{ value: password_input },
 					datastruct.blocking_queue_forever)
 			}
+		} else if exec.termios_idle_ticks < 255 {
+			exec.termios_idle_ticks += 1
 		}
 	}
 
-	// Repeat the timer
+	// Repeat the timer with adaptive idle backoff.
 	if exec.termios_timer_running {
-		exec.termios_timer.run(mut td.loop, &exec.termios_timer_c, termios_poll_ms, td,
+		interval_ms := exec_termios_poll_interval_ms(exec, now_ns)
+		exec.termios_timer.run(mut td.loop, &exec.termios_timer_c, interval_ms, td,
 			exec_termios_timer)
 	}
 
@@ -382,6 +406,8 @@ pub fn (mut self Exec) queue_write(mut td ThreadData, data []u8, linefeed bool) 
 	if exec.exited {
 		return
 	}
+	exec.termios_last_activity_ns = i64(time.sys_mono_now())
+	exec.termios_idle_ticks = 0
 
 	// We go through and chunk the data if necessary to fit into
 	// our cached buffers that we can queue to the stream.
@@ -494,9 +520,11 @@ pub mut:
 	read_thread_fd   pty.Fd
 
 	// The timer to detect termios state changes.
-	termios_timer         xev.Timer
-	termios_timer_c       xev.Completion
-	termios_timer_running bool = true
+	termios_timer            xev.Timer
+	termios_timer_c          xev.Completion
+	termios_timer_running    bool = true
+	termios_last_activity_ns i64
+	termios_idle_ticks       u8
 
 	// The last known termios mode. Used for change detection
 	// to prevent unnecessary locking of expensive mutexes.
@@ -603,7 +631,9 @@ fn add_executable_to_path(mut env map[string]string, executable string, flatpak 
 	log.debug('appending witty bin to path dir=${exe_dir}')
 
 	// We always set this so that if the shell overwrites the path scripts
-	// still have a way to find the Ghostty binary when running in Ghostty.
+	// still have a way to find the Witty binary when running in Witty.
+	env['WITTY_BIN_DIR'] = exe_dir
+	env['WITTY_BIN_NAME'] = os.base(executable)
 	env['GHOSTTY_BIN_DIR'] = exe_dir
 	env['GHOSTTY_BIN_NAME'] = os.base(executable)
 
@@ -626,9 +656,11 @@ fn add_executable_to_path(mut env map[string]string, executable string, flatpak 
 pub fn Subprocess.init(cfg ExecConfig) !Subprocess {
 	mut env := cfg.env.clone()
 
-	// If we have a resources dir then set our env var
+	// If we have a resources dir then set WITTY_RESOURCES_DIR primary along with
+	// GHOSTTY_RESOURCES_DIR for legacy shell integration compatibility.
 	if dir := cfg.resources_dir {
 		log.info('found Witty resources dir: ${dir}')
+		env['WITTY_RESOURCES_DIR'] = dir
 		env['GHOSTTY_RESOURCES_DIR'] = dir
 	}
 
@@ -982,6 +1014,7 @@ pub fn (mut self Subprocess) resize(grid_size renderer.GridSize, screen_size ren
 }
 
 // clamp_u16 clamps a u32 value to u16 range.
+@[noalloc]
 fn clamp_u16(v u32) u16 {
 	if v > 0xFFFF {
 		return 0xFFFF

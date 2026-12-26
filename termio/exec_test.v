@@ -133,6 +133,8 @@ fn test_add_executable_to_path_appends_once() {
 		'PATH': ['/usr/bin', '/bin'].join(os.path_delimiter)
 	}
 	add_executable_to_path(mut env, '/opt/ghostty/bin/witty', false)
+	assert env['WITTY_BIN_DIR'] == '/opt/ghostty/bin'
+	assert env['WITTY_BIN_NAME'] == 'witty'
 	assert env['GHOSTTY_BIN_DIR'] == '/opt/ghostty/bin'
 	assert env['GHOSTTY_BIN_NAME'] == 'witty'
 	assert env['PATH'] == ['/usr/bin', '/bin', '/opt/ghostty/bin'].join(os.path_delimiter)
@@ -146,6 +148,8 @@ fn test_add_executable_to_path_skips_flatpak_sandbox_binary() {
 		'PATH': ['/usr/bin', '/bin'].join(os.path_delimiter)
 	}
 	add_executable_to_path(mut env, '/app/bin/witty', true)
+	assert 'WITTY_BIN_DIR' !in env
+	assert 'WITTY_BIN_NAME' !in env
 	assert 'GHOSTTY_BIN_DIR' !in env
 	assert 'GHOSTTY_BIN_NAME' !in env
 	assert env['PATH'] == ['/usr/bin', '/bin'].join(os.path_delimiter)
@@ -162,6 +166,7 @@ fn test_subprocess_init_with_resources() {
 
 	if env := sub.env {
 		assert env['TERM'] == 'xterm-witty'
+		assert env['WITTY_RESOURCES_DIR'] == '/tmp/ghostty-resources'
 		assert env['GHOSTTY_RESOURCES_DIR'] == '/tmp/ghostty-resources'
 	}
 }

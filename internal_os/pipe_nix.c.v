@@ -2,6 +2,11 @@ module internal_os
 
 import os
 
+#include "@VMODROOT/internal_os/pipe_nix.h"
+
+@[noalloc]
+fn C.witty_pipe_write_nosigpipe(fd int, buf voidptr, count uint) int
+
 pub type PipeFd = int
 
 // pipe() that works on POSIX systems. This sets CLOEXEC on the file
@@ -39,4 +44,14 @@ pub fn set_cloexec(fd int) ! {
 	if C.fcntl(fd, C.F_SETFD, flags | C.FD_CLOEXEC) < 0 {
 		return os.error_posix()
 	}
+}
+
+// pipe_write_nosigpipe writes up to count bytes to fd without triggering SIGPIPE
+// if the read end is already closed, returning -1 with errno == EPIPE.
+@[noalloc]
+pub fn pipe_write_nosigpipe(fd int, buf voidptr, count int) int {
+	if count <= 0 {
+		return 0
+	}
+	return C.witty_pipe_write_nosigpipe(fd, buf, uint(count))
 }

@@ -58,9 +58,10 @@ const resources_sentinels = $if windows {
 // exists (not all platforms or packages have it). This translates Ghostty's
 // internal_os.resourcesDir.
 //
-// Release builds prefer GHOSTTY_RESOURCES_DIR. Debug builds search beside the
-// current executable first so a newly built Witty does not inherit stale
-// resources from an older parent process.
+// Release builds prefer WITTY_RESOURCES_DIR (with GHOSTTY_RESOURCES_DIR as a
+// legacy read fallback). Debug builds search beside the current executable
+// first so a newly built Witty does not inherit stale resources from an older
+// parent process.
 pub fn resources_dir() ResourcesDir {
 	$if !debug {
 		if env := resources_dir_from_env() {
@@ -82,6 +83,13 @@ pub fn resources_dir() ResourcesDir {
 }
 
 fn resources_dir_from_env() ?ResourcesDir {
+	if dir := os.getenv_opt('WITTY_RESOURCES_DIR') {
+		if dir.len > 0 {
+			return ResourcesDir{
+				app_path: dir
+			}
+		}
+	}
 	if dir := os.getenv_opt('GHOSTTY_RESOURCES_DIR') {
 		if dir.len > 0 {
 			return ResourcesDir{

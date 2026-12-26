@@ -577,21 +577,22 @@ $if macos || ios || freebsd {
 			if wait_rem == 0 {
 				timeout_value = Timespec{}
 			} else if t := self.timers.peek() {
-				// If we have a timer, we want to set the timeout to our next
-				// timer value. If we have no timer, we wait forever.
-
-				// Determine the time in milliseconds.
-				ms_now := u64(self.cached_now.tv_sec) * 1000 +
-					u64(self.cached_now.tv_nsec) / 1_000_000
-				ms_next := u64(t.next.tv_sec) * 1000 + u64(t.next.tv_nsec) / 1_000_000
-				ms := sat_sub_u64(ms_next, ms_now)
-
-				// Convert to s/ns for the timespec
-				sec := ms / 1000
-				nsec := (ms % 1000) * 1_000_000
-				timeout_value = Timespec{
-					tv_sec:  i64(sec)
-					tv_nsec: i64(nsec)
+				// Compute exact remaining timeout without sub-ms truncation
+				// so kevent never busy-spins with a zero timeout.
+				if t.next.tv_sec < self.cached_now.tv_sec
+					|| (t.next.tv_sec == self.cached_now.tv_sec && t.next.tv_nsec <= self.cached_now.tv_nsec) {
+					timeout_value = Timespec{}
+				} else {
+					mut sec := t.next.tv_sec - self.cached_now.tv_sec
+					mut nsec := t.next.tv_nsec - self.cached_now.tv_nsec
+					if nsec < 0 {
+						sec -= 1
+						nsec += 1_000_000_000
+					}
+					timeout_value = Timespec{
+						tv_sec:  sec
+						tv_nsec: nsec
+					}
 				}
 			} else {
 				has_timeout = false
