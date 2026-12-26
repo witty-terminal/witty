@@ -7,6 +7,12 @@ import unicode
 // backend, so the pinned source selects this exact uucode table path.
 @[inline]
 pub fn codepoint_width(cp u32) i8 {
+	if cp >= 0x20 && cp <= 0x7e {
+		return 1
+	}
+	if cp <= 0x9f {
+		return 0
+	}
 	if cp <= 0x2ff {
 		return 1
 	}
