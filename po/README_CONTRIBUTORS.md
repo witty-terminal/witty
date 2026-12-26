@@ -8,8 +8,7 @@ a string literal so the translation tools can extract it.
 label := internal_os.translate('Cancel')
 ```
 
-The translation template lives at `po/com.alexander.witty.pot` (transitioning to
-`po/com.witty_terminal.witty.pot` alongside `build_support/locales.v`). After
+The translation template lives at `po/com.witty_terminal.witty.pot`. After
 editing translated strings, update the template and locale catalogs from the
 repository root.
 
