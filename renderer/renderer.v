@@ -954,11 +954,14 @@ pub mut:
 
 	// Desktop CPU software fallback state (used when GL 3.3+ is unavailable
 	// or when built with -d renderer_software / -d vinix).
-	software_fallback    bool
-	software_fb          SoftwareFramebuffer
-	software_dirty_rows  []u8
-	software_full_dirty  bool = true
-	software_last_pixels voidptr
+	software_fallback          bool
+	software_fb                SoftwareFramebuffer
+	software_dirty_rows        []u8
+	software_full_dirty        bool = true
+	software_last_pixels       voidptr
+	software_last_cursor_row   u16 = 0xffff
+	software_last_cursor_col   u16 = 0xffff
+	software_last_cursor_style ?Style
 
 	// Health of the most recently completed frame.
 	health Health = .healthy
@@ -2095,6 +2098,9 @@ fn resolve_terminal_color(tc configpkg.TerminalColor, inverse bool, fg_style ter
 fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Style, links &terminal.CellSet) ! {
 	state := &self.terminal_state
 	prev_cursor_pos := self.uniforms.cursor_pos
+	prev_cursor_row := self.software_last_cursor_row
+	prev_cursor_col := self.software_last_cursor_col
+	prev_cursor_style := self.software_last_cursor_style
 	prev_padding_extend := self.uniforms.padding_extend
 
 	grid_size_diff := self.cells.size.rows != state.rows || self.cells.size.columns != state.cols
@@ -2194,17 +2200,43 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 
 	// Setup our cursor rendering information.
 	self.rebuild_cursor(preedit, cursor_style_)
-	if !self.software_full_dirty {
-		if int(prev_cursor_pos[1]) < self.software_dirty_rows.len {
-			self.software_dirty_rows[prev_cursor_pos[1]] = 1
+	cur_cursor_row, cur_cursor_col, cur_cursor_style := if preedit == none {
+		if cursor_vp := state.cursor.viewport {
+			if cs := cursor_style_ {
+				cursor_vp.y, cursor_vp.x, ?Style(cs)
+			} else {
+				u16(0xffff), u16(0xffff), ?Style(none)
+			}
+		} else {
+			u16(0xffff), u16(0xffff), ?Style(none)
 		}
-		if int(self.uniforms.cursor_pos[1]) < self.software_dirty_rows.len {
-			self.software_dirty_rows[self.uniforms.cursor_pos[1]] = 1
+	} else {
+		u16(0xffff), u16(0xffff), ?Style(none)
+	}
+	cursor_changed := cur_cursor_row != prev_cursor_row || cur_cursor_col != prev_cursor_col
+		|| cur_cursor_style != prev_cursor_style || self.uniforms.cursor_pos != prev_cursor_pos
+	if !self.software_full_dirty {
+		if cursor_changed {
+			if int(prev_cursor_row) < self.software_dirty_rows.len {
+				self.software_dirty_rows[prev_cursor_row] = 1
+			}
+			if int(cur_cursor_row) < self.software_dirty_rows.len {
+				self.software_dirty_rows[cur_cursor_row] = 1
+			}
+			if int(prev_cursor_pos[1]) < self.software_dirty_rows.len {
+				self.software_dirty_rows[prev_cursor_pos[1]] = 1
+			}
+			if int(self.uniforms.cursor_pos[1]) < self.software_dirty_rows.len {
+				self.software_dirty_rows[self.uniforms.cursor_pos[1]] = 1
+			}
 		}
 		if self.uniforms.padding_extend != prev_padding_extend {
 			self.software_full_dirty = true
 		}
 	}
+	self.software_last_cursor_row = cur_cursor_row
+	self.software_last_cursor_col = cur_cursor_col
+	self.software_last_cursor_style = cur_cursor_style
 
 	// Setup our preedit text.
 	if p := preedit {

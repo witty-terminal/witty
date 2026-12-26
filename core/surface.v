@@ -2299,6 +2299,8 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 				io_thr.wait()
 				self.io_os_thread = none
 			}
+			self.io_thread.running = false
+			prune_aborted_surface_mailbox(self.app, &self)
 		}
 	}
 
@@ -2370,6 +2372,32 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 	// We are no longer the first surface
 	app.first = false
 	init_ok = true
+}
+
+fn app_mailbox_targets_surface(msg AppMailboxMessage, target &Surface) bool {
+	return match msg {
+		CloseMsg { voidptr(msg.surface) == voidptr(target) }
+		SurfaceMessageMsg { voidptr(msg.surface) == voidptr(target) }
+		RedrawSurfaceMsg { voidptr(msg.surface) == voidptr(target) }
+		else { false }
+	}
+}
+
+fn prune_aborted_surface_mailbox(app_ptr &App, target &Surface) {
+	if isnil(app_ptr) || isnil(app_ptr.mailbox) {
+		return
+	}
+	mut app := unsafe { app_ptr }
+	mut kept := []AppMailboxMessage{}
+	for {
+		msg := app.mailbox.pop() or { break }
+		if !app_mailbox_targets_surface(msg, target) {
+			kept << msg
+		}
+	}
+	for msg in kept {
+		_ = app.mailbox.push(msg, datastruct.blocking_queue_instant)
+	}
 }
 
 fn surface_command(config &Config, first bool) ?configpkg.Command {

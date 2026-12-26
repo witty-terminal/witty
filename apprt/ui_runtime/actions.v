@@ -34,7 +34,7 @@ fn dispatch_action(data voidptr, action apprt.RuntimeAction) !bool {
 	}
 	mut pane := app.action_pane(action.target) or { return false }
 	result := app.pane_action(mut pane, action)!
-	if result { ui.request_refresh() }
+	if result && action.action !in [.pwd, .command_finished] { ui.request_refresh() }
 	return result
 }
 
@@ -249,6 +249,19 @@ fn (mut app App) pane_action(mut pane Pane, event apprt.RuntimeAction) !bool {
 		.show_child_exited {
 			if app.screenshot == '' {
 				app.toast = 'Terminal process exited'
+			}
+		}
+		.pwd {
+			if data is apprt.PwdValue {
+				mut state := agent_state_for_pane(pane.id)
+				state.tracker.set_cwd(data.pwd)
+				if state.open { ui.request_refresh() }
+			}
+		}
+		.command_finished {
+			if data is apprt.CommandFinished {
+				record_finished_command(mut pane, data)
+				if agent_panel_visible(pane.id) { ui.request_refresh() }
 			}
 		}
 		.ring_bell {
