@@ -954,8 +954,11 @@ pub mut:
 
 	// Desktop CPU software fallback state (used when GL 3.3+ is unavailable
 	// or when built with -d renderer_software / -d vinix).
-	software_fallback bool
-	software_fb       SoftwareFramebuffer
+	software_fallback    bool
+	software_fb          SoftwareFramebuffer
+	software_dirty_rows  []u8
+	software_full_dirty  bool = true
+	software_last_pixels voidptr
 
 	// Health of the most recently completed frame.
 	health Health = .healthy
@@ -1056,6 +1059,7 @@ pub fn (mut self Renderer) deinit() {
 pub fn (mut self Renderer) mark_dirty() {
 	self.terminal_state.dirty = .full
 	self.has_rendered_frame = false
+	self.software_full_dirty = true
 }
 
 // True if our renderer has animations so that a higher frequency
@@ -1339,6 +1343,9 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 		&& overlay_hash == self.last_overlay_hash && !bg_color_changed
 
 	if !can_skip_rebuild {
+		if bg_color_changed {
+			self.software_full_dirty = true
+		}
 		// Build our GPU cells.
 		cs := style(&self.terminal_state, StyleOptions{
 			preedit:       critical.preedit != none
@@ -1764,6 +1771,7 @@ pub fn (mut self Renderer) set_screen_size(size Size) {
 	}
 	self.size = size
 	self.update_screen_size_uniforms()
+	self.software_full_dirty = true
 	self.cells_rebuilt = true
 }
 
@@ -2086,6 +2094,8 @@ fn resolve_terminal_color(tc configpkg.TerminalColor, inverse bool, fg_style ter
 // Dirty state on terminal state won't be reset by this.
 fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Style, links &terminal.CellSet) ! {
 	state := &self.terminal_state
+	prev_cursor_pos := self.uniforms.cursor_pos
+	prev_padding_extend := self.uniforms.padding_extend
 
 	grid_size_diff := self.cells.size.rows != state.rows || self.cells.size.columns != state.cols
 
@@ -2130,6 +2140,12 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 	} else {
 		int(self.cells.size.rows)
 	}
+	if self.software_dirty_rows.len != row_len {
+		self.software_dirty_rows = []u8{len: row_len, init: 1}
+		self.software_full_dirty = true
+	} else if rebuild {
+		self.software_full_dirty = true
+	}
 
 	// Leave the preedit cells clear during the row pass. A clean row already
 	// contains its preedit glyphs and underlines from the previous frame.
@@ -2162,6 +2178,9 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 
 		// Unmark the dirty state in our render state.
 		row.dirty = false
+		if !self.software_full_dirty && y < self.software_dirty_rows.len {
+			self.software_dirty_rows[y] = 1
+		}
 
 		self.rebuild_row(u16(y), row, preedit_range, links) or {
 			// This should never happen except under exceptional
@@ -2175,6 +2194,17 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 
 	// Setup our cursor rendering information.
 	self.rebuild_cursor(preedit, cursor_style_)
+	if !self.software_full_dirty {
+		if int(prev_cursor_pos[1]) < self.software_dirty_rows.len {
+			self.software_dirty_rows[prev_cursor_pos[1]] = 1
+		}
+		if int(self.uniforms.cursor_pos[1]) < self.software_dirty_rows.len {
+			self.software_dirty_rows[self.uniforms.cursor_pos[1]] = 1
+		}
+		if self.uniforms.padding_extend != prev_padding_extend {
+			self.software_full_dirty = true
+		}
+	}
 
 	// Setup our preedit text.
 	if p := preedit {

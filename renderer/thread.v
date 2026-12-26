@@ -183,6 +183,7 @@ import crash
 import datastruct
 import internal_os
 import log
+import os
 import time
 import xev
 
@@ -191,9 +192,47 @@ $if macos || ios {
 }
 
 const draw_interval = 8 // 120 FPS
-const burst_coalesce_interval = 16 // 60 Hz burst coalescing window
+const burst_coalesce_interval = 16 // 60 Hz fallback coalescing window
+const min_refresh_rate_hz = u16(60)
+const default_refresh_rate_hz = u16(120)
+const max_refresh_rate_hz = u16(240)
 const cursor_blink_interval_ms = 600
 const renderer_mailbox_capacity = 64
+
+fn clamp_refresh_rate_hz(hz int) u16 {
+	if hz <= int(min_refresh_rate_hz) {
+		return min_refresh_rate_hz
+	}
+	if hz >= int(max_refresh_rate_hz) {
+		return max_refresh_rate_hz
+	}
+	return u16(hz)
+}
+
+fn detect_refresh_rate_hz() u16 {
+	env_rate := os.getenv('WITTY_REFRESH_RATE')
+	if env_rate.len > 0 {
+		parsed := env_rate.int()
+		if parsed > 0 {
+			return clamp_refresh_rate_hz(parsed)
+		}
+	}
+	return default_refresh_rate_hz
+}
+
+// Compute the burst coalescing window in nanoseconds for the active display
+// refresh rate (clamped to 60..240 Hz, giving ~16.6 ms at 60 Hz down to ~4.1 ms
+// at 240 Hz).
+fn adaptive_burst_coalesce_interval_ns(hz u16) i64 {
+	effective_hz := clamp_refresh_rate_hz(int(hz))
+	return i64(time.second) / i64(effective_hz)
+}
+
+fn adaptive_draw_interval_ms(hz u16) u64 {
+	effective_hz := clamp_refresh_rate_hz(int(hz))
+	ms := u64(1000 / int(effective_hz))
+	return if ms > 0 { ms } else { u64(1) }
+}
 
 // The type used for sending messages to the IO thread. For now this is
 // hardcoded with a capacity. We can make this a comptime parameter in
@@ -211,11 +250,15 @@ pub fn Mailbox.create() !&datastruct.BlockingQueue[RendererMessage] {
 pub struct ThreadDerivedConfig {
 pub mut:
 	custom_shader_animation configpkg.CustomShaderAnimation
+	cursor_style_blink      ?bool
+	refresh_rate_hz         u16 = default_refresh_rate_hz
 }
 
 pub fn ThreadDerivedConfig.init(config &configpkg.Config) ThreadDerivedConfig {
 	return ThreadDerivedConfig{
 		custom_shader_animation: config.custom_shader_animation
+		cursor_style_blink:      config.cursor_style_blink
+		refresh_rate_hz:         detect_refresh_rate_hz()
 	}
 }
 
@@ -260,6 +303,22 @@ fn (self ThreadFlags) focused() bool {
 
 fn (mut self ThreadFlags) set_focused(value bool) {
 	self.set(0b1000, value)
+}
+
+fn (self ThreadFlags) cursor_blink_enabled() bool {
+	return self.value & 0b0001_0000 != 0
+}
+
+fn (mut self ThreadFlags) set_cursor_blink_enabled(value bool) {
+	self.set(0b0001_0000, value)
+}
+
+fn (self ThreadFlags) cursor_visible() bool {
+	return self.value & 0b0010_0000 != 0
+}
+
+fn (mut self ThreadFlags) set_cursor_visible(value bool) {
+	self.set(0b0010_0000, value)
 }
 
 fn (mut self ThreadFlags) set(mask u8, enabled bool) {
@@ -523,9 +582,12 @@ fn (mut self RendererThread) thread_main_() ! {
 	// Send an initial wakeup message so that we render right away.
 	self.wakeup.notify()!
 
-	// Start blinking the cursor.
-	self.cursor_h.run(mut self.loop, &self.cursor_c, cursor_blink_interval(), self,
-		renderer_thread_cursor_timer_callback)
+	// Only arm the cursor blink timer when blinking is enabled, the cursor
+	// is visible, and the surface is focused and visible.
+	if blink_cfg := self.config.cursor_style_blink {
+		self.flags.set_cursor_blink_enabled(blink_cfg)
+	}
+	self.sync_cursor_timer()
 
 	// Start the draw timer
 	self.sync_draw_timer()
@@ -574,14 +636,44 @@ fn (mut self RendererThread) should_animate() bool {
 		&& self.renderer.has_shader_animation_source()
 }
 
+fn (self &RendererThread) should_blink_cursor() bool {
+	return self.flags.focused() && self.flags.visible() && self.flags.cursor_blink_enabled()
+		&& self.flags.cursor_visible()
+}
+
+fn (mut self RendererThread) sync_cursor_timer() {
+	if self.should_blink_cursor() {
+		if self.cursor_c.state() != .active && self.cursor_c_cancel.state() == .dead {
+			self.flags.set_cursor_blink_visible(true)
+			self.cursor_h.run(mut self.loop, &self.cursor_c, cursor_blink_interval(),
+				self, renderer_thread_cursor_timer_callback)
+		}
+		return
+	}
+
+	self.flags.set_cursor_blink_visible(true)
+	if self.cursor_c.state() == .active && self.cursor_c_cancel.state() == .dead {
+		self.cursor_h.cancel(mut self.loop, &self.cursor_c, &self.cursor_c_cancel,
+			unsafe { nil }, renderer_thread_cursor_cancel_callback)
+	}
+}
+
+fn (self &RendererThread) burst_coalesce_interval_ns() i64 {
+	if self.config.refresh_rate_hz > 0 {
+		return adaptive_burst_coalesce_interval_ns(self.config.refresh_rate_hz)
+	}
+	return i64(burst_coalesce_interval) * i64(time.millisecond)
+}
+
 fn (mut self RendererThread) sync_draw_timer() {
 	self.draw_active = self.should_animate()
 	if !self.draw_active || self.draw_c.state() == .active {
 		return
 	}
 
+	interval := adaptive_draw_interval_ms(self.config.refresh_rate_hz)
 	// Start the timer which loops
-	self.draw_h.run(mut self.loop, &self.draw_c, draw_interval, self, renderer_thread_draw_callback)
+	self.draw_h.run(mut self.loop, &self.draw_c, interval, self, renderer_thread_draw_callback)
 }
 
 // Drain the mailbox.
@@ -628,6 +720,7 @@ fn (mut self RendererThread) drain_mailbox() ! {
 					// Notify the renderer so it can update any state.
 					self.renderer.set_visible(msg.visible)
 					self.sync_draw_timer()
+					self.sync_cursor_timer()
 				}
 			}
 			FocusMessage {
@@ -645,28 +738,23 @@ fn (mut self RendererThread) drain_mailbox() ! {
 					// We always resync our draw timer (may disable it)
 					self.sync_draw_timer()
 
-					if !msg.focused {
-						// If we're not focused, then we stop the cursor blink
-						if self.cursor_c.state() == .active && self.cursor_c_cancel.state() == .dead {
-							self.cursor_h.cancel(mut self.loop, &self.cursor_c, &self.cursor_c_cancel,
-								unsafe { nil }, renderer_thread_cursor_cancel_callback)
-						}
-					} else {
-						// If we're focused, we immediately show the cursor again
-						// and then restart the timer.
-						if self.cursor_c.state() != .active {
-							self.flags.set_cursor_blink_visible(true)
-							self.cursor_h.run(mut self.loop, &self.cursor_c, cursor_blink_interval(),
-								self, renderer_thread_cursor_timer_callback)
-						}
+					if msg.focused {
+						self.flags.set_cursor_blink_visible(true)
 					}
+					self.sync_cursor_timer()
 				}
 			}
 			ResetCursorBlinkMessage {
 				self.flags.set_cursor_blink_visible(true)
-				if self.cursor_c.state() == .active {
-					self.cursor_h.reset(mut self.loop, &self.cursor_c, &self.cursor_c_cancel,
-						cursor_blink_interval(), self, renderer_thread_cursor_timer_callback)
+				if self.should_blink_cursor() {
+					if self.cursor_c.state() == .active && self.cursor_c_cancel.state() == .dead {
+						self.cursor_h.reset(mut self.loop, &self.cursor_c, &self.cursor_c_cancel,
+							cursor_blink_interval(), self, renderer_thread_cursor_timer_callback)
+					} else {
+						self.sync_cursor_timer()
+					}
+				} else {
+					self.sync_cursor_timer()
 				}
 			}
 			FontGridMessage {
@@ -681,9 +769,12 @@ fn (mut self RendererThread) drain_mailbox() ! {
 				self.change_config(msg.thread_config)!
 				self.renderer.change_config(msg.renderer_config)!
 
-				// Stop and start the draw timer to capture the new
-				// hasAnimations value.
+				// Stop and start the draw and cursor timers to capture the new config.
 				self.sync_draw_timer()
+				if blink_cfg := self.config.cursor_style_blink {
+					self.flags.set_cursor_blink_enabled(blink_cfg)
+				}
+				self.sync_cursor_timer()
 			}
 			SearchViewportMatchesMessage {
 				// Note we don't free the new value because we expect our
@@ -764,7 +855,7 @@ fn renderer_thread_wakeup_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 	}
 
 	now_ns := i64(time.sys_mono_now())
-	interval_ns := i64(burst_coalesce_interval) * i64(time.millisecond)
+	interval_ns := t.burst_coalesce_interval_ns()
 	if t.last_render_ns != 0 && (now_ns - t.last_render_ns) < interval_ns {
 		remaining_ns := interval_ns - (now_ns - t.last_render_ns)
 		remaining_ms := u64((remaining_ns + i64(time.millisecond) - 1) / i64(time.millisecond))
@@ -852,6 +943,10 @@ fn renderer_thread_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 	t.renderer.update_frame(t.state, t.flags.cursor_blink_visible()) or {
 		log.warn('error rendering err=${err}')
 	}
+	cursor := t.renderer.terminal_state.cursor
+	t.flags.set_cursor_visible(cursor.visible && cursor.viewport != none && !cursor.password_input)
+	t.flags.set_cursor_blink_enabled(cursor.blinking)
+	t.sync_cursor_timer()
 	t.schedule_kitty_animation()
 
 	// Draw
@@ -918,6 +1013,11 @@ fn renderer_thread_cursor_timer_callback(self_ voidptr, _ &xev.Loop, _ &xev.Comp
 		return .disarm
 	}
 	mut t := unsafe { &RendererThread(self_) }
+
+	if !t.should_blink_cursor() {
+		t.flags.set_cursor_blink_visible(true)
+		return .disarm
+	}
 
 	t.flags.toggle_cursor_blink_visible()
 	t.wakeup.notify() or {}

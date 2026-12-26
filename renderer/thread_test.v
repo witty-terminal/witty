@@ -286,3 +286,85 @@ fn test_renderer_thread_wakeup_keeps_active_coalesced_timer_and_resets_kitty_tim
 	render_thread.loop.run(.until_done)!
 	assert render_thread.render_c.state() == .dead
 }
+
+fn test_cursor_blink_timer_gating_prevents_idle_wakeups() ! {
+	mut render := Renderer{}
+	mut render_thread := renderer_test_thread(&render, ThreadDerivedConfig{}, ThreadFlags{})!
+	defer {
+		render_thread.deinit()
+	}
+
+	// Default ThreadFlags has focused=true, visible=true, cursor_visible=false,
+	// cursor_blink_enabled=false so no timer should arm when idle/solid.
+	assert !render_thread.should_blink_cursor()
+	render_thread.sync_cursor_timer()
+	assert render_thread.cursor_c.state() == .dead
+
+	// Cursor visible but blinking disabled (solid cursor): timer stays dead.
+	render_thread.flags.set_cursor_visible(true)
+	render_thread.flags.set_cursor_blink_enabled(false)
+	assert !render_thread.should_blink_cursor()
+	render_thread.sync_cursor_timer()
+	assert render_thread.cursor_c.state() == .dead
+
+	// Blinking enabled but cursor hidden (e.g. DECTCEM off): timer stays dead.
+	render_thread.flags.set_cursor_visible(false)
+	render_thread.flags.set_cursor_blink_enabled(true)
+	assert !render_thread.should_blink_cursor()
+	render_thread.sync_cursor_timer()
+	assert render_thread.cursor_c.state() == .dead
+
+	// Focus lost: timer stays dead even with visible blinking cursor.
+	render_thread.flags.set_cursor_visible(true)
+	render_thread.flags.set_focused(false)
+	assert !render_thread.should_blink_cursor()
+	render_thread.sync_cursor_timer()
+	assert render_thread.cursor_c.state() == .dead
+
+	// Focus restored + visible + blinking + cursor visible: timer arms cleanly.
+	render_thread.flags.set_focused(true)
+	assert render_thread.should_blink_cursor()
+	render_thread.sync_cursor_timer()
+	assert render_thread.cursor_c.state() == .active
+
+	// If blinking stops or focus is lost before timer fires, callback disarms without
+	// toggling cursor_blink_visible or re-arming.
+	render_thread.flags.set_cursor_blink_enabled(false)
+	render_thread.sync_cursor_timer()
+	render_thread.loop.run(.until_done)!
+	assert render_thread.cursor_c.state() == .dead
+	assert render_thread.flags.cursor_blink_visible()
+
+	render_thread.flags.set_cursor_blink_visible(true)
+	action := renderer_thread_cursor_timer_callback(&render_thread, unsafe { nil }, unsafe { nil },
+		none)
+	assert action == .disarm
+	assert render_thread.flags.cursor_blink_visible()
+	assert render_thread.cursor_c.state() == .dead
+}
+
+fn test_adaptive_burst_coalesce_interval_60_to_240_hz() ! {
+	assert clamp_refresh_rate_hz(30) == 60
+	assert clamp_refresh_rate_hz(60) == 60
+	assert clamp_refresh_rate_hz(144) == 144
+	assert clamp_refresh_rate_hz(360) == 240
+
+	assert adaptive_burst_coalesce_interval_ns(60) == i64(time.second) / 60
+	assert adaptive_burst_coalesce_interval_ns(120) == i64(time.second) / 120
+	assert adaptive_burst_coalesce_interval_ns(144) == i64(time.second) / 144
+	assert adaptive_burst_coalesce_interval_ns(240) == i64(time.second) / 240
+
+	assert adaptive_draw_interval_ms(60) == 16
+	assert adaptive_draw_interval_ms(120) == 8
+	assert adaptive_draw_interval_ms(144) == 6
+	assert adaptive_draw_interval_ms(240) == 4
+
+	mut render := Renderer{}
+	mut render_thread := renderer_test_thread(&render, ThreadDerivedConfig{
+		refresh_rate_hz: 240
+	}, ThreadFlags{})!
+	defer {
+		render_thread.deinit()
+	}
+	assert render_thread.burst_coalesce_interval_ns() == i64(time.second) / 240
+}
