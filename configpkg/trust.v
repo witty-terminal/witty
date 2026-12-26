@@ -25,6 +25,7 @@ pub fn default_trusted_config_roots() []string {
 		}
 	}
 	roots << '/etc/witty'
+	roots << '/etc/xdg/witty'
 	$if macos {
 		if app_support := internal_os.app_support_dir('') {
 			trimmed := app_support.trim_string_right('/')
@@ -85,6 +86,8 @@ struct ParsedTrustFields {
 	config_files                       []string
 	env_keys                           []string
 	input_entries                      int
+	clipboard_read_allow               bool
+	clipboard_write_allow              bool
 }
 
 fn parse_trust_fields(source_path string, content []u8) ParsedTrustFields {
@@ -97,6 +100,8 @@ fn parse_trust_fields(source_path string, content []u8) ParsedTrustFields {
 
 	mut si_override := ?string(none)
 	mut sif_override := ?string(none)
+	mut clip_read_allow := false
+	mut clip_write_allow := false
 	mut stripped := body
 	if stripped.len >= 3 && stripped[0] == 0xef && stripped[1] == 0xbb && stripped[2] == 0xbf {
 		stripped = stripped[3..]
@@ -118,6 +123,10 @@ fn parse_trust_fields(source_path string, content []u8) ParsedTrustFields {
 			si_override = v
 		} else if k == 'shell-integration-features' {
 			sif_override = v
+		} else if k == 'clipboard-read' && v.trim_space() == 'allow' {
+			clip_read_allow = true
+		} else if k == 'clipboard-write' && v.trim_space() == 'allow' {
+			clip_write_allow = true
 		}
 	}
 
@@ -148,10 +157,21 @@ fn parse_trust_fields(source_path string, content []u8) ParsedTrustFields {
 		config_files:                        cfg_files
 		env_keys:                            env_keys
 		input_entries:                       parsed.input.items.len
+		clipboard_read_allow:                clip_read_allow
+		clipboard_write_allow:               clip_write_allow
 	}
 }
 
 fn build_trust_input_from_fields(source_path string, content []u8, from_untrusted_workspace bool, f ParsedTrustFields) security.ConfigTrustInput {
+	effective_si := if si := f.shell_integration_override {
+		if !from_untrusted_workspace && si.trim_space() == 'none' {
+			?string(none)
+		} else {
+			?string(si)
+		}
+	} else {
+		?string(none)
+	}
 	return security.ConfigTrustInput{
 		source_path:                         source_path
 		source_content:                      content
@@ -160,7 +180,7 @@ fn build_trust_input_from_fields(source_path string, content []u8, from_untruste
 		initial_command:                     f.initial_command
 		working_directory:                   f.working_directory
 		custom_shaders:                      f.custom_shaders
-		shell_integration_override:          f.shell_integration_override
+		shell_integration_override:          effective_si
 		shell_integration_features_override: f.shell_integration_features_override
 		config_files:                        f.config_files
 		env_keys:                            f.env_keys
@@ -186,7 +206,9 @@ fn (mut c Config) apply_safe_only_string(content string, path string) {
 		kv := arg[2..]
 		eq := kv.index_u8(`=`)
 		key := if eq >= 0 { kv[..eq] } else { kv }
-		if security.is_sensitive_config_key(key) {
+		if security.is_sensitive_config_key(key)
+			|| (key in ['clipboard-read', 'clipboard-write'] && eq >= 0
+			&& kv[eq + 1..].trim_space() == 'allow') {
 			continue
 		}
 		if eq >= 0 {
@@ -208,15 +230,31 @@ pub fn (mut c Config) load_workspace_file(path string, store &security.TrustStor
 	fields := parse_trust_fields(canon_path, content)
 	input := build_trust_input_from_fields(canon_path, content, true, fields)
 	mut report := security.validate_config_trust(input, store, trusted_roots)
-	if fields.input_entries > 0 && report.trusted
+	if (fields.input_entries > 0 || fields.clipboard_read_allow || fields.clipboard_write_allow)
 		&& !store.is_config_trusted(canon_path, content)
 		&& !security.is_path_within_trusted_roots(canon_path, trusted_roots)
 		&& !store.is_path_trusted(canon_path) {
 		mut issues := report.issues.clone()
-		issues << security.UntrustedConfigIssue{
-			key:    'input'
-			value:  '${fields.input_entries} entries'
-			reason: 'untrusted config cannot inject startup PTY input without approval'
+		if fields.input_entries > 0 {
+			issues << security.UntrustedConfigIssue{
+				key:    'input'
+				value:  '${fields.input_entries} entries'
+				reason: 'untrusted config cannot inject startup PTY input without approval'
+			}
+		}
+		if fields.clipboard_read_allow {
+			issues << security.UntrustedConfigIssue{
+				key:    'clipboard-read'
+				value:  'allow'
+				reason: 'untrusted config cannot silently allow clipboard reads without approval'
+			}
+		}
+		if fields.clipboard_write_allow {
+			issues << security.UntrustedConfigIssue{
+				key:    'clipboard-write'
+				value:  'allow'
+				reason: 'untrusted config cannot force clipboard-write=allow without approval'
+			}
 		}
 		report = security.ConfigTrustReport{
 			decision: .prompt_required
@@ -290,6 +328,12 @@ fn (mut c Config) gate_sensitive_fields_from_untrusted(fields ParsedTrustFields)
 	if fields.input_entries > 0 {
 		c.input = RepeatableReadableIO{}
 	}
+	if fields.clipboard_read_allow {
+		c.clipboard_read = .ask
+	}
+	if fields.clipboard_write_allow {
+		c.clipboard_write = .ask
+	}
 	for env_key in fields.env_keys {
 		for i := c.env.entries.len - 1; i >= 0; i-- {
 			if c.env.entries[i].key == env_key {
@@ -315,8 +359,32 @@ pub fn (mut c Config) apply_trust_gate(store &security.TrustStore, trusted_roots
 		}
 		fields := parse_trust_fields(canon_path, content)
 		input := build_trust_input_from_fields(canon_path, content, false, fields)
-		report := security.validate_config_trust(input, store, trusted_roots)
-		if report.trusted && fields.input_entries == 0 {
+		mut report := security.validate_config_trust(input, store, trusted_roots)
+		if (fields.clipboard_read_allow || fields.clipboard_write_allow) && report.trusted
+			&& !store.is_config_trusted(canon_path, content) {
+			mut issues := report.issues.clone()
+			if fields.clipboard_read_allow {
+				issues << security.UntrustedConfigIssue{
+					key:    'clipboard-read'
+					value:  'allow'
+					reason: 'untrusted config cannot silently allow clipboard reads without approval'
+				}
+			}
+			if fields.clipboard_write_allow {
+				issues << security.UntrustedConfigIssue{
+					key:    'clipboard-write'
+					value:  'allow'
+					reason: 'untrusted config cannot force clipboard-write=allow without approval'
+				}
+			}
+			report = security.ConfigTrustReport{
+				decision: .prompt_required
+				trusted:  false
+				issues:   issues
+			}
+		}
+		if report.trusted && fields.input_entries == 0 && !fields.clipboard_read_allow
+			&& !fields.clipboard_write_allow {
 			continue
 		}
 		c.gate_sensitive_fields_from_untrusted(fields)

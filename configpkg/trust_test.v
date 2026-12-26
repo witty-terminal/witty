@@ -97,3 +97,55 @@ fn test_load_args_gates_untrusted_external_config_file() ! {
 	assert cfg.command == none
 	assert cfg.custom_shader.items.len == 0
 }
+
+fn test_benign_cli_config_file_does_not_trigger_untrusted_modal() ! {
+	base := os.join_path(os.temp_dir(), 'witty-benign-cli-test-${os.getpid()}')
+	os.rmdir_all(base) or {}
+	os.mkdir_all(base)!
+	defer {
+		os.rmdir_all(base) or {}
+	}
+	benign_cfg := os.join_path(base, 'bench.conf')
+	os.write_file(benign_cfg, '
+font-size = 14
+theme = Catppuccin Mocha
+background-opacity = 0.9
+window-padding-x = 8
+cursor-style = bar
+cursor-style-blink = false
+scrollback-limit = 10000
+confirm-close-surface = false
+shell-integration = none
+')!
+	cfg := Config.load_args([
+		'--config-default-files=false',
+		'--config-file=${benign_cfg}',
+	])!
+	assert !cfg.has_untrusted_sources()
+	assert cfg.untrusted_summary() == none
+	assert cfg.font_size == 14
+	assert cfg.background_opacity == 0.9
+	assert cfg.window_padding_x == WindowPadding{
+		top_left:     8
+		bottom_right: 8
+	}
+	assert cfg.shell_integration == .none_
+}
+
+fn test_untrusted_config_gates_clipboard_allow_overrides() ! {
+	base := os.join_path(os.temp_dir(), 'witty-trust-clip-test-${os.getpid()}')
+	os.rmdir_all(base) or {}
+	os.mkdir_all(base)!
+	defer {
+		os.rmdir_all(base) or {}
+	}
+	ext_cfg := os.join_path(base, 'clip.conf')
+	os.write_file(ext_cfg, 'font-size = 13\nclipboard-read = allow\nclipboard-write = allow\n')!
+	cfg := Config.load_args([
+		'--config-default-files=false',
+		'--config-file=${ext_cfg}',
+	])!
+	assert cfg.has_untrusted_sources()
+	assert cfg.clipboard_read == .ask
+	assert cfg.clipboard_write == .ask
+}

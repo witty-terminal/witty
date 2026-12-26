@@ -451,3 +451,63 @@ fn test_agent_panel_palette_screen_and_control_wiring() ! {
 	closed_root := h.app.screen(ui.rect(0, 0, 800, 600))
 	assert !has_ui_element_id(closed_root, 'agent-panel-overlay')
 }
+
+fn test_wayland_alpha_and_fractional_scale_readiness() {
+	mut cfg := configpkg.Config.default_config()
+	old_wl := os.getenv_opt('WAYLAND_DISPLAY')
+	defer {
+		if v := old_wl {
+			os.setenv('WAYLAND_DISPLAY', v, true)
+		} else {
+			os.unsetenv('WAYLAND_DISPLAY')
+		}
+	}
+	os.unsetenv('WAYLAND_DISPLAY')
+	assert !effective_window_alpha(&cfg)
+	os.setenv('WAYLAND_DISPLAY', 'wayland-1', true)
+	assert effective_window_alpha(&cfg)
+
+	os.unsetenv('WAYLAND_DISPLAY')
+	cfg.background_opacity = 0.85
+	assert effective_window_alpha(&cfg)
+
+	assert sanitize_render_scale(1.25) == 1.25
+	assert sanitize_render_scale(1.5) == 1.5
+	assert sanitize_render_scale(1.75) == 1.75
+	px := size_in_pixels(ui.rect(0, 0, 801, 601), 1.25)
+	assert px.width == 1001
+	assert px.height == 751
+}
+
+fn test_ipc_server_starts_and_stops_without_poll_delay() ! {
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+	t0 := time.sys_mono_now()
+	cls := 'com.witty_terminal.witty-test-${os.getpid()}'
+	h.app.start_ipc_server(cls, fn () {})!
+	time.sleep(20 * time.millisecond)
+	t_stop := time.sys_mono_now()
+	h.app.stop_ipc_server()
+	stop_ms := f64(time.sys_mono_now() - t_stop) / 1_000_000.0
+	total_ms := f64(time.sys_mono_now() - t0) / 1_000_000.0
+	assert total_ms >= 15.0
+	assert stop_ms < 25.0, 'expected pipe-woken stop < 25ms, got ${stop_ms:.3f}ms'
+}
+
+fn test_premap_window_options_honor_cli_class_title_and_opacity() ! {
+	cfg := configpkg.Config.load_args([
+		'--config-default-files=false',
+		'--class=com.example.omarchy',
+		'--title=Hyprland Terminal',
+		'--background-opacity=0.82',
+	])!
+	assert effective_window_app_id(&cfg) == 'com.example.omarchy'
+	assert effective_window_title(&cfg) == 'Hyprland Terminal'
+	assert effective_window_alpha(&cfg)
+
+	default_cfg := configpkg.Config.default_config()
+	assert effective_window_title(&default_cfg) == 'Witty'
+	assert effective_window_app_id(&default_cfg).starts_with('com.witty_terminal.witty')
+}

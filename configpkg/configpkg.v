@@ -7288,26 +7288,31 @@ pub fn Config.load_args(args []string) !Config {
 // `config.witty` override). If no default file exists, it creates Witty's
 // commented starter template at the preferred location.
 pub fn (mut c Config) load_default_files() ! {
-	legacy_xdg_path := legacy_default_xdg_path()!
-	previous_xdg_path := previous_default_xdg_path()!
 	plain_xdg_path := plain_default_xdg_path()!
 	xdg_path := default_xdg_path()!
-	legacy_xdg_action := c.load_optional_file(legacy_xdg_path)
-	previous_xdg_action := c.load_optional_file(previous_xdg_path)
 	plain_xdg_action := c.load_optional_file(plain_xdg_path)
 	preferred_xdg_action := c.load_optional_file(xdg_path)
-	xdg_loaded := legacy_xdg_action != .not_found || previous_xdg_action != .not_found
-		|| plain_xdg_action != .not_found || preferred_xdg_action != .not_found
+	witty_xdg_loaded := plain_xdg_action != .not_found || preferred_xdg_action != .not_found
+	mut xdg_loaded := witty_xdg_loaded
+	if !witty_xdg_loaded {
+		legacy_xdg_path := legacy_default_xdg_path()!
+		previous_xdg_path := previous_default_xdg_path()!
+		legacy_xdg_action := c.load_optional_file(legacy_xdg_path)
+		previous_xdg_action := c.load_optional_file(previous_xdg_path)
+		xdg_loaded = legacy_xdg_action != .not_found || previous_xdg_action != .not_found
+	}
 	$if macos {
-		legacy_app_support_path := legacy_default_app_support_path()!
-		previous_app_support_path := previous_default_app_support_path()!
 		app_support_path := default_app_support_path()!
-		legacy_app_support_action := c.load_optional_file(legacy_app_support_path)
-		previous_app_support_action := c.load_optional_file(previous_app_support_path)
 		preferred_app_support_action := c.load_optional_file(app_support_path)
-		app_support_loaded := legacy_app_support_action != .not_found
-			|| previous_app_support_action != .not_found
-			|| preferred_app_support_action != .not_found
+		mut app_support_loaded := preferred_app_support_action != .not_found
+		if !app_support_loaded && !witty_xdg_loaded {
+			legacy_app_support_path := legacy_default_app_support_path()!
+			previous_app_support_path := previous_default_app_support_path()!
+			legacy_app_support_action := c.load_optional_file(legacy_app_support_path)
+			previous_app_support_action := c.load_optional_file(previous_app_support_path)
+			app_support_loaded = legacy_app_support_action != .not_found
+				|| previous_app_support_action != .not_found
+		}
 		if !app_support_loaded && !xdg_loaded {
 			write_config_template(app_support_path) or {}
 		}
@@ -9065,6 +9070,13 @@ fn (mut c Config) apply_kv(key string, value string) {
 			}
 		}
 		else {
+			if key.starts_with('gtk-') {
+				// Ghostty GTK-only options (such as gtk-toolbar-style or
+				// gtk-custom-css) should warn cleanly during migration rather
+				// than blocking startup with a configuration error dialog.
+				log.warn('ignoring unsupported Ghostty GTK setting "${key}"')
+				return
+			}
 			// Config's reflected CLI parser reports unknown fields as a
 			// diagnostic. Platform-specific fields are still present in Config,
 			// so silently accepting a misspelling would diverge from Witty and
