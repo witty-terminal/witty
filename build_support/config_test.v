@@ -116,3 +116,57 @@ fn test_release_c_backend_pic_and_gc_sections() ! {
 	assert '-fno-asynchronous-unwind-tables' in args
 	assert args.any(it.contains('-Wl,--gc-sections'))
 }
+
+fn test_fastc_noalloc_backend_selection() ! {
+	old_backend := os.getenv_opt('WITTY_BACKEND')
+	old_fastc := os.getenv_opt('FASTC')
+	defer {
+		if value := old_backend {
+			os.setenv('WITTY_BACKEND', value, true)
+		} else {
+			os.unsetenv('WITTY_BACKEND')
+		}
+		if value := old_fastc {
+			os.setenv('FASTC', value, true)
+		} else {
+			os.unsetenv('FASTC')
+		}
+	}
+	os.unsetenv('WITTY_BACKEND')
+	os.unsetenv('FASTC')
+
+	tmp := os.join_path(os.temp_dir(), 'witty-fastc-noalloc-${os.getpid()}')
+	fastc_dir := os.join_path(tmp, 'vlib', 'v', 'gen', 'fastc')
+	os.mkdir_all(fastc_dir)!
+	defer { os.rmdir_all(tmp) or {} }
+	fake_v := os.join_path(tmp, 'v')
+	os.write_file(fake_v, '#!/bin/sh\nexit 0\n')!
+	fn_file := os.join_path(fastc_dir, 'fn.v')
+
+	host := host_target()
+	cfg := Config{
+		root:        @VMODROOT
+		compiler:    fake_v
+		target:      host
+		mode:        .debug
+		app_runtime: 'ui'
+	}
+	driver := Driver{cfg: cfg}
+
+	// Unpatched abb0ed032a rejection string falls back to C backend.
+	os.write_file(fn_file, "module fastc\nfn foo() { return g.unsupported('fastc parser does not support @[noalloc]') }\n")!
+	assert !fastc_supports_noalloc(fake_v)
+	assert driver.app_backend() == 'c'
+
+	// Unpatched upstream V rejection string falls back to C backend.
+	os.write_file(fn_file, "module fastc\nfn foo() { return g.unsupported('@[noalloc] contracts; use the C backend') }\n")!
+	assert !fastc_supports_noalloc(fake_v)
+	assert driver.app_backend() == 'c'
+
+	// Patched V accepting function @[noalloc] contracts selects FastC on Linux/macOS debug.
+	os.write_file(fn_file, "module fastc\nfn foo() { return g.unsupported('@[noalloc] contracts on non-function declarations; use the C backend') }\n")!
+	assert fastc_supports_noalloc(fake_v)
+	if host.os in ['linux', 'macos'] {
+		assert driver.app_backend() == 'fastc'
+	}
+}

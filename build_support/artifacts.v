@@ -26,19 +26,42 @@ fn compiler_argument(value string) string {
 	return "'" + value.replace("'", "'\\''") + "'"
 }
 
+pub fn fastc_supports_noalloc(compiler string) bool {
+	if compiler == '' { return false }
+	resolved := resolve_executable(compiler) or { return false }
+	fn_file := os.join_path(os.dir(resolved), 'vlib', 'v', 'gen', 'fastc', 'fn.v')
+	if !os.is_file(fn_file) { return false }
+	text := os.read_file(fn_file) or { return false }
+	if text.contains('fastc parser does not support @[noalloc]')
+		|| text.contains("g.unsupported('@[noalloc] contracts; use the C backend')") {
+		return false
+	}
+	return true
+}
+
+pub fn (d Driver) fastc_supports_noalloc() bool {
+	fastc_env := os.getenv('FASTC')
+	compiler := if fastc_env != '' { fastc_env } else { d.cfg.compiler }
+	return fastc_supports_noalloc(compiler)
+}
+
 // app_backend is the V backend of the desktop executable. Select FastC only for
-// native macOS debug executables and native Linux debug and release executables. Other
-// targets and artifacts, such as tests and libraries, use the C backend. WITTY_BACKEND=c
-// selects the C backend for the executable too.
+// native macOS debug executables and native Linux debug and release executables when
+// FastC supports @[noalloc] declarations. Other targets and artifacts, such as tests
+// and libraries, use the C backend. WITTY_BACKEND=c selects the C backend too.
 pub fn (d Driver) app_backend() string {
 	if d.cfg.steps == ['fastc'] { return 'fastc' }
-	if os.getenv('WITTY_BACKEND') == 'c' { return 'c' }
+	backend_env := os.getenv('WITTY_BACKEND')
+	if backend_env == 'c' { return 'c' }
 	host := host_target()
 	if d.cfg.app_runtime != 'ui' || d.cfg.target.os != host.os || d.cfg.target.arch != host.arch
 		|| d.cfg.target.abi == 'musl' || d.cfg.mode in [.release_safe, .release_small] {
 		return 'c'
 	}
 	if !(d.cfg.target.os == 'linux' || (d.cfg.target.os == 'macos' && d.cfg.mode == .debug)) {
+		return 'c'
+	}
+	if backend_env != 'fastc' && !d.fastc_supports_noalloc() {
 		return 'c'
 	}
 	return 'fastc'
