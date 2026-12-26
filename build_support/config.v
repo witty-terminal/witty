@@ -193,7 +193,10 @@ pub fn init_config(root string, args []string) !Config {
 	if emit_macos_app && runtime != 'ui' {
 		return error('the macOS app requires the UI runtime')
 	}
-	version := options['version-string'] or { detect_version(root, '1.3.0')! }
+	version := options['version-string'] or {
+		base := read_version_file(root)!
+		detect_version(root, base)!
+	}
 	semver.from(version)!
 	xc_target := options['xcframework-target'] or { 'universal' }
 	if xc_target !in ['native', 'universal'] { return error('invalid xcframework-target') }
@@ -216,7 +219,7 @@ pub fn init_config(root string, args []string) !Config {
 	for lib in ['freetype', 'harfbuzz', 'fontconfig', 'libxml2', 'libpng', 'zlib', 'oniguruma'] {
 		if lib !in system_libraries { system_libraries[lib] = !target.darwin() && system_package }
 	}
-	for lib in ['glslang', 'spirv-cross', 'simdutf', 'highway'] {
+	for lib in ['glslang', 'spirv-cross', 'simdutf', 'highway', 'libintl'] {
 		if lib !in system_libraries { system_libraries[lib] = false }
 	}
 	flatpak := option_bool(options, 'flatpak', false)!

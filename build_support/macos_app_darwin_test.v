@@ -13,7 +13,7 @@ fn test_source_project_plist_metadata_and_services() ! {
 		checked_process(@VMODROOT, ['plutil', '-lint', path])!
 		text := checked_process(@VMODROOT, ['plutil', '-convert', 'json', '-o', '-', path])!
 		identifier := checked_process(@VMODROOT, ['plutil', '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', path])!.trim_space()
-		assert identifier == if mode == .debug { 'com.alexander.witty.debug' } else { 'com.alexander.witty' }
+		assert identifier == if mode == .debug { 'com.witty_terminal.witty.debug' } else { 'com.witty_terminal.witty' }
 		assert text.contains('"CFBundleExecutable":"witty"')
 		assert text.contains('"CFBundleIconFile":"Witty.icns"')
 		assert text.contains('"CFBundlePackageType":"APPL"')

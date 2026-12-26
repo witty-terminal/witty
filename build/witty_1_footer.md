@@ -4,7 +4,7 @@ _\$XDG_CONFIG_HOME/witty/config.witty_
 
 : Location of the default configuration file.
 
-_\$HOME/Library/Application Support/com.alexander.witty/config.witty_
+_\$HOME/Library/Application Support/com.witty_terminal.witty/config.witty_
 
 : **On macOS**, location of the default configuration file. This location takes
 precedence over the XDG environment locations.
@@ -20,15 +20,15 @@ for configuration files.
 
 : Defaults to `xterm-witty`. Can be configured with the `term` configuration option.
 
-**GHOSTTY_RESOURCES_DIR**
+**WITTY_RESOURCES_DIR**
 
-: Where the Witty resources can be found.
+: Where the Witty resources can be found (also accepts legacy `GHOSTTY_RESOURCES_DIR`).
 
 **XDG_CONFIG_HOME**
 
 : Default location for configuration files.
 
-**$HOME/Library/Application Support/com.alexander.witty**
+**$HOME/Library/Application Support/com.witty_terminal.witty**
 
 : **MACOS ONLY** default location for configuration files. This location takes
 precedence over the XDG environment locations.
@@ -56,8 +56,10 @@ See GitHub issues: <https://github.com/witty-terminal/witty/issues>
 
 # AUTHOR
 
-Mitchell Hashimoto <m@mitchellh.com>
-Ghostty contributors <https://github.com/ghostty-org/ghostty/graphs/contributors>
+Witty contributors <https://github.com/witty-terminal/witty/graphs/contributors>
+
+Derived from Ghostty (MIT) by Mitchell Hashimoto and Ghostty contributors
+<https://github.com/ghostty-org/ghostty/graphs/contributors>.
 
 # SEE ALSO
 

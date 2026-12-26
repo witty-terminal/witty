@@ -6,7 +6,12 @@
 int main(void) {
     const ghostty_info_s info = ghostty_info();
     assert(info.build_mode == GHOSTTY_BUILD_MODE_RELEASE_SAFE);
-    assert(info.version_len == 5 && memcmp(info.version, "1.3.0", 5) == 0);
+    assert(info.version != NULL && info.version_len > 0);
+    assert(info.version[0] >= '0' && info.version[0] <= '9');
+#ifdef WITTY_EXPECTED_VERSION
+    assert(info.version_len == strlen(WITTY_EXPECTED_VERSION) &&
+           memcmp(info.version, WITTY_EXPECTED_VERSION, info.version_len) == 0);
+#endif
     char *args[] = {"library-info-probe", "--font-size=17", NULL};
     assert(ghostty_init(2, args) == 0);
     ghostty_config_t config = ghostty_config_new();

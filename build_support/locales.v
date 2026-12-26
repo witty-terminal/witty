@@ -34,22 +34,22 @@ pub fn (d Driver) install_locales() ! {
 		// Preserve the source's trimRight character-set operation on FreeBSD.
 		target_locale := if d.cfg.target.os == 'freebsd' { locale.trim_right('.UTF-8') } else { locale }
 		d.install_file(os.join_path(directory, '${locale}.mo'),
-			'share/locale/${target_locale}/LC_MESSAGES/com.alexander.witty.mo')!
+			'share/locale/${target_locale}/LC_MESSAGES/com.witty_terminal.witty.mo')!
 	}
 }
 
 pub fn (d Driver) update_translations() ! {
 	if !d.cfg.i18n { return error('cannot update translations when i18n is disabled') }
 	mut args := ['xgettext', '--language=JavaScript', '--from-code=UTF-8', '--add-comments=Translators',
-		'--keyword=translate', '--package-name=com.alexander.witty',
-		'--msgid-bugs-address=m@mitchellh.com', '--copyright-holder="Mitchell Hashimoto, Ghostty contributors"', '-o', '-']
+		'--keyword=translate', '--package-name=com.witty_terminal.witty',
+		'--msgid-bugs-address=https://github.com/witty-terminal/witty/issues', '--copyright-holder="Mitchell Hashimoto, Ghostty contributors"', '-o', '-']
 	// Input paths must be relative to the checkout, and source files sorted,
 	// because extraction locations become part of the committed catalogs.
 	mut sources := os.walk_ext(os.join_path(d.cfg.root, 'apprt', 'ui_runtime'), '.v')
 	sources.sort()
 	for path in sources { args << path[d.cfg.root.len + 1..] }
 	pot := checked_process(d.cfg.root, args)!
-	output := d.cache_path('i18n', 'com.alexander.witty.pot')
+	output := d.cache_path('i18n', 'com.witty_terminal.witty.pot')
 	os.mkdir_all(os.dir(output))!
 	os.write_file(output, pot)!
 	// Generate all outputs before updating source files, like the source's
@@ -59,6 +59,6 @@ pub fn (d Driver) update_translations() ! {
 		path := os.join_path('po', '${locale}.po')
 		merged[path] = checked_process(d.cfg.root, ['msgmerge', '--quiet', '--no-fuzzy-matching', path, output])!
 	}
-	os.write_file(os.join_path(d.cfg.root, 'po', 'com.alexander.witty.pot'), pot)!
+	os.write_file(os.join_path(d.cfg.root, 'po', 'com.witty_terminal.witty.pot'), pot)!
 	for path, text in merged { os.write_file(os.join_path(d.cfg.root, path), text)! }
 }

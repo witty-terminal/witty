@@ -29,6 +29,7 @@ def capture(binary, app, work, library, prefix, appearance, color_space, opacity
         path.unlink(missing_ok=True)
     env = {**os.environ, "DYLD_INSERT_LIBRARIES": str(library), "LC_ALL": "en_US.UTF-8",
            "WITTY_VIEWPORT_FIND_CAPTURE": str(prefix), "WITTY_VIEWPORT_READY": str(ready)}
+    env.pop("WITTY_RESOURCES_DIR", None)
     env.pop("GHOSTTY_RESOURCES_DIR", None)
     env.pop("WITTY_VIEWPORT_HOVER_GHOSTTY", None)
     extra = ()

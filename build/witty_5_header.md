@@ -12,7 +12,7 @@ at `$XDG_CONFIG_HOME/witty/config.witty`, which defaults to `~/.config/witty/con
 if the [XDG environment is not set](https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html).
 
 **If you are using macOS, the configuration file can also be placed at
-`$HOME/Library/Application Support/com.alexander.witty/config.witty`.** This is the
+`$HOME/Library/Application Support/com.witty_terminal.witty/config.witty`.** This is the
 default configuration location for macOS. It will be searched before any of the
 XDG environment locations listed above.
 
@@ -98,11 +98,11 @@ logs sent to `stderr` may be stored by the system and made available for later
 retrieval.
 
 On Linux if Witty is launched by the default `systemd` user service, you can use
-`journald` to see Witty's logs: `journalctl --user --unit app-com.alexander.witty.service`.
+`journald` to see Witty's logs: `journalctl --user --unit app-com.witty_terminal.witty.service`.
 
 On macOS logging to the macOS unified log is available and enabled by default.
---Use the system `log` CLI to view Witty's logs: `sudo log stream --level debug
---predicate 'subsystem=="com.alexander.witty"'`.
+Use the system `log` CLI to view Witty's logs: `sudo log stream --level debug
+--predicate 'subsystem=="com.witty_terminal.witty"'`.
 
 Witty's logging can be configured in two ways. The first is by what
 optimization level Witty is compiled with. If Witty is compiled with `Debug`

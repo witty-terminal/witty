@@ -32,6 +32,7 @@ def capture(binary, work, library, prefix, profile, ghostty=False):
     image = prefix.with_name(f"{prefix.name}-window.png")
     env = {**os.environ, "DYLD_INSERT_LIBRARIES": str(library), "LC_ALL": "en_US.UTF-8",
            "WITTY_VIEWPORT_PRESENTATION_CAPTURE": str(prefix), "WITTY_VIEWPORT_READY": str(ready)}
+    env.pop("WITTY_RESOURCES_DIR", None)
     env.pop("GHOSTTY_RESOURCES_DIR", None)
     env.pop("WITTY_VIEWPORT_HOVER_GHOSTTY", None)
     env.pop("WITTY_VIEWPORT_PRESENTATION_BACKDROP", None)

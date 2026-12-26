@@ -717,6 +717,7 @@ def capture_tmux_frame(witty, tmux, options, work, prefix, settle, name):
 
 
 def run(witty, output, settle, references, programs):
+    os.environ.pop("WITTY_RESOURCES_DIR", None)
     os.environ.pop("GHOSTTY_RESOURCES_DIR", None)
     os.environ.pop("LSCOLORS", None)
     os.environ.update(LC_ALL="en_US.UTF-8", MTL_DEBUG_LAYER="1")
