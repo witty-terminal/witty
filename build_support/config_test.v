@@ -16,7 +16,13 @@ fn test_config_source_defaults_and_cross_target_decisions() ! {
 	assert mac.target.minimum == '13.0'
 	assert mac.app_runtime == 'ui' && mac.renderer == 'metal' && mac.font_backend == 'coretext'
 	assert mac.emit_macos_app == host_target().darwin() && !mac.emit_xcframework
-	assert mac.sentry && mac.i18n && !mac.strip && !mac.emit_terminfo && !mac.emit_termcap
+	assert !mac.sentry && mac.i18n && !mac.strip && !mac.emit_terminfo && !mac.emit_termcap
+	mac_sentry := init_config(root, ['-Dtarget=aarch64-macos', '-Dsentry=true'])!
+	assert mac_sentry.sentry
+	for os_target in ['x86_64-linux-gnu', 'aarch64-macos', 'x86_64-windows-gnu'] {
+		sw := init_config(root, ['-Dtarget=${os_target}', '-Drenderer=software'])!
+		assert sw.app_runtime == 'ui' && sw.renderer == 'software'
+	}
 	assert !mac.system_libraries['freetype'] && !mac.system_libraries['glslang']
 	windows := init_config(root, ['-Dtarget=x86_64-windows-gnu', '-Dversion-string=${base_version}'])!
 	assert windows.app_runtime == 'ui' && windows.renderer == 'opengl' && windows.emit_exe
@@ -63,6 +69,7 @@ fn test_config_rejects_invalid_build_options() {
 		['-Dtarget=aarch64-macos', '-Dapp-runtime=none', '-Demit-macos-app'],
 		['-Dtarget=aarch64-vinix', '-Drenderer=opengl'],
 		['-Dtarget=aarch64-vinix', '-Dflatpak'],
+		['-Dtarget=wasm32-freestanding', '-Drenderer=software'],
 		['-Dtarget=x86_64-vinix-gnu']] {
 		if _ := init_config(@VMODROOT, args) { assert false } else { assert err.msg().len > 0 }
 	}
