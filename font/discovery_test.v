@@ -278,3 +278,53 @@ fn test_descriptor_clone() {
 	assert c.variations.len == 1
 	assert c.variations[0].value == 700.0
 }
+
+fn test_fontconfig_lazy_init_and_fast_path_equivalence() {
+	if Backend.selected_() != .fontconfig_freetype {
+		return
+	}
+	mut fc := FontconfigDiscovery.init()
+	defer { fc.deinit() }
+
+	// Initialization must not eagerly load the full system font catalog.
+	assert fc.state != unsafe { nil }
+	assert !fc.state.fonts_loaded
+
+	desc := Descriptor{
+		family: 'monospace'
+		size:   12
+	}
+
+	// First-match fast path (populates persistent + in-memory cache if uncached).
+	first_val := fc.discover_first(desc)!
+	assert first_val.has_value, 'discover_first returned no monospace font'
+	mut first_face := first_val.face
+	defer { first_face.deinit() }
+	mut first_path := first_face.path
+	if !isnil(first_face.fontconfig_pattern) {
+		first_path = (first_face.fontconfig_pattern.get(.file, 0)! as fontconfig.ValueString).value
+	}
+	assert first_path.len > 0
+
+	// Second call hits the fast-path cache without requiring FcFontSort.
+	cached_val := fc.discover_first(desc)!
+	assert cached_val.has_value
+	mut cached_face := cached_val.face
+	defer { cached_face.deinit() }
+	mut cached_path := cached_face.path
+	if !isnil(cached_face.fontconfig_pattern) {
+		cached_path = (cached_face.fontconfig_pattern.get(.file, 0)! as fontconfig.ValueString).value
+	}
+	assert cached_path == first_path
+
+	// Full-catalog FcFontSort must agree on the primary resolved file path.
+	mut full_it := fc.discover(desc)!
+	defer { full_it.deinit() }
+	full_val := full_it.next()!
+	assert full_val.has_value
+	mut full_face := full_val.face
+	defer { full_face.deinit() }
+	full_path := (full_face.fontconfig_pattern.get(.file, 0)! as fontconfig.ValueString).value
+	assert fc.state.fonts_loaded
+	assert first_path == full_path
+}

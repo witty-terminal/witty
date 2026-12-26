@@ -1424,9 +1424,11 @@ pub fn Shaper.init(opts ShaperOptions) !Shaper {
 		}
 	}
 	return Shaper{
-		features: opts.features.clone()
-		hb_buf:   harfbuzz.Buffer.create()!
-		hb_feats: feats
+		features:   opts.features.clone()
+		hb_buf:     harfbuzz.Buffer.create()!
+		hb_feats:   feats
+		codepoints: []ShaperCodepoint{cap: 256}
+		cell_buf:   []ShapeCell{cap: 256}
 	}
 }
 
@@ -1480,6 +1482,7 @@ pub fn (mut s Shaper) shape(run TextRun) ![]ShapeCell {
 	mut run_y := i32(0)
 	mut cell_cluster := u32(0)
 	mut cell_x := i32(0)
+	is_rtl := s.hb_buf.get_direction() == .rtl
 	s.cell_buf.clear()
 	for i in 0 .. info.len {
 		idx := int(info[i].cluster)
@@ -1487,8 +1490,16 @@ pub fn (mut s Shaper) shape(run TextRun) ![]ShapeCell {
 			return error('HarfBuzz returned an invalid cluster index')
 		}
 		cluster := s.codepoints[idx].cluster
-		if cell_cluster != cluster {
-			after_current_cluster := cluster <= run_cluster
+		if i == 0 {
+			cell_cluster = cluster
+			cell_x = run_x
+			run_cluster = cluster
+		} else if cell_cluster != cluster {
+			after_current_cluster := if is_rtl {
+				cluster >= run_cluster
+			} else {
+				cluster <= run_cluster
+			}
 			first_in_cluster := idx == 0 || s.codepoints[idx - 1].cluster != cluster
 			if first_in_cluster && !after_current_cluster {
 				cell_cluster = cluster
@@ -1504,9 +1515,16 @@ pub fn (mut s Shaper) shape(run TextRun) ![]ShapeCell {
 		}
 		run_x += (pos.x_advance + 32) >> 6
 		run_y += (pos.y_advance + 32) >> 6
-		if cluster > run_cluster {
+		if is_rtl {
+			if cluster < run_cluster {
+				run_cluster = cluster
+			}
+		} else if cluster > run_cluster {
 			run_cluster = cluster
 		}
+	}
+	if is_rtl && s.cell_buf.len > 1 {
+		normalize_rtl_shape_cells(mut s.cell_buf)
 	}
 	return s.cell_buf
 }
@@ -1587,7 +1605,8 @@ pub:
 	font_index Index
 	offset     u16
 	cells      u16
-	grid       &SharedGrid = unsafe { nil }
+	direction  harfbuzz.Direction = .ltr
+	grid       &SharedGrid        = unsafe { nil }
 	// Set by the WebCanvas backend so multi-codepoint graphemes can reserve
 	// the private glyph ID that the same face will later render.
 	web_canvas_face &WebCanvasFace = unsafe { nil }
@@ -1628,6 +1647,7 @@ pub mut:
 	cells        []u8
 	selection    ?[2]u16
 	cursor_x     ?u16
+	direction    ?harfbuzz.Direction
 }
 
 // apply_break_config removes cursor shaping boundaries when the corresponding
@@ -1784,9 +1804,11 @@ fn (mut it RunIterator) next_render_cells() !TextRunValue {
 	it.prepare()
 	start := it.i
 	base_style := cell_style(cells[start])
+	comparable_base := comparable_style(base_style)
 	font_style := style_to_font_style(base_style)
 	mut current_font := Index{}
 	mut has_font := false
+	mut run_dir_class := u8(0) // 0=neutral, 1=strong LTR, 2=strong RTL
 	mut hasher := SourceHash{}
 	mut j := start
 	for j < max {
@@ -1814,11 +1836,22 @@ fn (mut it RunIterator) next_render_cells() !TextRunValue {
 			// Witty carries the concrete style inline. Its nonzero style_id is
 			// only a presence discriminator, so compare the values directly;
 			// Ghostty gets the same result by comparing page-local style IDs.
-			comparable_base := comparable_style(base_style)
 			comparable_current := comparable_style(cell_style(cell))
 			if !comparable_base.eql(&comparable_current) {
 				break
 			}
+			// Break runs at strong bidi script transitions so HarfBuzz guesses
+			// the true script (e.g. Arabic/Hebrew vs Latin) even when one font
+			// covers both scripts.
+			cp_dir := codepoint_bidi_class(cell.raw.codepoint())
+			if cp_dir != 0 {
+				if run_dir_class != 0 && cp_dir != run_dir_class {
+					break
+				}
+				run_dir_class = cp_dir
+			}
+		} else {
+			run_dir_class = codepoint_bidi_class(cell.raw.codepoint())
 		}
 		if cell.raw.content_tag != .codepoint_grapheme {
 			if cursor_x := it.opts.cursor_x {
@@ -1834,6 +1867,19 @@ fn (mut it RunIterator) next_render_cells() !TextRunValue {
 				presentation = Presentation.text
 			} else if cell.grapheme[0] == 0xfe0f {
 				presentation = Presentation.emoji
+			} else {
+				mut has_zwj := false
+				mut has_vs16 := false
+				for gcp in cell.grapheme {
+					if gcp == 0x200d {
+						has_zwj = true
+					} else if gcp == 0xfe0f {
+						has_vs16 = true
+					}
+				}
+				if has_zwj && has_vs16 {
+					presentation = Presentation.emoji
+				}
 			}
 		}
 		mut resolved_cp := cell.raw.codepoint()
@@ -1876,8 +1922,12 @@ fn (mut it RunIterator) next_render_cells() !TextRunValue {
 		return TextRunValue{}
 	}
 	it.finalize()
+	run_direction := it.opts.direction or { harfbuzz.Direction.ltr }
 	hasher.put_u64(u64(j - start))
 	hasher.put_u16(current_font.int())
+	if run_direction != .ltr {
+		hasher.put_u8(u8(run_direction))
+	}
 	it.i = j
 	mut web_canvas_face := &WebCanvasFace(unsafe { nil })
 	if it.opts.grid.backend() == .web_canvas && current_font.special() == none {
@@ -1893,11 +1943,12 @@ fn (mut it RunIterator) next_render_cells() !TextRunValue {
 	return TextRunValue{
 		has_value: true
 		value:     TextRun{
-			hash:       hasher.final()
-			font_index: current_font
-			offset:     u16(start)
-			cells:      u16(j - start)
-			grid:       it.opts.grid
+			hash:            hasher.final()
+			font_index:      current_font
+			offset:          u16(start)
+			cells:           u16(j - start)
+			direction:       run_direction
+			grid:            it.opts.grid
 			web_canvas_face: web_canvas_face
 		}
 	}
@@ -1923,6 +1974,71 @@ fn comparable_style(style terminal.CellStyle) terminal.CellStyle {
 	return result
 }
 
+// is_rtl_codepoint returns true for strong RTL Unicode blocks (Hebrew, Arabic,
+// Syriac, Thaana, NKo, Samaritan, Mandaic, Presentation Forms, Adlam, etc.).
+pub fn is_rtl_codepoint(cp u32) bool {
+	return (cp >= 0x0590 && cp <= 0x08ff) || (cp >= 0xfb1d && cp <= 0xfdff)
+		|| (cp >= 0xfe70 && cp <= 0xfeff) || (cp >= 0x10800 && cp <= 0x10fff)
+		|| (cp >= 0x1e800 && cp <= 0x1e95f)
+}
+
+// codepoint_bidi_class classifies strong directional scripts:
+// 0 = neutral/common/whitespace/digits, 1 = strong LTR, 2 = strong RTL.
+fn codepoint_bidi_class(cp u32) u8 {
+	if cp == 0 || cp <= 0x40 || (cp >= 0x5b && cp <= 0x60) || (cp >= 0x7b && cp <= 0xbf)
+		|| cp == 0x10eeee {
+		return 0
+	}
+	if is_rtl_codepoint(cp) {
+		return 2
+	}
+	if (cp >= `A` && cp <= `Z`) || (cp >= `a` && cp <= `z`) || (cp >= 0x00c0 && cp <= 0x02af)
+		|| (cp >= 0x0370 && cp <= 0x058f) || (cp >= 0x0900 && cp <= 0x1fff)
+		|| (cp >= 0x2c00 && cp <= 0x2dff) || (cp >= 0x3040 && cp <= 0xd7af)
+		|| (cp >= 0xf900 && cp <= 0xfaff) {
+		return 1
+	}
+	return 0
+}
+
+// normalize_rtl_shape_cells reorders RTL visual cluster blocks into ascending
+// cell X order while keeping glyphs within the same cluster in visual order.
+pub fn normalize_rtl_shape_cells(mut cells []ShapeCell) {
+	if cells.len <= 1 {
+		return
+	}
+	// Reverse entire slice first, then reverse each contiguous same-x run
+	// so multi-glyph clusters retain their original visual glyph order.
+	mut left := 0
+	mut right := cells.len - 1
+	for left < right {
+		tmp := cells[left]
+		cells[left] = cells[right]
+		cells[right] = tmp
+		left++
+		right--
+	}
+	mut i := 0
+	for i < cells.len {
+		mut end := i + 1
+		for end < cells.len && cells[end].x == cells[i].x {
+			end++
+		}
+		if end - i > 1 {
+			mut l := i
+			mut r := end - 1
+			for l < r {
+				tmp := cells[l]
+				cells[l] = cells[r]
+				cells[r] = tmp
+				l++
+				r--
+			}
+		}
+		i = end
+	}
+}
+
 fn index_for_render_cell(grid_ptr &SharedGrid, cell &terminal.RenderCell, style Style, presentation ?Presentation) !CodepointValue {
 	if grid_ptr == unsafe { nil } {
 		return CodepointValue{}
@@ -1943,7 +2059,31 @@ fn index_for_render_cell(grid_ptr &SharedGrid, cell &terminal.RenderCell, style 
 			index:     primary
 		}
 	}
-	mut candidates := [primary]
+
+	// Fast path: check if the primary font already covers every non-VS/ZWJ
+	// codepoint in the grapheme cluster with zero heap allocations.
+	mut primary_covers_all := true
+	for cp in cell.grapheme {
+		if cp == 0xfe0e || cp == 0xfe0f || cp == 0x200d {
+			continue
+		}
+		if !grid.has_codepoint(primary, cp, none) {
+			primary_covers_all = false
+			break
+		}
+	}
+	if primary_covers_all {
+		return CodepointValue{
+			has_value: true
+			index:     primary
+		}
+	}
+
+	// Slow path: find a single font covering both primary_cp and all grapheme
+	// codepoints using a small stack buffer before falling back to heap slice.
+	mut stack_candidates := [8]Index{}
+	mut stack_len := 0
+	mut extra_candidates := []Index{}
 	for cp in cell.grapheme {
 		if cp == 0xfe0e || cp == 0xfe0f || cp == 0x200d {
 			continue
@@ -1952,21 +2092,24 @@ fn index_for_render_cell(grid_ptr &SharedGrid, cell &terminal.RenderCell, style 
 		if !value.has_value {
 			return CodepointValue{}
 		}
-		candidates << value.index
-	}
-	for idx in candidates {
-		if !grid.has_codepoint(idx, primary_cp, presentation) {
-			continue
+		if stack_len < stack_candidates.len {
+			stack_candidates[stack_len] = value.index
+			stack_len++
+		} else {
+			extra_candidates << value.index
 		}
-		mut all := true
-		for cp in cell.grapheme {
-			if cp != 0xfe0e && cp != 0xfe0f && cp != 0x200d
-				&& !grid.has_codepoint(idx, cp, none) {
-				all = false
-				break
+	}
+	for i in 0 .. stack_len {
+		idx := stack_candidates[i]
+		if grid_covers_grapheme(grid, idx, primary_cp, cell.grapheme, presentation) {
+			return CodepointValue{
+				has_value: true
+				index:     idx
 			}
 		}
-		if all {
+	}
+	for idx in extra_candidates {
+		if grid_covers_grapheme(grid, idx, primary_cp, cell.grapheme, presentation) {
 			return CodepointValue{
 				has_value: true
 				index:     idx
@@ -1974,6 +2117,18 @@ fn index_for_render_cell(grid_ptr &SharedGrid, cell &terminal.RenderCell, style 
 		}
 	}
 	return CodepointValue{}
+}
+
+fn grid_covers_grapheme(grid &SharedGrid, idx Index, primary_cp u32, grapheme []u32, presentation ?Presentation) bool {
+	if !grid.has_codepoint(idx, primary_cp, presentation) {
+		return false
+	}
+	for cp in grapheme {
+		if cp != 0xfe0e && cp != 0xfe0f && cp != 0x200d && !grid.has_codepoint(idx, cp, none) {
+			return false
+		}
+	}
+	return true
 }
 
 // SharedGrid.cell_size returns this module-local projection because importing

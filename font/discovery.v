@@ -222,6 +222,8 @@ module font
 
 import fontconfig
 import math
+import os
+import sync
 
 // ============================================================
 // Descriptor
@@ -362,11 +364,6 @@ pub fn (d &Descriptor) to_fc_pattern() &fontconfig.Pattern {
 	return pat
 }
 
-// b2i converts a bool to a C-style 0/1 int.
-fn b2i(b bool) int {
-	return if b { 1 } else { 0 }
-}
-
 // ============================================================
 // FontconfigDiscovery
 // ============================================================
@@ -379,57 +376,294 @@ pub:
 	face      DeferredFace
 }
 
+struct CachedPrimaryEntry {
+	sig        string
+	path       string
+	face_index i32
+	family     string
+	fullname   string
+	mtime      i64
+}
+
+@[heap]
+struct FontconfigDiscoveryState {
+mut:
+	fc_config      fontconfig.Config
+	config_loaded  bool
+	fonts_loaded   bool
+	lock           &sync.Mutex = unsafe { nil }
+	disk_loaded    bool
+	cache_sig      string
+	primary_cache  map[u64]CachedPrimaryEntry
+}
+
 // FontconfigDiscovery discovers fonts using the fontconfig library (Linux).
+// Initialization defers loading the full font database until a fast-path
+// primary cache miss or fallback catalog search requires it.
 pub struct FontconfigDiscovery {
 pub mut:
 	fc_config fontconfig.Config
+	state     &FontconfigDiscoveryState = unsafe { nil }
 }
 
-// init creates a new FontconfigDiscovery instance.
+// init creates a new FontconfigDiscovery instance without eagerly scanning
+// the full system font catalog.
 pub fn FontconfigDiscovery.init() FontconfigDiscovery {
-	// safe to call multiple times and concurrently
-	fontconfig.fc_init()
 	return FontconfigDiscovery{
-		fc_config: fontconfig.init_load_config_and_fonts()
+		state: &FontconfigDiscoveryState{
+			lock:      sync.new_mutex()
+			cache_sig: fontconfig_cache_signature()
+		}
 	}
 }
 
 // deinit releases resources.
 pub fn (mut fd FontconfigDiscovery) deinit() {
-	fd.fc_config.destroy()
+	if fd.state != unsafe { nil } {
+		if fd.state.config_loaded {
+			fd.state.fc_config.destroy()
+			fd.state.config_loaded = false
+			fd.state.fonts_loaded = false
+		}
+		if fd.state.lock != unsafe { nil } {
+			fd.state.lock.destroy()
+			fd.state.lock = unsafe { nil }
+		}
+		fd.state = unsafe { nil }
+	} else {
+		fd.fc_config.destroy()
+	}
+	fd.fc_config = fontconfig.Config{}
+}
+
+fn (fd &FontconfigDiscovery) ensure_fonts_loaded() !fontconfig.Config {
+	if fd.state == unsafe { nil } {
+		return fd.fc_config
+	}
+	mut state := unsafe { fd.state }
+	state.lock.lock()
+	defer { state.lock.unlock() }
+	if !state.config_loaded {
+		state.fc_config = fontconfig.init_load_config()
+		if isnil(state.fc_config.cval()) {
+			return error('fontconfig: FcInitLoadConfig failed')
+		}
+		state.config_loaded = true
+	}
+	if !state.fonts_loaded {
+		if !state.fc_config.build_fonts() {
+			return error('fontconfig: FcConfigBuildFonts failed')
+		}
+		state.fonts_loaded = true
+		unsafe {
+			mut mutable_fd := &FontconfigDiscovery(fd)
+			mutable_fd.fc_config = state.fc_config
+		}
+	}
+	return state.fc_config
+}
+
+// discover_first resolves only the single best-matching font for desc using a
+// validated primary cache first, falling back to FcFontMatch without sorting
+// the entire font catalog.
+pub fn (fd &FontconfigDiscovery) discover_first(desc Descriptor) !DeferredFaceValue {
+	use_cache := desc.codepoint == 0 && fd.state != unsafe { nil }
+		&& os.getenv('WITTY_DISABLE_FONT_CACHE') != '1'
+	desc_hash := if use_cache { desc.hashcode() } else { u64(0) }
+	if use_cache {
+		mut state := unsafe { fd.state }
+		state.lock.lock()
+		if !state.disk_loaded {
+			state.load_primary_cache_locked()
+		}
+		if cached := state.primary_cache[desc_hash] {
+			if cached.sig == state.cache_sig && cached.path.len > 0 && os.exists(cached.path)
+				&& os.file_last_mod_unix(cached.path) == cached.mtime {
+				state.lock.unlock()
+				return DeferredFaceValue{
+					has_value: true
+					face:      DeferredFace{
+						path:        cached.path
+						face_index:  cached.face_index
+						family_name: cached.family
+						full_name:   cached.fullname
+						variations:  desc.variations.clone()
+					}
+				}
+			}
+		}
+		state.lock.unlock()
+	}
+
+	fc_config := fd.ensure_fonts_loaded()!
+	pat := desc.to_fc_pattern()
+	defer { pat.destroy() }
+
+	fc_config.substitute_with_pat(pat, .pattern)
+	pat.default_substitute()
+
+	font_pattern := fc_config.font_match(pat) or {
+		return DeferredFaceValue{}
+	}
+	charset := font_pattern.get(.charset, 0) or {
+		font_pattern.destroy()
+		return err
+	}
+	langset := font_pattern.get(.lang, 0) or {
+		font_pattern.destroy()
+		return err
+	}
+
+	if use_cache {
+		file_val := font_pattern.get(.file, 0) or { fontconfig.ValueUnknown{} }
+		if file_val is fontconfig.ValueString {
+			path := file_val.value
+			if path.len > 0 && !path.contains('\t') && !path.contains('\n') && os.exists(path) {
+				index_val := font_pattern.get(.index, 0) or { fontconfig.ValueInteger{ value: 0 } }
+				face_index := if index_val is fontconfig.ValueInteger { index_val.value } else { i32(0) }
+				fam_val := font_pattern.get(.family, 0) or { fontconfig.ValueString{ value: '' } }
+				family := if fam_val is fontconfig.ValueString { fam_val.value.replace('\t', ' ').replace('\n', ' ') } else { '' }
+				full_val := font_pattern.get(.fullname, 0) or { fontconfig.ValueString{ value: family } }
+				fullname := if full_val is fontconfig.ValueString { full_val.value.replace('\t', ' ').replace('\n', ' ') } else { family }
+				mtime := os.file_last_mod_unix(path)
+				mut state := unsafe { fd.state }
+				state.lock.lock()
+				state.primary_cache[desc_hash] = CachedPrimaryEntry{
+					sig:        state.cache_sig
+					path:       path
+					face_index: face_index
+					family:     family
+					fullname:   fullname
+					mtime:      mtime
+				}
+				state.save_primary_cache_locked()
+				state.lock.unlock()
+			}
+		}
+	}
+
+	return DeferredFaceValue{
+		has_value: true
+		face:      DeferredFace{
+			fontconfig_pattern: font_pattern
+			fontconfig_charset: (charset as fontconfig.ValueCharSet).value
+			fontconfig_langset: (langset as fontconfig.ValueLangSet).value
+			variations:         desc.variations.clone()
+		}
+	}
 }
 
 // discover finds fonts matching the descriptor. Returns an iterator
 // that can be used to build up the deferred fonts.
 pub fn (fd &FontconfigDiscovery) discover(desc Descriptor) !FcDiscoverIterator {
+	fc_config := fd.ensure_fonts_loaded()!
+
 	// Build our pattern that we'll search for
 	pat := desc.to_fc_pattern()
 
-	fd.fc_config.substitute_with_pat(pat, .pattern)
+	fc_config.substitute_with_pat(pat, .pattern)
 	pat.default_substitute()
 
 	// Search
-	res := fd.fc_config.font_sort(pat, false, unsafe { nil })
+	res := fc_config.font_sort(pat, false, unsafe { nil })
 	if res.result != .match_ {
 		pat.destroy()
 		return error('fontconfig: font sort failed')
 	}
 
 	return FcDiscoverIterator{
-		config: fd.fc_config
-		pattern: pat
-		set: res.fs
-		fonts: res.fs.fonts()
+		config:     fc_config
+		pattern:    pat
+		set:        res.fs
+		fonts:      res.fs.fonts()
 		variations: desc.variations
-		i: 0
+		i:          0
 	}
 }
 
 // discover_fallback is like discover but for fallback font discovery.
-
+// Lazily ensures the full fontconfig database is loaded when fallback lookup
+// is first needed.
 pub fn (fd &FontconfigDiscovery) discover_fallback(mut collection Collection, desc Descriptor) !FcDiscoverIterator {
 	_ = collection
 	return fd.discover(desc)!
+}
+
+fn fontconfig_cache_signature() string {
+	fc_file := os.getenv('FONTCONFIG_FILE')
+	fc_file_mtime := if fc_file.len > 0 && os.exists(fc_file) { os.file_last_mod_unix(fc_file) } else { i64(0) }
+	etc_mtime := if os.exists('/etc/fonts/fonts.conf') { os.file_last_mod_unix('/etc/fonts/fonts.conf') } else { i64(0) }
+	user_cfg := fontconfig_user_conf_path()
+	user_cfg_mtime := if user_cfg.len > 0 && os.exists(user_cfg) { os.file_last_mod_unix(user_cfg) } else { i64(0) }
+	sys_fonts_mtime := if os.exists('/usr/share/fonts') { os.file_last_mod_unix('/usr/share/fonts') } else { i64(0) }
+	user_fonts_dir := os.join_path(os.home_dir(), '.local', 'share', 'fonts')
+	user_fonts_mtime := if os.is_dir(user_fonts_dir) { os.file_last_mod_unix(user_fonts_dir) } else { i64(0) }
+	return '${fc_file}|${fc_file_mtime}|${etc_mtime}|${user_cfg_mtime}|${sys_fonts_mtime}|${user_fonts_mtime}'
+}
+
+fn fontconfig_user_conf_path() string {
+	xdg := os.getenv('XDG_CONFIG_HOME')
+	base := if xdg.len > 0 { xdg } else { os.join_path(os.home_dir(), '.config') }
+	if base.len == 0 {
+		return ''
+	}
+	return os.join_path(base, 'fontconfig', 'fonts.conf')
+}
+
+fn fontconfig_primary_cache_path() string {
+	xdg := os.getenv('XDG_CACHE_HOME')
+	base := if xdg.len > 0 { xdg } else { os.join_path(os.home_dir(), '.cache') }
+	if base.len == 0 {
+		return ''
+	}
+	return os.join_path(base, 'witty', 'fontconfig-primary-v1.tsv')
+}
+
+fn (mut state FontconfigDiscoveryState) load_primary_cache_locked() {
+	state.disk_loaded = true
+	path := fontconfig_primary_cache_path()
+	if path.len == 0 || !os.is_file(path) {
+		return
+	}
+	content := os.read_file(path) or { return }
+	for line in content.split_into_lines() {
+		if line.len == 0 {
+			continue
+		}
+		parts := line.split('\t')
+		if parts.len != 7 {
+			continue
+		}
+		key := parts[0].u64()
+		if key == 0 {
+			continue
+		}
+		state.primary_cache[key] = CachedPrimaryEntry{
+			sig:        parts[1]
+			path:       parts[2]
+			face_index: i32(parts[3].int())
+			mtime:      parts[4].i64()
+			family:     parts[5]
+			fullname:   parts[6]
+		}
+	}
+}
+
+fn (state &FontconfigDiscoveryState) save_primary_cache_locked() {
+	path := fontconfig_primary_cache_path()
+	if path.len == 0 {
+		return
+	}
+	dir := os.dir(path)
+	os.mkdir_all(dir) or { return }
+	mut lines := []string{cap: state.primary_cache.len}
+	for key, entry in state.primary_cache {
+		if entry.path.len == 0 {
+			continue
+		}
+		lines << '${key}\t${entry.sig}\t${entry.path}\t${entry.face_index}\t${entry.mtime}\t${entry.family}\t${entry.fullname}'
+	}
+	os.write_file(path, lines.join('\n') + '\n') or {}
 }
 
 // FcDiscoverIterator iterates over fontconfig discovery results.

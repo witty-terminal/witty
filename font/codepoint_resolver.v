@@ -305,6 +305,17 @@ pub fn (mut self CodepointResolver) get_index(cp u32, style Style, p ?Presentati
 		return value
 	}
 
+	// Lazily materialize embedded fallback faces on the first glyph miss
+	// before falling back across styles or scanning system font catalogs.
+	if self.collection.has_pending_embedded() {
+		self.collection.ensure_embedded_fallbacks() or {
+			log.warn('embedded fallback initialization failed err=${err}')
+		}
+		if value := self.collection.get_index(cp, style, p_mode) {
+			return value
+		}
+	}
+
 	// If we're not a regular font style, try looking for a regular font
 	// that will satisfy this request. Blindly looking for unmatched styled
 	// fonts to satisfy one codepoint results in some ugly rendering.

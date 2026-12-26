@@ -38,11 +38,17 @@ fn C.FcInitLoadConfig() voidptr
 
 fn C.FcInitLoadConfigAndFonts() voidptr
 
+fn C.FcConfigGetCurrent() voidptr
+
+fn C.FcConfigBuildFonts(config voidptr) int
+
 fn C.FcConfigDestroy(config voidptr)
 
 fn C.FcConfigSubstitute(config voidptr, pat voidptr, kind int) int
 
 fn C.FcDefaultSubstitute(pat voidptr)
+
+fn C.FcFontMatch(config voidptr, pat voidptr, result &int) voidptr
 
 fn C.FcFontSort(config voidptr, pat voidptr, trim int, csp voidptr, result &int) voidptr
 
@@ -152,6 +158,21 @@ pub fn init_load_config() Config {
 	}
 }
 
+// get_current returns fontconfig's current default configuration.
+pub fn Config.get_current() Config {
+	return Config{
+		handle: C.FcConfigGetCurrent()
+	}
+}
+
+// build_fonts builds the font database for a config loaded with init_load_config.
+pub fn (c Config) build_fonts() bool {
+	if isnil(c.handle) {
+		return false
+	}
+	return C.FcConfigBuildFonts(c.handle) != 0
+}
+
 // destroy releases the fontconfig configuration.
 pub fn (c Config) destroy() {
 	if !isnil(c.handle) {
@@ -161,6 +182,22 @@ pub fn (c Config) destroy() {
 
 pub fn (c Config) cval() voidptr {
 	return c.handle
+}
+
+// font_match finds and prepares the single best matching font for pat without
+// sorting the full font catalog.
+pub fn (c Config) font_match(pat &Pattern) !&Pattern {
+	mut result := int(0)
+	ptr := C.FcFontMatch(c.handle, pat.handle, &result)
+	if result != fc_result_match || isnil(ptr) {
+		if !isnil(ptr) {
+			C.FcPatternDestroy(ptr)
+		}
+		return result_error(result, 'FcFontMatch')
+	}
+	return &Pattern{
+		handle: ptr
+	}
 }
 
 // font_sort sorts fonts matching a pattern by closeness.

@@ -768,16 +768,29 @@ pub fn (mut f Face) destroy() {
 pub fn shape(fnt Font, buf Buffer, features []Feature) {
 	if features.len == 0 {
 		C.hb_shape(fnt.ptr, buf.ptr, unsafe { nil }, 0)
-	} else {
-		mut c_feats := []C.hb_feature_t{len: features.len}
+		return
+	}
+	if features.len <= 32 {
+		mut stack_feats := [32]C.hb_feature_t{}
 		for i, f in features {
-			c_feats[i] = C.hb_feature_t{
+			stack_feats[i] = C.hb_feature_t{
 				tag:   f.tag
 				value: f.value
 				start: f.start
 				end:   f.end
 			}
 		}
-		unsafe { C.hb_shape(fnt.ptr, buf.ptr, &c_feats[0], u32(features.len)) }
+		unsafe { C.hb_shape(fnt.ptr, buf.ptr, &stack_feats[0], u32(features.len)) }
+		return
 	}
+	mut c_feats := []C.hb_feature_t{len: features.len}
+	for i, f in features {
+		c_feats[i] = C.hb_feature_t{
+			tag:   f.tag
+			value: f.value
+			start: f.start
+			end:   f.end
+		}
+	}
+	unsafe { C.hb_shape(fnt.ptr, buf.ptr, &c_feats[0], u32(features.len)) }
 }

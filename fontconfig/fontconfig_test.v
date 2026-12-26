@@ -179,3 +179,38 @@ fn test_font_set_create() {
 	defer { fonts.destroy() }
 	assert fonts.fonts().len == 0
 }
+
+fn test_lazy_build_fonts_and_font_match_equivalence() {
+	config := init_load_config()
+	defer { config.destroy() }
+	assert !isnil(config.handle)
+	assert config.build_fonts()
+
+	for family in ['monospace', 'sans-serif'] {
+		pat := Pattern.create()
+		defer { pat.destroy() }
+		assert pat.add(.family, ValueString{ value: family }, false)
+		assert pat.add(.spacing, ValueInteger{ value: i32(Spacing.mono) }, false)
+		assert config.substitute_with_pat(pat, .pattern)
+		pat.default_substitute()
+
+		matched := config.font_match(pat)!
+		defer { matched.destroy() }
+		matched_file := (matched.get(.file, 0)! as ValueString).value
+		matched_index := (matched.get(.index, 0)! as ValueInteger).value
+		assert matched_file.len > 0
+
+		sorted := config.font_sort(pat, false, unsafe { nil })
+		defer { sorted.fs.destroy() }
+		assert sorted.result == .match_
+		sorted_fonts := sorted.fs.fonts()
+		assert sorted_fonts.len > 0
+		prepared := config.font_render_prepare(pat, sorted_fonts[0])!
+		defer { prepared.destroy() }
+		sorted_file := (prepared.get(.file, 0)! as ValueString).value
+		sorted_index := (prepared.get(.index, 0)! as ValueInteger).value
+
+		assert matched_file == sorted_file
+		assert matched_index == sorted_index
+	}
+}

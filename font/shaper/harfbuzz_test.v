@@ -818,3 +818,117 @@ fn test_harfbuzz_shape_holds_run_grid_exclusive_lock() {
 	}
 	worker.wait()
 }
+
+fn create_hb_shaper_with_embedded_list(faces [][]u8, features []string) !HbTestShaper {
+	mut lib := font.Library.init_backend(.freetype)!
+	mut collection := font.Collection.init()
+	collection.load_options = font.LoadOptions{
+		library: lib
+		size:    font.DesiredSize{ points: 12, xdpi: 96, ydpi: 96 }
+	}
+	load_options := collection.load_options or { return error('missing load options') }
+	for face_data in faces {
+		collection.add(font.Face.init_mem(lib, face_data, load_options.face_options())!, font.AddOptions{
+			style:           .regular
+			fallback:        false
+			size_adjustment: .none_
+		})!
+	}
+	grid := font.SharedGrid.init(font.CodepointResolver{
+		collection: collection
+	})!
+	mut shp := HbShaper.init(font.ShaperOptions{
+		features: features
+	})!
+	return HbTestShaper{
+		shp:  shp
+		grid: grid
+		lib:  lib
+	}
+}
+
+fn test_hb_mixed_ltr_rtl_run_splitting() {
+	// Include both Latin and Arabic faces; even if one face covers both scripts,
+	// RunIterator splits at strong LTR <-> RTL boundaries so HarfBuzz guesses
+	// the true script for each directional segment.
+	mut td := create_hb_shaper_with_embedded_list([
+		font.embedded_regular,
+		font.embedded_arabic,
+	], []) or { return }
+	defer { td.deinit() }
+	result := td.shape_text('hello عربي world', 40) or { panic(err) }
+	assert result.runs.len == 3
+	assert result.runs[0].cells == 6 // 'hello '
+	assert result.runs[1].cells == 4 // 'عربي'
+	assert result.runs[2].cells == 6 // ' world'
+	for glyph_run in result.glyphs {
+		for i in 1 .. glyph_run.len {
+			assert glyph_run[i].x >= glyph_run[i - 1].x
+		}
+	}
+}
+
+fn test_hb_explicit_rtl_shaping_and_cache_isolation() {
+	mut td := create_hb_shaper_with_font(.arabic) or { return }
+	defer { td.deinit() }
+	cells := hb_render_row('عربي', 10) or { panic(err) }
+
+	mut ltr_iter := td.shp.run_iterator(font.RunOptions{
+		grid:         &td.grid
+		render_cells: cells
+	})
+	ltr_run := (ltr_iter.next()!).get() or { panic('expected LTR run') }
+	ltr_glyphs := td.shp.shape(ltr_run)!.clone()
+
+	mut rtl_iter := td.shp.run_iterator(font.RunOptions{
+		grid:         &td.grid
+		render_cells: cells
+		direction:    harfbuzz.Direction.rtl
+	})
+	rtl_run := (rtl_iter.next()!).get() or { panic('expected RTL run') }
+	rtl_glyphs := td.shp.shape(rtl_run)!.clone()
+
+	assert ltr_run.direction == .ltr
+	assert rtl_run.direction == .rtl
+	assert ltr_run.hash != rtl_run.hash
+	assert rtl_glyphs.len == 4
+	assert ltr_glyphs.len == 4
+	for i in 1 .. rtl_glyphs.len {
+		assert rtl_glyphs[i].x >= rtl_glyphs[i - 1].x
+	}
+}
+
+fn test_hb_programming_ligatures_jetbrains_mono() {
+	mut td := create_hb_shaper_with_embedded_list([
+		font.embedded_regular,
+	], ['calt', 'liga']) or { return }
+	defer { td.deinit() }
+	for input in ['=>', '!=', '===', '->'] {
+		result := td.shape_text(input, 10) or { panic(err) }
+		assert result.runs.len == 1
+		assert result.runs[0].cells == u16(input.len)
+		assert result.glyphs[0].len >= 1
+	}
+}
+
+fn test_hb_zwj_vs16_and_vs15_emoji_presentation() {
+	mut td := create_hb_shaper_with_embedded_list([
+		font.embedded_regular,
+		font.embedded_emoji,
+		font.embedded_emoji_text,
+	], []) or { return }
+	defer { td.deinit() }
+
+	// VS15 -> text presentation face (index 2), VS16 -> color emoji face (index 1).
+	vs15 := td.shape_text('✌︎', 10) or { panic(err) }
+	vs16 := td.shape_text('✌️', 10) or { panic(err) }
+	assert vs15.runs.len == 1
+	assert vs16.runs.len == 1
+	assert vs15.runs[0].font_index.idx() == 2
+	assert vs16.runs[0].font_index.idx() == 1
+
+	// ZWJ + VS16 sequence must also resolve to the color emoji face.
+	zwj := td.shape_text_with_graphemes('🧑‍⚕️', 10) or { panic(err) }
+	assert zwj.runs.len == 1
+	assert zwj.runs[0].font_index.idx() == 1
+}
