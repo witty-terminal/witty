@@ -369,3 +369,27 @@ fn test_default_window_class_matches_platform() {
 		assert default_window_class() == expected
 	}
 }
+
+fn test_dispatch_window_event_search_before_first_layout() ! {
+	$if !vinix ? {
+		mut h := new_input_latency_harness()!
+		defer {
+			h.close()
+		}
+		h.pane.search = true
+		h.pane.find_pending = true
+		down := gg.Event{ typ: .key_down, key_code: .f }
+		assert dispatch_window_event(&down)
+		assert h.app.pending_key == none
+		assert h.pop_written_bytes() == none
+		char_event := gg.Event{ typ: .char, char_code: u32(`f`) }
+		assert dispatch_window_event(&char_event)
+		defer {
+			h.pane.end_find()
+		}
+		assert h.pane.query == 'f'
+		up := gg.Event{ typ: .key_up, key_code: .f }
+		assert dispatch_window_event(&up)
+		assert h.pop_written_bytes() == none
+	}
+}

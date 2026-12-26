@@ -115,17 +115,36 @@ fn window_event(event &gg.Event) bool {
 		}
 	}
 	if app.dialog != none || app.palette || app.context_menu != none { return false }
+	if event.typ == .mouse_down {
+		if mut pane := app.active_pane() {
+			pane.find_pending = false
+		}
+	}
 	if event.typ in [.key_down, .key_up, .char] {
 		// An inspector text field keeps its keys.
 		if ui.focused_id().starts_with('insp-') { return false }
 		if current := app.active_pane() {
-			if current.search && ui.focused_id() == 'find-query' {
+			focused := ui.focused_id() == 'find-query'
+			if current.search && (focused || current.find_pending) {
+				mut pane := unsafe { current }
 				if event.typ == .key_down && event.key_code == .escape {
-					mut pane := unsafe { current }
 					pane.end_find()
 					return true
 				}
-				return false
+				if focused {
+					pane.find_pending = false
+					return false
+				}
+				// Focus is deferred until the first layout mounts the field.
+				// Keep early text in the query and away from the PTY.
+				if event.typ == .char && event.char_code >= 32 && event.char_code != 127
+					&& event.modifiers & 8 == 0 && event.modifiers & 6 != 2 {
+					pane.update_query(pane.query + rune(event.char_code).str())
+				} else if event.typ == .key_down && event.key_code == .backspace && pane.query.len > 0 {
+					chars := pane.query.runes()
+					pane.update_query(chars[..chars.len - 1].string())
+				}
+				return true
 			}
 		}
 		match event.typ {

@@ -182,10 +182,12 @@ fn (mut app App) pane_action(mut pane Pane, event apprt.RuntimeAction) !bool {
 				pane.query = data.needle.clone()
 				pane.search = true
 				ui.focus('find-query')
+				pane.find_pending = ui.focused_id() != 'find-query'
 			}
 		}
 		.end_search {
 			pane.search = false
+			pane.find_pending = false
 			ui.focus('')
 		}
 		.search_total {

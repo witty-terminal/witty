@@ -390,7 +390,7 @@ fn (d Driver) build_vt_overlapped(background bool, while_compiling ...fn () !) !
 		}
 		d.install_tree(os.join_path(d.cfg.root, 'include', 'witty'), 'include/witty', [])!
 		pc :=
-			'prefix=${d.cfg.prefix}\nincludedir=\x24{prefix}/include\nlibdir=\x24{prefix}/lib\n\n' +
+			'prefix=\x24{pcfiledir}/../..\nincludedir=\x24{prefix}/include\nlibdir=\x24{prefix}/lib\n\n' +
 			'Name: libwitty-vt\nURL: https://github.com/witty-terminal/witty\nDescription: Witty VT library\n' +
 			'Version: 0.1.0\nCflags: -I\x24{includedir}\nLibs: -L\x24{libdir} -lwitty-vt'
 		d.install_text('share/pkgconfig/libwitty-vt.pc', pc)!
@@ -550,14 +550,26 @@ fn (d Driver) link_library(object string, output string, deps NativeDeps, vt boo
 	}
 	command << deps.archives
 	command << deps.link_flags
-	command << d.runtime_archive()!
+	runtime := d.runtime_archive()!
+	mut inputs := [object, runtime]
+	command << runtime
+	if vt && d.cfg.target.os == 'linux' {
+		// The manual shared link bypasses V's sync module C dependencies.
+		// Use an archive so backends that already emit TLS helpers don't duplicate them.
+		sync_dir := os.join_path(os.dir(os.real_path(d.cfg.compiler)), 'vlib', 'sync')
+		helper := d.compile_native('v-sync', sync_dir, ['thread_helper.c'], NativeCompileOptions{
+			compiler:  d.cfg.target_tool('CC', 'clang')
+			arguments: d.cfg.sdk_arguments()!
+		}, ['-fPIC'])!
+		command << [helper, '-Wl,-z,defs']
+		inputs << helper
+	}
 	if !d.cfg.target.darwin() && d.cfg.target.os != 'windows' {
 		command << ['-lpthread', '-ldl', '-lm']
 	}
 	if is_current(output, command.join('\n')) { return false }
 	forget_record(output)
 	checked_process(d.cfg.root, command)!
-	mut inputs := [object, d.runtime_archive()!]
 	inputs << deps.archives
 	save_record(output, command.join('\n'), inputs)!
 	return true

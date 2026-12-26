@@ -11,6 +11,17 @@ on:
         type: string
         default: ''
   workflow_call:
+    secrets:
+      MACOS_CERTIFICATE_BASE64:
+        required: true
+      MACOS_CERTIFICATE_PASSWORD:
+        required: true
+      APPLE_API_KEY_BASE64:
+        required: true
+      APPLE_API_KEY_ID:
+        required: true
+      APPLE_API_ISSUER_ID:
+        required: true
     inputs:
       release_tag:
         type: string
@@ -62,6 +73,17 @@ jobs:
         env:
           VFLAGS: -cc clang -nocache
         run: bash .github/scripts/ci-build.sh install -Demit-xcframework=false -Demit-macos-app=true
+      - name: Check relocated VT SDK
+        run: bash .github/scripts/check-vt.sh "$RUNNER_TEMP/witty"
+      - name: Sign, notarize and assess the release app
+        if: inputs.release_tag != ''
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: bash .github/scripts/sign-macos.sh
       - name: Verify app binary
         # arm64 only, and not tied to the CI runner's V install (libgc.dylib).
         run: |
@@ -177,6 +199,8 @@ jobs:
           test -s "$RUNNER_TEMP/witty.vim"
       - name: Build
         run: bash .github/scripts/ci-build.sh install
+      - name: Check relocated VT SDK
+        run: bash .github/scripts/check-vt.sh "$RUNNER_TEMP/witty"
       - name: Verify installed executable
         run: |
           test -z "$(find "$RUNNER_TEMP/witty" -iname '*ghostty*' -print -quit)"
@@ -192,7 +216,7 @@ jobs:
             # Released binaries are built with -prod (ReleaseFast) and stripped.
             grep -E 'build mode +: ReleaseFast$' <<< "$version_text"
             while IFS= read -r binary; do
-              if readelf -S "$binary" | grep -qw '\.symtab'; then
+              if grep -w '\.symtab' <<< "$(readelf -S "$binary")"; then
                 printf 'Release binary has a symbol table (not stripped): %s\n' "$binary"
                 exit 1
               fi
@@ -286,6 +310,8 @@ jobs:
           v -b c -path "$root|$root/.witty-build/ui-modules|@vlib|@vmodules" -d managed_native -d app_runtime_ui -d ui_custom_rendering -check .
       - name: Build Witty and libwitty-vt
         run: bash .github/scripts/ci-build.sh install
+      - name: Check relocated VT SDK
+        run: bash .github/scripts/check-vt.sh "$RUNNER_TEMP/witty"
       - name: Verify installed executable and library
         run: |
           exe="$RUNNER_TEMP/witty/bin/witty.exe"

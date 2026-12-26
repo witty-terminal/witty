@@ -225,6 +225,11 @@ fn (app &App) over_find(x f64, y f64) bool {
 	return x >= frame.x && y >= frame.y && x < frame.x + frame.width && y < frame.y + frame.height
 }
 
+fn (mut pane Pane) update_query(query string) {
+	pane.query = query
+	pane.surface.perform_binding_action(input.ActionSearch{ value: query }) or { log.warn(err.msg()) }
+}
+
 fn (mut pane Pane) end_find() {
 	pane.surface.perform_binding_action(input.ActionEndSearch{}) or { log.warn(err.msg()) }
 }
@@ -315,8 +320,7 @@ fn handle_control(id string) {
 	mut pane := app.active_pane() or { return }
 	match id {
 		'find-query' {
-			pane.query = ui.text(id).clone()
-			pane.surface.perform_binding_action(input.ActionSearch{ value: pane.query }) or { log.warn(err.msg()) }
+			pane.update_query(ui.text(id).clone())
 		}
 		'find-next', 'find-next-button', 'find-previous' {
 			pane.surface.perform_binding_action(input.ActionNavigateSearch{
