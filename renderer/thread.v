@@ -230,6 +230,9 @@ fn adaptive_burst_coalesce_interval_ns(hz u16) i64 {
 
 fn adaptive_draw_interval_ms(hz u16) u64 {
 	effective_hz := clamp_refresh_rate_hz(int(hz))
+	if effective_hz == default_refresh_rate_hz {
+		return u64(draw_interval)
+	}
 	ms := u64(1000 / int(effective_hz))
 	return if ms > 0 { ms } else { u64(1) }
 }
@@ -923,7 +926,8 @@ fn renderer_thread_draw_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, 
 		return .disarm
 	}
 	t.draw_frame(false)
-	t.draw_h.run(mut t.loop, &t.draw_c, draw_interval, t, renderer_thread_draw_callback)
+	t.draw_h.run(mut t.loop, &t.draw_c, adaptive_draw_interval_ms(t.config.refresh_rate_hz),
+		t, renderer_thread_draw_callback)
 
 	return .disarm
 }

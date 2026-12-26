@@ -1369,11 +1369,11 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 	mut font_shaper := fontshaper.NativeShaper.init_backend(grid.backend(), font.ShaperOptions{})!
 	mut font_shaper_cache := font.ShaperCache.init()
 
-	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 4 })!
 	defer { term.deinit() }
 	term.colors.background = terminal.DynamicRGB.init(terminal.RGB{ r: 10, g: 20, b: 30 })
 	term.colors.foreground = terminal.DynamicRGB.init(terminal.RGB{ r: 220, g: 230, b: 240 })
-	term.modes.set(.cursor_visible, false)
+	term.modes.set(.cursor_visible, true)
 	state := RenderState{
 		mutex:     sync.new_mutex()
 		terminal_: &term
@@ -1381,10 +1381,15 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 	defer { state.mutex.destroy() }
 	mut stream := term.vt_stream()
 	defer { stream.deinit() }
-	stream.next_slice('\x1b[2;1H'.bytes())!
+	// Keep block cursor on row 3 (>= 3) while rows 0..2 remain clean.
+	stream.next_slice('\x1b[4;1H'.bytes())!
 
 	mut cfg := configpkg.Config.default_config()
 	cfg.background_opacity = 0.5
+	cw := grid.metrics.cell_width
+	ch := grid.metrics.cell_height
+	sw := cw * 4
+	sh := ch * 4
 	mut render := Renderer{
 		config:            DerivedConfig.init(&cfg)!
 		images:            ImageRenderState.empty()
@@ -1392,8 +1397,8 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 		font_shaper:       font_shaper
 		font_shaper_cache: font_shaper_cache
 		size:              Size{
-			screen: ScreenSize{ width: 32, height: 24 }
-			cell:   CellSize{ width: 8, height: 12 }
+			screen: ScreenSize{ width: sw, height: sh }
+			cell:   CellSize{ width: cw, height: ch }
 		}
 	}
 	defer {
@@ -1406,11 +1411,11 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 
 	// Frame 1: full initial draw (premultiplied translucent bg: (10,20,30) * 128/255).
 	render.update_frame(&state, true)!
-	assert render.draw_software_framebuffer(32, 24, false)
-	assert render.software_dirty_rows == [u8(0), u8(0)]
+	assert render.draw_software_framebuffer(sw, sh, false)
+	assert render.software_dirty_rows == [u8(0), u8(0), u8(0), u8(0)]
 	assert !render.software_full_dirty
 	rgba0, w, h := render.software_framebuffer_rgba()
-	assert w == 32 && h == 24
+	assert w == sw && h == sh
 	assert render.uniforms.bg_color == [u8(10), 20, 30, 128]!
 	assert rgba0[0] == 5
 	assert rgba0[1] == 10
@@ -1419,30 +1424,134 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 
 	// Clean frame should skip redraw completely.
 	render.update_frame(&state, true)!
-	assert !render.draw_software_framebuffer(32, 24, false)
+	assert !render.draw_software_framebuffer(sw, sh, false)
 
-	// Mark only row 1 dirty with an explicit opaque cell background and glyph at (x=2, y=1).
-	row_bytes := 32 * 12 * 4
-	row0_snapshot := rgba0[..row_bytes].clone()
-	stream.next_slice('\x1b[2;3H\x1b[48;2;200;100;50mA\x1b[0m'.bytes())!
+	// Dirty only row 3 with an explicit opaque cell background, glyph 'A' at (2,3),
+	// and block cursor advancing to (3,3) while rows 0..1 stay clean.
+	row_bytes := int(sw * ch * 4)
+	clean_rows01_snapshot := rgba0[..row_bytes * 2].clone()
+	stream.next_slice('\x1b[4;3H\x1b[48;2;200;100;50mA\x1b[0m'.bytes())!
 
 	render.update_frame(&state, true)!
-	assert render.software_dirty_rows == [u8(0), u8(1)]
+	assert render.software_dirty_rows == [u8(0), u8(0), u8(0), u8(1)]
+	assert render.uniforms.cursor_pos == [u16(3), u16(3)]!
 	assert !render.software_full_dirty
-	assert render.draw_software_framebuffer(32, 24, false)
-	assert render.software_dirty_rows == [u8(0), u8(0)]
+	assert render.draw_software_framebuffer(sw, sh, false)
+	assert render.software_dirty_rows == [u8(0), u8(0), u8(0), u8(0)]
 
 	rgba1, _, _ := render.software_framebuffer_rgba()
-	assert rgba1[..row_bytes] == row0_snapshot
-	cell_px := (12 * 32 + 2 * 8) * 4
+	assert rgba1[..row_bytes * 2] == clean_rows01_snapshot
+	cell_px := (3 * int(ch) * int(sw) + 2 * int(cw)) * 4
 	assert rgba1[cell_px + 0] == 200
 	assert rgba1[cell_px + 1] == 100
 	assert rgba1[cell_px + 2] == 50
 	assert rgba1[cell_px + 3] == 255
+	// Block cursor at (3,3) must be painted over row 3 despite rows 0..1 being clean.
+	cursor_px := ((3 * int(ch) + 2) * int(sw) + 3 * int(cw) + 2) * 4
+	assert rgba1[cursor_px + 0] == 220
+	assert rgba1[cursor_px + 1] == 230
+	assert rgba1[cursor_px + 2] == 240
+	assert rgba1[cursor_px + 3] == 255
 
 	// Forced full redraw must match the partial dirty-row framebuffer byte-for-byte.
 	partial_copy := rgba1.clone()
-	assert render.draw_software_framebuffer(32, 24, true)
+	assert render.draw_software_framebuffer(sw, sh, true)
 	rgba_full, _, _ := render.software_framebuffer_rgba()
 	assert rgba_full == partial_copy
+}
+
+fn test_software_non_block_cursor_blink_and_visibility_dirty_rows() ! {
+	mut library := font.Library.init()!
+	defer { library.deinit() }
+	mut collection := font.Collection.init()
+	collection.load_options = font.LoadOptions{
+		library: library
+		size:    font.DesiredSize{
+			points: 12
+			xdpi:   96
+			ydpi:   96
+		}
+	}
+	load_opts := collection.load_options or { return error('missing font load options') }
+	collection.add(font.Face.init_mem(library, font.embedded_regular, load_opts.face_options())!, font.AddOptions{
+		style:           .regular
+		fallback:        false
+		size_adjustment: .none_
+	})!
+	mut grid := font.SharedGrid.init(font.CodepointResolver{
+		collection: collection
+	})!
+	defer { grid.deinit() }
+	mut font_shaper := fontshaper.NativeShaper.init_backend(grid.backend(), font.ShaperOptions{})!
+	mut font_shaper_cache := font.ShaperCache.init()
+
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 3 })!
+	defer { term.deinit() }
+	term.colors.background = terminal.DynamicRGB.init(terminal.RGB{ r: 10, g: 20, b: 30 })
+	term.colors.foreground = terminal.DynamicRGB.init(terminal.RGB{ r: 220, g: 230, b: 240 })
+	state := RenderState{
+		mutex:     sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+	mut stream := term.vt_stream()
+	defer { stream.deinit() }
+	// Enable blinking bar cursor (DECSCUSR 5) on row 1 (clean row).
+	stream.next_slice('\x1b[5 q\x1b[2;2H'.bytes())!
+
+	mut cfg := configpkg.Config.default_config()
+	cw := grid.metrics.cell_width
+	ch := grid.metrics.cell_height
+	sw := cw * 4
+	sh := ch * 3
+	mut render := Renderer{
+		config:            DerivedConfig.init(&cfg)!
+		images:            ImageRenderState.empty()
+		font_grid:         &grid
+		font_shaper:       font_shaper
+		font_shaper_cache: font_shaper_cache
+		size:              Size{
+			screen: ScreenSize{ width: sw, height: sh }
+			cell:   CellSize{ width: cw, height: ch }
+		}
+	}
+	defer {
+		render.config.deinit()
+		render.font_shaper.deinit()
+		render.font_shaper_cache.deinit()
+		render.software_fb.deinit()
+	}
+	render.enable_software_fallback()
+
+	// Blink visible on frame 1.
+	render.update_frame(&state, true)!
+	assert render.uniforms.cursor_pos == [u16(0xffff), u16(0xffff)]!
+	assert render.software_last_cursor_row == 1
+	assert render.software_last_cursor_style? == .bar
+	assert render.draw_software_framebuffer(sw, sh, false)
+	rgba_on, _, _ := render.software_framebuffer_rgba()
+	cursor_on_snapshot := rgba_on.clone()
+
+	// Blink toggles off while terminal rows remain clean: row 1 must be marked dirty.
+	render.update_frame(&state, false)!
+	assert render.software_dirty_rows == [u8(0), u8(1), u8(0)]
+	assert render.software_last_cursor_row == 0xffff
+	assert render.software_last_cursor_style == none
+	assert !render.software_full_dirty
+	assert render.draw_software_framebuffer(sw, sh, false)
+	rgba_off, _, _ := render.software_framebuffer_rgba()
+	assert rgba_off != cursor_on_snapshot
+	cursor_off_partial := rgba_off.clone()
+	assert render.draw_software_framebuffer(sw, sh, true)
+	rgba_off_full, _, _ := render.software_framebuffer_rgba()
+	assert rgba_off_full == cursor_off_partial
+
+	// Blink toggles back on: row 1 must be marked dirty and restore exact bar cursor pixels.
+	render.update_frame(&state, true)!
+	assert render.software_dirty_rows == [u8(0), u8(1), u8(0)]
+	assert render.software_last_cursor_row == 1
+	assert render.software_last_cursor_style? == .bar
+	assert render.draw_software_framebuffer(sw, sh, false)
+	rgba_restored, _, _ := render.software_framebuffer_rgba()
+	assert rgba_restored == cursor_on_snapshot
 }

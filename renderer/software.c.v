@@ -160,10 +160,14 @@ $if !wasm32 && !renderer_webgl ? {
 			if glyphs.len == 0 {
 				continue
 			}
-			if can_partial && y < row_count {
-				row_dirty := r.software_dirty_rows[y] != 0
-					|| (y > 0 && r.software_dirty_rows[y - 1] != 0)
-					|| (y + 1 < row_count && r.software_dirty_rows[y + 1] != 0)
+			// CellContents.fg_rows stores the block cursor at index 0, screen rows
+			// 0..row_count-1 at indices 1..row_count, and non-block cursors at
+			// index row_count + 1.
+			if can_partial && y >= 1 && y <= row_count {
+				screen_row := y - 1
+				row_dirty := r.software_dirty_rows[screen_row] != 0
+					|| (screen_row > 0 && r.software_dirty_rows[screen_row - 1] != 0)
+					|| (screen_row + 1 < row_count && r.software_dirty_rows[screen_row + 1] != 0)
 				if !row_dirty {
 					continue
 				}
