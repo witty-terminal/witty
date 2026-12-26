@@ -35,24 +35,29 @@ pub struct Properties {
 	value u8
 }
 
+@[inline]
 pub fn Properties.from_int(value u8) Properties {
 	return Properties{
 		value: value
 	}
 }
 
+@[inline]
 pub fn (props Properties) width() u8 {
 	return props.value & 0x03
 }
 
+@[inline]
 pub fn (props Properties) grapheme_break() GraphemeBreak {
 	return unsafe { GraphemeBreak((props.value >> 2) & 0x1f) }
 }
 
+@[inline]
 pub fn (props Properties) emoji_vs_base() bool {
 	return props.value & 0x80 != 0
 }
 
+@[inline]
 pub fn (a Properties) eql(b Properties) bool {
 	return a.value == b.value
 }
@@ -93,7 +98,7 @@ fn table_u16(offset int, index u32) u16 {
 // get returns the width, tailored grapheme-break property, and emoji
 // variation-sequence compatibility for a Unicode code point. The generated
 // table covers the full u21 domain, matching Ghostty's table exactly.
-@[direct_array_access]
+@[direct_array_access; inline]
 pub fn get(cp u32) Properties {
 	assert cp <= 0x1fffff
 	high := cp >> 8
@@ -106,7 +111,7 @@ pub fn get(cp u32) Properties {
 // is_symbol uses Ghostty's separately generated symbol table. It includes
 // private-use code points and only the Unicode blocks selected by Ghostty's
 // uucode build configuration.
-@[direct_array_access]
+@[direct_array_access; inline]
 pub fn is_symbol(cp u32) bool {
 	assert cp <= 0x1fffff
 	high := cp >> 8

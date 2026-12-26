@@ -13,12 +13,14 @@ struct GraphemeKey {
 	value u16
 }
 
+@[inline]
 fn GraphemeKey.init(state BreakState, gb1 GraphemeBreak, gb2 GraphemeBreak) GraphemeKey {
 	return GraphemeKey{
 		value: u16(state) | (u16(gb1) << 3) | (u16(gb2) << 8)
 	}
 }
 
+@[inline]
 fn (key GraphemeKey) index() uint {
 	return uint(key.value)
 }
@@ -27,6 +29,7 @@ struct GraphemeValue {
 	value u8
 }
 
+@[inline]
 fn GraphemeValue.from_int(value u8) GraphemeValue {
 	assert value & 0xf0 == 0
 	return GraphemeValue{
@@ -34,10 +37,12 @@ fn GraphemeValue.from_int(value u8) GraphemeValue {
 	}
 }
 
+@[inline]
 fn (value GraphemeValue) result() bool {
 	return value.value & 0x01 != 0
 }
 
+@[inline]
 fn (value GraphemeValue) state() BreakState {
 	return unsafe { BreakState((value.value >> 1) & 0x07) }
 }
@@ -49,8 +54,12 @@ fn (value GraphemeValue) state() BreakState {
 //
 // Transition table SHA-256:
 //   538fb7ce938f52b0a1ee7767530ea9d05a93e057f7dc8aa7bd8722da4a102e4
-@[direct_array_access]
+@[direct_array_access; inline]
 pub fn grapheme_break(cp1 u32, cp2 u32, state &BreakState) bool {
+	if cp1 <= 0x7f && cp2 <= 0x7f {
+		unsafe { *(&u8(state)) = u8(BreakState.default) }
+		return true
+	}
 	gb1 := get(cp1).grapheme_break()
 	gb2 := get(cp2).grapheme_break()
 	state_ptr := unsafe { &u8(state) }

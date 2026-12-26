@@ -327,6 +327,7 @@ pub fn Parser.init() Parser {
 }
 
 // clear resets the parser's parameter accumulation state.
+@[inline]
 fn (mut self Parser) clear() {
 	self.intermediates_idx = 0
 	self.params_idx = 0
@@ -346,7 +347,28 @@ pub fn (mut self Parser) deinit() {
 //
 // This is driven by the DEC ANSI parse table (parse_table.v). Each optional
 // slot preserves Ghostty's exit, transition, and entry action positions.
+@[direct_array_access; inline]
 pub fn (mut self Parser) next(c u8) ParserActions {
+	if self.state == .ground {
+		if c >= 0x20 && c <= 0x7f {
+			return ParserActions{
+				transition_action: ParserAction(ParserPrint{
+					cp: u32(c)
+				})
+			}
+		}
+		if c < 0x20 && c != 0x1b {
+			return ParserActions{
+				transition_action: ParserAction(ParserExecute{
+					code: c
+				})
+			}
+		}
+		if c >= 0xa0 {
+			return ParserActions{}
+		}
+	}
+
 	mut actions := ParserActions{}
 
 	effect := table_lookup(c, self.state)
@@ -409,6 +431,7 @@ pub fn (mut self Parser) next(c u8) ParserActions {
 
 // do_action performs a transition action, returning an action to append
 // (or none). This mirrors Ghostty's doAction.
+@[inline]
 fn (mut self Parser) do_action(action TransitionAction, c u8) ?ParserAction {
 	match action {
 		.ta_none, .ta_ignore {
@@ -459,6 +482,7 @@ fn (mut self Parser) do_action(action TransitionAction, c u8) ?ParserAction {
 // Helper methods
 // ============================================================
 
+@[direct_array_access; inline]
 fn (mut self Parser) collect(c u8) {
 	if self.intermediates_idx >= max_intermediate {
 		return
@@ -469,6 +493,7 @@ fn (mut self Parser) collect(c u8) {
 }
 
 // process_csi_param_byte handles a digit, semicolon, or colon in CSI param state.
+@[direct_array_access; inline]
 fn (mut self Parser) process_csi_param_byte(c u8) {
 	if c >= 0x30 && c <= 0x39 {
 		// Digit
@@ -493,6 +518,7 @@ fn (mut self Parser) process_csi_param_byte(c u8) {
 }
 
 // build_csi_action creates a CSI dispatch action from the current parser state.
+@[direct_array_access]
 fn (mut self Parser) build_csi_action(final_byte u8) ?ParserAction {
 	// Ignore too many parameters: if we've hit the max, the whole sequence
 	// is dropped (matches Ghostty).
@@ -514,32 +540,59 @@ fn (mut self Parser) build_csi_action(final_byte u8) ?ParserAction {
 		return none
 	}
 
+	intermediates := if self.intermediates_idx == 0 {
+		[]u8{}
+	} else {
+		self.intermediates[..int(self.intermediates_idx)].clone()
+	}
+	params := if self.params_idx == 0 {
+		[]u16{}
+	} else {
+		self.params[..int(self.params_idx)].clone()
+	}
 	return CSIAction{
-			intermediates: self.intermediates[..int(self.intermediates_idx)].clone()
-			params: self.params[..int(self.params_idx)].clone()
+			intermediates: intermediates
+			params: params
 			params_sep: self.params_sep
 			final_byte: final_byte
 		}
 }
 
 // build_esc_action creates an ESC dispatch action from the current parser state.
+@[direct_array_access]
 fn (mut self Parser) build_esc_action(final_byte u8) ParserAction {
+	intermediates := if self.intermediates_idx == 0 {
+		[]u8{}
+	} else {
+		self.intermediates[..int(self.intermediates_idx)].clone()
+	}
 	return ESCAction{
-			intermediates: self.intermediates[..int(self.intermediates_idx)].clone()
+			intermediates: intermediates
 			final_byte: final_byte
 		}
 }
 
 // build_dcs_hook_action creates a DCS hook action from the current parser state.
+@[direct_array_access]
 fn (mut self Parser) build_dcs_hook_action(final_byte u8) ParserAction {
-	if self.param_acc_idx > 0 {
+	if self.param_acc_idx > 0 && self.params_idx < max_params {
 		self.params[self.params_idx] = self.param_acc
 		self.params_idx += 1
 	}
 
+	intermediates := if self.intermediates_idx == 0 {
+		[]u8{}
+	} else {
+		self.intermediates[..int(self.intermediates_idx)].clone()
+	}
+	params := if self.params_idx == 0 {
+		[]u16{}
+	} else {
+		self.params[..int(self.params_idx)].clone()
+	}
 	return DCSAction{
-			intermediates: self.intermediates[..int(self.intermediates_idx)].clone()
-			params: self.params[..int(self.params_idx)].clone()
+			intermediates: intermediates
+			params: params
 			final_byte: final_byte
 		}
 }

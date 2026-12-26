@@ -62,23 +62,10 @@ size_t IndexOfImpl(D d, T needle, const T* HWY_RESTRICT input, size_t count) {
   }
 
   // Since we compare N elements at a time, we may have some elements left
-  // if count modulo N != 0. We need to scan the remaining elements. To
-  // be simple, we search one element at a time.
-  if (i != count) {
-    // Create a new vector with only one relevant lane.
-    const hn::CappedTag<T, 1> d1;
-    using D1 = decltype(d1);
-
-    // Get an equally sized needle vector with only one lane.
-    const hn::Vec<D1> needle1 = Set(d1, hn::GetLane(needle_vec));
-
-    // Go through the remaining elements and do similar logic to
-    // the previous loop to find any matches.
-    for (; i < count; ++i) {
-      const hn::Vec<D1> input_vec = hn::LoadU(d1, input + i);
-      const hn::Mask<D1> eq_mask = hn::Eq(needle1, input_vec);
-      if (hn::AllTrue(d1, eq_mask))
-        return i;
+  // if count modulo N != 0. Scan the short tail directly.
+  for (; i < count; ++i) {
+    if (input[i] == needle) {
+      return i;
     }
   }
 

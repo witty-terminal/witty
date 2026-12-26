@@ -661,6 +661,7 @@ pub fn (mut self Stream[H]) next_slice(input []u8) ! {
 	}
 }
 
+@[direct_array_access]
 fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 	assert input.len <= cp_buf.len
 
@@ -693,6 +694,35 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 	// up to that point are just UTF-8.
 	has_print_run := stream_has_print_run[H]()
 	for self.parser.state == .ground && offset < uint(input.len) {
+		// Fast inline path for short printable ASCII runs (common between SGR
+		// sequences) to avoid C-FFI + Highway/simdutf setup overhead.
+		if input[offset] >= 0x20 && input[offset] <= 0x7e {
+			mut p := offset + 1
+			limit := if offset + 16 < uint(input.len) { offset + 16 } else { uint(input.len) }
+			for p < limit && input[p] >= 0x20 && input[p] <= 0x7e {
+				p += 1
+			}
+			if p == uint(input.len) || input[p] == 0x1b {
+				run_len := int(p - offset)
+				if has_print_run && run_len >= 4 {
+					for k in 0 .. run_len {
+						cp_buf[k] = u32(input[int(offset) + k])
+					}
+					self.dispatch_print_run(cp_buf[..run_len])!
+				} else {
+					for k in int(offset) .. int(p) {
+						self.print(u32(input[k]))!
+					}
+				}
+				offset = p
+				if offset >= uint(input.len) {
+					return
+				}
+				offset += self.consume_all_escapes(input[offset..])!
+				continue
+			}
+		}
+
 		res := simd.utf8_decode_until_control_seq(input[offset..], mut cp_buf)
 		decoded := cp_buf[..res.decoded]
 		if has_print_run && decoded.len >= 4 {
@@ -738,15 +768,25 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 			return
 		}
 
-		// If our offset is NOT an escape then we must have a
-		// partial UTF-8 sequence. In that case, we pass it off
-		// to the scalar parser.
+		// If our offset is NOT an escape then we must have a partial or
+		// trailing UTF-8 sequence. Feed bytes while in ground state and
+		// switch back to escape/control handling if a state change occurs.
 		if input[offset] != 0x1B {
-			rem := input[offset..]
-			for c in rem {
-				self.next_utf8(c)!
+			for offset < uint(input.len) {
+				if self.parser.state != .ground {
+					offset += self.consume_until_ground(input[offset..])!
+					break
+				}
+				self.next_utf8(input[offset])!
+				offset += 1
 			}
-			return
+			if offset >= uint(input.len) {
+				return
+			}
+			if input[offset] == 0x1B {
+				offset += self.consume_all_escapes(input[offset..])!
+			}
+			continue
 		}
 
 		// Process control sequences until we run out.
@@ -784,35 +824,323 @@ fn (mut self Stream[H]) dispatch_print_run(run []u32) ! {
 	}
 }
 
+@[inline]
+fn (mut self Stream[H]) emit_sgr_attr(attr SgrAttribute) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_set_attribute' {
+			self.handler.vt_set_attribute(attr)!
+			return
+		}
+	}
+	self.handler.vt(.set_attribute, attr)!
+}
+
+// dispatch_sgr_params parses SGR parameters directly without per-attribute
+// slice clones, matching SgrParser.next() bit-for-bit.
+@[direct_array_access]
+fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, params_sep SepList) ! {
+	if param_count == 0 {
+		self.emit_sgr_attr(SgrUnset{})!
+		return
+	}
+
+	mut idx := 0
+	for idx < param_count {
+		start_idx := idx
+		p0 := params[idx]
+		colon := params_sep.is_set(uint(idx))
+		idx++
+
+		if colon {
+			if p0 != 4 && p0 != 38 && p0 != 48 && p0 != 58 {
+				mut end_idx := idx
+				for end_idx < param_count && params_sep.is_set(uint(end_idx)) {
+					end_idx++
+				}
+				end_idx++
+				if end_idx > param_count {
+					end_idx = param_count
+				}
+				idx = end_idx
+				self.emit_sgr_attr(SgrUnknown{
+					full:    params[..param_count].clone()
+					partial: params[start_idx..end_idx].clone()
+				})!
+				continue
+			}
+		}
+
+		match p0 {
+			0 {
+				self.emit_sgr_attr(SgrUnset{})!
+				continue
+			}
+			1 {
+				self.emit_sgr_attr(SgrBold{})!
+				continue
+			}
+			2 {
+				self.emit_sgr_attr(SgrFaint{})!
+				continue
+			}
+			3 {
+				self.emit_sgr_attr(SgrItalic{})!
+				continue
+			}
+			4 {
+				if colon {
+					if idx < param_count {
+						if params_sep.is_set(uint(idx)) {
+							mut end_idx := idx
+							for end_idx < param_count - 1 && params_sep.is_set(uint(end_idx)) {
+								end_idx++
+							}
+							idx = end_idx + 1
+						} else {
+							style_param := params[idx]
+							idx++
+							style := match style_param {
+								0 { UnderlineStyle.none }
+								1 { UnderlineStyle.single }
+								2 { UnderlineStyle.double }
+								3 { UnderlineStyle.curly }
+								4 { UnderlineStyle.dotted }
+								5 { UnderlineStyle.dashed }
+								else { UnderlineStyle.single }
+							}
+							self.emit_sgr_attr(SgrUnderline{
+								style: style
+							})!
+							continue
+						}
+					}
+				} else {
+					self.emit_sgr_attr(SgrUnderline{
+						style: .single
+					})!
+					continue
+				}
+			}
+			5, 6 {
+				self.emit_sgr_attr(SgrBlink{})!
+				continue
+			}
+			7 {
+				self.emit_sgr_attr(SgrInverse{})!
+				continue
+			}
+			8 {
+				self.emit_sgr_attr(SgrInvisible{})!
+				continue
+			}
+			9 {
+				self.emit_sgr_attr(SgrStrikethrough{})!
+				continue
+			}
+			21 {
+				self.emit_sgr_attr(SgrUnderline{
+					style: .double
+				})!
+				continue
+			}
+			22 {
+				self.emit_sgr_attr(SgrResetBold{})!
+				continue
+			}
+			23 {
+				self.emit_sgr_attr(SgrResetItalic{})!
+				continue
+			}
+			24 {
+				self.emit_sgr_attr(SgrUnderline{
+					style: .none
+				})!
+				continue
+			}
+			25 {
+				self.emit_sgr_attr(SgrResetBlink{})!
+				continue
+			}
+			27 {
+				self.emit_sgr_attr(SgrResetInverse{})!
+				continue
+			}
+			28 {
+				self.emit_sgr_attr(SgrResetInvisible{})!
+				continue
+			}
+			29 {
+				self.emit_sgr_attr(SgrResetStrikethrough{})!
+				continue
+			}
+			30...37 {
+				self.emit_sgr_attr(SgrFg8{
+					name: unsafe { Name(u8(p0 - 30)) }
+				})!
+				continue
+			}
+			38, 48, 58 {
+				rem := param_count - start_idx
+				if rem >= 2 {
+					sub := params[start_idx + 1]
+					if sub == 2 {
+						if rem >= 5 {
+							if !colon {
+								rgb := RGB{
+									r: u8(params[start_idx + 2])
+									g: u8(params[start_idx + 3])
+									b: u8(params[start_idx + 4])
+								}
+								idx += 4
+								match p0 {
+									38 { self.emit_sgr_attr(SgrDirectColorFg{ rgb: rgb })! }
+									48 { self.emit_sgr_attr(SgrDirectColorBg{ rgb: rgb })! }
+									else { self.emit_sgr_attr(SgrUnderlineColor{ rgb: rgb })! }
+								}
+								continue
+							}
+							mut ccount := 0
+							mut ci := idx
+							for ci < param_count - 1 && params_sep.is_set(uint(ci)) {
+								ccount++
+								ci++
+							}
+							if ccount == 3 {
+								rgb := RGB{
+									r: u8(params[start_idx + 2])
+									g: u8(params[start_idx + 3])
+									b: u8(params[start_idx + 4])
+								}
+								idx += 4
+								match p0 {
+									38 { self.emit_sgr_attr(SgrDirectColorFg{ rgb: rgb })! }
+									48 { self.emit_sgr_attr(SgrDirectColorBg{ rgb: rgb })! }
+									else { self.emit_sgr_attr(SgrUnderlineColor{ rgb: rgb })! }
+								}
+								continue
+							} else if ccount == 4 {
+								rgb := RGB{
+									r: u8(params[start_idx + 3])
+									g: u8(params[start_idx + 4])
+									b: u8(params[start_idx + 5])
+								}
+								idx += 5
+								match p0 {
+									38 { self.emit_sgr_attr(SgrDirectColorFg{ rgb: rgb })! }
+									48 { self.emit_sgr_attr(SgrDirectColorBg{ rgb: rgb })! }
+									else { self.emit_sgr_attr(SgrUnderlineColor{ rgb: rgb })! }
+								}
+								continue
+							} else {
+								idx += ccount + 1
+							}
+						}
+					} else if sub == 5 && rem >= 3 {
+						cidx := u8(params[start_idx + 2])
+						idx += 2
+						match p0 {
+							38 { self.emit_sgr_attr(SgrFg256{ idx: cidx })! }
+							48 { self.emit_sgr_attr(SgrBg256{ idx: cidx })! }
+							else { self.emit_sgr_attr(SgrUnderlineColor256{ idx: cidx })! }
+						}
+						continue
+					}
+				}
+			}
+			39 {
+				self.emit_sgr_attr(SgrResetFg{})!
+				continue
+			}
+			40...47 {
+				self.emit_sgr_attr(SgrBg8{
+					name: unsafe { Name(u8(p0 - 40)) }
+				})!
+				continue
+			}
+			49 {
+				self.emit_sgr_attr(SgrResetBg{})!
+				continue
+			}
+			53 {
+				self.emit_sgr_attr(SgrOverline{})!
+				continue
+			}
+			55 {
+				self.emit_sgr_attr(SgrResetOverline{})!
+				continue
+			}
+			59 {
+				self.emit_sgr_attr(SgrResetUnderlineColor{})!
+				continue
+			}
+			90...97 {
+				self.emit_sgr_attr(SgrBrightFg8{
+					name: unsafe { Name(u8(p0 - 82)) }
+				})!
+				continue
+			}
+			100...107 {
+				self.emit_sgr_attr(SgrBrightBg8{
+					name: unsafe { Name(u8(p0 - 92)) }
+				})!
+				continue
+			}
+			else {}
+		}
+
+		self.emit_sgr_attr(SgrUnknown{
+			full:    params[..param_count].clone()
+			partial: params[start_idx..param_count].clone()
+		})!
+	}
+}
+
 // Parses back-to-back escape sequences until none are left.
 // Returns the number of bytes consumed from the provided input.
 //
 // Expects input to start with 0x1B, use consume_until_ground first
 // if the stream may be in the middle of an escape sequence.
+@[direct_array_access]
 fn (mut self Stream[H]) consume_all_escapes(input []u8) !uint {
 	mut offset := uint(0)
 	has_vt_raw := stream_has_vt_raw[H]()
 	for offset < uint(input.len) && input[offset] == 0x1B {
 		if !has_vt_raw && offset + 2 < uint(input.len) && input[offset + 1] == u8(`[`) {
 			mut p := offset + 2
+			mut inter_len := 0
+			mut inter0 := u8(0)
+			if input[p] >= 0x3C && input[p] <= 0x3F {
+				inter0 = input[p]
+				inter_len = 1
+				p += 1
+			}
 			mut acc := u16(0)
 			mut acc_idx := u8(0)
 			mut p_idx := 0
+			mut sep_bits := u32(0)
 			mut fast_done := false
 			for p < uint(input.len) {
 				b := input[p]
 				if b >= `0` && b <= `9` {
 					v := u32(acc) * 10 + u32(b - u8(`0`))
 					acc = if v > 0xFFFF { u16(0xFFFF) } else { u16(v) }
-					acc_idx |= 1
+					acc_idx++
 					p += 1
 					continue
 				}
-				if b == `;` {
-					if p_idx >= max_params - 1 {
+				if b == `;` || b == `:` {
+					// In csi_entry (no private intermediate and first byte after '['),
+					// ':' transitions to csi_ignore rather than starting parameters.
+					if b == `:` && inter_len == 0 && p == offset + 2 {
+						break
+					}
+					if p_idx >= max_params {
 						break
 					}
 					self.parser.params[p_idx] = acc
+					if b == `:` {
+						sep_bits |= u32(1) << u32(p_idx)
+					}
 					p_idx += 1
 					acc = 0
 					acc_idx = 0
@@ -826,23 +1154,43 @@ fn (mut self Stream[H]) consume_all_escapes(input []u8) !uint {
 						}
 						self.parser.params[p_idx] = acc
 						p_idx += 1
+					} else if p_idx >= max_params {
+						break
 					}
 					self.parser.state = .ground
-					self.parser.intermediates_idx = 0
-					self.parser.params_sep = SepList.init_empty()
+					self.parser.intermediates_idx = u8(inter_len)
+					if inter_len == 1 {
+						self.parser.intermediates[0] = inter0
+					}
+					sep_list := SepList{
+						bits: sep_bits
+					}
+					self.parser.params_sep = sep_list
 					self.parser.params_idx = u8(p_idx)
 					self.parser.param_acc = 0
 					self.parser.param_acc_idx = 0
-					intermediates := lib_allocator.borrowed_array[u8](self.parser.intermediates.data,
-						0, max_intermediate)
-					params := lib_allocator.borrowed_array[u16](self.parser.params.data,
-						p_idx, max_params)
-					self.csi_dispatch(CSIAction{
-						intermediates: intermediates
-						params:        params
-						params_sep:    SepList.init_empty()
-						final_byte:    b
-					})!
+					if b == u8(`m`) && inter_len == 0 {
+						self.dispatch_sgr_params(self.parser.params, p_idx, sep_list)!
+					} else if b == u8(`m`) || sep_bits == 0 {
+						intermediates := if inter_len == 0 {
+							[]u8{}
+						} else {
+							lib_allocator.borrowed_array[u8](self.parser.intermediates.data,
+								inter_len, max_intermediate)
+						}
+						params := if p_idx == 0 {
+							[]u16{}
+						} else {
+							lib_allocator.borrowed_array[u16](self.parser.params.data,
+								p_idx, max_params)
+						}
+						self.csi_dispatch(CSIAction{
+							intermediates: intermediates
+							params:        params
+							params_sep:    sep_list
+							final_byte:    b
+						})!
+					}
 					offset = p + 1
 					fast_done = true
 					break
@@ -1022,11 +1370,7 @@ fn (mut self Stream[H]) next_non_utf8(c u8) ! {
 				if self.parser.params_idx < max_params {
 					v := u32(self.parser.param_acc) * 10 + u32(c - u8(`0`))
 					self.parser.param_acc = if v > 0xFFFF { u16(0xFFFF) } else { u16(v) }
-					// The parser's CSI param action uses param_acc_idx
-					// to decide if there's a final param that needs to
-					// be consumed or not, but it doesn't matter really
-					// what it is as long as it's not 0.
-					self.parser.param_acc_idx |= 1
+					self.parser.param_acc_idx++
 				}
 			}
 			// A parameter separator:
@@ -1960,14 +2304,7 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 			match input.intermediates.len {
 				0 {
 					// This is the most common case.
-					mut p := SgrParser{
-						params:     input.params
-						params_sep: input.params_sep
-					}
-					for {
-						attr := p.next() or { break }
-						self.handler.vt(.set_attribute, attr)!
-					}
+					self.dispatch_sgr_params(input.params, input.params.len, input.params_sep)!
 				}
 				1 {
 					match input.intermediates[0] {

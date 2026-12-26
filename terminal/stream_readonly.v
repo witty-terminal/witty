@@ -149,6 +149,16 @@ pub fn (mut self ReadonlyHandler) vt_print_run(run []u32) ! {
 	self.terminal.print_ascii_run(run)!
 }
 
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_set_attribute(attr SgrAttribute) ! {
+	match attr {
+		SgrUnknown {}
+		else {
+			self.terminal.set_attribute(attr) or {}
+		}
+	}
+}
+
 pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 	match action {
 		.print {

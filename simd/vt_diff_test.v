@@ -1,0 +1,285 @@
+module simd
+
+fn ref_is_cont(b u8) bool {
+	return b & 0xc0 == 0x80
+}
+
+fn ref_utf8_decode_until_control_seq(input []u8) (DecodeResult, []u32) {
+	mut out := []u32{cap: input.len}
+	mut end := 0
+	mut found_esc := false
+	for end < input.len {
+		if input[end] == 0x1b {
+			found_esc = true
+			break
+		}
+		end++
+	}
+	if !found_esc {
+		if end >= 1 && input[end - 1] >= 0xc0 {
+			end -= 1
+		} else if end >= 2 && input[end - 2] >= 0xe0 {
+			end -= 2
+		} else if end >= 3 && input[end - 3] >= 0xf0 {
+			end -= 3
+		}
+	}
+
+	mut pos := 0
+	for pos < end {
+		b0 := input[pos]
+		if b0 < 0x80 {
+			out << u32(b0)
+			pos++
+			continue
+		}
+		if b0 >= 0xc2 && b0 <= 0xdf {
+			if pos + 1 < end && ref_is_cont(input[pos + 1]) {
+				out << (u32(b0 & 0x1f) << 6) | u32(input[pos + 1] & 0x3f)
+				pos += 2
+				continue
+			}
+			out << 0xfffd
+			pos++
+			for pos < end && ref_is_cont(input[pos]) {
+				pos++
+			}
+			continue
+		}
+		if b0 >= 0xe0 && b0 <= 0xef {
+			if pos + 2 < end {
+				b1 := input[pos + 1]
+				b2 := input[pos + 2]
+				if ref_is_cont(b1) && ref_is_cont(b2)
+					&& !(b0 == 0xe0 && b1 < 0xa0) && !(b0 == 0xed && b1 >= 0xa0) {
+					out << (u32(b0 & 0x0f) << 12) | (u32(b1 & 0x3f) << 6) | u32(b2 & 0x3f)
+					pos += 3
+					continue
+				}
+			}
+			out << 0xfffd
+			pos++
+			for pos < end && ref_is_cont(input[pos]) {
+				pos++
+			}
+			continue
+		}
+		if b0 >= 0xf0 && b0 <= 0xf4 {
+			if pos + 3 < end {
+				b1 := input[pos + 1]
+				b2 := input[pos + 2]
+				b3 := input[pos + 3]
+				if ref_is_cont(b1) && ref_is_cont(b2) && ref_is_cont(b3)
+					&& !(b0 == 0xf0 && b1 < 0x90) && !(b0 == 0xf4 && b1 > 0x8f) {
+					out << (u32(b0 & 0x07) << 18) | (u32(b1 & 0x3f) << 12) | (u32(b2 & 0x3f) << 6) | u32(b3 & 0x3f)
+					pos += 3 + 1
+					continue
+				}
+			}
+			out << 0xfffd
+			pos++
+			for pos < end && ref_is_cont(input[pos]) {
+				pos++
+			}
+			continue
+		}
+		out << 0xfffd
+		pos++
+		if b0 >= 0xc0 {
+			for pos < end && ref_is_cont(input[pos]) {
+				pos++
+			}
+		}
+	}
+	return DecodeResult{
+		consumed: uint(end)
+		decoded:  uint(out.len)
+	}, out
+}
+
+fn diff_prng_next(state u64) u64 {
+	mut x := state
+	x ^= x << 13
+	x ^= x >> 7
+	x ^= x << 17
+	return x
+}
+
+fn test_vt_decode_differential_vector_boundaries_and_edge_cases() {
+	mut out := []u32{len: 8192}
+
+	// Test ASCII runs and ESC placement across vector boundaries (1..260).
+	for len in [0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257] {
+		mut buf := []u8{len: len}
+		for i in 0 .. len {
+			buf[i] = u8(` ` + (i % 95))
+		}
+		exp_res, exp_out := ref_utf8_decode_until_control_seq(buf)
+		got_res := utf8_decode_until_control_seq(buf, mut out)
+		assert got_res == exp_res
+		assert out[..int(got_res.decoded)] == exp_out
+
+		if len > 0 {
+			for esc_pos in [0, len / 2, len - 1] {
+				mut esc_buf := buf.clone()
+				esc_buf[esc_pos] = 0x1b
+				er, eo := ref_utf8_decode_until_control_seq(esc_buf)
+				gr := utf8_decode_until_control_seq(esc_buf, mut out)
+				assert gr == er
+				assert out[..int(gr.decoded)] == eo
+			}
+		}
+	}
+
+	// Malformed UTF-8, overlongs, surrogates, and incomplete tails before/without ESC.
+	edge_cases := [
+		[]u8{},
+		[u8(0x1b)],
+		[u8(0x00), 0x07, 0x0a, 0x0d, 0x7f],
+		[u8(`a`), 0xc2],
+		[u8(`a`), 0xc2, 0x01],
+		[u8(`a`), 0xc2, 0x1b, `[`, `m`],
+		[u8(`a`), 0xc0, 0xaf],
+		[u8(`a`), 0xc1, 0xbf, `z`],
+		[u8(`a`), 0xe0, 0x80, 0x80, `x`],
+		[u8(`a`), 0xe0, 0xa0],
+		[u8(`a`), 0xed, 0xa0, 0x80],
+		[u8(`a`), 0xed, 0xbf, 0xbf, 0x1b],
+		[u8(`a`), 0xf0, 0x80, 0x80, 0x80],
+		[u8(`a`), 0xf0, 0x90, 0x80],
+		[u8(`a`), 0xf4, 0x90, 0x80, 0x80],
+		[u8(`a`), 0xff],
+		[u8(`a`), 0xff, `b`],
+		[u8(`a`), 0xff, 0x1b],
+		[u8(`a`), 0x80, `b`],
+		[u8(0xf5), 0x80, 0x80, `k`],
+		'é€👻日本語테스트 café naïve 🚀\x1b[0m'.bytes(),
+		('a'.repeat(35) + 'é€👻' + 'b'.repeat(40) + '\x1b[38;2;1;2;3m').bytes(),
+		('a'.repeat(31) + '🚀').bytes(),
+	]
+	for case_bytes in edge_cases {
+		er, eo := ref_utf8_decode_until_control_seq(case_bytes)
+		gr := utf8_decode_until_control_seq(case_bytes, mut out)
+		assert gr == er
+		assert out[..int(gr.decoded)] == eo
+	}
+}
+
+fn test_vt_decode_differential_prng_fuzz() {
+	mut rng := u64(0x9e3779b97f4a7c15)
+	mut out := []u32{len: 2048}
+	valid_utf8 := [
+		'A'.bytes(),
+		' '.bytes(),
+		'é'.bytes(),
+		'€'.bytes(),
+		'中'.bytes(),
+		'👻'.bytes(),
+		'🚀'.bytes(),
+		'\n'.bytes(),
+	]
+	for iter in 0 .. 400 {
+		rng = diff_prng_next(rng)
+		target_len := int(rng % 512) + 1
+		mut buf := []u8{cap: target_len + 8}
+		for buf.len < target_len {
+			rng = diff_prng_next(rng)
+			choice := rng % 12
+			if choice < 6 {
+				// Printable ASCII
+				buf << u8(0x20 + (rng >> 8) % 95)
+			} else if choice < 9 {
+				// Valid multi-byte UTF-8
+				buf << valid_utf8[int((rng >> 16) % u64(valid_utf8.len))]
+			} else if choice == 9 {
+				// Malformed/random high byte
+				buf << u8(0x80 + (rng >> 24) % 128)
+			} else if choice == 10 {
+				// C0 control (excluding ESC)
+				c := u8((rng >> 12) % 0x20)
+				buf << if c == 0x1b { u8(0x0a) } else { c }
+			} else if iter % 3 == 0 {
+				// Occasional ESC
+				buf << u8(0x1b)
+			} else {
+				buf << u8(`x`)
+			}
+		}
+		er, eo := ref_utf8_decode_until_control_seq(buf)
+		gr := utf8_decode_until_control_seq(buf, mut out)
+		assert gr == er
+		assert out[..int(gr.decoded)] == eo
+	}
+}
+
+fn test_index_of_differential_boundaries() {
+	for len in [0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 256] {
+		mut buf := []u8{len: len, init: u8(`a`)}
+		assert index_of(buf, 0x1b) == none
+		if len > 0 {
+			for pos in [0, 1, len / 2, len - 1] {
+				if pos >= len {
+					continue
+				}
+				buf[pos] = 0x1b
+				found := index_of(buf, 0x1b) or {
+					assert false, 'missing needle at pos=${pos}'
+					return
+				}
+				assert found == uint(pos)
+				buf[pos] = `a`
+			}
+		}
+	}
+}
+
+fn test_codepoint_width_boundaries() {
+	for cp in u32(0) .. u32(0x300) {
+		assert codepoint_width(cp) == 1
+	}
+	assert codepoint_width(0x0300) == 0 // combining grave accent
+	assert codepoint_width(0x200b) == 0 // zero width space
+	assert codepoint_width(0x1100) == 2 // Hangul jamo
+	assert codepoint_width(0x3400) == 2 // CJK Ext A
+	assert codepoint_width(0x4e00) == 2 // CJK Unified
+	assert codepoint_width(0x9fff) == 2 // CJK Unified end
+	assert codepoint_width(0xac00) == 2 // Hangul syllable
+	assert codepoint_width(0xd7a3) == 2 // Hangul syllable end
+	assert codepoint_width(0x1f600) == 2 // emoji
+	assert codepoint_width(0x20000) == 2 // CJK Ext B
+	assert codepoint_width(0x30000) == 2 // CJK Ext G
+	assert codepoint_width(0xe0100) == 0 // variation selector supplement
+	assert codepoint_width(0x200000) == 1
+}
+
+fn test_base64_differential_roundtrip_and_invalid() {
+	alphabet := 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+	mut rng := u64(0x123456789abcdef0)
+	for n in 0 .. 96 {
+		mut raw := []u8{len: n}
+		for i in 0 .. n {
+			rng = diff_prng_next(rng)
+			raw[i] = u8(rng & 0xff)
+		}
+		// Encode using standard base64
+		mut enc := []u8{cap: ((n + 2) / 3) * 4}
+		mut i := 0
+		for i < n {
+			b0 := u32(raw[i])
+			b1 := if i + 1 < n { u32(raw[i + 1]) } else { u32(0) }
+			b2 := if i + 2 < n { u32(raw[i + 2]) } else { u32(0) }
+			triple := (b0 << 16) | (b1 << 8) | b2
+			enc << alphabet[int((triple >> 18) & 0x3f)]
+			enc << alphabet[int((triple >> 12) & 0x3f)]
+			enc << if i + 1 < n { alphabet[int((triple >> 6) & 0x3f)] } else { `=` }
+			enc << if i + 2 < n { alphabet[int(triple & 0x3f)] } else { `=` }
+			i += 3
+		}
+		mut out := []u8{len: int(max_len(enc)) + 16}
+		decoded := decode(enc, mut out) or {
+			assert false, 'valid base64 failed at len=${n}: ${err}'
+			return
+		}
+		assert decoded == raw
+	}
+}

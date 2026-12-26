@@ -8,78 +8,55 @@ pub:
 	decoded  uint
 }
 
-// utf8_sequence_length matches std.unicode.utf8ByteSequenceLength: it only
-// classifies the leading-byte shape. Full scalar validity is checked while
-// decoding the selected sequence.
-@[inline]
-fn utf8_sequence_length(lead u8) ?uint {
-	if lead < 0x80 {
-		return uint(1)
-	}
-	if lead & 0xe0 == 0xc0 {
-		return uint(2)
-	}
-	if lead & 0xf0 == 0xe0 {
-		return uint(3)
-	}
-	if lead & 0xf8 == 0xf0 {
-		return uint(4)
-	}
-	return none
-}
-
 @[inline]
 fn utf8_continuation(value u8) bool {
 	return value & 0xc0 == 0x80
 }
 
-// utf8_decode_sequence translates std.unicode.utf8Decode for one complete
-// byte sequence, rejecting overlong encodings, surrogates, and values beyond
-// Unicode's maximum scalar value.
-fn utf8_decode_sequence(bytes []u8) ?u32 {
-	match bytes.len {
-		1 {
-			if bytes[0] < 0x80 {
-				return u32(bytes[0])
-			}
-		}
-		2 {
-			if bytes[0] >= 0xc2 && bytes[0] <= 0xdf && utf8_continuation(bytes[1]) {
-				return (u32(bytes[0] & 0x1f) << 6) | u32(bytes[1] & 0x3f)
-			}
-		}
-		3 {
-			b0 := bytes[0]
-			b1 := bytes[1]
-			b2 := bytes[2]
-			if b0 >= 0xe0 && b0 <= 0xef && utf8_continuation(b1) && utf8_continuation(b2)
-				&& !(b0 == 0xe0 && b1 < 0xa0) && !(b0 == 0xed && b1 >= 0xa0) {
-				return (u32(b0 & 0x0f) << 12) | (u32(b1 & 0x3f) << 6) | u32(b2 & 0x3f)
-			}
-		}
-		4 {
-			b0 := bytes[0]
-			b1 := bytes[1]
-			b2 := bytes[2]
-			b3 := bytes[3]
-			if b0 >= 0xf0 && b0 <= 0xf4 && utf8_continuation(b1) && utf8_continuation(b2)
-				&& utf8_continuation(b3) && !(b0 == 0xf0 && b1 < 0x90) && !(b0 == 0xf4 && b1 > 0x8f) {
-				return (u32(b0 & 0x07) << 18) | (u32(b1 & 0x3f) << 12) | (u32(b2 & 0x3f) << 6) | u32(b3 & 0x3f)
-			}
-		}
-		else {}
-	}
-
-	return none
-}
-
 // utf8_decode_until_control_seq decodes UTF-8 until the first ESC byte. It
 // preserves Ghostty's SIMD behavior for incomplete and malformed sequences:
-// incomplete input is deferred, malformed complete input replaces only its
-// leading byte, and an invalid leading byte is left unconsumed.
+// incomplete trailing input (without ESC) is deferred, malformed input
+// emits U+FFFD while consuming continuation bytes of the invalid sequence,
+// and an invalid sequence before ESC is consumed up to ESC.
+@[direct_array_access]
 pub fn utf8_decode_until_control_seq(input []u8, mut output []u32) DecodeResult {
 	assert output.len >= input.len
+	if input.len == 0 {
+		return DecodeResult{}
+	}
 	$if !js && !wasm32 && !no_simd ? {
+		// Short ASCII fast path in V avoids C-FFI and Highway dispatch overhead
+		// on small SGR-delimited text runs.
+		if input.len < 32 {
+			mut p := 0
+			for p < input.len {
+				b := input[p]
+				if b == 0x1b {
+					return DecodeResult{
+						consumed: uint(p)
+						decoded:  uint(p)
+					}
+				}
+				if b >= 0x80 {
+					break
+				}
+				output[p] = u32(b)
+				p++
+			}
+			if p == input.len {
+				return DecodeResult{
+					consumed: uint(p)
+					decoded:  uint(p)
+				}
+			}
+			mut tail_decoded := uint(0)
+			tail_consumed := C.ghostty_simd_decode_utf8_until_control_seq(unsafe { &u8(input.data) + p },
+				uint(input.len - p), unsafe { &u32(output.data) + p }, &tail_decoded)
+			return DecodeResult{
+				consumed: uint(p) + tail_consumed
+				decoded:  uint(p) + tail_decoded
+			}
+		}
 		mut decoded := uint(0)
 		consumed := C.ghostty_simd_decode_utf8_until_control_seq(input.data, uint(input.len),
 			output.data, &decoded)
@@ -88,32 +65,131 @@ pub fn utf8_decode_until_control_seq(input []u8, mut output []u32) DecodeResult 
 			decoded:  decoded
 		}
 	}
-	escape_idx := index_of(input, 0x1b) or { uint(input.len) }
-	decode_input := input[..escape_idx]
 
-	mut decode_offset := uint(0)
-	mut decode_count := uint(0)
-	for decode_offset < uint(decode_input.len) {
-		remaining := decode_input[int(decode_offset)..]
-		cp_len := utf8_sequence_length(remaining[0]) or { break }
-		if uint(remaining.len) < cp_len {
+	// Scalar fallback: fast single-pass ASCII loop, then UTF-8 decode up to ESC
+	// (or trimmed partial UTF-8 tail when no ESC is present).
+	mut i := 0
+	for i < input.len {
+		b := input[i]
+		if b == 0x1b {
+			return DecodeResult{
+				consumed: uint(i)
+				decoded:  uint(i)
+			}
+		}
+		if b >= 0x80 {
 			break
 		}
+		output[i] = u32(b)
+		i++
+	}
+	if i == input.len {
+		return DecodeResult{
+			consumed: uint(i)
+			decoded:  uint(i)
+		}
+	}
 
-		cp_bytes := remaining[..int(cp_len)]
-		decode_offset += cp_len
-		if cp := utf8_decode_sequence(cp_bytes) {
-			output[int(decode_count)] = cp
-			decode_count++
-		} else {
-			output[int(decode_count)] = 0xfffd
-			decode_count++
-			decode_offset -= cp_len - 1
+	mut end := i
+	mut found_esc := false
+	for end < input.len {
+		if input[end] == 0x1b {
+			found_esc = true
+			break
+		}
+		end++
+	}
+	if !found_esc {
+		// Mirror simdutf::trim_partial_utf8 on the non-ASCII tail.
+		rem := end - i
+		if rem >= 1 && input[end - 1] >= 0xc0 {
+			end -= 1
+		} else if rem >= 2 && input[end - 2] >= 0xe0 {
+			end -= 2
+		} else if rem >= 3 && input[end - 3] >= 0xf0 {
+			end -= 3
+		}
+	}
+
+	mut out_count := i
+	mut pos := i
+	for pos < end {
+		b0 := input[pos]
+		if b0 < 0x80 {
+			output[out_count] = u32(b0)
+			out_count++
+			pos++
+			continue
+		}
+		if b0 >= 0xc2 && b0 <= 0xdf {
+			if pos + 1 < end && utf8_continuation(input[pos + 1]) {
+				output[out_count] = (u32(b0 & 0x1f) << 6) | u32(input[pos + 1] & 0x3f)
+				out_count++
+				pos += 2
+				continue
+			}
+			output[out_count] = 0xfffd
+			out_count++
+			pos++
+			for pos < end && utf8_continuation(input[pos]) {
+				pos++
+			}
+			continue
+		}
+		if b0 >= 0xe0 && b0 <= 0xef {
+			if pos + 2 < end {
+				b1 := input[pos + 1]
+				b2 := input[pos + 2]
+				if utf8_continuation(b1) && utf8_continuation(b2)
+					&& !(b0 == 0xe0 && b1 < 0xa0) && !(b0 == 0xed && b1 >= 0xa0) {
+					output[out_count] = (u32(b0 & 0x0f) << 12) | (u32(b1 & 0x3f) << 6) | u32(b2 & 0x3f)
+					out_count++
+					pos += 3
+					continue
+				}
+			}
+			output[out_count] = 0xfffd
+			out_count++
+			pos++
+			for pos < end && utf8_continuation(input[pos]) {
+				pos++
+			}
+			continue
+		}
+		if b0 >= 0xf0 && b0 <= 0xf4 {
+			if pos + 3 < end {
+				b1 := input[pos + 1]
+				b2 := input[pos + 2]
+				b3 := input[pos + 3]
+				if utf8_continuation(b1) && utf8_continuation(b2) && utf8_continuation(b3)
+					&& !(b0 == 0xf0 && b1 < 0x90) && !(b0 == 0xf4 && b1 > 0x8f) {
+					output[out_count] = (u32(b0 & 0x07) << 18) | (u32(b1 & 0x3f) << 12) | (u32(b2 & 0x3f) << 6) | u32(b3 & 0x3f)
+					out_count++
+					pos += 4
+					continue
+				}
+			}
+			output[out_count] = 0xfffd
+			out_count++
+			pos++
+			for pos < end && utf8_continuation(input[pos]) {
+				pos++
+			}
+			continue
+		}
+		// Overlong 0xc0..0xc1 or invalid >0xf4 lead byte vs continuation byte:
+		output[out_count] = 0xfffd
+		out_count++
+		pos++
+		if b0 >= 0xc0 {
+			for pos < end && utf8_continuation(input[pos]) {
+				pos++
+			}
 		}
 	}
 
 	return DecodeResult{
-		consumed: decode_offset
-		decoded:  decode_count
+		consumed: uint(end)
+		decoded:  uint(out_count)
 	}
 }

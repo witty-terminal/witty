@@ -5,8 +5,6 @@
 #include <hwy/highway.h>
 
 #include <simdutf.h>
-#include <utf8.h>
-#include <vector>
 
 #include <simd/index_of.h>
 #include <simd/vt.h>
@@ -19,6 +17,99 @@ namespace hn = hwy::HWY_NAMESPACE;
 
 using T = uint8_t;
 
+static inline bool IsContinuationByte(uint8_t b) {
+  return (b & 0xC0u) == 0x80u;
+}
+
+// Zero-allocation fallback decoding UTF-8 into UTF-32 with U+FFFD replacement
+// matching utf8::replace_invalid semantics (consumes trailing continuation
+// bytes of malformed multi-byte sequences as a single U+FFFD).
+static size_t DecodeUTF8WithReplacement(const uint8_t* HWY_RESTRICT input,
+                                        size_t count,
+                                        char32_t* output) {
+  size_t i = 0;
+  size_t out = 0;
+  while (i < count) {
+    const uint8_t b0 = input[i];
+    if (b0 < 0x80u) {
+      output[out++] = static_cast<char32_t>(b0);
+      ++i;
+      continue;
+    }
+    if (b0 >= 0xC2u && b0 <= 0xDFu) {
+      if (i + 1 < count && IsContinuationByte(input[i + 1])) {
+        output[out++] =
+            (static_cast<char32_t>(b0 & 0x1Fu) << 6) |
+            static_cast<char32_t>(input[i + 1] & 0x3Fu);
+        i += 2;
+      } else {
+        output[out++] = 0xFFFDu;
+        ++i;
+        while (i < count && IsContinuationByte(input[i])) {
+          ++i;
+        }
+      }
+      continue;
+    }
+    if (b0 >= 0xE0u && b0 <= 0xEFu) {
+      if (i + 2 < count) {
+        const uint8_t b1 = input[i + 1];
+        const uint8_t b2 = input[i + 2];
+        if (IsContinuationByte(b1) && IsContinuationByte(b2) &&
+            !(b0 == 0xE0u && b1 < 0xA0u) &&
+            !(b0 == 0xEDu && b1 >= 0xA0u)) {
+          output[out++] =
+              (static_cast<char32_t>(b0 & 0x0Fu) << 12) |
+              (static_cast<char32_t>(b1 & 0x3Fu) << 6) |
+              static_cast<char32_t>(b2 & 0x3Fu);
+          i += 3;
+          continue;
+        }
+      }
+      output[out++] = 0xFFFDu;
+      ++i;
+      while (i < count && IsContinuationByte(input[i])) {
+        ++i;
+      }
+      continue;
+    }
+    if (b0 >= 0xF0u && b0 <= 0xF4u) {
+      if (i + 3 < count) {
+        const uint8_t b1 = input[i + 1];
+        const uint8_t b2 = input[i + 2];
+        const uint8_t b3 = input[i + 3];
+        if (IsContinuationByte(b1) && IsContinuationByte(b2) &&
+            IsContinuationByte(b3) &&
+            !(b0 == 0xF0u && b1 < 0x90u) &&
+            !(b0 == 0xF4u && b1 > 0x8Fu)) {
+          output[out++] =
+              (static_cast<char32_t>(b0 & 0x07u) << 18) |
+              (static_cast<char32_t>(b1 & 0x3Fu) << 12) |
+              (static_cast<char32_t>(b2 & 0x3Fu) << 6) |
+              static_cast<char32_t>(b3 & 0x3Fu);
+          i += 4;
+          continue;
+        }
+      }
+      output[out++] = 0xFFFDu;
+      ++i;
+      while (i < count && IsContinuationByte(input[i])) {
+        ++i;
+      }
+      continue;
+    }
+    // Overlong/invalid lead byte (0xC0..0xC1, 0xF5..0xFF) or bare continuation (0x80..0xBF).
+    output[out++] = 0xFFFDu;
+    ++i;
+    if (b0 >= 0xC0u) {
+      while (i < count && IsContinuationByte(input[i])) {
+        ++i;
+      }
+    }
+  }
+  return out;
+}
+
 // Decode the UTF-8 text in input into output. Returns the number of decoded
 // characters. This function assumes output is large enough.
 //
@@ -28,8 +119,6 @@ using T = uint8_t;
 size_t DecodeUTF8(const uint8_t* HWY_RESTRICT input,
                   size_t count,
                   char32_t* output) {
-  // Its possible for our input to be empty since DecodeUTF8UntilControlSeq
-  // doesn't check for this.
   if (count == 0) {
     return 0;
   }
@@ -41,20 +130,7 @@ size_t DecodeUTF8(const uint8_t* HWY_RESTRICT input,
     return decoded;
   }
 
-  // Errors in the UTF input, take a slow path and do a decode with
-  // replacement (with U+FFFD). Note that simdutf doesn't have a
-  // decode with replacement API:
-  // https://github.com/simdutf/simdutf/issues/147
-  //
-  // Because of this, we use a separate library with heap allocation
-  // that is much, much slower (the allocation is slower, the algorithm
-  // is slower, etc.) This is just so we have something that works.
-  // I want to replace this.
-  std::vector<char> replacement_result;
-  utf8::replace_invalid(input, input + count,
-                        std::back_inserter(replacement_result), 0xFFFD);
-  return DecodeUTF8(reinterpret_cast<const uint8_t*>(replacement_result.data()),
-                    replacement_result.size(), output);
+  return DecodeUTF8WithReplacement(input, count, output);
 }
 
 /// Decode the UTF-8 text in input into output until an escape
@@ -73,56 +149,85 @@ size_t DecodeUTF8UntilControlSeqImpl(D d,
                                      char32_t* output,
                                      size_t* output_count) {
   const size_t N = hn::Lanes(d);
-
-  // Create a vector containing ESC since that denotes a control sequence.
   const hn::Vec<D> esc_vec = Set(d, 0x1B);
+  const hn::Vec<D> msb_vec = Set(d, 0x80);
+  const hn::Repartition<uint32_t, D> d32;
+  const hn::Rebind<uint8_t, decltype(d32)> d8_q;
+  const size_t Q = hn::Lanes(d32);
 
-  // Compare N elements at a time.
+  // Single-pass fused ASCII scan + widen until we hit 0x1B or non-ASCII (>= 0x80).
   size_t i = 0;
   for (; i + N <= count; i += N) {
-    // Load the N elements from our input into a vector.
     const hn::Vec<D> input_vec = hn::LoadU(d, input + i);
-
-    // If we don't have any escapes we keep going. We want to accumulate
-    // the largest possible valid UTF-8 sequence before decoding.
-    // TODO(mitchellh): benchmark this vs decoding every time
-    const auto esc_idx = IndexOfChunk(d, esc_vec, input_vec);
-    if (!esc_idx) {
+    const auto stop_mask = hn::Or(hn::Eq(input_vec, esc_vec),
+                                  hn::Ge(input_vec, msb_vec));
+    const intptr_t stop_idx = hn::FindFirstTrue(d, stop_mask);
+    if (stop_idx < 0) {
+      // Pure ASCII chunk: widen uint8_t -> uint32_t directly in registers.
+      hn::StoreU(hn::PromoteTo(d32, hn::LoadU(d8_q, input + i)),
+                 d32, reinterpret_cast<uint32_t*>(output + i));
+      hn::StoreU(hn::PromoteTo(d32, hn::LoadU(d8_q, input + i + Q)),
+                 d32, reinterpret_cast<uint32_t*>(output + i + Q));
+      hn::StoreU(hn::PromoteTo(d32, hn::LoadU(d8_q, input + i + Q * 2)),
+                 d32, reinterpret_cast<uint32_t*>(output + i + Q * 2));
+      hn::StoreU(hn::PromoteTo(d32, hn::LoadU(d8_q, input + i + Q * 3)),
+                 d32, reinterpret_cast<uint32_t*>(output + i + Q * 3));
       continue;
     }
 
-    // We have an ESC char, decode up to this point. We start by assuming
-    // a valid UTF-8 sequence and slow-path into error handling if we find
-    // an invalid sequence.
-    *output_count = DecodeUTF8(input, i + esc_idx.value(), output);
-    return i + esc_idx.value();
-  }
-
-  // If we have leftover input then we decode it one byte at a time (slow!)
-  // using pretty much the same logic as above.
-  if (i != count) {
-    const hn::CappedTag<T, 1> d1;
-    using D1 = decltype(d1);
-    const hn::Vec<D1> esc1 = Set(d1, hn::GetLane(esc_vec));
-    for (; i < count; ++i) {
-      const hn::Vec<D1> input_vec = hn::LoadU(d1, input + i);
-      const auto esc_idx = IndexOfChunk(d1, esc1, input_vec);
-      if (!esc_idx) {
-        continue;
-      }
-
-      *output_count = DecodeUTF8(input, i + esc_idx.value(), output);
-      return i + esc_idx.value();
+    const size_t stop_pos = i + static_cast<size_t>(stop_idx);
+    for (; i < stop_pos; ++i) {
+      output[i] = static_cast<char32_t>(input[i]);
     }
+    if (input[stop_pos] == 0x1B) {
+      *output_count = stop_pos;
+      return stop_pos;
+    }
+    // Non-ASCII byte encountered at stop_pos: find ESC in remainder and decode.
+    const size_t esc_rem = IndexOfImpl(d, static_cast<uint8_t>(0x1B),
+                                       input + stop_pos, count - stop_pos);
+    if (esc_rem < count - stop_pos) {
+      const size_t tail_decoded =
+          DecodeUTF8(input + stop_pos, esc_rem, output + stop_pos);
+      *output_count = stop_pos + tail_decoded;
+      return stop_pos + esc_rem;
+    }
+    const size_t trimmed_rem = simdutf::trim_partial_utf8(
+        reinterpret_cast<const char*>(input + stop_pos), count - stop_pos);
+    const size_t tail_decoded =
+        DecodeUTF8(input + stop_pos, trimmed_rem, output + stop_pos);
+    *output_count = stop_pos + tail_decoded;
+    return stop_pos + trimmed_rem;
   }
 
-  // If we reached this point, its possible for our input to have an
-  // incomplete sequence because we're consuming the full input. We need
-  // to trim any incomplete sequences from the end of the input.
-  const size_t trimmed_len =
-      simdutf::trim_partial_utf8(reinterpret_cast<const char*>(input), i);
-  *output_count = DecodeUTF8(input, trimmed_len, output);
-  return trimmed_len;
+  // Scalar tail for pure-ASCII prefix < N bytes.
+  for (; i < count; ++i) {
+    const uint8_t b = input[i];
+    if (b == 0x1B) {
+      *output_count = i;
+      return i;
+    }
+    if (b >= 0x80u) {
+      const size_t esc_rem = IndexOfImpl(d, static_cast<uint8_t>(0x1B),
+                                         input + i, count - i);
+      if (esc_rem < count - i) {
+        const size_t tail_decoded =
+            DecodeUTF8(input + i, esc_rem, output + i);
+        *output_count = i + tail_decoded;
+        return i + esc_rem;
+      }
+      const size_t trimmed_rem = simdutf::trim_partial_utf8(
+          reinterpret_cast<const char*>(input + i), count - i);
+      const size_t tail_decoded =
+          DecodeUTF8(input + i, trimmed_rem, output + i);
+      *output_count = i + tail_decoded;
+      return i + trimmed_rem;
+    }
+    output[i] = static_cast<char32_t>(b);
+  }
+
+  *output_count = count;
+  return count;
 }
 
 size_t DecodeUTF8UntilControlSeq(const uint8_t* HWY_RESTRICT input,
@@ -161,6 +266,29 @@ size_t ghostty_simd_decode_utf8_until_control_seq(const uint8_t* HWY_RESTRICT
                                                   size_t count,
                                                   char32_t* output,
                                                   size_t* output_count) {
+  if (count == 0) {
+    *output_count = 0;
+    return 0;
+  }
+  if (count < 32) {
+    size_t i = 0;
+    while (i < count) {
+      const uint8_t b = input[i];
+      if (b == 0x1B) {
+        *output_count = i;
+        return i;
+      }
+      if (b >= 0x80u) {
+        break;
+      }
+      output[i] = static_cast<char32_t>(b);
+      ++i;
+    }
+    if (i == count) {
+      *output_count = count;
+      return count;
+    }
+  }
   return ghostty::DecodeUTF8UntilControlSeq(input, count, output, output_count);
 }
 

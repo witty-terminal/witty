@@ -435,6 +435,7 @@ pub const table = gen_table()
 // ============================================================
 
 // lookup retrieves the transition for a given input byte and current state.
+@[direct_array_access; inline]
 pub fn table_lookup(c u8, state ParserState) Transition {
 	return table[c].cols[int(state)]
 }
