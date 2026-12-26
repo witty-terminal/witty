@@ -32,7 +32,7 @@ check:
 
 # Build internal benchmark binaries (witty-bench, witty-gen); pass BENCH_ARGS to run
 bench: $(BUILD_TOOL)
-	WITTY_BACKEND=c VEXE="$(V_BIN)" "$(BUILD_TOOL)" install -Doptimize=ReleaseFast -Demit-bench --prefix "$(PREFIX)"
+	WITTY_BACKEND=c VEXE="$(V_BIN)" "$(BUILD_TOOL)" install -Doptimize=ReleaseFast -Demit-bench -Demit-exe=false --prefix "$(PREFIX)"
 	@if [ -n "$(BENCH_ARGS)" ]; then \
 		"$(PREFIX)/bin/witty-bench" $(BENCH_ARGS); \
 	else \

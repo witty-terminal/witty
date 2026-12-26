@@ -170,6 +170,19 @@ fn (d Driver) v_backend_arguments(artifact Artifact, deps NativeDeps, backend st
 		}
 		return args
 	}
+	if artifact == .exe && !d.tinycc(backend) && !d.cfg.target.wasm() {
+		if d.cfg.mode in [.release_fast, .release_small] {
+			if d.cfg.target.darwin() {
+				args << ['-ldflags', '-Wl,-dead_strip']
+			} else if d.cfg.target.os != 'windows' {
+				args << ['-cflags', '-ffunction-sections', '-cflags', '-fdata-sections',
+					'-ldflags', '-Wl,--gc-sections']
+				if d.cfg.strip {
+					args << ['-cflags', '-fno-asynchronous-unwind-tables']
+				}
+			}
+		}
+	}
 	for archive in deps.archives {
 		if d.tinycc(backend) && d.cfg.target.os == 'linux' {
 			// TinyCC links Linux executables itself and has no -Xlinker option.
@@ -542,6 +555,9 @@ fn (d Driver) link_library(object string, output string, deps NativeDeps, vt boo
 		if vt { command << ['-current_version', '0.1.0', '-compatibility_version', '0.1.0'] }
 	} else if vt && d.cfg.target.os != 'windows' {
 		command << ['-Wl,-soname,libwitty-vt.so.0', '-Wl,--no-undefined']
+		if d.cfg.mode in [.release_fast, .release_small] {
+			command << '-Wl,--gc-sections'
+		}
 	} else if d.cfg.target.os == 'windows' {
 		command << '-Wl,--export-all-symbols'
 	}

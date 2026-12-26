@@ -281,7 +281,7 @@ const linux_system_library_packages = {
 
 // system_library_available reports whether pkg-config finds every package of lib. Ubuntu
 // ships glslang's default resource limits library without its pkg-config file.
-fn system_library_available(root string, lib string, packages []string) bool {
+fn system_library_available(root string, _ string, packages []string) bool {
 	for package in packages {
 		if pkg_config_exists(root, package) {
 			continue

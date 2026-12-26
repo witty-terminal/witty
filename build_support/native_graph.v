@@ -69,9 +69,16 @@ fn (d Driver) add_package(mut deps NativeDeps, name string, system_name string, 
 // renderer options. Static archive paths are retained for libtool composition.
 pub fn (d Driver) build_native_dependencies(vt_only bool) !NativeDeps {
 	mut native_arguments := d.cfg.sdk_arguments()!
-	if d.links_native_shared_library() {
-		// The archives are linked into a shared library for TinyCC.
+	if d.cfg.target.os != 'windows' && !d.cfg.target.wasm() {
+		// Keep native archives position-independent across C and FastC backends so
+		// shared libraries (libwitty-vt, libwitty) and PIE executables link cleanly.
 		native_arguments << '-fPIC'
+		if !d.cfg.target.darwin() && d.cfg.mode in [.release_fast, .release_small] {
+			native_arguments << ['-ffunction-sections', '-fdata-sections']
+			if d.cfg.strip {
+				native_arguments << '-fno-asynchronous-unwind-tables'
+			}
+		}
 	}
 	cc := NativeCompileOptions{
 		compiler:  d.cfg.target_tool('CC', 'clang')

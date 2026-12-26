@@ -105,3 +105,14 @@ fn test_wayland_option_and_x11_fallback_detection() ! {
 	os.write_file(wl_file, 'module sapp\npub fn wl_run(desc &Desc) { x11_run() }\n')!
 	assert sokol_wayland_x11_fallback_supported(fake_v)
 }
+
+fn test_release_c_backend_pic_and_gc_sections() ! {
+	root := @VMODROOT
+	cfg := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast', '-Dstrip=true'])!
+	driver := Driver{cfg: cfg}
+	args := driver.v_backend_arguments(.exe, NativeDeps{}, 'c')!
+	assert '-ffunction-sections' in args
+	assert '-fdata-sections' in args
+	assert '-fno-asynchronous-unwind-tables' in args
+	assert args.any(it.contains('-Wl,--gc-sections'))
+}
