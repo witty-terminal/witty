@@ -108,6 +108,10 @@ pub fn key_event_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &KeyEve
 	}
 	mut event := unsafe { &KeyEvent(raw) }
 	unsafe {
+		vmemset(raw, 0, int(sizeof(KeyEvent)))
+	}
+	lib_allocator.register_value_storage(raw, sizeof(KeyEvent))
+	unsafe {
 		*event = KeyEvent{
 			allocator: selected
 			allocated: true
@@ -123,6 +127,7 @@ pub fn key_event_free(mut event KeyEvent) {
 	event.event = input.KeyEvent{}
 	event.allocated = false
 	if allocated {
+		lib_allocator.unregister_value_storage(ptr, sizeof(KeyEvent))
 		allocator.free_bytes(ptr, sizeof(KeyEvent), object_alignment, 0)
 	}
 }
@@ -236,6 +241,10 @@ pub fn key_encoder_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &KeyE
 	}
 	mut encoder := unsafe { &KeyEncoder(raw) }
 	unsafe {
+		vmemset(raw, 0, int(sizeof(KeyEncoder)))
+	}
+	lib_allocator.register_value_storage(raw, sizeof(KeyEncoder))
+	unsafe {
 		*encoder = KeyEncoder{
 			allocator: selected
 			allocated: true
@@ -251,6 +260,7 @@ pub fn key_encoder_free(mut encoder KeyEncoder) {
 	encoder.opts = input.Options{}
 	encoder.allocated = false
 	if allocated {
+		lib_allocator.unregister_value_storage(ptr, sizeof(KeyEncoder))
 		allocator.free_bytes(ptr, sizeof(KeyEncoder), object_alignment, 0)
 	}
 }
@@ -451,6 +461,10 @@ pub fn sgr_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &SgrParser) {
 	}
 	mut parser := unsafe { &SgrParser(raw) }
 	unsafe {
+		vmemset(raw, 0, int(sizeof(SgrParser)))
+	}
+	lib_allocator.register_value_storage(raw, sizeof(SgrParser))
+	unsafe {
 		*parser = SgrParser{
 			allocator: selected
 			allocated: true
@@ -473,6 +487,7 @@ pub fn sgr_free(mut parser SgrParser) {
 	parser.params_len = 0
 	parser.allocated = false
 	if allocated {
+		lib_allocator.unregister_value_storage(ptr, sizeof(SgrParser))
 		allocator.free_bytes(ptr, sizeof(SgrParser), object_alignment, 0)
 	}
 }

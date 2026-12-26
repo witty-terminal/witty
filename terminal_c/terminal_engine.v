@@ -389,6 +389,10 @@ pub fn terminal_new_alloc(allocator ?&lib_allocator.Allocator, opts ?&TerminalOp
 	}
 	mut handle := unsafe { &TerminalHandle(raw) }
 	unsafe {
+		vmemset(raw, 0, int(sizeof(TerminalHandle)))
+	}
+	lib_allocator.register_value_storage(raw, sizeof(TerminalHandle))
+	unsafe {
 		*handle = TerminalHandle{
 			term:      term
 			allocator: selected
@@ -421,6 +425,7 @@ pub fn terminal_free(mut handle TerminalHandle) {
 	handle.cwd_cap = 0
 	handle.allocated = false
 	if allocated {
+		lib_allocator.unregister_value_storage(ptr, sizeof(TerminalHandle))
 		allocator.free_bytes(ptr, sizeof(TerminalHandle), object_alignment, 0)
 	}
 }
@@ -822,6 +827,10 @@ pub fn render_state_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &Ren
 	}
 	mut handle := unsafe { &RenderStateHandle(raw) }
 	unsafe {
+		vmemset(raw, 0, int(sizeof(RenderStateHandle)))
+	}
+	lib_allocator.register_value_storage(raw, sizeof(RenderStateHandle))
+	unsafe {
 		*handle = RenderStateHandle{
 			state:     terminal.RenderState.empty()
 			allocator: selected
@@ -851,6 +860,7 @@ pub fn render_state_free(mut handle RenderStateHandle) {
 	handle.state.deinit()
 	handle.allocated = false
 	if allocated {
+		lib_allocator.unregister_value_storage(ptr, sizeof(RenderStateHandle))
 		allocator.free_bytes(ptr, sizeof(RenderStateHandle), object_alignment, 0)
 	}
 }
@@ -1089,6 +1099,10 @@ pub fn formatter_new_alloc(allocator ?&lib_allocator.Allocator, term &TerminalHa
 	}
 	mut handle := unsafe { &FormatterHandle(raw) }
 	unsafe {
+		vmemset(raw, 0, int(sizeof(FormatterHandle)))
+	}
+	lib_allocator.register_value_storage(raw, sizeof(FormatterHandle))
+	unsafe {
 		*handle = FormatterHandle{
 			term:      term
 			opts:      f_opts
@@ -1106,6 +1120,7 @@ pub fn formatter_free(mut handle FormatterHandle) {
 	handle.term = unsafe { nil }
 	handle.allocated = false
 	if allocated {
+		lib_allocator.unregister_value_storage(ptr, sizeof(FormatterHandle))
 		allocator.free_bytes(ptr, sizeof(FormatterHandle), object_alignment, 0)
 	}
 }
