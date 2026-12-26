@@ -125,7 +125,7 @@ fn (pool &RawMemoryPool) can_decommit_free_items() bool {
 
 @[noalloc]
 pub fn (mut pool RawMemoryPool) destroy(ptr voidptr) {
-	if buildcfg.runtime_safety { unsafe { vmemset(ptr, 0xaa, int(pool.item_size)) } }
+	if buildcfg.runtime_safety { unsafe { C.witty_memfill(ptr, 0xaa, pool.item_size) } }
 	if pool.live_items > 0 {
 		pool.live_items--
 	}
