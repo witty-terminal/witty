@@ -3,6 +3,7 @@ module renderer
 import configpkg
 import font
 import log
+import os
 
 $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	import opengl
@@ -54,20 +55,15 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		return OpenGLAPI{
 			blending: options.config.blending
 			caps:     caps
-			tier:     if detected != .unsupported { detected } else { .gl43 }
+			tier:     detected
 		}
 	}
 
 	pub fn (mut self OpenGLAPI) refresh_capabilities() opengl.GLShaderTier {
 		caps := opengl.capabilities()
-		if caps.major == 0 {
-			return self.tier
-		}
 		self.caps = caps
 		detected := opengl.select_shader_tier(caps)
-		if detected != .unsupported {
-			self.tier = detected
-		}
+		self.tier = detected
 		return detected
 	}
 
@@ -164,10 +160,17 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 	}
 
 	// surface_init is called immediately after the runtime creates and makes its
-	// OpenGL context current.
+	// OpenGL context current. If WITTY_RENDERER=software or OpenGL 3.3+ is
+	// unavailable, it leaves Glad unloaded so Renderer.init activates software fallback.
 	pub fn OpenGLAPI.surface_init() ! {
+		if os.getenv('WITTY_RENDERER') == 'software' {
+			return
+		}
 		$if app_runtime_ui ?|| (linux && !app_runtime_none ?) {
-			prepare_opengl_context(unsafe { nil })!
+			prepare_opengl_context(unsafe { nil }) or {
+				log.warn('OpenGL 3.3+ unavailable (${err}); falling back to CPU software renderer')
+				opengl.unload()
+			}
 		}
 		// The source embedded runtime intentionally does not prepare a context.
 	}
@@ -193,6 +196,9 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 	// display_realized reloads the bindings when the runtime recreates a surface.
 	pub fn (self &OpenGLAPI) display_realized() {
 		_ = self
+		if os.getenv('WITTY_RENDERER') == 'software' {
+			return
+		}
 		$if app_runtime_ui ?|| (linux && !app_runtime_none ?) {
 			prepare_opengl_context(unsafe { nil }) or {
 				log.warn('error preparing GL context in display_realized: ${err}')
