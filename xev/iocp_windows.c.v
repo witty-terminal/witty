@@ -679,9 +679,11 @@ pub fn (mut self IocpLoop) tick(wait u32) ! {
 		if wait_rem == 0 { break }
 		mut timeout := u32(0xffffffff)
 		if t := self.timers.peek() {
-			ms_now := self.cached_now / 1_000_000
-			ms_next := t.next / 1_000_000
-			ms := if ms_next > ms_now { ms_next - ms_now } else { u64(0) }
+			ms := if t.next > self.cached_now {
+				((t.next - self.cached_now) + 999_999) / 1_000_000
+			} else {
+				u64(0)
+			}
 			timeout = if ms <= 0xffffffff { u32(ms) } else { u32(0xfffffffe) }
 		}
 		mut count := u32(0)

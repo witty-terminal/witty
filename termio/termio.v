@@ -841,21 +841,56 @@ pub fn (mut t Termio) process_output(buf []u8) {
 	t.process_output_locked(buf, true)
 }
 
-// process_output_batch processes a drained batch of PTY output under a single
-// renderer_state.mutex lock and coalesces renderer_wakeup to once per batch.
+pub const vt_lock_slice_bytes = 65536
+
+// process_output_batch processes a drained batch of PTY output in bounded
+// renderer_state.mutex slices and coalesces renderer_wakeup to once per batch.
 pub fn (mut t Termio) process_output_batch(buf []u8) {
 	if buf.len == 0 {
 		return
 	}
-	{
-		t.renderer_state.mutex.lock()
-		defer {
-			t.renderer_state.mutex.unlock()
-		}
-		t.process_output_locked(buf, false)
+	t.process_output_chunked(buf, true)
+}
+
+// process_output_chunked processes buf in bounded critical sections when the
+// inspector is inactive so Renderer.update_frame_critical is never stalled
+// across an entire 256 KiB batch.
+fn (mut t Termio) process_output_chunked(buf []u8, notify_render bool) {
+	if buf.len == 0 {
+		return
 	}
-	t.terminal_stream.handler.queue_render() or {
-		panic('unreachable: renderer wakeup failed while processing output batch: ${err}')
+	if !isnil(t.renderer_state.inspector) || buf.len <= vt_lock_slice_bytes {
+		t.renderer_state.mutex.lock()
+		t.process_output_locked(buf, false)
+		t.renderer_state.mutex.unlock()
+	} else {
+		mut offset := 0
+		mut last_yield_ns := i64(time.sys_mono_now())
+		for offset < buf.len {
+			remaining := buf.len - offset
+			chunk_len := if remaining < vt_lock_slice_bytes {
+				remaining
+			} else {
+				vt_lock_slice_bytes
+			}
+			slice := unsafe { (&u8(buf.data) + offset).vbytes(chunk_len) }
+			t.renderer_state.mutex.lock()
+			t.process_output_locked(slice, false)
+			t.renderer_state.mutex.unlock()
+			offset += chunk_len
+			if offset < buf.len {
+				now := i64(time.sys_mono_now())
+				if (now - last_yield_ns) >= 8_000_000 {
+					time.sleep(50 * time.microsecond)
+					last_yield_ns = i64(time.sys_mono_now())
+				}
+			}
+		}
+	}
+	if notify_render {
+		t.terminal_stream.handler.queue_render() or {
+			panic('unreachable: renderer wakeup failed while processing output batch: ${err}')
+		}
 	}
 }
 

@@ -170,6 +170,22 @@ pub fn (mut self StreamHandler) vt_print_run(run []u32) ! {
 	self.terminal.print_ascii_run(run)!
 }
 
+@[inline]
+pub fn (mut self StreamHandler) vt_set_attribute(attr terminal.SgrAttribute) ! {
+	match attr {
+		terminal.SgrUnknown {
+			// We optimize for the happy path scenario here, since
+			// unknown/invalid SGRs aren't that common in the wild.
+			log.warn('unimplemented or unknown SGR attribute: ${attr}')
+		}
+		else {
+			self.terminal.set_attribute(attr) or {
+				log.warn('error setting attribute ${attr}: ${err}')
+			}
+		}
+	}
+}
+
 pub fn (mut self StreamHandler) vt(action terminal.ActionKey, value terminal.ActionValue) ! {
 	// The branch hints here are based on real world data
 	// which indicates that the most common actions are:
@@ -596,18 +612,7 @@ pub fn (mut self StreamHandler) vt(action terminal.ActionKey, value terminal.Act
 		}
 		.set_attribute {
 			if value is terminal.SgrAttribute {
-				match value {
-					terminal.SgrUnknown {
-						// We optimize for the happy path scenario here, since
-						// unknown/invalid SGRs aren't that common in the wild.
-						log.warn('unimplemented or unknown SGR attribute: ${value}')
-					}
-					else {
-						self.terminal.set_attribute(value) or {
-							log.warn('error setting attribute ${value}: ${err}')
-						}
-					}
-				}
+				self.vt_set_attribute(value)!
 			}
 		}
 		.dcs_hook {
@@ -870,20 +875,24 @@ fn (mut self StreamHandler) horizontal_tab_back(count u16) {
 	}
 }
 
+@[inline]
 fn (mut self StreamHandler) linefeed() ! {
 	// Small optimization: call index instead of linefeed because they're
 	// identical and this avoids one layer of function call overhead.
 	self.terminal.index()!
 }
 
+@[inline]
 pub fn (mut self StreamHandler) reverse_index() ! {
 	self.terminal.reverse_index()
 }
 
+@[inline]
 pub fn (mut self StreamHandler) index() ! {
 	self.terminal.index()!
 }
 
+@[inline]
 pub fn (mut self StreamHandler) next_line() ! {
 	self.terminal.index()!
 	self.terminal.carriage_return()

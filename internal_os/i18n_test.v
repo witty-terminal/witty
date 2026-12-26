@@ -23,3 +23,7 @@ fn test_locale_canonicalization_uses_source_gnulib_and_bounds() ! {
 	}
 	assert false, 'the source bounded wrapper must reject short storage'
 }
+
+fn test_gettext_domain_matches_witty_bundle_id() {
+	assert ghostty_gettext_domain == 'com.witty_terminal.witty'
+}

@@ -7,7 +7,7 @@ import os
 #flag -I @VMODROOT/internal_os
 #include "i18n_shims.h"
 
-const ghostty_gettext_domain = 'com.alexander.witty'
+const ghostty_gettext_domain = 'com.witty_terminal.witty'
 
 // Supported application locales. The order is significant: callers with
 // incomplete locale information use the first matching language.
@@ -40,9 +40,10 @@ pub const supported_locales = [
 ]!
 
 $if !no_i18n ? {
-	// Managed builds link the per-target archive from the native graph.
+	// Managed builds link the per-target dynamic library from the native graph.
+	// Unmanaged Darwin builds link libintl dynamically (never static libintl.a).
 	$if !managed_native ? {
-		#flag darwin @VMODROOT/.witty-build/native/libintl.a
+		#flag darwin -L@VMODROOT/.witty-build/native -lintl -Wl,-rpath,@VMODROOT/.witty-build/native -Wl,-rpath,@executable_path/../Frameworks
 	}
 	#flag freebsd -lintl
 }
@@ -168,7 +169,7 @@ fn canonicalize_locale_enabled(mut buffer []u8, locale string) !string {
 	if buffer.len < math.max(16, locale.len + 1) { return error('NoSpaceLeft') }
 	copy(mut buffer[..locale.len], locale.bytes())
 	buffer[locale.len] = 0
-	// Only the linked GNU libintl (macOS archive, FreeBSD -lintl) exports the
+	// Only the linked GNU libintl (macOS dynamic libintl, FreeBSD -lintl) exports the
 	// gnulib canonicalizer; glibc does not. Ghostty only calls it on macOS.
 	$if macos || ios || freebsd {
 		C._libintl_locale_name_canonicalize(unsafe { &char(buffer.data) })

@@ -1,5 +1,20 @@
 module xev
 
+@[noalloc]
+fn epoll_timer_wait_ms(now Timespec, next Timespec) u64 {
+	if next.tv_sec < now.tv_sec || (next.tv_sec == now.tv_sec && next.tv_nsec <= now.tv_nsec) {
+		return 0
+	}
+	mut sec := u64(next.tv_sec - now.tv_sec)
+	mut nsec := i64(next.tv_nsec) - i64(now.tv_nsec)
+	if nsec < 0 {
+		sec -= 1
+		nsec += 1_000_000_000
+	}
+	ms := sec * 1000 + u64((nsec + 999_999) / 1_000_000)
+	return if ms == 0 { u64(1) } else { ms }
+}
+
 // Epoll backend.
 //
 // WARNING: this backend is a bit of a mess. It is missing features and in
@@ -486,10 +501,9 @@ pub fn (mut self EpollLoop) tick(wait u32) ! {
 			// If we have a timer, we want to set the timeout to our next
 			// timer value. If we have no timer, we wait forever.
 			if t := self.timers.peek() {
-				// Determine the time in milliseconds.
-				ms_now := u64(self.cached_now.tv_sec) * 1000 + u64(self.cached_now.tv_nsec) / 1_000_000
-				ms_next := u64(t.next.tv_sec) * 1000 + u64(t.next.tv_nsec) / 1_000_000
-				ms := sat_sub_u64(ms_next, ms_now)
+				// Round sub-millisecond remaining intervals up to 1 ms so
+				// epoll_wait sleeps instead of busy-spinning with timeout=0.
+				ms := epoll_timer_wait_ms(self.cached_now, t.next)
 				assert ms <= u64(max_i32) // @intCast safety check
 				timeout = i32(ms)
 			} else {

@@ -3,19 +3,33 @@ module internal_os
 import os
 
 fn test_resources_dir_detects_env() {
-	old := os.getenv_opt('GHOSTTY_RESOURCES_DIR')
-	os.setenv('GHOSTTY_RESOURCES_DIR', '/tmp/witty-resources-env', true)
+	old_witty := os.getenv_opt('WITTY_RESOURCES_DIR')
+	old_ghostty := os.getenv_opt('GHOSTTY_RESOURCES_DIR')
 	defer {
-		if value := old {
+		if value := old_witty {
+			os.setenv('WITTY_RESOURCES_DIR', value, true)
+		} else {
+			os.unsetenv('WITTY_RESOURCES_DIR')
+		}
+		if value := old_ghostty {
 			os.setenv('GHOSTTY_RESOURCES_DIR', value, true)
 		} else {
 			os.unsetenv('GHOSTTY_RESOURCES_DIR')
 		}
 	}
 
-	result := resources_dir()
-	assert result.app()? == '/tmp/witty-resources-env'
-	assert result.host()? == '/tmp/witty-resources-env'
+	// Primary WITTY_RESOURCES_DIR takes precedence over legacy GHOSTTY_RESOURCES_DIR.
+	os.setenv('WITTY_RESOURCES_DIR', '/tmp/witty-resources-primary', true)
+	os.setenv('GHOSTTY_RESOURCES_DIR', '/tmp/witty-resources-legacy', true)
+	primary := resources_dir()
+	assert primary.app()? == '/tmp/witty-resources-primary'
+	assert primary.host()? == '/tmp/witty-resources-primary'
+
+	// Legacy GHOSTTY_RESOURCES_DIR remains supported as read fallback.
+	os.unsetenv('WITTY_RESOURCES_DIR')
+	legacy := resources_dir()
+	assert legacy.app()? == '/tmp/witty-resources-legacy'
+	assert legacy.host()? == '/tmp/witty-resources-legacy'
 }
 
 fn test_resources_dir_detects_share_layout() {

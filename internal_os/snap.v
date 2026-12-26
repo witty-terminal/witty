@@ -9,7 +9,7 @@ pub fn filter_snap_paths(mut env map[string]string) {
 	mut env_to_update := map[string]string{}
 
 	for key, value in env {
-		if key == 'TERMINFO' || key.starts_with('GHOSTTY') {
+		if key == 'TERMINFO' || key.starts_with('WITTY') || key.starts_with('GHOSTTY') {
 			continue
 		}
 		if key.starts_with('SNAP_') {
