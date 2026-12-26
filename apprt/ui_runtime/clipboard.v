@@ -6,12 +6,30 @@ import security
 import sync
 import ui
 
+$if !windows {
+	#include <fcntl.h>
+	#include <poll.h>
+	#include <unistd.h>
+
+	struct C.pollfd {
+	mut:
+		fd      i32
+		events  i16
+		revents i16
+	}
+
+	fn C.poll(fds &C.pollfd, nfds uint, timeout int) int
+	fn C.fcntl(fd int, cmd int, arg ...int) int
+	fn C.read(fd int, buf voidptr, count uint) int
+	fn C.write(fd int, buf voidptr, count uint) int
+}
+
 struct ClipboardLimiterState {
 mut:
-	mu           sync.Mutex
-	osc52_read   security.RateLimiter = security.RateLimiter.new(security.clipboard_default_rate_limit_events,
+	mu          sync.Mutex
+	osc52_read  security.RateLimiter = security.RateLimiter.new(security.clipboard_default_rate_limit_events,
 		security.clipboard_default_rate_limit_window_ms)
-	osc52_write  security.RateLimiter = security.RateLimiter.new(security.clipboard_default_rate_limit_events,
+	osc52_write security.RateLimiter = security.RateLimiter.new(security.clipboard_default_rate_limit_events,
 		security.clipboard_default_rate_limit_window_ms)
 }
 
@@ -54,38 +72,62 @@ fn resolve_executable_path(name string) ?string {
 	return found
 }
 
-fn write_all_fd(fd int, data string) bool {
-	if fd < 0 {
+fn validate_outgoing_clipboard_payload(data string) !string {
+	return security.validate_clipboard_payload(data, security.ClipboardValidationOptions{
+		allow_escape:         false
+		reject_control_chars: true
+		reject_nul:           true
+	})
+}
+
+$if !windows {
+	fn set_fd_nonblocking(fd int) {
+		if fd < 0 {
+			return
+		}
+		flags := C.fcntl(fd, C.F_GETFL, 0)
+		if flags >= 0 {
+			_ = C.fcntl(fd, C.F_SETFL, flags | C.O_NONBLOCK)
+		}
+	}
+
+	fn drain_nonblocking_fd(fd int) bool {
+		if fd < 0 {
+			return false
+		}
+		mut sink := [4096]u8{}
+		for {
+			n := C.read(fd, &sink[0], uint(sink.len))
+			if n > 0 {
+				continue
+			}
+			if n == 0 {
+				return false
+			}
+			err_code := C.errno
+			if err_code == C.EINTR {
+				continue
+			}
+			if err_code == C.EAGAIN || err_code == C.EWOULDBLOCK {
+				return true
+			}
+			return false
+		}
 		return false
 	}
-	$if windows {
-		return false
-	} $else {
-		mut offset := 0
-		for offset < data.len {
-			remaining := data.len - offset
-			written := unsafe { C.write(fd, voidptr(&u8(data.str) + offset), remaining) }
-			if written < 0 {
-				if C.errno == C.EINTR {
-					continue
-				}
-				return false
+
+	fn close_process_pipes(mut process os.Process) {
+		for i in 0 .. 3 {
+			if process.stdio_fd[i] != -1 {
+				os.fd_close(process.stdio_fd[i])
+				process.stdio_fd[i] = -1
 			}
-			if written == 0 {
-				return false
-			}
-			offset += int(written)
 		}
-		return true
 	}
 }
 
 fn exec_clipboard_write_pipe(executable string, args []string, payload string) bool {
-	_ := security.validate_clipboard_payload(payload, security.ClipboardValidationOptions{
-		allow_escape:         true
-		reject_control_chars: false
-		reject_nul:           true
-	}) or { return false }
+	_ := validate_outgoing_clipboard_payload(payload) or { return false }
 
 	exe := resolve_executable_path(executable) or { return false }
 	mut process := os.new_process(exe)
@@ -97,16 +139,112 @@ fn exec_clipboard_write_pipe(executable string, args []string, payload string) b
 		return false
 	}
 
-	mut write_ok := false
+	mut write_ok := true
 	$if windows {
 		process.stdin_write(payload)
-		write_ok = true
 	} $else {
-		write_ok = write_all_fd(process.stdio_fd[0], payload)
-		if process.stdio_fd[0] != -1 {
+		set_fd_nonblocking(process.stdio_fd[0])
+		set_fd_nonblocking(process.stdio_fd[1])
+		set_fd_nonblocking(process.stdio_fd[2])
+
+		mut offset := 0
+		if payload.len == 0 && process.stdio_fd[0] != -1 {
 			os.fd_close(process.stdio_fd[0])
 			process.stdio_fd[0] = -1
 		}
+
+		for {
+			mut pollfds := [3]C.pollfd{}
+			mut nfds := 0
+			mut stdin_slot := -1
+			mut stdout_slot := -1
+			mut stderr_slot := -1
+
+			if process.stdio_fd[0] != -1 && offset < payload.len {
+				stdin_slot = nfds
+				pollfds[nfds] = C.pollfd{
+					fd:     i32(process.stdio_fd[0])
+					events: i16(C.POLLOUT)
+				}
+				nfds++
+			}
+			if process.stdio_fd[1] != -1 {
+				stdout_slot = nfds
+				pollfds[nfds] = C.pollfd{
+					fd:     i32(process.stdio_fd[1])
+					events: i16(C.POLLIN)
+				}
+				nfds++
+			}
+			if process.stdio_fd[2] != -1 {
+				stderr_slot = nfds
+				pollfds[nfds] = C.pollfd{
+					fd:     i32(process.stdio_fd[2])
+					events: i16(C.POLLIN)
+				}
+				nfds++
+			}
+			if nfds == 0 {
+				break
+			}
+
+			timeout_ms := if process.stdio_fd[0] == -1 { 20 } else { 100 }
+			ready := C.poll(&pollfds[0], uint(nfds), timeout_ms)
+			if ready < 0 {
+				if C.errno == C.EINTR {
+					continue
+				}
+				write_ok = false
+				break
+			}
+
+			if stdout_slot >= 0 && (pollfds[stdout_slot].revents & i16(C.POLLIN | C.POLLHUP | C.POLLERR)) != 0 {
+				if !drain_nonblocking_fd(process.stdio_fd[1]) {
+					os.fd_close(process.stdio_fd[1])
+					process.stdio_fd[1] = -1
+				}
+			}
+			if stderr_slot >= 0 && (pollfds[stderr_slot].revents & i16(C.POLLIN | C.POLLHUP | C.POLLERR)) != 0 {
+				if !drain_nonblocking_fd(process.stdio_fd[2]) {
+					os.fd_close(process.stdio_fd[2])
+					process.stdio_fd[2] = -1
+				}
+			}
+			if stdin_slot >= 0 && (pollfds[stdin_slot].revents & i16(C.POLLOUT | C.POLLERR | C.POLLHUP)) != 0 {
+				for offset < payload.len {
+					n := unsafe {
+						C.write(process.stdio_fd[0], voidptr(&u8(payload.str) + offset),
+							uint(payload.len - offset))
+					}
+					if n > 0 {
+						offset += int(n)
+						continue
+					}
+					err_code := C.errno
+					if err_code == C.EINTR {
+						continue
+					}
+					if err_code == C.EAGAIN || err_code == C.EWOULDBLOCK {
+						break
+					}
+					write_ok = false
+					break
+				}
+				if !write_ok || offset >= payload.len {
+					os.fd_close(process.stdio_fd[0])
+					process.stdio_fd[0] = -1
+				}
+				if !write_ok {
+					break
+				}
+			}
+			if process.stdio_fd[0] == -1 && !process.is_alive() {
+				_ = drain_nonblocking_fd(process.stdio_fd[1])
+				_ = drain_nonblocking_fd(process.stdio_fd[2])
+				break
+			}
+		}
+		close_process_pipes(mut process)
 	}
 
 	if !write_ok {
@@ -146,23 +284,84 @@ fn read_clipboard_tool_bounded(executable string, args []string, allow_escape bo
 			os.fd_close(process.stdio_fd[0])
 			process.stdio_fd[0] = -1
 		}
-		for {
-			chunk, count := os.fd_read(process.stdio_fd[1], 4096)
-			if count <= 0 {
+		set_fd_nonblocking(process.stdio_fd[1])
+		set_fd_nonblocking(process.stdio_fd[2])
+
+		mut tmp := [4096]u8{}
+		for process.stdio_fd[1] != -1 || process.stdio_fd[2] != -1 {
+			mut pollfds := [2]C.pollfd{}
+			mut nfds := 0
+			mut stdout_slot := -1
+			mut stderr_slot := -1
+
+			if process.stdio_fd[1] != -1 {
+				stdout_slot = nfds
+				pollfds[nfds] = C.pollfd{
+					fd:     i32(process.stdio_fd[1])
+					events: i16(C.POLLIN)
+				}
+				nfds++
+			}
+			if process.stdio_fd[2] != -1 {
+				stderr_slot = nfds
+				pollfds[nfds] = C.pollfd{
+					fd:     i32(process.stdio_fd[2])
+					events: i16(C.POLLIN)
+				}
+				nfds++
+			}
+			if nfds == 0 {
 				break
 			}
-			if buf.len + count > security.clipboard_max_payload_bytes {
-				exceeded = true
+
+			ready := C.poll(&pollfds[0], uint(nfds), 100)
+			if ready < 0 {
+				if C.errno == C.EINTR {
+					continue
+				}
 				break
 			}
-			buf << chunk.bytes()
-		}
-		for i in 1 .. 3 {
-			if process.stdio_fd[i] != -1 {
-				os.fd_close(process.stdio_fd[i])
-				process.stdio_fd[i] = -1
+
+			if stderr_slot >= 0 && (pollfds[stderr_slot].revents & i16(C.POLLIN | C.POLLHUP | C.POLLERR)) != 0 {
+				if !drain_nonblocking_fd(process.stdio_fd[2]) {
+					os.fd_close(process.stdio_fd[2])
+					process.stdio_fd[2] = -1
+				}
+			}
+
+			if stdout_slot >= 0 && (pollfds[stdout_slot].revents & i16(C.POLLIN | C.POLLHUP | C.POLLERR)) != 0 {
+				for {
+					n := C.read(process.stdio_fd[1], &tmp[0], uint(tmp.len))
+					if n > 0 {
+						if buf.len + int(n) > security.clipboard_max_payload_bytes {
+							exceeded = true
+							break
+						}
+						buf << tmp[..int(n)]
+						continue
+					}
+					if n == 0 {
+						os.fd_close(process.stdio_fd[1])
+						process.stdio_fd[1] = -1
+						break
+					}
+					err_code := C.errno
+					if err_code == C.EINTR {
+						continue
+					}
+					if err_code == C.EAGAIN || err_code == C.EWOULDBLOCK {
+						break
+					}
+					os.fd_close(process.stdio_fd[1])
+					process.stdio_fd[1] = -1
+					break
+				}
+				if exceeded {
+					break
+				}
 			}
 		}
+		close_process_pipes(mut process)
 	}
 
 	if exceeded {
@@ -306,11 +505,7 @@ fn set_clipboard(data voidptr, clipboard apprt.Clipboard, contents []apprt.Clipb
 		if !allow_osc52_write() {
 			return error('clipboard write rate limit exceeded')
 		}
-		validated := security.validate_clipboard_payload(content.data, security.ClipboardValidationOptions{
-			allow_escape:         !confirm
-			reject_control_chars: confirm
-			reject_nul:           true
-		})!
+		validated := validate_outgoing_clipboard_payload(content.data)!
 		if confirm {
 			mut app := g_app
 			app.dialog = Dialog{

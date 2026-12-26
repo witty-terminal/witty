@@ -18,6 +18,12 @@ fn test_redacts_credentials_tokens_and_private_paths() {
 	assert !redacted.contains('ghp_1234567890abcdef1234')
 	assert !redacted.contains('/home/alice')
 	assert redacted.contains('[REDACTED]')
+
+	at_user := 'url=https://alice@corp.example:s3cr3t_pass@db.example.com/app?email=bob@example.com'
+	redacted_at := redact_sensitive_log(at_user)
+	assert !redacted_at.contains('s3cr3t_pass')
+	assert !redacted_at.contains('alice@corp.example')
+	assert redacted_at.contains('https://[REDACTED]@db.example.com/app?email=bob@example.com')
 }
 
 fn test_redact_env_map_and_crash_payload_scrubbing() {
