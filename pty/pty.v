@@ -22,6 +22,7 @@ mut:
 	value u8 = 0b11
 }
 
+@[inline; noalloc]
 pub fn Mode.init(canonical bool, echo bool) Mode {
 	return Mode{
 		value: u8(canonical) | (u8(echo) << 1)
@@ -30,12 +31,14 @@ pub fn Mode.init(canonical bool, echo bool) Mode {
 
 // canonical reports the ICANON POSIX mode. When set, input is processed line
 // by line.
+@[inline; noalloc]
 pub fn (self Mode) canonical() bool {
 	return self.value & 0b01 != 0
 }
 
 // echo reports the ECHO POSIX mode. When set, input characters are echoed
 // back.
+@[inline; noalloc]
 pub fn (self Mode) echo() bool {
 	return self.value & 0b10 != 0
 }

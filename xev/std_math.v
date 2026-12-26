@@ -5,19 +5,19 @@ module xev
 // Zig returns error.Overflow or null) and the saturating `+|` / `-|`.
 
 // Zig `a -| b` on usize.
-@[inline]
+@[inline; noalloc]
 fn sat_sub(a uint, b uint) uint {
 	return if a > b { a - b } else { 0 }
 }
 
 // Zig `a -| b` on u64.
-@[inline]
+@[inline; noalloc]
 fn sat_sub_u64(a u64, b u64) u64 {
 	return if a > b { a - b } else { 0 }
 }
 
 // Zig `a +| b` on i64.
-@[inline]
+@[inline; noalloc]
 fn sat_add_i64(a i64, b i64) i64 {
 	if b > 0 && a > max_i64 - b {
 		return max_i64
@@ -84,6 +84,7 @@ fn cast_c_int(v uint) ?int {
 }
 
 // @divFloor(a, b) for i64.
+@[inline; noalloc]
 fn floor_div_i64(a i64, b i64) i64 {
 	q := a / b
 	if (a % b != 0) && ((a < 0) != (b < 0)) {

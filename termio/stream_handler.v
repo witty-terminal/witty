@@ -170,18 +170,26 @@ pub fn (mut self StreamHandler) vt_print_run(run []u32) ! {
 	self.terminal.print_ascii_run(run)!
 }
 
+@[noinline]
+fn log_sgr_unknown(attr terminal.SgrAttribute) {
+	log.warn('unimplemented or unknown SGR attribute: ${attr}')
+}
+
+@[noinline]
+fn log_sgr_error(attr terminal.SgrAttribute, err IError) {
+	log.warn('error setting attribute ${attr}: ${err}')
+}
+
 @[inline]
 pub fn (mut self StreamHandler) vt_set_attribute(attr terminal.SgrAttribute) ! {
 	match attr {
 		terminal.SgrUnknown {
 			// We optimize for the happy path scenario here, since
 			// unknown/invalid SGRs aren't that common in the wild.
-			log.warn('unimplemented or unknown SGR attribute: ${attr}')
+			log_sgr_unknown(attr)
 		}
 		else {
-			self.terminal.set_attribute(attr) or {
-				log.warn('error setting attribute ${attr}: ${err}')
-			}
+			self.terminal.set_attribute(attr) or { log_sgr_error(attr, err) }
 		}
 	}
 }
@@ -1293,7 +1301,7 @@ fn (mut self StreamHandler) window_title(title string) ! {
 	// Special handling for the empty title. We treat the empty title
 	// as resetting to as if we never saw a title. Other terminals
 	// behave this way too (e.g. iTerm2).
-	if title.len == 0 {
+	if title == '' {
 		// If we have a pwd then we set the title as the pwd else
 		// we just set it to blank.
 		pwd := self.terminal.get_pwd() or { '' }
@@ -1370,7 +1378,7 @@ fn (mut self StreamHandler) semantic_prompt(cmd osc.SemanticPrompt) ! {
 fn (mut self StreamHandler) report_pwd(url string) ! {
 	// Special handling for the empty URL. We treat the empty URL
 	// as resetting the pwd as if we never saw a pwd.
-	if url.len == 0 {
+	if url == '' {
 		// Blank value can never fail because no allocs happen.
 		self.terminal.set_pwd('') or { panic('unreachable') }
 
@@ -1645,7 +1653,7 @@ fn (mut self StreamHandler) kitty_color_report(request osc.KittyColorOSC) ! {
 			osc.KittyColorQuery {
 				key := item.key
 				// If the writer buffer is empty, we need to write our prefix
-				if stream.len == 0 {
+				if stream == '' {
 					stream += '\x1b]21'
 				}
 
@@ -1735,7 +1743,7 @@ fn (mut self StreamHandler) kitty_color_report(request osc.KittyColorOSC) ! {
 	}
 
 	// If we had any writes to our buffer, we queue them now
-	if stream.len > 0 {
+	if stream != '' {
 		stream += request.terminator.string()
 		self.message_writer(MessageWriteAlloc{ data: stream })
 	}

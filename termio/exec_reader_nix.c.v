@@ -17,12 +17,14 @@ fn C.witty_pty_ring_finish(ring voidptr)
 fn C.witty_pty_ring_consumer_idle(ring voidptr) int
 fn C.witty_pty_ring_consume_begin(ring voidptr, out_buf &&u8, out_len &uint) int
 fn C.witty_pty_ring_consume_end(ring voidptr)
+fn C.witty_pty_ring_consume_end_n(ring voidptr, count u64)
+fn C.witty_pty_ring_peek_at(ring voidptr, offset u64, out_buf &&u8, out_len &uint) int
 fn C.witty_pty_ring_has_more(ring voidptr) int
 
 pub const pty_read_buf_size = 65536
 pub const pty_batch_max_bytes = 262144
-const pty_wakeup_coalesce_ns = i64(8_000_000)
-const pty_yield_sleep_ns = 50 * time.microsecond
+const pty_coalesce_drain_max_bytes = 524288
+const pty_wakeup_coalesce_ns = i64(16_000_000)
 
 fn spawn_reader(fd pty.Fd, quit internal_os.PipeFd, io &Termio) thread {
 	return spawn thread_main_posix(fd, quit, io)
@@ -39,10 +41,42 @@ fn reader_consumer_main(ring voidptr, io &Termio) {
 		if C.witty_pty_ring_consume_begin(ring, &buf_ptr, &buf_len) == 0 {
 			break
 		}
-		if buf_len > 0 {
-			slice := unsafe { buf_ptr.vbytes(int(buf_len)) }
-			tio.process_output_chunked(slice, false)
 
+		// Coalesce multiple queued ring slots up to 1 MiB under a single
+		// renderer_state.mutex acquisition when the inspector is inactive,
+		// eliminating per-64 KiB lock roundtrips and timer sleep penalties.
+		mut slots_consumed := u64(1)
+		mut total_bytes := int(buf_len)
+		tio.renderer_state.mutex.lock()
+		if !isnil(tio.renderer_state.inspector) {
+			if buf_len > 0 {
+				slice := unsafe { buf_ptr.vbytes(int(buf_len)) }
+				tio.process_output_locked(slice, false)
+			}
+		} else {
+			tio.reset_cursor_blink_throttled()
+			if buf_len > 0 {
+				slice := unsafe { buf_ptr.vbytes(int(buf_len)) }
+				tio.process_output_locked_no_cursor(slice)
+			}
+			for total_bytes < pty_coalesce_drain_max_bytes {
+				mut next_ptr := unsafe { &u8(nil) }
+				mut next_len := uint(0)
+				if C.witty_pty_ring_peek_at(ring, slots_consumed, &next_ptr, &next_len) == 0 {
+					break
+				}
+				slots_consumed += 1
+				if next_len > 0 {
+					next_slice := unsafe { next_ptr.vbytes(int(next_len)) }
+					tio.process_output_locked_no_cursor(next_slice)
+					total_bytes += int(next_len)
+				}
+			}
+		}
+		tio.renderer_state.mutex.unlock()
+		C.witty_pty_ring_consume_end_n(ring, slots_consumed)
+
+		if total_bytes > 0 {
 			more := C.witty_pty_ring_has_more(ring) != 0
 			now := i64(time.sys_mono_now())
 			mut sent_wakeup := false
@@ -58,16 +92,13 @@ fn reader_consumer_main(ring voidptr, io &Termio) {
 			} else {
 				pending_wakeup = true
 			}
-			C.witty_pty_ring_consume_end(ring)
 
-			// Under sustained floods where the ring stays non-empty, pause
-			// briefly after waking the renderer (~125 Hz) so unfair futex
-			// mutexes never starve RendererThread or UI surface lock acquisitions.
+			// Under sustained floods, briefly deschedule once per 16 ms frame
+			// boundary so a waiting renderer thread can win the futex handoff
+			// without starving across consecutive coalesced batches.
 			if more && sent_wakeup {
-				time.sleep(pty_yield_sleep_ns)
+				time.sleep(20 * time.microsecond)
 			}
-		} else {
-			C.witty_pty_ring_consume_end(ring)
 		}
 	}
 

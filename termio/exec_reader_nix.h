@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#define WITTY_PTY_RING_SLOTS 4
+#define WITTY_PTY_RING_SLOTS 16
 #define WITTY_PTY_RING_MASK (WITTY_PTY_RING_SLOTS - 1)
 
 struct witty_pty_ring {
@@ -175,16 +175,33 @@ static inline int witty_pty_ring_consume_begin(void *ptr, uint8_t **out_buf, siz
     return 0;
 }
 
-static inline void witty_pty_ring_consume_end(void *ptr) {
+static inline void witty_pty_ring_consume_end_n(void *ptr, uint64_t count) {
     struct witty_pty_ring *r = (struct witty_pty_ring *)ptr;
     const uint64_t t = atomic_load_explicit(&r->tail, memory_order_relaxed);
-    atomic_store_explicit(&r->tail, t + 1, memory_order_release);
+    atomic_store_explicit(&r->tail, t + count, memory_order_release);
     atomic_thread_fence(memory_order_seq_cst);
     if (atomic_load_explicit(&r->producer_waiting, memory_order_relaxed)) {
         pthread_mutex_lock(&r->wake_mtx);
         pthread_cond_signal(&r->not_full);
         pthread_mutex_unlock(&r->wake_mtx);
     }
+}
+
+static inline void witty_pty_ring_consume_end(void *ptr) {
+    witty_pty_ring_consume_end_n(ptr, 1);
+}
+
+static inline int witty_pty_ring_peek_at(void *ptr, uint64_t offset, uint8_t **out_buf, size_t *out_len) {
+    struct witty_pty_ring *r = (struct witty_pty_ring *)ptr;
+    const uint64_t t = atomic_load_explicit(&r->tail, memory_order_relaxed);
+    const uint64_t h = atomic_load_explicit(&r->head, memory_order_acquire);
+    const uint64_t idx = t + offset;
+    if (idx < h) {
+        *out_buf = r->slots[idx & WITTY_PTY_RING_MASK];
+        *out_len = r->lens[idx & WITTY_PTY_RING_MASK];
+        return 1;
+    }
+    return 0;
 }
 
 static inline int witty_pty_ring_has_more(void *ptr) {
