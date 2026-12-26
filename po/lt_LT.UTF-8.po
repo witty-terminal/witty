@@ -1,12 +1,12 @@
-# Language LT translations for com.alexander.witty package.
+# Language LT translations for com.witty_terminal.witty package.
 # Copyright (C) 2025 "Mitchell Hashimoto, Ghostty contributors"
-# This file is distributed under the same license as the com.alexander.witty package.
+# This file is distributed under the same license as the com.witty_terminal.witty package.
 # Tadas Lotuzas <tdslot@gmail.com>, 2025.
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: com.alexander.witty\n"
-"Report-Msgid-Bugs-To: m@mitchellh.com\n"
+"Project-Id-Version: com.witty_terminal.witty\n"
+"Report-Msgid-Bugs-To: https://github.com/witty-terminal/witty/issues\n"
 "POT-Creation-Date: 2025-07-22 17:18+0000\n"
 "PO-Revision-Date: 2025-09-17 13:27+0200\n"
 "Last-Translator: Tadas Lotuzas <tdslot@gmail.com>\n"

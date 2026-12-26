@@ -1,12 +1,13 @@
-# Korean translations for com.alexander.witty package.
-# Copyright (C) 2025 Mitchell Hashimoto
-# This file is distributed under the same license as the com.alexander.witty package.
+# Korean translations for com.witty_terminal.witty package.
+# Copyright (C) 2024-2025 Mitchell Hashimoto, Ghostty contributors
+# Copyright (C) 2026 Witty Terminal Contributors
+# This file is distributed under the same license as the com.witty_terminal.witty package.
 # Ruben Engelbrecht <hey@rme.gg>, 2025.
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: com.alexander.witty\n"
-"Report-Msgid-Bugs-To: m@mitchellh.com\n"
+"Project-Id-Version: com.witty_terminal.witty\n"
+"Report-Msgid-Bugs-To: https://github.com/witty-terminal/witty/issues\n"
 "POT-Creation-Date: 2025-07-22 17:18+0000\n"
 "PO-Revision-Date: 2025-08-03 20:42+0900\n"
 "Last-Translator: Jinhyeok Lee <zenyr@zenyr.com>\n"

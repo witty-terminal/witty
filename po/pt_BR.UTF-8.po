@@ -1,15 +1,16 @@
-# Portuguese translations for com.alexander.witty package
-# Traduções em português brasileiro para o pacote com.alexander.witty.
-# Copyright (C) 2025 Mitchell Hashimoto, Ghostty contributors
-# This file is distributed under the same license as the com.alexander.witty package.
+# Portuguese translations for com.witty_terminal.witty package
+# Traduções em português brasileiro para o pacote com.witty_terminal.witty.
+# Copyright (C) 2024-2025 Mitchell Hashimoto, Ghostty contributors
+# Copyright (C) 2026 Witty Terminal Contributors
+# This file is distributed under the same license as the com.witty_terminal.witty package.
 # Gustavo Peres <gsodevel@gmail.com>, 2025.
 # Guilherme Tiscoski <github@guilhermetiscoski.com>, 2025.
 # Nilton Perim Neto <niltonperimneto@gmail.com>, 2025.
 #
 msgid ""
 msgstr ""
-"Project-Id-Version: com.alexander.witty\n"
-"Report-Msgid-Bugs-To: m@mitchellh.com\n"
+"Project-Id-Version: com.witty_terminal.witty\n"
+"Report-Msgid-Bugs-To: https://github.com/witty-terminal/witty/issues\n"
 "POT-Creation-Date: 2025-07-22 17:18+0000\n"
 "PO-Revision-Date: 2025-09-15 13:57-0300\n"
 "Last-Translator: Nilton Perim Neto <niltonperimneto@gmail.com>\n"
