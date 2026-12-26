@@ -2094,3 +2094,66 @@ fn test_derived_font_config_equal_skips_redundant_font_reloads() ! {
 	dc := DerivedConfig.from_config(&cfg_c)!
 	assert !derived_font_config_equal(&da.font, &dc.font)
 }
+
+fn test_live_config_reload_updates_font_size_even_after_zoom() ! {
+	mut runtime := apprt.RuntimeApp{ actions_handled: true }
+	mut app := App.create()!
+	defer {
+		app.deinit()
+	}
+	mut surf := make_test_surface()
+	surf.app = app
+	surf.rt_app = &runtime
+	mut rt_surface := apprt.RuntimeSurface{
+		content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+	}
+	surf.rt_surface = &rt_surface
+	surf.font_size = DesiredSize{ points: 12.0, xdpi: 96, ydpi: 96 }
+	surf.config.original_font_size = 12.0
+
+	// Simulate Ctrl+= zoom: reload with the same config font-size keeps the zoomed size.
+	surf.font_size_adjusted = true
+	surf.font_size.points = 15.0
+	mut same_cfg := Config.default_config()
+	same_cfg.font_size = 12.0
+	surf.update_config(&same_cfg)!
+	assert surf.font_size_adjusted
+	assert surf.font_size.points == 15.0
+
+	// Editing font-size in config and reloading must override prior zoom and acquire a new grid.
+	mut changed_cfg := Config.default_config()
+	changed_cfg.font_size = 19.0
+	surf.update_config(&changed_cfg)!
+	assert !surf.font_size_adjusted
+	assert surf.font_size.points == 19.0
+	assert surf.font_grid != unsafe { nil }
+
+	// Drain queued renderer mailbox messages (simulating RendererThread handling FontGridMessage).
+	mut saw_font_grid := 0
+	mut saw_resize := 0
+	mut saw_change_cfg := 0
+	for {
+		msg := surf.renderer_thread.mailbox.pop() or { break }
+		match msg {
+			rendererpkg.FontGridMessage {
+				saw_font_grid++
+				if msg.set != unsafe { nil } && msg.old_key.font_size.points > 0 {
+					mut set := unsafe { msg.set }
+					set.deref(msg.old_key)
+				}
+			}
+			rendererpkg.ResizeMessage {
+				saw_resize++
+			}
+			rendererpkg.ChangeConfigMessage {
+				saw_change_cfg++
+			}
+			else {}
+		}
+	}
+	assert saw_font_grid == 2
+	assert saw_resize == 2
+	assert saw_change_cfg == 2
+	app.font_grid_set.deref(surf.font_grid_key)
+	surf.font_grid = unsafe { nil }
+}

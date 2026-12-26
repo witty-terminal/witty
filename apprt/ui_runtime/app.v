@@ -51,7 +51,20 @@ mut:
 
 __global g_app = &App(unsafe { nil })
 
+pub fn has_linux_display_env(display string, wayland_display string) bool {
+	return display.trim_space().len > 0 || wayland_display.trim_space().len > 0
+}
+
+fn check_display_available() ! {
+	$if linux && !vinix ? && !headless ? && !ui_headless ? {
+		if !has_linux_display_env(os.getenv('DISPLAY'), os.getenv('WAYLAND_DISPLAY')) {
+			return error('no display server found (neither DISPLAY nor WAYLAND_DISPLAY is set); cannot launch Witty GUI')
+		}
+	}
+}
+
 pub fn run(mut terminal core.App, path string, delay f64) ! {
+	check_display_available()!
 	internal_os.init_global_domain() or { log.warn('i18n initialization failed: ${err}') }
 	mut config := configpkg.Config.load_argv(internal_os.process_args()) or { config_load_failure(err) }
 	if path != '' {
@@ -172,13 +185,16 @@ fn wakeup(_ voidptr) {
 }
 
 fn (mut app App) reload_config_from_signal() {
-	_ = app.app_action(apprt.RuntimeAction{
+	reloaded := app.app_action(apprt.RuntimeAction{
 		action: .reload_config
 		target: apprt.Target(apprt.AppTarget{})
 		data:   apprt.ActionValue(apprt.ReloadConfig{ soft: false })
 	}) or {
 		log.warn('config reload on SIGUSR2 failed: ${err}')
 		false
+	}
+	if reloaded {
+		ui.request_refresh()
 	}
 }
 
