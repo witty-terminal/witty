@@ -75,6 +75,8 @@ fn C.witty_glFrontFace(mode u32)
 
 fn C.witty_glBlendFunc(sfactor u32, dfactor u32)
 
+fn C.witty_glColorMask(red u8, green u8, blue u8, alpha u8)
+
 fn C.witty_glViewport(x int, y int, width int, height int)
 
 fn C.witty_glPixelStorei(mode u32, param int)
@@ -486,6 +488,11 @@ pub fn front_face(mode u32) ! {
 pub fn blend_func(sfactor u32, dfactor u32) ! {
 	C.witty_glBlendFunc(sfactor, dfactor)
 	get_error()!
+}
+
+pub fn color_mask(red bool, green bool, blue bool, alpha bool) {
+	C.witty_glColorMask(if red { u8(1) } else { u8(0) }, if green { u8(1) } else { u8(0) },
+		if blue { u8(1) } else { u8(0) }, if alpha { u8(1) } else { u8(0) })
 }
 
 pub fn viewport(x int, y int, width int, height int) ! {

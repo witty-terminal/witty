@@ -172,3 +172,14 @@ fn test_fastc_noalloc_backend_selection() ! {
 		assert driver.app_backend() == 'fastc'
 	}
 }
+
+fn test_wasm_vt_link_flags() ! {
+	flags := wasm_vt_link_flags(@VMODROOT, ['lib_vt.v', 'lib_vt_c.v', 'lib_allocator_wasm32.v'])!
+	assert '-sSTANDALONE_WASM=1' in flags
+	assert '-sGLOBAL_BASE=65536' in flags
+	assert '-sSTACK_SIZE=2097152' in flags
+	assert '-sALLOW_MEMORY_GROWTH=1' in flags
+	assert '-sMODULARIZE=1' in flags
+	assert '-sEXPORT_NAME=GhosttyVT' in flags
+	assert '--no-entry' in flags
+}

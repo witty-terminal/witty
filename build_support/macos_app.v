@@ -99,6 +99,10 @@ pub fn (d Driver) build_macos_app(native_only bool) !string {
 	checked_process(d.cfg.root, ['/usr/libexec/PlistBuddy', '-c', 'Merge ' + asset_plist, info])!
 	os.cp(os.join_path(d.cfg.root, 'build_assets', 'macos', 'Witty.icns'),
 		os.join_path(contents, 'Resources', 'Witty.icns'))!
+	metallib := selected.cache_path('native', 'witty.metallib')
+	if os.is_file(metallib) {
+		os.cp(metallib, os.join_path(contents, 'Resources', 'witty.metallib'))!
+	}
 	for resource in ['bat', 'fish', 'witty', 'locale', 'man', 'nvim', 'terminfo', 'vim', 'zsh', 'bash-completion'] {
 		path := os.join_path(d.cfg.prefix, 'share', resource)
 		if os.exists(path) { checked_process(d.cfg.root, ['cp', '-R', path, os.join_path(contents, 'Resources')])! }

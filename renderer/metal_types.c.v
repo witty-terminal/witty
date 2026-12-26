@@ -3,6 +3,7 @@ module renderer
 $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 	import font
 	import log
+	import os
 	import witty_macos as macos
 	import time
 
@@ -1192,7 +1193,14 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 	fn load_builtin_metal_library(device voidptr) !voidptr {
 		$if compiled_metallib ? {
 			start := time.sys_mono_now()
-			library := macos.metal_new_library_data(device, metal_shader_library) or {
+			bytes := if metal_shader_library.len > 0 {
+				metal_shader_library
+			} else {
+				resource_path := os.join_path(os.dir(os.executable()), '..', 'Resources',
+					'witty.metallib')
+				os.read_bytes(resource_path)!
+			}
+			library := macos.metal_new_library_data(device, bytes) or {
 				log.error('metal error=${err}')
 				return err
 			}

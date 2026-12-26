@@ -399,15 +399,8 @@ fn (d Driver) build_vt_overlapped(background bool, while_compiling ...fn () !) !
 		}
 	} else {
 		loader := output.all_before_last('.wasm') + '.js'
-		args << ['-ldflags', '-sSTANDALONE_WASM=1', '-ldflags', '--no-entry',
-			'-ldflags', '-sMODULARIZE=1', '-ldflags', '-sEXPORT_NAME=GhosttyVT',
-			// The selected V runtime rejects pointers in the first 64 KiB.
-			// Place Wasm static data above that compiler-owned guard, too.
-			'-ldflags', '-sGLOBAL_BASE=65536',
-			'-ldflags', '-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU16,HEAPU32',
-			'-ldflags', '--js-library=' + compiler_argument(os.join_path(d.cfg.root, 'wasm_log', 'host.js')),
-			'-ldflags', '-sALLOW_MEMORY_GROWTH=1', '-ldflags', wasm_export_argument(d.cfg.root, files)!,
-			'-o', loader, source]
+		args << wasm_vt_link_flags(d.cfg.root, files)!
+		args << ['-o', loader, source]
 		checked_process(d.cfg.root, args)!
 	}
 	if !d.cfg.target.wasm() {
@@ -631,6 +624,25 @@ fn (d Driver) runtime_archive() !string {
 		compiler:  d.cfg.target_tool('CC', 'clang')
 		arguments: d.cfg.sdk_arguments()!
 	}, flags)
+}
+
+pub fn wasm_vt_link_flags(root string, files []string) ![]string {
+	return [
+		'-ldflags', '-sSTANDALONE_WASM=1',
+		'-ldflags', '--no-entry',
+		'-ldflags', '-sMODULARIZE=1',
+		'-ldflags', '-sEXPORT_NAME=GhosttyVT',
+		// The selected V runtime rejects pointers in the first 64 KiB.
+		// Place Wasm static data above that compiler-owned guard, too.
+		'-ldflags', '-sGLOBAL_BASE=65536',
+		// _vinit + terminal__gen_table allocate ~65 KiB of stack frames, which
+		// overflows Emscripten's 64 KiB default stack into static .data/.bss.
+		'-ldflags', '-sSTACK_SIZE=2097152',
+		'-ldflags', '-sEXPORTED_RUNTIME_METHODS=HEAPU8,HEAPU16,HEAPU32',
+		'-ldflags', '--js-library=' + compiler_argument(os.join_path(root, 'wasm_log', 'host.js')),
+		'-ldflags', '-sALLOW_MEMORY_GROWTH=1',
+		'-ldflags', wasm_export_argument(root, files)!,
+	]
 }
 
 // Zig @export has a named export list; Emscripten needs that same list at link

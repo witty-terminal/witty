@@ -535,8 +535,8 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ?|| ( !renderer_metal ?
 		// Simulate dirty GL state left behind by Sokol/gg UI passes before draw_frame:
 		// alpha write disabled (glColorMask RGB only), GL_FRAMEBUFFER_SRGB disabled,
 		// and a restrictive scissor box.
+		opengl.color_mask(true, true, true, false)
 		$if linux && !renderer_metal ? && !vinix ? && !renderer_software ? {
-			C.glColorMask(1, 1, 1, 0)
 			C.glScissor(0, 0, 1, 1)
 		}
 		opengl.enable(gl_scissor_test_cap)!
@@ -563,9 +563,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ?|| ( !renderer_metal ?
 		native_cfg.background_opacity = 1.0
 		native_derived := DerivedConfig.init(&native_cfg)!
 		render.change_config(&native_derived)!
-		$if linux && !renderer_metal ? && !vinix ? && !renderer_software ? {
-			C.glColorMask(1, 1, 1, 0)
-		}
+		opengl.color_mask(true, true, true, false)
 		opengl.enable(opengl.gl_framebuffer_srgb)!
 		render.update_frame(&state, false)!
 		render.draw_frame(true)!

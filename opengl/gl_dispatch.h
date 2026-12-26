@@ -19,6 +19,7 @@
     X(void, , Disable, (unsigned int cap), (cap)) \
     X(void, , FrontFace, (unsigned int mode), (mode)) \
     X(void, , BlendFunc, (unsigned int sfactor, unsigned int dfactor), (sfactor, dfactor)) \
+    X(void, , ColorMask, (unsigned char red, unsigned char green, unsigned char blue, unsigned char alpha), (red, green, blue, alpha)) \
     X(void, , Viewport, (int x, int y, int width, int height), (x, y, width, height)) \
     X(void, , PixelStorei, (unsigned int pname, int param), (pname, param)) \
     X(void, , Finish, (void), ()) \
