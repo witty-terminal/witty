@@ -286,8 +286,17 @@ fn (d Driver) add_darwin_libintl(mut deps NativeDeps, cc NativeCompileOptions) !
 
 pub fn (d Driver) build_simd(options NativeCompileOptions) ![]string {
 	root := os.join_path(d.cfg.root, 'simd', 'native')
-	include := ['-I' + root, '-I' + os.join_path(root, 'highway'),
-		'-I' + os.join_path(root, 'simdutf'), '-I' + os.join_path(root, 'utfcpp', 'source')]
+	mut include := ['-I' + root, '-I' + os.join_path(root, 'utfcpp', 'source')]
+	if d.cfg.system_libraries['highway'] {
+		include << checked_process(d.cfg.root, ['pkg-config', '--cflags', 'libhwy'])!.trim_space().split(' ').filter(it.len > 0)
+	} else {
+		include << '-I' + os.join_path(root, 'highway')
+	}
+	if d.cfg.system_libraries['simdutf'] {
+		include << checked_process(d.cfg.root, ['pkg-config', '--cflags', 'simdutf'])!.trim_space().split(' ').filter(it.len > 0)
+	} else {
+		include << '-I' + os.join_path(root, 'simdutf')
+	}
 	mut flags := include.clone()
 	flags << '-std=c++17'
 	if d.cfg.target.arch == 'x86_64' { flags << ['-DHWY_DISABLED_TARGETS=472', '-Wno-psabi'] }
