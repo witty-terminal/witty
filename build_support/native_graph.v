@@ -270,61 +270,18 @@ fn (d Driver) add_darwin_libintl(mut deps NativeDeps, cc NativeCompileOptions) !
 			deps.defines << 'system_libintl'
 			return
 		}
-		for prefix in ['/opt/homebrew/opt/gettext', '/usr/local/opt/gettext'] {
-			if os.is_file(os.join_path(prefix, 'lib', 'libintl.dylib')) {
-				deps.compiler_flags << '-I' + os.join_path(prefix, 'include')
-				deps.link_flags << [
-					'-L' + os.join_path(prefix, 'lib'),
-					'-lintl',
-					'-Wl,-rpath,' + os.join_path(prefix, 'lib'),
-				]
-				deps.defines << 'system_libintl'
-				return
-			}
+		prefix := native_libintl.system_gettext_prefix()
+		if prefix.len > 0 {
+			deps.compiler_flags << '-I' + os.join_path(prefix, 'include')
+			deps.link_flags << native_libintl.link_flags(os.join_path(prefix, 'lib'), d.cfg.target.os)
+			deps.defines << 'system_libintl'
+			return
 		}
 		return error('system libintl requested or thirdparty/libintl missing, but libintl.dylib was not found')
 	}
-	if os.getenv('WITTY_DYNAMIC_LIBINTL') == '1' {
-		dylib := d.build_darwin_dynamic_libintl(cc)!
-		deps.link_flags << [
-			dylib,
-			'-Wl,-rpath,@executable_path/../Frameworks',
-			'-Wl,-rpath,@loader_path/../lib',
-			'-Wl,-rpath,' + d.native_dir(),
-		]
-		return
-	}
-	deps.archives << d.compile_native('intl', source_dir, native_libintl.sources[..], cc,
-		native_libintl.flags(d.cfg.root))!
-}
-
-fn (d Driver) build_darwin_dynamic_libintl(cc NativeCompileOptions) !string {
-	mut flags := native_libintl.flags(d.cfg.root)
-	flags << '-fPIC'
-	archive := d.compile_native('intl', native_libintl.source_root(d.cfg.root),
-		native_libintl.sources[..], cc, flags)!
-	output := os.join_path(d.native_dir(), 'libintl.dylib')
-	mut command := [cc.compiler]
-	command << cc.arguments
-	command << [
-		'-dynamiclib',
-		'-o',
-		output,
-		'-install_name',
-		'@rpath/libintl.dylib',
-		'-Wl,-all_load',
-		archive,
-		'-Wl,-noall_load',
-		'-liconv',
-		'-framework',
-		'CoreFoundation',
-	]
-	if !is_current(output, command.join('\n')) {
-		forget_record(output)
-		checked_process(d.cfg.root, command)!
-		save_record(output, command.join('\n'), [archive])!
-	}
-	return output
+	dylib := native_libintl.build(d.cfg.root, cc.compiler, cc.arguments, d.native_dir())!
+	deps.link_flags << native_libintl.link_flags(os.dir(dylib), d.cfg.target.os)
+	deps.link_flags << '-Wl,-rpath,@loader_path/../lib'
 }
 
 pub fn (d Driver) build_simd(options NativeCompileOptions) ![]string {

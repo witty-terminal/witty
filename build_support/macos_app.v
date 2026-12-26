@@ -1,6 +1,7 @@
 module build_support
 
 import json2
+import native_libintl
 import os
 
 fn (d Driver) macos_configuration() string {
@@ -104,12 +105,23 @@ pub fn (d Driver) build_macos_app(native_only bool) !string {
 	}
 	sparkle := d.build_sparkle()!
 	checked_process(d.cfg.root, ['cp', '-R', sparkle, os.join_path(contents, 'Frameworks')])!
-	dylib_intl := os.join_path(selected.native_dir(), 'libintl.dylib')
-	if os.is_file(dylib_intl) {
-		bundled_intl := os.join_path(contents, 'Frameworks', 'libintl.dylib')
-		os.cp(dylib_intl, bundled_intl)!
-		checked_process(d.cfg.root, ['codesign', '--force', '--sign', '-', '--options', 'runtime',
-			bundled_intl])!
+	if selected.cfg.i18n {
+		mut dylib_intl := os.join_path(selected.native_dir(), native_libintl.dylib_name)
+		if !os.is_file(dylib_intl) {
+			gettext_prefix := native_libintl.system_gettext_prefix()
+			if gettext_prefix.len > 0 {
+				candidate := os.join_path(gettext_prefix, 'lib', native_libintl.dylib_name)
+				if os.is_file(candidate) {
+					dylib_intl = candidate
+				}
+			}
+		}
+		if os.is_file(dylib_intl) {
+			bundled_intl := os.join_path(contents, 'Frameworks', native_libintl.dylib_name)
+			os.cp(dylib_intl, bundled_intl)!
+			checked_process(d.cfg.root, ['codesign', '--force', '--sign', '-', '--options', 'runtime',
+				bundled_intl])!
+		}
 	}
 	// Sparkle ships signed. Sign Witty separately so its entitlements apply only to Witty.
 	checked_process(d.cfg.root, ['codesign', '--force', '--sign', '-', '--options', 'runtime',

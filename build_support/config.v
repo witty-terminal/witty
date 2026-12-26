@@ -173,11 +173,13 @@ pub fn init_config(root string, args []string) !Config {
 	}
 	default_renderer := if target.os == 'vinix' { 'software' } else if target.arch == 'wasm32' { 'webgl' } else if target.darwin() { 'metal' } else { 'opengl' }
 	renderer := options['renderer'] or { default_renderer }
-	if renderer !in ['metal', 'opengl', 'webgl'] && !(renderer == 'software' && target.os == 'vinix') {
+	if renderer !in ['metal', 'opengl', 'webgl', 'software']
+		|| (renderer == 'software' && !desktop) {
 		return error('invalid renderer')
 	}
-	if (runtime == 'ui' || target.os == 'vinix') && renderer != default_renderer {
-		return error('UI on ${target.os} requires the ${default_renderer} renderer')
+	if (runtime == 'ui' || target.os == 'vinix')
+		&& !(renderer == default_renderer || (desktop && renderer == 'software')) {
+		return error('UI on ${target.os} requires the ${default_renderer} or software renderer')
 	}
 	font_backend := options['font-backend'] or { if target.arch == 'wasm32' { 'web_canvas' } else if target.darwin() { 'coretext' } else { 'fontconfig_freetype' } }
 	if font_backend !in ['freetype', 'fontconfig_freetype', 'coretext', 'coretext_freetype',
@@ -227,7 +229,7 @@ pub fn init_config(root string, args []string) !Config {
 	return Config{
 		root: os.abs_path(root), prefix: prefix, compiler: compiler, target: target, mode: mode,
 		xcframework_target: xc_target, app_runtime: runtime, renderer: renderer, font_backend: font_backend,
-		sentry: option_bool(options, 'sentry', target.darwin())!, simd: option_bool(options, 'simd', !target.wasm())!,
+		sentry: option_bool(options, 'sentry', false)!, simd: option_bool(options, 'simd', !target.wasm())!,
 		i18n: option_bool(options, 'i18n', target.darwin() || (target.os in ['linux', 'freebsd'] && target.abi == 'gnu'))!,
 		wasm_shared: option_bool(options, 'wasm-shared', true)!, version: version,
 		pie: option_bool(options, 'pie', system_package)!, strip: option_bool(options, 'strip', mode in [.release_fast, .release_small])!,
