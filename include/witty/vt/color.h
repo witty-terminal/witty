@@ -4,8 +4,12 @@
  * Color types and utilities.
  */
 
+#ifndef WITTY_VT_COLOR_H
+#define WITTY_VT_COLOR_H
+
 #ifndef GHOSTTY_VT_COLOR_H
 #define GHOSTTY_VT_COLOR_H
+#endif
 
 #include <stdint.h>
 
@@ -89,8 +93,16 @@ void ghostty_color_rgb_get(GhosttyColorRgb color,
                            uint8_t* g,
                            uint8_t* b);
 
+typedef GhosttyColorRgb WittyColorRgb;
+typedef GhosttyColorPaletteIndex WittyColorPaletteIndex;
+
+void witty_color_rgb_get(WittyColorRgb color,
+                         uint8_t* r,
+                         uint8_t* g,
+                         uint8_t* b);
+
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* GHOSTTY_VT_COLOR_H */
+#endif /* WITTY_VT_COLOR_H */

@@ -117,6 +117,27 @@ fn test_sgr_c_projection_layout_and_payloads() {
 	// Bright 8-color attributes carry the bright palette name.
 	assert sgr_parser_bright_fg_cval() == 9
 
+	// Verify C ABI enum tag ordinals match include/witty/vt/sgr.h (fg_8 == 25).
+	assert i32(SgrAttributeTagC.unset) == 0
+	assert i32(SgrAttributeTagC.underline) == 7
+	assert i32(SgrAttributeTagC.reset_underline) == 8
+	assert i32(SgrAttributeTagC.underline_color) == 9
+	assert i32(SgrAttributeTagC.direct_color_fg) == 22
+	assert i32(SgrAttributeTagC.direct_color_bg) == 23
+	assert i32(SgrAttributeTagC.bg_8) == 24
+	assert i32(SgrAttributeTagC.fg_8) == 25
+	assert i32(SgrAttributeTagC.bright_fg_8) == 29
+	assert i32(SgrAttributeTagC.fg_256) == 31
+
+	mut fg8_parser := sgr_new()
+	defer { sgr_free(mut fg8_parser) }
+	assert fg8_parser.set_params([u16(31)], none) == .success
+	fg8_attr := fg8_parser.next() or { panic('expected fg_8 attribute') }
+	fg8_c := sgr_attribute_cval(fg8_attr)
+	assert fg8_c.tag == .fg_8
+	assert i32(fg8_c.tag) == 25
+	assert unsafe { *(&u8(&fg8_c.value)) } == 1
+
 	params := [u16(38), 7, 1]
 	unknown_attr := sgr_attribute_cval(terminal.SgrUnknown{ full: params, partial: params[1..] })
 	unsafe {
@@ -446,4 +467,96 @@ fn test_key_encoder_rejects_invalid_option_before_setting_a_value() {
 	assert !encoder.opts.alt_esc_prefix
 	if buildcfg.runtime_safety { assert !key_encoder_option_valid(option)
 	 }
+}
+
+fn test_terminal_engine_lifecycle_feed_resize_scrollback_and_render_state() {
+	assert sizeof(TerminalOptionsC) == 40
+	assert sizeof(TerminalCursorC) == 16
+	assert sizeof(TerminalModesC) == 24
+	assert sizeof(CellC) == 24
+	assert sizeof(RenderInfoC) == 44
+	assert sizeof(RenderRowInfoC) == 12
+	assert sizeof(FormatterOptionsC) == 16
+
+	opts := TerminalOptionsC{
+		cols:                 20
+		rows:                 4
+		max_scrollback_bytes: 1024 * 1024
+	}
+	st_term, mut term := unsafe { terminal_new_alloc(none, &opts) }
+	assert st_term == .success
+	assert !isnil(term)
+	defer { terminal_free(mut term) }
+
+	payload := '\x1b]0;Witty Title\x07\x1b]7;file://host/work\x07\x1b[?2004h\x1b[31mL1\x1b[0m\r\nL2\r\nL3\r\nL4\r\nL5\r\nL6'
+	assert term.feed(payload.str, uint(payload.len)) == .success
+
+	assert unsafe { cstring_to_vstring(&char(term.title_ptr)) } == 'Witty Title'
+	assert unsafe { cstring_to_vstring(&char(term.cwd_ptr)) } == 'file://host/work'
+	modes := term.get_modes()
+	assert modes.bracketed_paste
+	assert !modes.alt_screen
+
+	assert term.scrollback_rows() >= 2
+	assert term.total_rows() >= 6
+
+	mut line_buf := []u8{len: 64}
+	mut line_len := uint(0)
+	assert term.scrollback_text(0, unsafe { &line_buf[0] }, uint(line_buf.len), &line_len) == .success
+	assert line_buf[..int(line_len)].bytestr() == 'L1'
+
+	mut line_cells := []CellC{len: 20}
+	mut cell_len := uint(0)
+	assert term.scrollback_line(0, unsafe { &line_cells[0] }, uint(line_cells.len), &cell_len) == .success
+	assert cell_len == 20
+	assert line_cells[0].codepoint == u32(`L`)
+	assert line_cells[0].fg_kind == .palette
+	assert line_cells[0].fg_palette == 1
+
+	st_rs, mut rs := unsafe { render_state_new_alloc(none) }
+	assert st_rs == .success
+	assert !isnil(rs)
+	defer { render_state_free(mut rs) }
+
+	rs.update(mut term)
+	info := rs.get_info()
+	assert info.cols == 20
+	assert info.rows == 4
+	assert info.dirty == .full
+	assert info.has_dirty_rows
+	rs.clear_dirty()
+	assert rs.get_info().dirty == .none
+
+	next_feed := '\x1b[1;1HXY'
+	assert term.feed(next_feed.str, uint(next_feed.len)) == .success
+	rs.update(mut term)
+	info2 := rs.get_info()
+	assert info2.dirty == .partial
+	assert info2.dirty_row_min == 0
+	assert info2.dirty_row_max == 3
+	mut dirty_flags := []bool{len: 4}
+	assert rs.get_dirty_rows(unsafe { &dirty_flags[0] }, 4) == .success
+	assert dirty_flags == [true, false, false, true]
+
+	rs.clear_dirty()
+	same_row := 'Z'
+	assert term.feed(same_row.str, uint(same_row.len)) == .success
+	rs.update(mut term)
+	info3 := rs.get_info()
+	assert info3.dirty == .partial
+	assert info3.dirty_row_min == 0
+	assert info3.dirty_row_max == 0
+
+	assert term.resize(10, 4) == .success
+	rs.update(mut term)
+	assert rs.get_info().cols == 10
+
+	st_fmt, mut fmt := unsafe { formatter_new_alloc(none, term, none) }
+	assert st_fmt == .success
+	assert !isnil(fmt)
+	defer { formatter_free(mut fmt) }
+	mut fmt_buf := []u8{len: 256}
+	mut fmt_len := uint(0)
+	assert fmt.format_buf(unsafe { &fmt_buf[0] }, uint(fmt_buf.len), &fmt_len) == .success
+	assert fmt_buf[..int(fmt_len)].bytestr().contains('XY')
 }

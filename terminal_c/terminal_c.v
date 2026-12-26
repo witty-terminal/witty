@@ -19,10 +19,20 @@ module terminal_c
 import buildcfg
 import input
 import log
-$if ghostty_wasm_module ? { import wasm_log }
+$if ghostty_wasm_module ? {
+	import wasm_log
+}
 import lib_allocator
 import osc
 import terminal
+
+#include "@VMODROOT/terminal_c/vt_runtime_compat.h"
+
+fn C.witty_vt_ensure_gc_thread()
+
+pub fn ensure_runtime_thread() {
+	C.witty_vt_ensure_gc_thread()
+}
 
 const object_alignment = u8(3)
 
@@ -560,8 +570,86 @@ pub fn unknown_partial(unknown terminal.SgrUnknown) []u16 {
 	return unknown.partial
 }
 
+// SgrAttributeTagC matches GhosttySgrAttributeTag / WittySgrAttributeTag in
+// include/witty/vt/sgr.h. Note that terminal.SgrAttributeTag compacts out
+// reset_underline (8), whereas the C ABI preserves ordinal 8 so fg_8 == 25.
+pub enum SgrAttributeTagC as i32 {
+	unset                 = 0
+	unknown               = 1
+	bold                  = 2
+	reset_bold            = 3
+	italic                = 4
+	reset_italic          = 5
+	faint                 = 6
+	underline             = 7
+	reset_underline       = 8
+	underline_color       = 9
+	underline_color_256   = 10
+	reset_underline_color = 11
+	overline              = 12
+	reset_overline        = 13
+	blink                 = 14
+	reset_blink           = 15
+	inverse               = 16
+	reset_inverse         = 17
+	invisible             = 18
+	reset_invisible       = 19
+	strikethrough         = 20
+	reset_strikethrough   = 21
+	direct_color_fg       = 22
+	direct_color_bg       = 23
+	bg_8                  = 24
+	fg_8                  = 25
+	reset_fg              = 26
+	reset_bg              = 27
+	bright_bg_8           = 28
+	bright_fg_8           = 29
+	bg_256                = 30
+	fg_256                = 31
+}
+
+pub fn sgr_attribute_tag_cval(tag terminal.SgrAttributeTag) SgrAttributeTagC {
+	return match tag {
+		.unset { .unset }
+		.unknown { .unknown }
+		.bold { .bold }
+		.reset_bold { .reset_bold }
+		.italic { .italic }
+		.reset_italic { .reset_italic }
+		.faint { .faint }
+		.underline { .underline }
+		.underline_color { .underline_color }
+		.underline_color_256 { .underline_color_256 }
+		.reset_underline_color { .reset_underline_color }
+		.overline { .overline }
+		.reset_overline { .reset_overline }
+		.blink { .blink }
+		.reset_blink { .reset_blink }
+		.inverse { .inverse }
+		.reset_inverse { .reset_inverse }
+		.invisible { .invisible }
+		.reset_invisible { .reset_invisible }
+		.strikethrough { .strikethrough }
+		.reset_strikethrough { .reset_strikethrough }
+		.direct_color_fg { .direct_color_fg }
+		.direct_color_bg { .direct_color_bg }
+		.bg_8 { .bg_8 }
+		.fg_8 { .fg_8 }
+		.reset_fg { .reset_fg }
+		.reset_bg { .reset_bg }
+		.bright_bg_8 { .bright_bg_8 }
+		.bright_fg_8 { .bright_fg_8 }
+		.bg_256 { .bg_256 }
+		.fg_256 { .fg_256 }
+	}
+}
+
 pub fn attribute_tag(attr terminal.SgrAttribute) terminal.SgrAttributeTag {
 	return attr.tag()
+}
+
+pub fn attribute_tag_c(attr terminal.SgrAttribute) SgrAttributeTagC {
+	return sgr_attribute_tag_cval(attr.tag())
 }
 
 // V callers can use the value-safe internal representation directly.
@@ -589,7 +677,7 @@ pub mut:
 // padding places the 8-byte-aligned union at offset 8 on 64-bit targets.
 pub struct SgrAttributeC {
 pub mut:
-	tag     terminal.SgrAttributeTag
+	tag     SgrAttributeTagC
 	padding u32
 	value   SgrAttributeValueC
 }
@@ -598,7 +686,7 @@ pub mut:
 // C union. Fields smaller than the union occupy its leading bytes.
 pub fn sgr_attribute_cval(attr terminal.SgrAttribute) SgrAttributeC {
 	mut result := SgrAttributeC{
-		tag: attr.tag()
+		tag: sgr_attribute_tag_cval(attr.tag())
 	}
 	unsafe {
 		value := &u8(&result.value)

@@ -4,8 +4,12 @@
  * Key event representation and manipulation.
  */
 
+#ifndef WITTY_VT_KEY_EVENT_H
+#define WITTY_VT_KEY_EVENT_H
+
 #ifndef GHOSTTY_VT_KEY_EVENT_H
 #define GHOSTTY_VT_KEY_EVENT_H
+#endif
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -471,4 +475,41 @@ void ghostty_key_event_set_unshifted_codepoint(GhosttyKeyEvent event, uint32_t c
  */
 uint32_t ghostty_key_event_get_unshifted_codepoint(GhosttyKeyEvent event);
 
-#endif /* GHOSTTY_VT_KEY_EVENT_H */
+typedef GhosttyKeyEvent WittyKeyEvent;
+typedef GhosttyKeyAction WittyKeyAction;
+typedef GhosttyMods WittyMods;
+typedef GhosttyKey WittyKey;
+
+GhosttyResult witty_key_event_new(const GhosttyAllocator *allocator, WittyKeyEvent *event);
+void witty_key_event_free(WittyKeyEvent event);
+void witty_key_event_set_action(WittyKeyEvent event, WittyKeyAction action);
+WittyKeyAction witty_key_event_get_action(WittyKeyEvent event);
+void witty_key_event_set_key(WittyKeyEvent event, WittyKey key);
+WittyKey witty_key_event_get_key(WittyKeyEvent event);
+void witty_key_event_set_mods(WittyKeyEvent event, WittyMods mods);
+WittyMods witty_key_event_get_mods(WittyKeyEvent event);
+void witty_key_event_set_consumed_mods(WittyKeyEvent event, WittyMods consumed_mods);
+WittyMods witty_key_event_get_consumed_mods(WittyKeyEvent event);
+void witty_key_event_set_composing(WittyKeyEvent event, bool composing);
+bool witty_key_event_get_composing(WittyKeyEvent event);
+void witty_key_event_set_utf8(WittyKeyEvent event, const char *utf8, size_t len);
+const char *witty_key_event_get_utf8(WittyKeyEvent event, size_t *len);
+void witty_key_event_set_unshifted_codepoint(WittyKeyEvent event, uint32_t codepoint);
+uint32_t witty_key_event_get_unshifted_codepoint(WittyKeyEvent event);
+
+#define WITTY_KEY_ACTION_RELEASE GHOSTTY_KEY_ACTION_RELEASE
+#define WITTY_KEY_ACTION_PRESS GHOSTTY_KEY_ACTION_PRESS
+#define WITTY_KEY_ACTION_REPEAT GHOSTTY_KEY_ACTION_REPEAT
+
+#define WITTY_MODS_SHIFT GHOSTTY_MODS_SHIFT
+#define WITTY_MODS_CTRL GHOSTTY_MODS_CTRL
+#define WITTY_MODS_ALT GHOSTTY_MODS_ALT
+#define WITTY_MODS_SUPER GHOSTTY_MODS_SUPER
+#define WITTY_MODS_CAPS_LOCK GHOSTTY_MODS_CAPS_LOCK
+#define WITTY_MODS_NUM_LOCK GHOSTTY_MODS_NUM_LOCK
+#define WITTY_MODS_SHIFT_SIDE GHOSTTY_MODS_SHIFT_SIDE
+#define WITTY_MODS_CTRL_SIDE GHOSTTY_MODS_CTRL_SIDE
+#define WITTY_MODS_ALT_SIDE GHOSTTY_MODS_ALT_SIDE
+#define WITTY_MODS_SUPER_SIDE GHOSTTY_MODS_SUPER_SIDE
+
+#endif /* WITTY_VT_KEY_EVENT_H */

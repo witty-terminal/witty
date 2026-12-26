@@ -1,7 +1,6 @@
 module main
 
 import osc
-import terminal
 import terminal_c
 
 fn test_lib_vt_input_paste_api() ! {
@@ -104,10 +103,12 @@ fn test_lib_vt_native_sgr_exports_and_c_projection() {
 	assert ghostty_sgr_set_params_export(parser, &params[0], unsafe { nil }, uint(params.len)) == .success
 	mut attr := terminal_c.SgrAttributeC{}
 	assert ghostty_sgr_next_export(parser, &attr)
-	assert ghostty_sgr_attribute_tag_export(attr) == terminal.SgrAttributeTag.bold
+	assert ghostty_sgr_attribute_tag_export(attr) == terminal_c.SgrAttributeTagC.bold
+	assert i32(ghostty_sgr_attribute_tag_export(attr)) == 2
 	assert !isnil(ghostty_sgr_attribute_value_export(&attr))
 	assert ghostty_sgr_next_export(parser, &attr)
 	assert attr.tag == .direct_color_fg
+	assert i32(attr.tag) == 22
 	unsafe {
 		value := &u8(&attr.value)
 		assert [value[0], value[1], value[2]] == [u8(0x12), 0x34, 0x56]
@@ -127,4 +128,41 @@ fn test_lib_vt_native_sgr_exports_and_c_projection() {
 	assert ghostty_sgr_unknown_partial_export(unknown, &partial_ptr) == 3
 	assert unsafe { (&u16(full_ptr))[0] } == 38
 	assert unsafe { (&u16(partial_ptr))[0] } == 38
+
+	fg8_params := [u16(31)]
+	assert ghostty_sgr_set_params_export(parser, &fg8_params[0], unsafe { nil }, uint(fg8_params.len)) == .success
+	assert ghostty_sgr_next_export(parser, &attr)
+	assert attr.tag == .fg_8
+	assert i32(ghostty_sgr_attribute_tag_export(attr)) == 25
+}
+
+fn test_lib_vt_version_and_terminal_exports() {
+	assert witty_vt_abi_version_export() == terminal_c.vt_abi_version
+	assert ghostty_vt_abi_version_export() == terminal_c.vt_abi_version
+	assert unsafe { cstring_to_vstring(witty_vt_version_string_export()) } == '0.1.0'
+
+	mut term := voidptr(unsafe { nil })
+	opts := terminal_c.TerminalOptionsC{
+		cols:                 40
+		rows:                 6
+		max_scrollback_bytes: 512 * 1024
+	}
+	assert witty_vt_terminal_new_export(unsafe { nil }, &opts, &term) == .success
+	assert !isnil(term)
+	defer { witty_vt_terminal_free_export(term) }
+
+	seq := '\x1b]0;ExportTitle\x07\x1b[32mHello\x1b[0m'
+	assert witty_vt_terminal_feed_export(term, seq.str, uint(seq.len)) == .success
+	mut title_len := uint(0)
+	title_ptr := witty_vt_terminal_get_title_export(term, &title_len)
+	assert title_len == 11
+	assert unsafe { cstring_to_vstring(title_ptr) } == 'ExportTitle'
+
+	mut rs := voidptr(unsafe { nil })
+	assert witty_vt_render_state_new_export(unsafe { nil }, &rs) == .success
+	assert !isnil(rs)
+	defer { witty_vt_render_state_free_export(rs) }
+	mut info := terminal_c.RenderInfoC{}
+	assert witty_vt_terminal_snapshot_export(term, rs, &info) == .success
+	assert info.cols == 40 && info.rows == 6
 }

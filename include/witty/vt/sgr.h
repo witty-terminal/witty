@@ -4,8 +4,12 @@
  * SGR (Select Graphic Rendition) attribute parsing and handling.
  */
 
+#ifndef WITTY_VT_SGR_H
+#define WITTY_VT_SGR_H
+
 #ifndef GHOSTTY_VT_SGR_H
 #define GHOSTTY_VT_SGR_H
+#endif
 
 /** @defgroup sgr SGR Parser
  *
@@ -385,10 +389,71 @@ GhosttySgrAttribute* ghostty_wasm_alloc_sgr_attribute(void);
 void ghostty_wasm_free_sgr_attribute(GhosttySgrAttribute* attr);
 #endif
 
+typedef GhosttySgrParser WittySgrParser;
+typedef GhosttySgrAttributeTag WittySgrAttributeTag;
+typedef GhosttySgrUnderline WittySgrUnderline;
+typedef GhosttySgrUnknown WittySgrUnknown;
+typedef GhosttySgrAttributeValue WittySgrAttributeValue;
+typedef GhosttySgrAttribute WittySgrAttribute;
+
+GhosttyResult witty_sgr_new(const GhosttyAllocator* allocator,
+                            WittySgrParser* parser);
+void witty_sgr_free(WittySgrParser parser);
+void witty_sgr_reset(WittySgrParser parser);
+GhosttyResult witty_sgr_set_params(WittySgrParser parser,
+                                   const uint16_t* params,
+                                   const char* separators,
+                                   size_t len);
+bool witty_sgr_next(WittySgrParser parser, WittySgrAttribute* attr);
+size_t witty_sgr_unknown_full(WittySgrUnknown unknown, const uint16_t** ptr);
+size_t witty_sgr_unknown_partial(WittySgrUnknown unknown, const uint16_t** ptr);
+WittySgrAttributeTag witty_sgr_attribute_tag(WittySgrAttribute attr);
+WittySgrAttributeValue* witty_sgr_attribute_value(WittySgrAttribute* attr);
+
+#define WITTY_SGR_ATTR_UNSET GHOSTTY_SGR_ATTR_UNSET
+#define WITTY_SGR_ATTR_UNKNOWN GHOSTTY_SGR_ATTR_UNKNOWN
+#define WITTY_SGR_ATTR_BOLD GHOSTTY_SGR_ATTR_BOLD
+#define WITTY_SGR_ATTR_RESET_BOLD GHOSTTY_SGR_ATTR_RESET_BOLD
+#define WITTY_SGR_ATTR_ITALIC GHOSTTY_SGR_ATTR_ITALIC
+#define WITTY_SGR_ATTR_RESET_ITALIC GHOSTTY_SGR_ATTR_RESET_ITALIC
+#define WITTY_SGR_ATTR_FAINT GHOSTTY_SGR_ATTR_FAINT
+#define WITTY_SGR_ATTR_UNDERLINE GHOSTTY_SGR_ATTR_UNDERLINE
+#define WITTY_SGR_ATTR_RESET_UNDERLINE GHOSTTY_SGR_ATTR_RESET_UNDERLINE
+#define WITTY_SGR_ATTR_UNDERLINE_COLOR GHOSTTY_SGR_ATTR_UNDERLINE_COLOR
+#define WITTY_SGR_ATTR_UNDERLINE_COLOR_256 GHOSTTY_SGR_ATTR_UNDERLINE_COLOR_256
+#define WITTY_SGR_ATTR_RESET_UNDERLINE_COLOR GHOSTTY_SGR_ATTR_RESET_UNDERLINE_COLOR
+#define WITTY_SGR_ATTR_OVERLINE GHOSTTY_SGR_ATTR_OVERLINE
+#define WITTY_SGR_ATTR_RESET_OVERLINE GHOSTTY_SGR_ATTR_RESET_OVERLINE
+#define WITTY_SGR_ATTR_BLINK GHOSTTY_SGR_ATTR_BLINK
+#define WITTY_SGR_ATTR_RESET_BLINK GHOSTTY_SGR_ATTR_RESET_BLINK
+#define WITTY_SGR_ATTR_INVERSE GHOSTTY_SGR_ATTR_INVERSE
+#define WITTY_SGR_ATTR_RESET_INVERSE GHOSTTY_SGR_ATTR_RESET_INVERSE
+#define WITTY_SGR_ATTR_INVISIBLE GHOSTTY_SGR_ATTR_INVISIBLE
+#define WITTY_SGR_ATTR_RESET_INVISIBLE GHOSTTY_SGR_ATTR_RESET_INVISIBLE
+#define WITTY_SGR_ATTR_STRIKETHROUGH GHOSTTY_SGR_ATTR_STRIKETHROUGH
+#define WITTY_SGR_ATTR_RESET_STRIKETHROUGH GHOSTTY_SGR_ATTR_RESET_STRIKETHROUGH
+#define WITTY_SGR_ATTR_DIRECT_COLOR_FG GHOSTTY_SGR_ATTR_DIRECT_COLOR_FG
+#define WITTY_SGR_ATTR_DIRECT_COLOR_BG GHOSTTY_SGR_ATTR_DIRECT_COLOR_BG
+#define WITTY_SGR_ATTR_BG_8 GHOSTTY_SGR_ATTR_BG_8
+#define WITTY_SGR_ATTR_FG_8 GHOSTTY_SGR_ATTR_FG_8
+#define WITTY_SGR_ATTR_RESET_FG GHOSTTY_SGR_ATTR_RESET_FG
+#define WITTY_SGR_ATTR_RESET_BG GHOSTTY_SGR_ATTR_RESET_BG
+#define WITTY_SGR_ATTR_BRIGHT_BG_8 GHOSTTY_SGR_ATTR_BRIGHT_BG_8
+#define WITTY_SGR_ATTR_BRIGHT_FG_8 GHOSTTY_SGR_ATTR_BRIGHT_FG_8
+#define WITTY_SGR_ATTR_BG_256 GHOSTTY_SGR_ATTR_BG_256
+#define WITTY_SGR_ATTR_FG_256 GHOSTTY_SGR_ATTR_FG_256
+
+#define WITTY_SGR_UNDERLINE_NONE GHOSTTY_SGR_UNDERLINE_NONE
+#define WITTY_SGR_UNDERLINE_SINGLE GHOSTTY_SGR_UNDERLINE_SINGLE
+#define WITTY_SGR_UNDERLINE_DOUBLE GHOSTTY_SGR_UNDERLINE_DOUBLE
+#define WITTY_SGR_UNDERLINE_CURLY GHOSTTY_SGR_UNDERLINE_CURLY
+#define WITTY_SGR_UNDERLINE_DOTTED GHOSTTY_SGR_UNDERLINE_DOTTED
+#define WITTY_SGR_UNDERLINE_DASHED GHOSTTY_SGR_UNDERLINE_DASHED
+
 #ifdef __cplusplus
 }
 #endif
 
 /** @} */
 
-#endif /* GHOSTTY_VT_SGR_H */
+#endif /* WITTY_VT_SGR_H */

@@ -4,8 +4,12 @@
  * Key encoding module - encode key events into terminal escape sequences.
  */
 
+#ifndef WITTY_VT_KEY_H
+#define WITTY_VT_KEY_H
+
 #ifndef GHOSTTY_VT_KEY_H
 #define GHOSTTY_VT_KEY_H
+#endif
 
 /** @defgroup key Key Encoding
  *
@@ -77,4 +81,4 @@
 
 /** @} */
 
-#endif /* GHOSTTY_VT_KEY_H */
+#endif /* WITTY_VT_KEY_H */

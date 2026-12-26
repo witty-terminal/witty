@@ -65,23 +65,31 @@
  * styling sequences and extract text attributes like colors and underline styles.
  */
 
+#ifndef WITTY_VT_H
+#define WITTY_VT_H
+
 #ifndef GHOSTTY_VT_H
 #define GHOSTTY_VT_H
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#include <witty/vt/version.h>
 #include <witty/vt/result.h>
 #include <witty/vt/allocator.h>
 #include <witty/vt/osc.h>
 #include <witty/vt/sgr.h>
 #include <witty/vt/key.h>
 #include <witty/vt/paste.h>
+#include <witty/vt/terminal.h>
+#include <witty/vt/render.h>
+#include <witty/vt/formatter.h>
 #include <witty/vt/wasm.h>
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* GHOSTTY_VT_H */
+#endif /* WITTY_VT_H */
