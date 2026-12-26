@@ -33,6 +33,6 @@
     -->
     <display_length compare="ge">360</display_length>
   </requires>
-  <translation type="gettext">com.alexander.witty</translation>
+  <translation type="gettext">com.witty_terminal.witty</translation>
 
 </component>

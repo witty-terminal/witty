@@ -270,8 +270,10 @@ pub fn (d Driver) run_executable(valgrind bool) ! {
 		run_foreground(d.cfg.root, args, map[string]string{})!
 	} else {
 		// The ordinary run artifact uses the installed resources directory.
+		resources_dir := os.join_path(d.cfg.prefix, 'share', 'witty')
 		run_foreground(d.cfg.root, args, {
-			'GHOSTTY_RESOURCES_DIR': os.join_path(d.cfg.prefix, 'share', 'witty')
+			'WITTY_RESOURCES_DIR':   resources_dir
+			'GHOSTTY_RESOURCES_DIR': resources_dir
 		})!
 	}
 }

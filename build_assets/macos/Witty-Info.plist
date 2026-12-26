@@ -104,7 +104,7 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.alexander.wittySurfaceId</string>
+			<string>com.witty_terminal.wittySurfaceId</string>
 			<key>UTTypeDescription</key>
 			<string>Witty Surface Identifier</string>
 			<key>UTTypeConformsTo</key>

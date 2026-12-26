@@ -10,3 +10,25 @@ witty_macos/WittyKit.xcframework/
 /v-out
 # V keeps the generated C of `v -b c run tools/<name>` next to the tool.
 /tools/*/*.c
+
+# Local OS, binary, debug symbol, and scratch artifacts
+.DS_Store
+*.dSYM/
+*.dylib
+*.so
+*.so.*
+*.dll
+*.a
+*.o
+*.obj
+*.tmp
+*.partial
+/Witty.app/
+/Witty.zip
+/witty
+/witty.exe
+/surface
+/ok
+/out
+/py.py
+/witty.png

@@ -8,10 +8,14 @@ fn main() {
 	// Build diagnostics stay local; some V versions auto-submit C failures.
 	os.setenv('V_C_ERROR_BUG_REPORT_DISABLED', '1', true)
 	if '--help' in os.args {
-		println('V translation of Ghostty build.zig\n\nUsage: v run tools/build [step] [-Dname=value] [--prefix path] [-- args]\n\nSteps: install, fastc, run, lib-vt, test, test-lib-vt, run-valgrind, test-valgrind,\n       check-vinix, dist, distcheck, update-translations, resources, docs, locales, webdata, config\n\nOptions match src/build/Config.zig; --system and -fsys=NAME control system libraries.')
+		println('Witty build driver (translated from Ghostty build.zig)\n\nUsage: v run tools/build [step] [-Dname=value] [--prefix path] [-- args]\n\nSteps: install, fastc, run, lib-vt, test, test-lib-vt, run-valgrind, test-valgrind,\n       check-vinix, dist, distcheck, update-translations, resources, docs, locales, webdata, config, version\n\nOptions match src/build/Config.zig; --system and -fsys=NAME control system libraries.')
 		return
 	}
 	root := os.real_path(os.join_path(os.dir(@FILE), '..', '..'))
+	if os.args.len == 2 && os.args[1] == 'version' {
+		println(build_support.check_version_sync(root) or { eprintln(err); exit(1) })
+		return
+	}
 	cfg := build_support.init_config(root, os.args[1..]) or { eprintln(err); exit(1) }
 	driver := build_support.Driver{cfg: cfg}
 	for step in cfg.steps {

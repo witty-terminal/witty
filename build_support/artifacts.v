@@ -389,10 +389,11 @@ fn (d Driver) build_vt_overlapped(background bool, while_compiling ...fn () !) !
 			}
 		}
 		d.install_tree(os.join_path(d.cfg.root, 'include', 'witty'), 'include/witty', [])!
+		pc_version := read_version_file(d.cfg.root) or { d.cfg.version }
 		pc :=
 			'prefix=${d.cfg.prefix}\nincludedir=\x24{prefix}/include\nlibdir=\x24{prefix}/lib\n\n' +
 			'Name: libwitty-vt\nURL: https://github.com/witty-terminal/witty\nDescription: Witty VT library\n' +
-			'Version: 0.1.0\nCflags: -I\x24{includedir}\nLibs: -L\x24{libdir} -lwitty-vt'
+			'Version: ${pc_version}\nCflags: -I\x24{includedir}\nLibs: -L\x24{libdir} -lwitty-vt'
 		d.install_text('share/pkgconfig/libwitty-vt.pc', pc)!
 		if d.cfg.target.darwin() && (linked || !os.exists(output + '.dSYM')) {
 			checked_process(d.cfg.root, ['dsymutil', output, '-o', output + '.dSYM'])!

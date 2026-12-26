@@ -19,8 +19,8 @@ fn test_web_document_generators_match_witty_output() {
 		'man-config-cli':  [gen_config(true), 'e7d6141d93dd58d05b65847beef4c23bacbfc8b3f6bd22dbf4a44483a437e86a']
 		'man-config':      [gen_config(false), '2862d680c65b822969635c76d9bfa5da300efe671a80877569f0b31a204cc4fe']
 		'man-keybinds':    [gen_keybind_actions(), '0e038dfb0e449902bf7b0494984d09fd2e1a3e28da297ed38009385f77f132f5']
-		'witty-1':       [pinned_version(witty_1()), 'ae4118db0107b657f73edcf9c1d6512bf11bece3794f1d716867e11141b3241c']
-		'witty-5':       [pinned_version(witty_5()), 'b57fb11cf703b1fb2d7d7c229d0062080a9e9c23312c7a23b3f2cc71a11d0693']
+		'witty-1':       [pinned_version(witty_1()), '8082806884f1a48f8a6efa61a1f82b932e89fa77b8f5ddbfcc409c9a0e37c799']
+		'witty-5':       [pinned_version(witty_5()), 'f95c8c9040823c059c4c9551002dfd9be50f81c58d1feed0b4ed7254e8259e18']
 		'config-help-data': [$embed_file('../configpkg/config_help.txt').to_string(), '6cd71f5b8a303c63c79561055f71de74f0102c861825325043e1cca48bb4af5f']
 	}
 	for name, values in cases {

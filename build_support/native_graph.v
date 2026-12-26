@@ -246,19 +246,85 @@ pub fn (d Driver) build_native_dependencies(vt_only bool) !NativeDeps {
 			}
 		}
 	}
-	if d.cfg.target.darwin() && d.cfg.i18n {
-		deps.archives << d.compile_native('intl', native_libintl.source_root(d.cfg.root),
-			native_libintl.sources[..], cc, native_libintl.flags(d.cfg.root))!
-	}
 	// libwitty-vt links the V runtime's collector after the app: compile it with the
 	// native libraries instead of alone at the end.
 	if !vt_only && d.overlaps_vt_with_app() { d.runtime_archive()! }
 	d.flush_native_batch()!
+	if d.cfg.target.darwin() && d.cfg.i18n {
+		d.add_darwin_libintl(mut deps, cc)!
+	}
 	if !pinned {
 		d.generate_help_strings()!
 		deps.defines << 'generated_help_strings'
 	}
 	return deps
+}
+
+fn (d Driver) add_darwin_libintl(mut deps NativeDeps, cc NativeCompileOptions) ! {
+	source_dir := native_libintl.source_root(d.cfg.root)
+	if d.cfg.system_libraries['libintl'] || os.getenv('WITTY_SYSTEM_LIBINTL') == '1'
+		|| !os.is_dir(source_dir) {
+		if pkg_config_exists(d.cfg.root, 'intl') {
+			deps.link_flags << checked_process(d.cfg.root, ['pkg-config', '--libs', 'intl'])!.trim_space().split(' ').filter(it.len > 0)
+			deps.compiler_flags << checked_process(d.cfg.root, ['pkg-config', '--cflags', 'intl'])!.trim_space().split(' ').filter(it.len > 0)
+			deps.defines << 'system_libintl'
+			return
+		}
+		for prefix in ['/opt/homebrew/opt/gettext', '/usr/local/opt/gettext'] {
+			if os.is_file(os.join_path(prefix, 'lib', 'libintl.dylib')) {
+				deps.compiler_flags << '-I' + os.join_path(prefix, 'include')
+				deps.link_flags << [
+					'-L' + os.join_path(prefix, 'lib'),
+					'-lintl',
+					'-Wl,-rpath,' + os.join_path(prefix, 'lib'),
+				]
+				deps.defines << 'system_libintl'
+				return
+			}
+		}
+		return error('system libintl requested or thirdparty/libintl missing, but libintl.dylib was not found')
+	}
+	if os.getenv('WITTY_DYNAMIC_LIBINTL') == '1' {
+		dylib := d.build_darwin_dynamic_libintl(cc)!
+		deps.link_flags << [
+			dylib,
+			'-Wl,-rpath,@executable_path/../Frameworks',
+			'-Wl,-rpath,@loader_path/../lib',
+			'-Wl,-rpath,' + d.native_dir(),
+		]
+		return
+	}
+	deps.archives << d.compile_native('intl', source_dir, native_libintl.sources[..], cc,
+		native_libintl.flags(d.cfg.root))!
+}
+
+fn (d Driver) build_darwin_dynamic_libintl(cc NativeCompileOptions) !string {
+	mut flags := native_libintl.flags(d.cfg.root)
+	flags << '-fPIC'
+	archive := d.compile_native('intl', native_libintl.source_root(d.cfg.root),
+		native_libintl.sources[..], cc, flags)!
+	output := os.join_path(d.native_dir(), 'libintl.dylib')
+	mut command := [cc.compiler]
+	command << cc.arguments
+	command << [
+		'-dynamiclib',
+		'-o',
+		output,
+		'-install_name',
+		'@rpath/libintl.dylib',
+		'-Wl,-all_load',
+		archive,
+		'-Wl,-noall_load',
+		'-liconv',
+		'-framework',
+		'CoreFoundation',
+	]
+	if !is_current(output, command.join('\n')) {
+		forget_record(output)
+		checked_process(d.cfg.root, command)!
+		save_record(output, command.join('\n'), [archive])!
+	}
+	return output
 }
 
 pub fn (d Driver) build_simd(options NativeCompileOptions) ![]string {

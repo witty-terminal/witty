@@ -42,6 +42,7 @@ def capture(binary, app, helper, prefix, work, options):
         "WITTY_VIEWPORT_READY": str(ready),
         "WITTY_VIEWPORT_SCROLLBAR_CAPTURE": str(prefix),
     }
+    env.pop("WITTY_RESOURCES_DIR", None)
     env.pop("GHOSTTY_RESOURCES_DIR", None)
     env.pop("WITTY_VIEWPORT_HOVER_GHOSTTY", None)
     extra = ()

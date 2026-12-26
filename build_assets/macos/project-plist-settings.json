@@ -21,7 +21,7 @@
     "NSSpeechRecognitionUsageDescription": "A program running within Witty would like to use speech recognition.",
     "NSSystemAdministrationUsageDescription": "A program running within Witty requires elevated privileges.",
     "MARKETING_VERSION": "0.1",
-    "PRODUCT_BUNDLE_IDENTIFIER": "com.alexander.witty.debug"
+    "PRODUCT_BUNDLE_IDENTIFIER": "com.witty_terminal.witty.debug"
   },
   "ReleaseLocal": {
     "CURRENT_PROJECT_VERSION": "1",
@@ -46,6 +46,6 @@
     "NSSpeechRecognitionUsageDescription": "A program running within Witty would like to use speech recognition.",
     "NSSystemAdministrationUsageDescription": "A program running within Witty requires elevated privileges.",
     "MARKETING_VERSION": "0.1",
-    "PRODUCT_BUNDLE_IDENTIFIER": "com.alexander.witty"
+    "PRODUCT_BUNDLE_IDENTIFIER": "com.witty_terminal.witty"
   }
 }

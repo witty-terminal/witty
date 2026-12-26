@@ -79,6 +79,7 @@ def capture(binary, app, helper, prefix, options, *, click_reset=False, cursor_s
             "WITTY_VIEWPORT_READY": directory,
             "WITTY_VIEWPORT_SPLIT_CAPTURE": str(prefix),
         }
+        env.pop("WITTY_RESOURCES_DIR", None)
         env.pop("GHOSTTY_RESOURCES_DIR", None)
         env.pop("WITTY_VIEWPORT_HOVER_GHOSTTY", None)
         env.pop("WITTY_VIEWPORT_SPLIT_CLICK_RESET", None)

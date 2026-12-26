@@ -56,6 +56,10 @@ pub fn (d Driver) install() ! {
 			deps := d.build_native_dependencies(false)!
 			executable := d.build_executable(deps)!
 			d.install_file(executable, 'bin/' + os.base(executable))!
+			dylib_intl := os.join_path(d.native_dir(), 'libintl.dylib')
+			if d.cfg.target.darwin() && os.is_file(dylib_intl) {
+				d.install_file(dylib_intl, 'lib/libintl.dylib')!
+			}
 			d.install_resources()!
 			d.install_locales()!
 		}

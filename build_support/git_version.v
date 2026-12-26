@@ -84,13 +84,53 @@ fn detect_git_version_uncached(root string) !GitVersion {
 pub fn version_from_git(base string, git GitVersion) !string {
 	if tag := git.tag {
 		if tag != 'tip' {
-			if tag != 'v${base}' {
-				return error('tagged releases must be in vX.Y.Z format matching build.zig')
+			if tag != base && tag != 'v${base}' {
+				return error('tagged releases must match ${base} or v${base}')
 			}
 			return base
 		}
 	}
 	return '${base}-${git.branch}+${git.short_hash}'
+}
+
+pub fn read_version_file(root string) !string {
+	path := os.join_path(root, 'VERSION')
+	if !os.is_file(path) {
+		return error('missing VERSION file at ${path}')
+	}
+	version := os.read_file(path)!.trim_space()
+	if version.len == 0 {
+		return error('VERSION file is empty: ${path}')
+	}
+	return version
+}
+
+pub fn read_vmod_version(root string) !string {
+	path := os.join_path(root, 'v.mod')
+	if !os.is_file(path) {
+		return error('missing v.mod file at ${path}')
+	}
+	for line in os.read_lines(path)! {
+		trimmed := line.trim_space()
+		if trimmed.starts_with('version:') {
+			raw := trimmed.all_after(':').trim_space()
+			if raw.len >= 2 && ((raw.starts_with("'") && raw.ends_with("'"))
+				|| (raw.starts_with('"') && raw.ends_with('"'))) {
+				return raw[1..raw.len - 1]
+			}
+			return error('invalid version entry in v.mod: ${trimmed}')
+		}
+	}
+	return error('version field not found in v.mod: ${path}')
+}
+
+pub fn check_version_sync(root string) !string {
+	version := read_version_file(root)!
+	vmod_version := read_vmod_version(root)!
+	if version != vmod_version {
+		return error('VERSION (${version}) does not match v.mod (${vmod_version})')
+	}
+	return version
 }
 
 pub fn detect_version(root string, base string) !string {
