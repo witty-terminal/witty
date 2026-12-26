@@ -1,0 +1,130 @@
+Witty Terminal Third-Party Notices and License Inventory
+==========================================================
+
+Witty Terminal is distributed under the MIT License (see LICENSE).
+It includes MIT-licensed code and translations originating from Ghostty
+(Copyright (c) 2024-2025 Mitchell Hashimoto, Ghostty contributors), as well
+as the third-party software components, fonts, and build-time packages
+listed below.
+
+1. Upstream Origin
+------------------
+- Ghostty (https://ghostty.org/)
+  Copyright (c) 2024-2025 Mitchell Hashimoto, Ghostty contributors
+  License: MIT (see LICENSE)
+
+2. Vendored C/C++ and V Components in Repository
+------------------------------------------------
+- thirdparty/breakpad/ and thirdparty/breakpad-vendor/
+  Component: Google Breakpad
+  Copyright (c) 2006 Google LLC
+  License: BSD-3-Clause (see thirdparty/breakpad/LICENSE)
+
+- thirdparty/glslang/
+  Component: glslang
+  License: BSD-3-Clause / Apache-2.0 / MIT / Khronos
+  (see thirdparty/glslang/LICENSE.txt)
+
+- thirdparty/libintl/
+  Component: GNU gettext (gettext-runtime/intl 0.24)
+  Copyright (c) Free Software Foundation, Inc.
+  License: GNU LGPL v2.1 or later (see thirdparty/libintl/COPYING.LIB and
+  thirdparty/libintl/COPYING)
+  Compliance Policy: Used exclusively on Darwin as a dynamically linked
+  shared library (libintl.dylib via @rpath, LGPL v2.1 Section 6(b)) or
+  via system gettext. Never statically linked (libintl.a) into MIT
+  Witty binaries. See thirdparty/libintl/SOURCE.md and native_libintl/.
+
+- thirdparty/sentry/
+  Component: Sentry Native SDK
+  Copyright (c) 2019 Sentry (https://sentry.io) and individual contributors
+  License: MIT (see thirdparty/sentry/LICENSE)
+
+- thirdparty/spirv-cross/
+  Component: SPIRV-Cross
+  License: Apache-2.0 (see thirdparty/spirv-cross/LICENSE)
+
+- simd/native/highway/
+  Component: Google Highway
+  License: Apache-2.0 / BSD-3-Clause
+  (see simd/native/highway/LICENSE and simd/native/highway/LICENSE-BSD3)
+
+- simd/native/simdutf/
+  Component: simdutf 5.2.8
+  License: Apache-2.0 OR MIT (includes isadetection.h under BSD-3-Clause;
+  see simd/native/simdutf/simdutf.h)
+
+- simd/native/utfcpp/
+  Component: utfcpp 4.0.5
+  License: BSL-1.0 (see simd/native/utfcpp/LICENSE)
+
+- opengl/glad.c, opengl/glad/, opengl/KHR/
+  Component: GLAD OpenGL Loader
+  License: (WTFPL OR CC0-1.0) AND Apache-2.0 (see opengl/glad.c)
+
+- stb/stb_image.h, stb/stb_image_resize.h
+  Component: stb_image v2.28 and stb_image_resize v0.97
+  License: Public Domain OR MIT (see headers in stb/)
+
+- wuffs/wuffs-v0.4.c, wuffs/testdata/
+  Component: Wuffs v0.4
+  Copyright 2017 The Wuffs Authors
+  License: Apache-2.0 OR MIT; testdata under CC0-1.0
+  (see wuffs/wuffs-v0.4.c and wuffs/testdata/LICENSE)
+
+- vaxis/
+  Component: libvaxis (V port/adaptation) and Bjoern Hoehrmann UTF-8 DFA
+  Copyright (c) 2023 Tim Culverhouse
+  Copyright (c) 2008-2009 Bjoern Hoehrmann
+  License: MIT (see vaxis/LICENSE and vaxis/LICENSE_utf8)
+
+- zigimg/
+  Component: zigimg (V port/adaptation) and Zig stdlib bit_stream/color_math
+  Copyright (c) 2019-2021 zigimg developers
+  Copyright (c) Zig contributors
+  License: MIT (see zigimg/LICENSE, zigimg/LICENSE_bit_stream, and
+  zigimg/LICENSE_color_math)
+
+3. Embedded Fonts (font/res/)
+-----------------------------
+Full license texts reside in font/res/OFL.txt, font/res/MIT.txt, and
+font/res/BSD-2-Clause.txt (summary in font/res/README.md):
+
+- Code New Roman: SIL OFL 1.1 (Copyright (c) 2014 Sam Radian)
+- Cozette: MIT (Copyright (c) 2020 Slavfox)
+- Geist Mono: SIL OFL 1.1 (Copyright (c) 2023 Vercel, basement.studio)
+- Inconsolata: SIL OFL 1.1 (Copyright 2006 The Inconsolata Project Authors)
+- JetBrains Mono & JetBrains Mono Nerd Font: SIL OFL 1.1
+  (Copyright 2020 The JetBrains Mono Project Authors)
+- JuliaMono: SIL OFL 1.1 (Copyright (c) 2020-2023 cormullion)
+- Kawkab Mono: SIL OFL 1.1
+  (Copyright (c) 2015 Abdullah Arif; Copyright 2010-2014 Adobe Systems Inc.)
+- Lilex: SIL OFL 1.1 (Copyright 2019 The Lilex Project Authors)
+- Monaspace Neon: SIL OFL 1.1 (Copyright (c) 2023 GitHub)
+- Noto Emoji & Noto Color Emoji: SIL OFL 1.1 (Copyright 2013 Google LLC)
+- Spleen: BSD-2-Clause (Copyright (c) 2018-2024 Frederic Cambus)
+- Symbols Nerd Font: SIL OFL 1.1 / MIT (Nerd Fonts contributors)
+- Terminus TTF: SIL OFL 1.1
+  (Copyright (c) 2010-2020 Dimitar Toshkov Zhekov;
+  Copyright (c) 2011-2023 Tilman Blumenbach)
+
+4. Build-Time Downloaded Native Packages
+----------------------------------------
+Checksums and archive URLs are pinned in build_assets/native/packages.json
+and build_support/sparkle.v:
+
+- FreeType: FreeType License (FTL) / GPL-2.0-or-later (used under FTL)
+- HarfBuzz 11.0.0: Old MIT
+- Oniguruma 6.9.9: BSD-2-Clause
+- zlib: zlib License
+- libpng: libpng License
+- Fontconfig 2.14.2: MIT / Fontconfig License
+- libxml2 2.11.5: MIT
+- Sparkle 2.8.0 (macOS app bundle only): MIT
+
+5. V Toolchain and Runtime Dependencies
+---------------------------------------
+- V compiler and vlib (https://github.com/vlang/v): MIT
+- Boehm-Demers-Weiser GC (libgc): Permissive Boehm GC License
+- V UI (https://github.com/vlang/ui) and Sokol (floooh/sokol):
+  MIT / zlib-libpng
