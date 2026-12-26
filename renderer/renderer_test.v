@@ -1246,3 +1246,45 @@ fn test_open_inspector_overlay_updates_invalidate_clean_frame_skip() ! {
 	assert render.overlay == none
 	assert render.last_overlay_hash == 0
 }
+
+fn test_background_opacity_preserves_translucent_alpha_in_uniforms_and_software() ! {
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 2, rows: 1 })!
+	defer { term.deinit() }
+	term.colors.background = terminal.DynamicRGB.init(terminal.RGB{ r: 40, g: 80, b: 120 })
+	state := RenderState{
+		mutex:     sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+	mut cfg := configpkg.Config.default_config()
+	cfg.background_opacity = 0.5
+	mut render := Renderer{
+		config: DerivedConfig.init(&cfg)!
+		images: ImageRenderState.empty()
+		size:   Size{
+			screen: ScreenSize{ width: 20, height: 16 }
+			cell:   CellSize{ width: 10, height: 16 }
+		}
+	}
+	defer { render.config.deinit() }
+
+	render.update_frame(&state, false)!
+	assert render.uniforms.bg_color[3] == 128
+
+	$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+		packed := gl_uniforms(render.uniforms)
+		assert packed.bg_color[3] == 128
+	}
+
+	// Verify software rasterizer also preserves premultiplied translucent alpha.
+	mut grid := font.SharedGrid{
+		metrics: font.Metrics{ cell_width: 10, cell_height: 16 }
+	}
+	render.font_grid = &grid
+	render.enable_software_fallback()
+	assert render.draw_software_framebuffer(20, 16, true)
+	rgba, w, h := render.software_framebuffer_rgba()
+	assert w == 20 && h == 16
+	assert rgba.len == 20 * 16 * 4
+	assert rgba[3] == 128
+}

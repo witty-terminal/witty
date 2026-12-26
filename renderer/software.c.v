@@ -119,7 +119,7 @@ $if !wasm32 && !renderer_webgl ? {
 			minimum_contrast: u.min_contrast
 			cursor_col:       u.cursor_pos[0]
 			cursor_row:       u.cursor_pos[1]
-			background:       [u.bg_color[0], u.bg_color[1], u.bg_color[2], u8(255)]!
+			background:       u.bg_color
 			cursor:           u.cursor_color
 			cursor_wide:      u.bools.cursor_wide
 			srgb_output:      true
@@ -236,6 +236,7 @@ $if vinix ? || renderer_software ? {
 		shaper := fontshaper.NativeShaper.init_backend(opts.font_grid.backend(), font.ShaperOptions{
 			features: opts.config.font_features
 		})!
+		bg_alpha := background_opacity_alpha(opts.config.background_opacity)
 		mut result := Renderer{
 			draw_mutex:        sync.new_mutex()
 			surface_mailbox:   opts.surface_mailbox
@@ -254,7 +255,7 @@ $if vinix ? || renderer_software ? {
 				min_contrast: opts.config.min_contrast
 				cursor_pos:   [u16(0xffff), u16(0xffff)]!
 				bg_color:     [opts.config.background.r, opts.config.background.g,
-					opts.config.background.b, u8(255)]!
+					opts.config.background.b, bg_alpha]!
 			}
 		}
 		if opts.config.custom_shaders.items.len > 0 {
