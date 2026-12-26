@@ -118,6 +118,14 @@ static inline void witty_vt_ensure_gc_thread(void) {
 static inline void witty_vt_ensure_gc_thread(void) {}
 #endif
 
+extern uint32_t witty_vt_abi_version(void);
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((constructor)) static void witty_vt_library_ctor(void) {
+	(void)witty_vt_abi_version();
+}
+#endif
+
 #else
 static inline void witty_vt_ensure_gc_thread(void) {}
 #endif
