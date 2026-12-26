@@ -1124,7 +1124,9 @@ fn (mut self Stream[H]) consume_all_escapes(input []u8) !uint {
 				if b >= `0` && b <= `9` {
 					v := u32(acc) * 10 + u32(b - u8(`0`))
 					acc = if v > 0xFFFF { u16(0xFFFF) } else { u16(v) }
-					acc_idx++
+					if acc_idx < 255 {
+						acc_idx++
+					}
 					p += 1
 					continue
 				}
@@ -1370,7 +1372,9 @@ fn (mut self Stream[H]) next_non_utf8(c u8) ! {
 				if self.parser.params_idx < max_params {
 					v := u32(self.parser.param_acc) * 10 + u32(c - u8(`0`))
 					self.parser.param_acc = if v > 0xFFFF { u16(0xFFFF) } else { u16(v) }
-					self.parser.param_acc_idx++
+					if self.parser.param_acc_idx < 255 {
+						self.parser.param_acc_idx++
+					}
 				}
 			}
 			// A parameter separator:

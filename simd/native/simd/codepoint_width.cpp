@@ -484,8 +484,7 @@ int8_t ghostty_simd_codepoint_width(uint32_t cp) {
     return 1;
   }
   if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
-      (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0x20000 && cp <= 0x2FFFD) ||
-      (cp >= 0x30000 && cp <= 0x3FFFD)) {
+      (cp >= 0xAC00 && cp <= 0xD7A3)) {
     return 2;
   }
   return ghostty::CodepointWidth(cp);

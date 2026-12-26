@@ -1,5 +1,7 @@
 module simd
 
+import unicode
+
 fn ref_is_cont(b u8) bool {
 	return b & 0xc0 == 0x80
 }
@@ -250,6 +252,11 @@ fn test_codepoint_width_boundaries() {
 	assert codepoint_width(0x30000) == 2 // CJK Ext G
 	assert codepoint_width(0xe0100) == 0 // variation selector supplement
 	assert codepoint_width(0x200000) == 1
+
+	// Full Plane 2 and Plane 3 parity against unicode.get(cp).width().
+	for cp in u32(0x20000) .. u32(0x40000) {
+		assert codepoint_width(cp) == i8(unicode.get(cp).width())
+	}
 }
 
 fn test_base64_differential_roundtrip_and_invalid() {

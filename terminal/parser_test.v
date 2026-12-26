@@ -570,10 +570,10 @@ fn test_parser_param_digit_counter_matches_source_overflow() {
 	for _ in 0 .. 256 {
 		p.next(u8(`1`))
 	}
-	assert p.param_acc_idx == 0
+	assert p.param_acc_idx == 255
 	a := dispatch_actions(p.next(u8(`m`)))
 	assert a.len == 1
-	assert (a[0] as CSIAction).params.len == 0
+	assert (a[0] as CSIAction).params == [u16(65535)]
 }
 
 fn test_osc_color_operation_preserves_bel_terminator() {
