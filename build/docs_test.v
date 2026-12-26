@@ -12,16 +12,17 @@ fn pinned_version(page string) string {
 
 fn test_web_document_generators_match_witty_output() {
 	cases := {
-		'web-commands':    [gen_web_actions(), '207e9e6a6b41124284eb38309ab3d587814c81604658d026830110c4ce08b62b']
-		'web-config':      [gen_web_config(), 'e947e08a8854a97a86f0672b81f43f18e32f8074d0992344d41ec8147c5017cf']
-		'web-actions':     [gen_web_keybind_actions(), '3afb740ba6f9ce4b91b26a7202c5b7b28268a3b2cd38843617bb215177effa36']
-		'man-actions':     [gen_actions(), '44414377d1a221ac0e265bf76ebb7a038c656431248c50c1962eaa5488e3290c']
-		'man-config-cli':  [gen_config(true), 'e7d6141d93dd58d05b65847beef4c23bacbfc8b3f6bd22dbf4a44483a437e86a']
-		'man-config':      [gen_config(false), '2862d680c65b822969635c76d9bfa5da300efe671a80877569f0b31a204cc4fe']
-		'man-keybinds':    [gen_keybind_actions(), '0e038dfb0e449902bf7b0494984d09fd2e1a3e28da297ed38009385f77f132f5']
-		'witty-1':       [pinned_version(witty_1()), '8082806884f1a48f8a6efa61a1f82b932e89fa77b8f5ddbfcc409c9a0e37c799']
-		'witty-5':       [pinned_version(witty_5()), 'f95c8c9040823c059c4c9551002dfd9be50f81c58d1feed0b4ed7254e8259e18']
-		'config-help-data': [$embed_file('../configpkg/config_help.txt').to_string(), '6cd71f5b8a303c63c79561055f71de74f0102c861825325043e1cca48bb4af5f']
+		'web-commands':         [gen_web_actions(), 'fdd596a222503608cda059742603a447ee07280df799913b8b84d9377220eaee']
+		'web-config':           [gen_web_config(), 'cc84a984e5573261922757121ef0915ae454695d6ccf27867704348b68dcefa2']
+		'web-actions':          [gen_web_keybind_actions(), '3afb740ba6f9ce4b91b26a7202c5b7b28268a3b2cd38843617bb215177effa36']
+		'man-actions':          [gen_actions(), '470cba4c529246be1be5881f36c55bf7220034c79d05e853a375c5da32aa560c']
+		'man-config-cli':       [gen_config(true), '29c76ae12e44f78065071832a71a566f844847f599f1c6c8069616fe4a9b07a6']
+		'man-config':           [gen_config(false), '2bf344b2f3c9a89dd91db0d2e419db59a11a8499888559e02005a1254e376633']
+		'man-keybinds':         [gen_keybind_actions(), '0e038dfb0e449902bf7b0494984d09fd2e1a3e28da297ed38009385f77f132f5']
+		'witty-1':              [pinned_version(witty_1()), '1780a6977c51074aa0bde0a8bcb73dc52368fc3a4a1182dced15779179256426']
+		'witty-5':              [pinned_version(witty_5()), '7d23f2069ece139cf93f6d7d859a29acf82235389e714cc526f54bd5b02e50de']
+		'config-help-data':     [$embed_file('../configpkg/config_help.txt').to_string(), '2977d6993aefddc548b7d8b97c6947488b618ab65f6c3ed9765ec10ddaae0f37']
+		'cli-action-help-data': [$embed_file('../cli/cli_action_help.txt').to_string(), 'aba7a5d3244da2e79d0a8acbfcffbebbd4e07c95daf43caa1c15814f3646fd63']
 	}
 	for name, values in cases {
 		actual := sha256.sum(values[0].bytes()).hex()
