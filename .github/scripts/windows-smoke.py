@@ -1,5 +1,6 @@
-"""Exercise the Windows desktop build outside the checkout on an x64 CI runner."""
+"""Exercise the Windows desktop and libwitty-vt builds outside the checkout on an x64 CI runner."""
 
+import ctypes
 import os
 from pathlib import Path
 import shutil
@@ -9,20 +10,63 @@ import time
 import zipfile
 
 
+def verify_vt_package(vt_root: Path) -> None:
+    """Verify libwitty-vt headers, pkg-config metadata, and exported C-ABI symbols."""
+    header = vt_root / "include/witty/vt.h"
+    pc_file = vt_root / "share/pkgconfig/libwitty-vt.pc"
+    vt_dll = vt_root / "lib/libwitty-vt.dll"
+    for required in (header, pc_file, vt_dll):
+        if not required.is_file():
+            raise RuntimeError(f"Missing packaged libwitty-vt artifact: {required}")
+
+    if os.name != "nt":
+        return
+    lib = ctypes.WinDLL(str(vt_dll))
+    abi_fn = lib.witty_vt_abi_version
+    abi_fn.restype = ctypes.c_uint32
+    if abi_fn() != 0x00010000:
+        raise RuntimeError(f"Unexpected witty_vt_abi_version(): {abi_fn():#x}")
+
+    ver_fn = lib.witty_vt_version_string
+    ver_fn.restype = ctypes.c_char_p
+    if not ver_fn():
+        raise RuntimeError("witty_vt_version_string() returned empty string")
+
+    paste_fn = lib.witty_paste_is_safe
+    paste_fn.argtypes = [ctypes.c_char_p, ctypes.c_size_t]
+    paste_fn.restype = ctypes.c_bool
+    if not paste_fn(b"echo ok", 7) or paste_fn(b"echo\nbad", 8):
+        raise RuntimeError("witty_paste_is_safe() failed sanity check")
+
+
 with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as temp:
     root = Path(temp)
     install = root.parent / "witty"
     if os.environ.get("RELEASE_TAG"):
         with zipfile.ZipFile(root.parent / "witty-windows-x86_64.zip") as archive:
             archive.extractall(root)
+        vt_extract = root / "vt-pkg"
+        vt_extract.mkdir()
+        with zipfile.ZipFile(root.parent / "witty-vt-windows-x86_64.zip") as vt_archive:
+            vt_archive.extractall(vt_extract)
+        verify_vt_package(vt_extract)
     else:
         shutil.copytree(install, root / "witty")
+    verify_vt_package(root / "witty")
     exe = root / "witty/bin/witty.exe"
     # The hosted runner lacks hardware OpenGL. Keep Mesa out of the release.
     for dll in ("opengl32.dll", "libgallium_wgl.dll"):
         shutil.copy(root.parent / "witty-mesa/x64" / dll, exe.parent)
     env = dict(os.environ, GALLIUM_DRIVER="llvmpipe")
     env.pop("SHELL", None)
+    ver_result = subprocess.run(
+        [exe, "--version"], cwd=root, env=env, capture_output=True, text=True, timeout=30
+    )
+    if ver_result.returncode != 0 or "app runtime" not in ver_result.stdout:
+        raise RuntimeError(
+            f"witty.exe --version failed outside checkout ({ver_result.returncode}): "
+            f"{ver_result.stdout}\n{ver_result.stderr}"
+        )
     work = root / "shell directory"
     work.mkdir()
     (work / "probe.cmd").write_text("@echo ready>started.txt\n", encoding="ascii")

@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify release tag & v.mod
+    name: Verify release tag & VERSION
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -71,20 +71,65 @@ jobs:
           ref: ${{ github.event_name == 'push' && steps.tag.outputs.tag || github.ref }}
           persist-credentials: false
 
-      - name: Verify v.mod remains 0.0.1
+      - name: Verify VERSION, v.mod, and known_test_failures.txt
+        env:
+          RELEASE_VERSION: ${{ steps.tag.outputs.version }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
+          import os
           import re
           from pathlib import Path
 
+          release_version = os.environ["RELEASE_VERSION"]
+          release_base = re.split(r"[-+]", release_version, maxsplit=1)[0]
+          is_prerelease = "-" in release_version
+
+          version_path = Path("VERSION")
+          if not version_path.is_file():
+              raise SystemExit("Missing VERSION file at repository root")
+          version_file = version_path.read_text(encoding="utf-8").strip()
+          if not version_file:
+              raise SystemExit("VERSION file is empty")
+
           vmod = Path("v.mod").read_text(encoding="utf-8")
-          m = re.search(r"^\s*version\s*:\s*'([^']+)'", vmod, re.M)
+          m = re.search(r"^\s*version\s*:\s*['\"]([^'\"]+)['\"]", vmod, re.M)
           if not m:
               raise SystemExit("version not found in v.mod")
-          if m.group(1) != "0.0.1":
-              raise SystemExit(f"v.mod version must stay '0.0.1', found {m.group(1)!r}")
-          print("Verified v.mod version remains '0.0.1'")
+          vmod_version = m.group(1)
+
+          if version_file != vmod_version:
+              raise SystemExit(
+                  f"VERSION ({version_file!r}) does not match v.mod ({vmod_version!r})"
+              )
+
+          if is_prerelease:
+              if version_file not in (release_version, release_base):
+                  raise SystemExit(
+                      f"VERSION ({version_file!r}) does not match prerelease {release_version!r} "
+                      f"(or base {release_base!r})"
+                  )
+          elif version_file != release_version:
+              raise SystemExit(
+                  f"VERSION ({version_file!r}) does not match release tag version ({release_version!r})"
+              )
+
+          ktf = Path("build_support/known_test_failures.txt")
+          if ktf.is_file():
+              active = [
+                  line.strip()
+                  for line in ktf.read_text(encoding="utf-8").splitlines()
+                  if line.split("#", 1)[0].strip()
+              ]
+              if active:
+                  raise SystemExit(
+                      "build_support/known_test_failures.txt must be empty:\n" + "\n".join(active)
+                  )
+
+          print(
+              f"Verified VERSION={version_file}, v.mod={vmod_version}, "
+              f"release={release_version}, known_test_failures=0"
+          )
           PY
 
   build:
