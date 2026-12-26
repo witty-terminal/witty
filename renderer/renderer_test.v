@@ -1098,3 +1098,62 @@ fn test_background_color_alpha_uses_native_glass_material() {
 		assert background_color_alpha(0.5, configpkg.BackgroundBlurMacosGlassClear{}) == 128
 	}
 }
+
+fn test_clean_frame_skip_and_cursor_blink_invalidation() ! {
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
+	defer { term.deinit() }
+	state := RenderState{
+		mutex:     sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+	mut render := Renderer{
+		images: ImageRenderState.empty()
+	}
+
+	// First frame always builds cells.
+	render.update_frame(&state, true)!
+	assert render.cells_rebuilt
+	assert render.has_rendered_frame
+
+	// Clearing cells_rebuilt (as draw_frame does) and updating again with no
+	// terminal/cursor/focus/preedit changes must skip rebuild_cells cleanly.
+	render.cells_rebuilt = false
+	render.update_frame(&state, true)!
+	assert !render.cells_rebuilt
+
+	// Cursor blink toggle must invalidate and rebuild.
+	render.update_frame(&state, false)!
+	assert render.cells_rebuilt
+
+	// Returning to clean state skips again.
+	render.cells_rebuilt = false
+	render.update_frame(&state, false)!
+	assert !render.cells_rebuilt
+
+	// New terminal output marks dirty and triggers rebuild.
+	mut stream := term.vt_stream()
+	defer { stream.deinit() }
+	stream.next_slice('A'.bytes())!
+	render.update_frame(&state, false)!
+	assert render.cells_rebuilt
+}
+
+fn test_software_fallback_framebuffer_lifecycle() ! {
+	mut render := Renderer{
+		images: ImageRenderState.empty()
+	}
+	assert !render.is_software_fallback()
+	render.enable_software_fallback()
+	assert render.is_software_fallback()
+	assert render.is_software()
+
+	mut fb := SoftwareFramebuffer{}
+	fb.reserve(16, 8)!
+	assert fb.pixels.len == 128
+	assert fb.rgba.len == 512
+	assert fb.width == 16 && fb.height == 8
+	fb.deinit()
+	assert fb.pixels.len == 0
+	assert fb.rgba.len == 0
+}

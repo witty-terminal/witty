@@ -2,7 +2,7 @@ module renderer
 
 import log
 
-$if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	import opengl
 	import sokol.gfx
 
@@ -16,10 +16,12 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 
 	pub struct GLBuffer {
 	pub mut:
-		id     u32
-		len    uint
-		target opengl.BufferTarget = .array
-		usage  opengl.BufferUsage  = .dynamic_draw
+		id          u32
+		len         uint
+		target      opengl.BufferTarget = .array
+		usage       opengl.BufferUsage  = .dynamic_draw
+		tbo_texture u32
+		tbo_format  opengl.TextureInternalFormat = .r32ui
 	}
 
 	pub struct GLBufferOptions {
@@ -74,7 +76,40 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		}
 	}
 
+	pub fn (mut self GLBuffer) init_tbo(internal_format opengl.TextureInternalFormat) ! {
+		if self.id == 0 {
+			return error('GLBuffer must be initialized before creating TBO')
+		}
+		if self.tbo_texture == 0 {
+			tex := opengl.Texture.create()!
+			self.tbo_texture = tex.id
+		}
+		self.tbo_format = internal_format
+		self.refresh_tbo()!
+	}
+
+	fn (self &GLBuffer) refresh_tbo() ! {
+		if self.tbo_texture == 0 {
+			return
+		}
+		tex_bind := opengl.Texture{
+			id: self.tbo_texture
+		}.bind(.buffer)!
+		defer {
+			tex_bind.unbind()
+		}
+		tex_bind.buffer(self.tbo_format, opengl.Buffer{
+			id: self.id
+		})!
+	}
+
 	pub fn (mut self GLBuffer) deinit() {
+		if self.tbo_texture != 0 {
+			opengl.Texture{
+				id: self.tbo_texture
+			}.destroy()
+			self.tbo_texture = 0
+		}
 		if self.id != 0 {
 			opengl.Buffer{
 				id: self.id
@@ -84,7 +119,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		self.len = 0
 	}
 
-	pub fn (mut self GLBuffer) sync(data []u8) ! {
+	pub fn (mut self GLBuffer) sync_raw(ptr voidptr, required uint) ! {
 		buffer := opengl.Buffer{
 			id: self.id
 		}
@@ -92,22 +127,48 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		defer {
 			binding.unbind()
 		}
-		required := uint(data.len)
 		if required > self.len {
 			self.len = required * 2
 			binding.set_data_null_manual(self.len, self.usage)!
+			self.refresh_tbo()!
 		}
-		binding.set_sub_data(0, data)!
+		if required > 0 && ptr != unsafe { nil } {
+			binding.set_sub_data_raw(0, ptr, required)!
+		}
+	}
+
+	pub fn (mut self GLBuffer) sync(data []u8) ! {
+		ptr := if data.len > 0 { voidptr(data.data) } else { unsafe { nil } }
+		self.sync_raw(ptr, uint(data.len))!
+	}
+
+	pub fn (mut self GLBuffer) sync_value[T](value &T) ! {
+		self.sync_raw(voidptr(value), uint($sizeof(T)))!
+	}
+
+	pub fn (mut self GLBuffer) sync_value_orphan[T](value &T) ! {
+		byte_len := uint($sizeof(T))
+		buffer := opengl.Buffer{
+			id: self.id
+		}
+		binding := buffer.bind(self.target)!
+		defer {
+			binding.unbind()
+		}
+		if byte_len > self.len {
+			self.len = byte_len * 2
+		}
+		binding.set_data_null_manual(self.len, self.usage)!
+		binding.set_sub_data_raw(0, voidptr(value), byte_len)!
 	}
 
 	pub fn (mut self GLBuffer) sync_values[T](values []T) ! {
 		if values.len == 0 {
-			self.sync([]u8{})!
+			self.sync_raw(unsafe { nil }, 0)!
 			return
 		}
-		byte_len := values.len * int($sizeof(T))
-		bytes := unsafe { voidptr(values.data).vbytes(byte_len) }
-		self.sync(bytes)!
+		byte_len := uint(values.len) * uint($sizeof(T))
+		self.sync_raw(voidptr(values.data), byte_len)!
 	}
 
 	// Like GLBuffer.sync but takes data from an array of lists, rather than a
@@ -133,6 +194,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			// Reallocate the buffer to hold double what we require.
 			self.len = req_bytes * 2
 			binding.set_data_null_manual(self.len, self.usage)!
+			self.refresh_tbo()!
 		}
 
 		// We can fit within the buffer so we can just replace bytes.
@@ -141,12 +203,41 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			if list.len == 0 {
 				continue
 			}
-			byte_len := list.len * int($sizeof(T))
-			bytes := unsafe { voidptr(list.data).vbytes(byte_len) }
-			binding.set_sub_data(i, bytes)!
-			i += uint(byte_len)
+			byte_len := uint(list.len) * uint($sizeof(T))
+			binding.set_sub_data_raw(i, voidptr(list.data), byte_len)!
+			i += byte_len
 		}
 
+		return total_len
+	}
+
+	// sync_from_array_lists_staged flattens lists into a reused staging buffer
+	// so the GPU upload completes in a single glBufferSubData call with zero
+	// steady-state heap allocations.
+	pub fn (mut self GLBuffer) sync_from_array_lists_staged[T](lists [][]T, mut staging []u8) !uint {
+		mut total_len := uint(0)
+		for list in lists {
+			total_len += uint(list.len)
+		}
+		if total_len == 0 {
+			return 0
+		}
+		req_bytes := total_len * uint($sizeof(T))
+		if staging.len < int(req_bytes) {
+			staging = []u8{len: int(req_bytes)}
+		}
+		mut offset := uint(0)
+		for list in lists {
+			if list.len == 0 {
+				continue
+			}
+			byte_len := uint(list.len) * uint($sizeof(T))
+			unsafe {
+				vmemcpy(voidptr(&u8(staging.data) + offset), voidptr(list.data), int(byte_len))
+			}
+			offset += byte_len
+		}
+		self.sync_raw(staging.data, req_bytes)!
 		return total_len
 	}
 
@@ -170,7 +261,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 
 	fn (mut frame GLFrame) render_pass(attachment GLRenderAttachment) !GLRenderPass {
 		mut pass := GLRenderPass.begin([attachment])
-		$if linux && !renderer_metal ? && !vinix ? {
+		$if linux && !renderer_metal ? && !vinix ? && !renderer_software ? {
 			scope, format := frame.api.gg_render_pass(attachment)!
 			pass.gg_scope = scope
 			pass.gg_format = format
@@ -182,15 +273,23 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 
 	// Complete this frame and present the target.
 	//
-	// NOTE: For OpenGL, `sync` is ignored and we always block.
+	// When `sync_` is false and GL sync fences are available, completes
+	// asynchronously via a GLsync fence + glFlush() instead of stalling the
+	// CPU thread with glFinish().
 	pub fn (mut self GLFrame) complete(sync_ bool) {
-		_ = sync_
-		$if linux && !renderer_metal ? && !vinix ? {
+		mut dummy := opengl.Sync{}
+		self.complete_async(sync_, mut dummy)
+		if dummy.is_valid() {
+			dummy.destroy()
+		}
+	}
+
+	pub fn (mut self GLFrame) complete_async(sync_ bool, mut out_fence opengl.Sync) {
+		$if linux && !renderer_metal ? && !vinix ? && !renderer_software ? {
 			if self.api != unsafe { nil } && self.api.gg.handle != unsafe { nil } {
 				C.witty_gg_gl_commit(self.api.gg.handle)
 			}
 		}
-		opengl.finish()
 
 		// If there are any GL errors, consider the frame unhealthy.
 		opengl.get_error() or { self.healthy = false }
@@ -204,6 +303,16 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 				log.error('Failed to present render target: err=${err}')
 			}
 		}
+
+		if sync_ || !opengl.has_sync() {
+			opengl.finish()
+			return
+		}
+		out_fence.destroy()
+		if fence := opengl.Sync.fence() {
+			out_fence = fence
+		}
+		opengl.flush()
 	}
 
 	// ============================================================
@@ -258,6 +367,20 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		draw     GLDraw @[required]
 	}
 
+	pub struct GLRenderStepFast {
+	pub mut:
+		pipeline      &GLPipeline = unsafe { nil }
+		uniforms      GLBuffer
+		has_uniforms  bool
+		buffers       [2]GLBuffer
+		buffer_count  u8
+		textures      [2]GLTexture
+		texture_count u8
+		samplers      [1]GLSampler
+		sampler_count u8
+		draw          GLDraw @[required]
+	}
+
 	pub fn GLRenderPass.begin(attachments []GLRenderAttachment) GLRenderPass {
 		return GLRenderPass{
 			attachments: attachments
@@ -265,18 +388,52 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	}
 
 	pub fn (mut self GLRenderPass) step(s GLRenderStep) {
-		if s.draw.instance_count == 0 {
+		mut pipeline := s.pipeline
+		mut uniforms := GLBuffer{}
+		mut has_uniforms := false
+		if u := s.uniforms {
+			uniforms = u
+			has_uniforms = true
+		}
+		buf_ptr := if s.buffers.len > 0 { s.buffers.data } else { unsafe { nil } }
+		tex_ptr := if s.textures.len > 0 { s.textures.data } else { unsafe { nil } }
+		smp_ptr := if s.samplers.len > 0 { s.samplers.data } else { unsafe { nil } }
+		self.exec_step(mut &pipeline, uniforms, has_uniforms, buf_ptr, s.buffers.len, tex_ptr,
+			s.textures.len, smp_ptr, s.samplers.len, s.draw)
+	}
+
+	pub fn (mut self GLRenderPass) step_fast(mut s GLRenderStepFast) {
+		if s.pipeline == unsafe { nil } {
 			return
 		}
-		if s.pipeline.program == 0 || s.pipeline.vao == 0 {
+		buf_ptr := if s.buffer_count > 0 { &s.buffers[0] } else { unsafe { nil } }
+		tex_ptr := if s.texture_count > 0 { &s.textures[0] } else { unsafe { nil } }
+		smp_ptr := if s.sampler_count > 0 { &s.samplers[0] } else { unsafe { nil } }
+		self.exec_step(mut s.pipeline, s.uniforms, s.has_uniforms, buf_ptr, int(s.buffer_count),
+			tex_ptr, int(s.texture_count), smp_ptr, int(s.sampler_count), s.draw)
+	}
+
+	fn (mut self GLRenderPass) exec_step(mut pipeline &GLPipeline, uniforms GLBuffer, has_uniforms bool, buffers_ptr &GLBuffer, buffers_len int, textures_ptr &GLTexture, textures_len int, samplers_ptr &GLSampler, samplers_len int, draw GLDraw) {
+		if draw.instance_count == 0 {
+			return
+		}
+		if pipeline.program == 0 || pipeline.vao == 0 {
 			return
 		}
 
-		gg_draw := $if linux && !renderer_metal ? && !vinix ? { self.apply_gg_pipeline(s) } $else { false }
+		gg_draw := $if linux && !renderer_metal ? && !vinix ? && !renderer_software ? {
+			if draw.vertex_count <= max_i32 && draw.instance_count <= max_i32 {
+				self.apply_gg_pipeline_raw(pipeline, draw.primitive)
+			} else {
+				false
+			}
+		} $else {
+			false
+		}
 		mut program_binding := ?opengl.ProgramBinding(none)
 		if !gg_draw {
 			self.gg_needs_reset = true
-			program := opengl.Program{ id: s.pipeline.program }
+			program := opengl.Program{ id: pipeline.program }
 			program_binding = program.use() or { return }
 		}
 		defer {
@@ -286,7 +443,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		}
 
 		vao := opengl.VertexArray{
-			id: s.pipeline.vao
+			id: pipeline.vao
 		}
 		vaobind := vao.bind() or { return }
 		defer {
@@ -307,10 +464,10 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 					framebuffer = fbo.bind(.framebuffer) or { return }
 				}
 				GLTexture {
-					if s.pipeline.fbo == 0 {
+					if pipeline.fbo == 0 {
 						return
 					}
-					fbo := opengl.Framebuffer{ id: s.pipeline.fbo }
+					fbo := opengl.Framebuffer{ id: pipeline.fbo }
 					binding := fbo.bind(.framebuffer) or { return }
 					framebuffer = binding
 					binding.texture_2d(.color0, attachment.target.target, opengl.Texture{
@@ -326,30 +483,48 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			}
 		}
 
-		if uniforms := s.uniforms {
+		if has_uniforms {
 			opengl.Buffer{
 				id: uniforms.id
 			}.bind_base(.uniform, 1) or { return }
 		}
 
-		if s.buffers.len > 0 {
-			first := s.buffers[0]
+		if buffers_len > 0 && buffers_ptr != unsafe { nil } {
+			first := unsafe { buffers_ptr[0] }
 			if first.id != 0 {
-				vaobind.bind_vertex_buffer(0, first.id, 0, int(s.pipeline.stride)) or { return }
+				if pipeline.tier == .gl43 {
+					vaobind.bind_vertex_buffer(0, first.id, 0, int(pipeline.stride)) or { return }
+				} else if first.id != pipeline.last_vbo && pipeline.attributes.len > 0 {
+					vbo_bind := opengl.Buffer{ id: first.id }.bind(.array) or { return }
+					configure_gl33_vertex_attributes(vbo_bind, pipeline.attributes,
+						pipeline.stride, pipeline.step_function) or {
+						vbo_bind.unbind()
+						return
+					}
+					vbo_bind.unbind()
+					pipeline.last_vbo = first.id
+				}
 			}
-			for i in 1 .. s.buffers.len {
-				buffer := s.buffers[i]
+			for i in 1 .. buffers_len {
+				buffer := unsafe { buffers_ptr[i] }
 				if buffer.id == 0 {
 					continue
 				}
-
-				opengl.Buffer{
-					id: buffer.id
-				}.bind_base(.storage, u32(i)) or { return }
+				if pipeline.tier == .gl43 {
+					opengl.Buffer{
+						id: buffer.id
+					}.bind_base(.storage, u32(i)) or { return }
+				} else if buffer.tbo_texture != 0 {
+					opengl.texture_active(u32(1 + i)) or { return }
+					opengl.Texture{
+						id: buffer.tbo_texture
+					}.bind(.buffer) or { return }
+				}
 			}
 		}
 
-		for i, texture in s.textures {
+		for i in 0 .. textures_len {
+			texture := unsafe { textures_ptr[i] }
 			if texture.id == 0 {
 				continue
 			}
@@ -360,7 +535,8 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			}.bind(texture.target) or { return }
 		}
 
-		for i, sampler in s.samplers {
+		for i in 0 .. samplers_len {
+			sampler := unsafe { samplers_ptr[i] }
 			if sampler.id == 0 {
 				continue
 			}
@@ -371,21 +547,21 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		}
 
 		if gg_draw {
-			gfx.draw(0, int(s.draw.vertex_count), int(s.draw.instance_count))
+			gfx.draw(0, int(draw.vertex_count), int(draw.instance_count))
 		} else {
-			if s.pipeline.blending_enabled {
+			if pipeline.blending_enabled {
 				opengl.enable(opengl.gl_blend) or { return }
 				opengl.blend_func(opengl.gl_one, opengl.gl_one_minus_src_alpha) or { return }
 			} else {
 				opengl.disable(opengl.gl_blend) or { return }
 			}
-			opengl.draw_arrays_instanced(s.draw.primitive, 0, int(s.draw.vertex_count), int(s.draw.instance_count)) or { return }
+			opengl.draw_arrays_instanced(draw.primitive, 0, int(draw.vertex_count), int(draw.instance_count)) or { return }
 		}
 		self.step_number++
 	}
 
 	pub fn (mut self GLRenderPass) complete() {
-		$if linux && !renderer_metal ? && !vinix ? {
+		$if linux && !renderer_metal ? && !vinix ? && !renderer_software ? {
 			if self.gg_scope != unsafe { nil } {
 				C.witty_gg_gl_end_pass(self.gg_scope)
 				self.gg_scope = unsafe { nil }
@@ -405,7 +581,11 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		vao              u32
 		stride           uint
 		blending_enabled bool = true
+		tier             opengl.GLShaderTier = .gl43
+		last_vbo         u32
 	mut:
+		attributes      []GLVertexAttribute
+		step_function   GLVertexStepFunction = .per_vertex
 		vertex_source   string
 		fragment_source string
 	}
@@ -445,6 +625,12 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	}
 
 	pub fn GLPipeline.init(opts GLPipelineOptions) !GLPipeline {
+		tier := opengl.select_shader_tier(opengl.capabilities())
+		effective := if tier == .unsupported { opengl.GLShaderTier.gl43 } else { tier }
+		return GLPipeline.init_with_tier(opts, effective)
+	}
+
+	pub fn GLPipeline.init_with_tier(opts GLPipelineOptions, tier opengl.GLShaderTier) !GLPipeline {
 		program := opengl.Program.create_vf(opts.vertex_source, opts.fragment_source)!
 		program_binding := program.use() or {
 			program.destroy()
@@ -453,6 +639,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		defer {
 			program_binding.unbind()
 		}
+		configure_gl_program_bindings(program)
 		fbo := opengl.Framebuffer.create() or {
 			program.destroy()
 			return err
@@ -479,11 +666,13 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		defer {
 			vao_binding.unbind()
 		}
-		configure_gl_vertex_attributes(vao_binding, opts.attributes, opts.step_function) or {
-			vao.destroy()
-			fbo.destroy()
-			program.destroy()
-			return err
+		if tier == .gl43 {
+			configure_gl_vertex_attributes(vao_binding, opts.attributes, opts.step_function) or {
+				vao.destroy()
+				fbo.destroy()
+				program.destroy()
+				return err
+			}
 		}
 		return GLPipeline{
 			program:          program.id
@@ -491,8 +680,63 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			fbo:              fbo.id
 			stride:           opts.stride
 			blending_enabled: opts.blending_enabled
+			tier:             tier
+			attributes:       opts.attributes
+			step_function:    opts.step_function
 			vertex_source:    opts.vertex_source
 			fragment_source:  opts.fragment_source
+		}
+	}
+
+	pub fn configure_gl_program_bindings(program opengl.Program) {
+		program.bind_uniform_block('Globals', 1) or {}
+		program.set_uniform_if_present('atlas_grayscale', 0) or {}
+		program.set_uniform_if_present('atlas_color', 1) or {}
+		program.set_uniform_if_present('bg_cells', 2) or {}
+		program.set_uniform_if_present('image', 0) or {}
+		program.set_uniform_if_present('iChannel0', 0) or {}
+	}
+
+	fn configure_gl33_vertex_attributes(binding opengl.BufferBinding, attributes []GLVertexAttribute, stride uint, step_function GLVertexStepFunction) ! {
+		divisor := match step_function {
+			.per_vertex { u32(0) }
+			.per_instance { u32(1) }
+			.constant { u32(0) }
+		}
+		for i, attribute in attributes {
+			index := u32(i)
+			binding.enable_attrib_array(index)!
+			match attribute.scalar_type {
+				.u8_ {
+					binding.attribute_i_advanced(index, int(attribute.count), opengl.gl_unsigned_byte,
+						int(stride), uint(attribute.offset))!
+				}
+				.u16_ {
+					binding.attribute_i_advanced(index, int(attribute.count), opengl.gl_unsigned_short,
+						int(stride), uint(attribute.offset))!
+				}
+				.u32_ {
+					binding.attribute_i_advanced(index, int(attribute.count), opengl.gl_unsigned_int,
+						int(stride), uint(attribute.offset))!
+				}
+				.i8_ {
+					binding.attribute_i_advanced(index, int(attribute.count), opengl.gl_byte,
+						int(stride), uint(attribute.offset))!
+				}
+				.i16_ {
+					binding.attribute_i_advanced(index, int(attribute.count), opengl.gl_short,
+						int(stride), uint(attribute.offset))!
+				}
+				.i32_ {
+					binding.attribute_i_advanced(index, int(attribute.count), opengl.gl_int,
+						int(stride), uint(attribute.offset))!
+				}
+				.f32_, .f64_ {
+					binding.attribute_advanced(index, int(attribute.count), opengl.gl_float,
+						false, int(stride), uint(attribute.offset))!
+				}
+			}
+			binding.attribute_divisor(index, divisor)!
 		}
 	}
 
@@ -778,14 +1022,15 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	// ============================================================
 
 	// GLFrameState owns every OpenGL resource whose contents can change while a
-	// frame is being assembled. OpenGL completes synchronously, so its swap chain
-	// contains one of these states, matching renderer/opengl/Frame.zig.
+	// frame is being assembled. Double-buffering with GLsync fences allows async
+	// GPU execution without stalling the CPU on glFinish().
 	pub struct GLFrameState {
 	pub mut:
 		uniforms                 GLBuffer
 		cells                    GLBuffer
 		cells_bg                 GLBuffer
 		bg_image_buffer          GLBuffer
+		image_vertex_buffer      GLBuffer
 		grayscale                GLTexture
 		grayscale_modified       uint
 		color                    GLTexture
@@ -794,6 +1039,8 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		target_config_modified   uint
 		bg_image_buffer_modified uint
 		custom_shader_state      ?GLCustomShaderState
+		fence                    opengl.Sync
+		cells_staging            []u8
 	}
 
 	pub fn GLFrameState.init(api &OpenGLAPI, custom_shaders bool) !GLFrameState {
@@ -807,7 +1054,22 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			uniforms.deinit()
 			return err
 		}
+		if api.tier == .gl33 {
+			cells_bg.init_tbo(.r32ui) or {
+				cells_bg.deinit()
+				cells.deinit()
+				uniforms.deinit()
+				return err
+			}
+		}
 		mut bg_image_buffer := GLBuffer.init(api.bg_image_buffer_options(), uint($sizeof(BgImageBuffer))) or {
+			cells_bg.deinit()
+			cells.deinit()
+			uniforms.deinit()
+			return err
+		}
+		mut image_vertex_buffer := GLBuffer.init(api.image_buffer_options(), uint($sizeof(ImageVertex))) or {
+			bg_image_buffer.deinit()
 			cells_bg.deinit()
 			cells.deinit()
 			uniforms.deinit()
@@ -816,6 +1078,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		mut grayscale := GLTexture.init(api.atlas_texture_options(.grayscale)!, 1, 1, [
 			u8(0),
 		]) or {
+			image_vertex_buffer.deinit()
 			bg_image_buffer.deinit()
 			cells_bg.deinit()
 			cells.deinit()
@@ -824,6 +1087,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		}
 		mut color := GLTexture.init(api.atlas_texture_options(.bgra)!, 1, 1, [u8(0), 0, 0, 0]) or {
 			grayscale.deinit()
+			image_vertex_buffer.deinit()
 			bg_image_buffer.deinit()
 			cells_bg.deinit()
 			cells.deinit()
@@ -834,6 +1098,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			GLCustomShaderState.init(api) or {
 				color.deinit()
 				grayscale.deinit()
+				image_vertex_buffer.deinit()
 				bg_image_buffer.deinit()
 				cells_bg.deinit()
 				cells.deinit()
@@ -849,6 +1114,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			}
 			color.deinit()
 			grayscale.deinit()
+			image_vertex_buffer.deinit()
 			bg_image_buffer.deinit()
 			cells_bg.deinit()
 			cells.deinit()
@@ -860,6 +1126,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			cells:               cells
 			cells_bg:            cells_bg
 			bg_image_buffer:     bg_image_buffer
+			image_vertex_buffer: image_vertex_buffer
 			grayscale:           grayscale
 			color:               color
 			target:              target
@@ -868,6 +1135,8 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	}
 
 	pub fn (mut self GLFrameState) deinit() {
+		self.fence.destroy()
+		self.cells_staging = []u8{}
 		self.target.deinit()
 		self.uniforms.deinit()
 		self.cells.deinit()
@@ -875,6 +1144,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		self.grayscale.deinit()
 		self.color.deinit()
 		self.bg_image_buffer.deinit()
+		self.image_vertex_buffer.deinit()
 		if mut state := self.custom_shader_state {
 			state.deinit()
 		}
@@ -1023,35 +1293,45 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		image          GLPipeline
 		bg_image       GLPipeline
 		post_pipelines []GLPipeline
+		tier           opengl.GLShaderTier = .gl43
 		defunct        bool
 	}
 
 	pub fn GLShaders.init(custom_shaders []string) !GLShaders {
-		mut shaders := GLShaders{}
-		shaders.bg_color = gl_builtin_pipeline(gl_full_screen_vertex_shader, gl_bg_color_fragment_shader_raw, [], 0, .per_vertex, false) or {
+		detected := opengl.select_shader_tier(opengl.capabilities())
+		tier := if detected == .unsupported { opengl.GLShaderTier.gl43 } else { detected }
+		return GLShaders.init_with_tier(custom_shaders, tier)
+	}
+
+	pub fn GLShaders.init_with_tier(custom_shaders []string, tier opengl.GLShaderTier) !GLShaders {
+		effective := if tier == .unsupported { opengl.GLShaderTier.gl33 } else { tier }
+		mut shaders := GLShaders{
+			tier: effective
+		}
+		shaders.bg_color = gl_builtin_pipeline(gl_full_screen_vertex_shader, gl_bg_color_fragment_shader_raw, [], 0, .per_vertex, false, effective) or {
 			return err
 		}
-		shaders.cell_bg = gl_builtin_pipeline(gl_full_screen_vertex_shader, gl_cell_bg_fragment_shader_raw, [], 0, .per_vertex, true) or {
+		shaders.cell_bg = gl_builtin_pipeline(gl_full_screen_vertex_shader, gl_cell_bg_fragment_shader_raw, [], 0, .per_vertex, true, effective) or {
 			shaders.deinit()
 			return err
 		}
-		shaders.cell_text = gl_builtin_pipeline(gl_cell_text_vertex_shader_raw, gl_cell_text_fragment_shader_raw, gl_text_cell_attributes(), uint($sizeof(CellText)), .per_instance, true) or {
+		shaders.cell_text = gl_builtin_pipeline(gl_cell_text_vertex_shader_raw, gl_cell_text_fragment_shader_raw, gl_text_cell_attributes(), uint($sizeof(CellText)), .per_instance, true, effective) or {
 			shaders.deinit()
 			return err
 		}
-		shaders.image = gl_builtin_pipeline(gl_image_vertex_shader_raw, gl_image_fragment_shader_raw, gl_image_attributes(), uint($sizeof(ImageVertex)), .per_instance, true) or {
+		shaders.image = gl_builtin_pipeline(gl_image_vertex_shader_raw, gl_image_fragment_shader_raw, gl_image_attributes(), uint($sizeof(ImageVertex)), .per_instance, true, effective) or {
 			shaders.deinit()
 			return err
 		}
-		shaders.bg_image = gl_builtin_pipeline(gl_bg_image_vertex_shader_raw, gl_bg_image_fragment_shader_raw, gl_bg_image_attributes(), uint($sizeof(BgImageBuffer)), .per_instance, true) or {
+		shaders.bg_image = gl_builtin_pipeline(gl_bg_image_vertex_shader_raw, gl_bg_image_fragment_shader_raw, gl_bg_image_attributes(), uint($sizeof(BgImageBuffer)), .per_instance, true, effective) or {
 			shaders.deinit()
 			return err
 		}
 		for source in custom_shaders {
-			pipeline := GLPipeline.init(GLPipelineOptions{
+			pipeline := GLPipeline.init_with_tier(GLPipelineOptions{
 				vertex_source:   gl_full_screen_vertex_shader
 				fragment_source: source
-			}) or {
+			}, effective) or {
 				for mut initialized in shaders.post_pipelines {
 					initialized.deinit()
 				}
@@ -1091,19 +1371,27 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	const gl_bg_image_vertex_shader_raw = $embed_file('shaders/glsl/bg_image.v.glsl').to_string()
 	const gl_bg_image_fragment_shader_raw = $embed_file('shaders/glsl/bg_image.f.glsl').to_string()
 
-	fn expand_gl_shader(source string) string {
-		return source.replace('#include "common.glsl"', gl_common_shader)
+	pub fn expand_gl_shader_for_tier(source string, tier opengl.GLShaderTier) string {
+		expanded := source.replace('#include "common.glsl"', gl_common_shader)
+		if tier == .gl43 {
+			return expanded.replace('#version 330 core', '#version 430 core\n#define WITTY_GL_430 1')
+		}
+		return expanded
 	}
 
-	fn gl_builtin_pipeline(vertex_source string, fragment_source string, attributes []GLVertexAttribute, stride uint, step_function GLVertexStepFunction, blending_enabled bool) !GLPipeline {
-		return GLPipeline.init(GLPipelineOptions{
-			vertex_source:    expand_gl_shader(vertex_source)
-			fragment_source:  expand_gl_shader(fragment_source)
+	fn expand_gl_shader(source string) string {
+		return expand_gl_shader_for_tier(source, .gl33)
+	}
+
+	fn gl_builtin_pipeline(vertex_source string, fragment_source string, attributes []GLVertexAttribute, stride uint, step_function GLVertexStepFunction, blending_enabled bool, tier opengl.GLShaderTier) !GLPipeline {
+		return GLPipeline.init_with_tier(GLPipelineOptions{
+			vertex_source:    expand_gl_shader_for_tier(vertex_source, tier)
+			fragment_source:  expand_gl_shader_for_tier(fragment_source, tier)
 			attributes:       attributes
 			stride:           stride
 			step_function:    step_function
 			blending_enabled: blending_enabled
-		})
+		}, tier)
 	}
 
 	fn gl_text_cell_attributes() []GLVertexAttribute {

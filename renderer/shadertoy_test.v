@@ -70,6 +70,9 @@ fn test_shader_conversion_uses_linked_native_compilers_without_path_tools() {
 	assert spv.len > 4 && spv.len % 4 == 0
 	assert spv[..4] == [u8(3), 2, 35, 7]
 	assert glsl_from_spv(spv)!.contains('#version 430')
+	glsl330 := glsl_from_spv_version(spv, 330)!
+	assert glsl330.contains('#version 330')
+	assert !glsl330.contains('layout(binding')
 	assert msl_from_spv(spv)!.contains('metal_stdlib')
 }
 

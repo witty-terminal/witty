@@ -28,7 +28,11 @@ typedef struct {
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __clang__
 typedef float witty_raster_color __attribute__((ext_vector_type(4)));
+#else
+typedef float witty_raster_color __attribute__((vector_size(16)));
+#endif
 
 typedef struct {
     uint32_t pos[2], size[2];
@@ -255,6 +259,16 @@ static inline void witty_window_raster_overlay(const witty_raster_frame *frame, 
             }
             if (inside) row[x] = color;
         }
+    }
+}
+
+static inline void witty_window_raster_bgra_to_rgba(const uint32_t *bgra, uint8_t *rgba, size_t pixel_count) {
+    for (size_t i = 0; i < pixel_count; ++i) {
+        const uint32_t p = bgra[i];
+        rgba[i * 4 + 0] = (uint8_t)((p >> 16) & 0xff);
+        rgba[i * 4 + 1] = (uint8_t)((p >> 8) & 0xff);
+        rgba[i * 4 + 2] = (uint8_t)(p & 0xff);
+        rgba[i * 4 + 3] = (uint8_t)((p >> 24) & 0xff);
     }
 }
 

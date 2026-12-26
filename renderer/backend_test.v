@@ -14,7 +14,21 @@ fn test_backend_storage_and_default() {
 // renderer.zig instantiates GenericRenderer with the configured API rather than
 // the OS default. Assignment checks all four associated aliases together.
 fn test_selected_graphics_api_aliases() {
-	$if renderer_opengl ?|| ( !renderer_metal ?&& !macos && !ios ) {
+	$if vinix ? || renderer_software ? {
+		assert Backend.selected_() == .software
+		mut api := unsafe { &GraphicsAPI(nil) }
+		api = unsafe { &SoftwareAPI(nil) }
+		mut shaders := unsafe { &GraphicsShaders(nil) }
+		shaders = unsafe { &SoftwareResources(nil) }
+		mut frame := unsafe { &GraphicsFrameState(nil) }
+		frame = unsafe { &SoftwareResources(nil) }
+		mut texture := unsafe { &GraphicsTexture(nil) }
+		texture = unsafe { &SoftwareResources(nil) }
+		assert sizeof(GraphicsAPI) == sizeof(SoftwareAPI)
+		assert sizeof(GraphicsShaders) == sizeof(SoftwareResources)
+		assert sizeof(GraphicsFrameState) == sizeof(SoftwareResources)
+		assert sizeof(GraphicsTexture) == sizeof(SoftwareResources)
+	} $else $if renderer_opengl ?|| ( !renderer_metal ?&& !macos && !ios ) {
 		mut api := unsafe { &GraphicsAPI(nil) }
 		api = unsafe { &OpenGLAPI(nil) }
 		mut shaders := unsafe { &GraphicsShaders(nil) }

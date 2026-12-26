@@ -1,6 +1,6 @@
 module renderer
 
-$if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	import opengl
 	import sokol.gfx
 	import sokol.memory
@@ -9,6 +9,8 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		primitive opengl.Primitive
 		format    gfx.PixelFormat
 		pipeline  gfx.Pipeline
+	mut:
+		bindings_configured bool
 	}
 
 	struct GGOpenGLContext {
@@ -20,7 +22,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	}
 }
 
-$if linux && !renderer_metal ? && !vinix ? {
+$if linux && !renderer_metal ? && !vinix ? && !renderer_software ? {
 	#include "@VMODROOT/renderer/gg_opengl.h"
 
 	fn C.witty_gg_gl_current_context() voidptr
@@ -101,21 +103,20 @@ $if linux && !renderer_metal ? && !vinix ? {
 		return scope, color_format
 	}
 
-	fn (mut api OpenGLAPI) gg_pipeline(step GLRenderStep, format gfx.PixelFormat) gfx.Pipeline {
-		native := step.pipeline
-		for cached in api.gg.pipelines {
-			if cached.program == native.program && cached.primitive == step.draw.primitive
+	fn (mut api OpenGLAPI) gg_pipeline_index(native GLPipeline, step_primitive opengl.Primitive, format gfx.PixelFormat) int {
+		for i, cached in api.gg.pipelines {
+			if cached.program == native.program && cached.primitive == step_primitive
 				&& cached.format == format {
-				return cached.pipeline
+				return i
 			}
 		}
-		primitive := match step.draw.primitive {
+		primitive := match step_primitive {
 			.triangle { gfx.PrimitiveType.triangles }
 			.triangle_strip { .triangle_strip }
-			else { return gfx.Pipeline{} }
+			else { return -1 }
 		}
 		if native.vertex_source == '' || native.fragment_source == '' {
-			return gfx.Pipeline{}
+			return -1
 		}
 		mut source := gfx.ShaderDesc{}
 		source.vs.source = &char(native.vertex_source.str)
@@ -147,19 +148,22 @@ $if linux && !renderer_metal ? && !vinix ? {
 		}
 		api.gg.pipelines << GGOpenGLPipeline{
 			program:   native.program
-			primitive: step.draw.primitive
+			primitive: step_primitive
 			format:    format
 			pipeline:  pipeline
 		}
-		return pipeline
+		return api.gg.pipelines.len - 1
 	}
 
-	fn (mut pass GLRenderPass) apply_gg_pipeline(step GLRenderStep) bool {
-		if pass.gg_scope == unsafe { nil } || step.draw.vertex_count > max_i32
-			|| step.draw.instance_count > max_i32 {
+	fn (mut pass GLRenderPass) apply_gg_pipeline_raw(native GLPipeline, primitive opengl.Primitive) bool {
+		if pass.gg_scope == unsafe { nil } || pass.gg_api == unsafe { nil } {
 			return false
 		}
-		pipeline := pass.gg_api.gg_pipeline(step, pass.gg_format)
+		idx := pass.gg_api.gg_pipeline_index(native, primitive, pass.gg_format)
+		if idx < 0 {
+			return false
+		}
+		pipeline := pass.gg_api.gg.pipelines[idx].pipeline
 		if pipeline.id == 0 {
 			return false
 		}
@@ -168,6 +172,13 @@ $if linux && !renderer_metal ? && !vinix ? {
 			pass.gg_needs_reset = false
 		}
 		gfx.apply_pipeline(pipeline)
+		if !pass.gg_api.gg.pipelines[idx].bindings_configured {
+			prog_id := opengl.current_program_id()
+			if prog_id != 0 {
+				configure_gl_program_bindings(opengl.Program{ id: prog_id })
+			}
+			pass.gg_api.gg.pipelines[idx].bindings_configured = true
+		}
 		// Witty's existing VAO and GLSL buffer and sampler slots describe
 		// the packed cells, rectangle glyph atlases and uniform blocks.
 		gfx.apply_bindings(&gfx.Bindings{})
