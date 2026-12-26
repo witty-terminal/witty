@@ -108,7 +108,7 @@ fn struct_field_bytes(data voidptr, length int) []u8 {
 
 pub fn take_struct_foreign[T](mut reader ReadStream) !T {
 	bytes := reader.take(int(sizeof(T)))!
-	mut result := T{}
+	mut result := $zero(T)
 	unsafe { vmemcpy(&result, bytes.data, sizeof(T)) }
 	swap_struct_field_bytes(mut result)!
 	return result
@@ -130,7 +130,7 @@ pub fn take_struct[T, E](mut reader ReadStream, endian E) !T {
 	} $else {
 		$compile_error('take_struct requires BigEndian or LittleEndian')
 	}
-	return T{}
+	return $zero(T)
 }
 
 fn check_struct_byte_array[B](value B) {

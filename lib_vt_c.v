@@ -26,7 +26,7 @@ fn ghostty_key_event_new_export(allocator &lib_allocator.Allocator, out &voidptr
 	if isnil(out) {
 		return .invalid_value
 	}
-	status, event := terminal_c.key_event_new_alloc(lib_vt_allocator(allocator))
+	status, event := unsafe { terminal_c.key_event_new_alloc(lib_vt_allocator(allocator)) }
 	unsafe {
 		*out = voidptr(event)
 	}
@@ -141,7 +141,7 @@ fn ghostty_key_encoder_new_export(allocator &lib_allocator.Allocator, out &voidp
 	if isnil(out) {
 		return .invalid_value
 	}
-	status, encoder := terminal_c.key_encoder_new_alloc(lib_vt_allocator(allocator))
+	status, encoder := unsafe { terminal_c.key_encoder_new_alloc(lib_vt_allocator(allocator)) }
 	unsafe {
 		*out = voidptr(encoder)
 	}
@@ -203,7 +203,7 @@ fn ghostty_osc_new_export(allocator &lib_allocator.Allocator, out &voidptr) term
 	if isnil(out) {
 		return .invalid_value
 	}
-	status, parser := terminal_c.osc_new_alloc(lib_vt_allocator(allocator))
+	status, parser := unsafe { terminal_c.osc_new_alloc(lib_vt_allocator(allocator)) }
 	unsafe {
 		*out = voidptr(parser)
 	}
@@ -287,7 +287,7 @@ fn ghostty_sgr_new_export(allocator &lib_allocator.Allocator, out &voidptr) term
 	if isnil(out) {
 		return .invalid_value
 	}
-	status, parser := terminal_c.sgr_new_alloc(lib_vt_allocator(allocator))
+	status, parser := unsafe { terminal_c.sgr_new_alloc(lib_vt_allocator(allocator)) }
 	unsafe {
 		*out = voidptr(parser)
 	}

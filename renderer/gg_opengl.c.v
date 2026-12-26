@@ -29,6 +29,7 @@ $if linux && !renderer_metal ? && !vinix ? {
 	fn C.witty_gg_gl_begin_pass(state voidptr, pass &gfx.Pass) voidptr
 	fn C.witty_gg_gl_end_pass(scope voidptr)
 	fn C.witty_gg_gl_commit(state voidptr)
+	fn C.witty_gg_gl_save_ui_state()
 	fn C.witty_gg_gl_restore_ui_state()
 
 	// Terminal rendering and UI share a GL context but use separate GFX state.

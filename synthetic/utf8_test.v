@@ -11,7 +11,7 @@ fn test_utf8_length_storage() {
 
 fn test_utf8_generator_fills_valid_buffer() {
 	mut rng := rand.new_default(seed_: [u32(0), 0])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut value := Utf8.init(rng)
 	value.min_len = 256
 	value.max_len = 256
@@ -22,7 +22,7 @@ fn test_utf8_generator_fills_valid_buffer() {
 
 fn test_utf8_generator_respects_encoding_length_weights() {
 	mut rng := rand.new_default(seed_: [u32(42), 0])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut value := Utf8.init(rng)
 	value.min_len = 64
 	value.max_len = 64
@@ -35,7 +35,7 @@ fn test_utf8_generator_respects_encoding_length_weights() {
 
 fn test_utf8_generator_uses_smaller_sequence_for_remaining_bytes() {
 	mut rng := rand.new_default(seed_: [u32(7), 0])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut value := Utf8.init(rng)
 	value.min_len = 7
 	value.max_len = 7
@@ -48,7 +48,7 @@ fn test_utf8_generator_uses_smaller_sequence_for_remaining_bytes() {
 
 fn test_utf8_generator_allows_zero_length_output() {
 	mut rng := rand.new_default(seed_: [u32(9), 0])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut value := Utf8.init(rng)
 	assert value.next(0)! == []u8{}
 	value.min_len = 0
@@ -58,7 +58,7 @@ fn test_utf8_generator_allows_zero_length_output() {
 
 fn test_utf8_generator_retains_source_pointer_semantics() {
 	mut rng := rand.new_default(seed_: [u32(10), 0])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut value := Utf8.init(rng)
 	value.min_len = 1
 	value.max_len = 1
@@ -70,7 +70,7 @@ fn test_utf8_generator_retains_source_pointer_semantics() {
 
 fn test_utf8_generator_preserves_pointer_width_limits() {
 	mut rng := rand.new_default(seed_: [u32(8), 0])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut value := Utf8.init(rng)
 	assert value.max_len == ~uint(0)
 	value.min_len = uint(2147483647) + 1

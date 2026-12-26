@@ -47,22 +47,22 @@ fn test_c_api_objects_use_supplied_allocator() {
 		vtable: &vtable
 	}
 
-	event_status, mut event := key_event_new_alloc(&allocator)
+	event_status, mut event := unsafe { key_event_new_alloc(&allocator) }
 	assert event_status == .success
 	assert !isnil(event)
 	key_event_free(mut event)
 
-	encoder_status, mut encoder := key_encoder_new_alloc(&allocator)
+	encoder_status, mut encoder := unsafe { key_encoder_new_alloc(&allocator) }
 	assert encoder_status == .success
 	assert !isnil(encoder)
 	key_encoder_free(mut encoder)
 
-	osc_status, mut osc_parser := osc_new_alloc(&allocator)
+	osc_status, mut osc_parser := unsafe { osc_new_alloc(&allocator) }
 	assert osc_status == .success
 	assert !isnil(osc_parser)
 	osc_free_alloc(mut osc_parser)
 
-	sgr_status, mut sgr_parser := sgr_new_alloc(&allocator)
+	sgr_status, mut sgr_parser := unsafe { sgr_new_alloc(&allocator) }
 	assert sgr_status == .success
 	assert !isnil(sgr_parser)
 	assert sgr_parser.set_params([u16(1)], none) == .success

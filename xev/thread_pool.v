@@ -504,8 +504,7 @@ fn ThreadPoolThread.run(mut thread_pool ThreadPool) {
 // Spurious reports of dequeue() returning empty are allowed.
 fn (mut self ThreadPoolThread) pop(mut thread_pool ThreadPool) ?ThreadPoolNodeBufferStole {
 	// Check our local buffer first
-	node := self.run_buffer.pop()
-	if !isnil(node) {
+	if node := self.run_buffer.pop() {
 		return ThreadPoolNodeBufferStole{
 			node:   node
 			pushed: false
@@ -739,7 +738,7 @@ fn (mut self ThreadPoolNodeQueue) release_consumer(consumer &ThreadPoolNode) {
 	assert stack & remove != 0
 }
 
-fn (mut self ThreadPoolNodeQueue) pop(consumer_ref &&ThreadPoolNode) &ThreadPoolNode {
+fn (mut self ThreadPoolNodeQueue) pop(consumer_ref &&ThreadPoolNode) ?&ThreadPoolNode {
 	// Check the consumer cache (fast path)
 	cached := unsafe { *consumer_ref }
 	if !isnil(cached) {
@@ -753,7 +752,7 @@ fn (mut self ThreadPoolNodeQueue) pop(consumer_ref &&ThreadPoolNode) &ThreadPool
 	mut stack := self.stack.load(.monotonic)
 	assert stack & thread_pool_node_queue_is_consuming != 0
 	if stack & thread_pool_node_queue_ptr_mask == 0 {
-		return unsafe { nil }
+		return none
 	}
 
 	// Nodes have been pushed to the stack, grab then with an Acquire barrier to see the Node links.
@@ -848,7 +847,7 @@ fn (mut self ThreadPoolNodeBuffer) push(mut list ThreadPoolNodeList) ! {
 	}
 }
 
-fn (mut self ThreadPoolNodeBuffer) pop() &ThreadPoolNode {
+fn (mut self ThreadPoolNodeBuffer) pop() ?&ThreadPoolNode {
 	mut head := self.head.load(.monotonic)
 	tail := self.tail.raw // we're the only thread that can change this
 
@@ -857,7 +856,7 @@ fn (mut self ThreadPoolNodeBuffer) pop() &ThreadPoolNode {
 		size := tail - head
 		assert size <= thread_pool_node_buffer_capacity
 		if size == 0 {
-			return unsafe { nil }
+			return none
 		}
 
 		// Dequeue with an acquire barrier to ensure any writes done to the Node
@@ -866,7 +865,7 @@ fn (mut self ThreadPoolNodeBuffer) pop() &ThreadPoolNode {
 			return self.array[head % thread_pool_node_buffer_capacity].raw
 		}
 	}
-	return unsafe { nil }
+	return none
 }
 
 struct ThreadPoolNodeBufferStole {
@@ -891,24 +890,20 @@ fn (mut self ThreadPoolNodeBuffer) consume(mut queue ThreadPoolNodeQueue) ?Threa
 	// Atomic stores to the array as steal() threads may be atomically reading from it.
 	mut pushed := u32(0)
 	for ; pushed < thread_pool_node_buffer_capacity; pushed += 1 {
-		node := queue.pop(&consumer)
-		if isnil(node) {
-			break
-		}
+		node := queue.pop(&consumer) or { break }
 		// (Zig `.unordered` has no C11 equivalent; the next-stronger `.monotonic` is used.)
 		self.array[(tail + pushed) % thread_pool_node_buffer_capacity].store(node, .monotonic)
 	}
 
 	// We will be returning one node that we stole from the queue.
 	// Get an extra, and if that's not possible, take one from our array.
-	mut node := queue.pop(&consumer)
-	if isnil(node) {
+	mut node := queue.pop(&consumer) or {
 		// blk:
 		if pushed == 0 {
 			return none
 		}
 		pushed -= 1
-		node = self.array[(tail + pushed) % thread_pool_node_buffer_capacity].raw
+		self.array[(tail + pushed) % thread_pool_node_buffer_capacity].raw
 	}
 
 	// Update the array tail with the nodes we pushed to it.
