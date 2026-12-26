@@ -82,12 +82,12 @@ mut:
 
 struct U21TestData {
 mut:
-	value ?u32 @[cli_u21]
+	value ?u32 @['cli_u21']
 }
 
 struct AutoStructValue {
 mut:
-	count int @[cli_required]
+	count int @['cli_required']
 	name  string = 'default'
 }
 
@@ -144,7 +144,7 @@ mut:
 struct InternalFieldTestData {
 mut:
 	visible  bool
-	internal bool @[cli_internal]
+	internal bool @['cli_internal']
 }
 
 struct HookTestData {

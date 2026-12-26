@@ -24,7 +24,7 @@ fn test_osc_kind_layout_and_source_order() {
 
 fn test_osc_generator_produces_wrapped_sequences() {
 	mut rng := rand.new_default(seed_: [u32(0xc0ffeeee), 0xeeeeeeee])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut generator := Osc.init(rng)
 	for _ in 0 .. 50 {
 		result := generator.next(256)!
@@ -37,7 +37,7 @@ fn test_osc_generator_produces_wrapped_sequences() {
 
 fn test_osc_generator_valid_output_parses() {
 	mut rng := rand.new_default(seed_: [u32(0xc0ffeeee), 0xeeeeeeee])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut generator := Osc.init(rng)
 	generator.p_valid = 1
 	for _ in 0 .. 50 {
@@ -52,7 +52,7 @@ fn test_osc_generator_valid_output_parses() {
 
 fn test_osc_generator_exact_kind_selection() {
 	mut rng := rand.new_default(seed_: [u32(7), 0])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut generator := Osc.init(rng)
 	for kind in int(OscValidKind.change_window_title) .. int(OscValidKind.iterm2_notification) + 1 {
 		mut weights := [13]f64{}
@@ -69,7 +69,7 @@ fn test_osc_generator_exact_kind_selection() {
 
 fn test_osc_generator_tracks_remaining_payload_space() {
 	mut rng := rand.new_default(seed_: [u32(0xc0ffeeee), 0xeeeeeeee])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut generator := Osc.init(rng)
 	// Ghostty subtracts four bytes for the five-byte "133;A" prefix, so the
 	// prompt form may exceed the nominal limit by exactly one byte.
@@ -85,7 +85,7 @@ fn test_osc_generator_tracks_remaining_payload_space() {
 
 fn test_osc_generator_invalid_output_is_rejected() {
 	mut rng := rand.new_default(seed_: [u32(0xc0ffeeee), 0xeeeeeeee])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut generator := Osc.init(rng)
 	generator.p_valid = 0
 	for _ in 0 .. 50 {
@@ -100,7 +100,7 @@ fn test_osc_generator_invalid_output_is_rejected() {
 
 fn test_osc_conemu_progress_preserves_source_limit_behavior() {
 	mut rng := rand.new_default(seed_: [u32(0), 0])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut generator := Osc.init(rng)
 	mut weights := [13]f64{}
 	weights[int(OscValidKind.conemu_progress)] = 1
@@ -113,7 +113,7 @@ fn test_osc_conemu_progress_preserves_source_limit_behavior() {
 
 fn test_osc_validity_uses_source_comparison() {
 	mut rng := rand.new_default(seed_: [u32(11), 0])
-	defer { rng.free() }
+	defer { unsafe { rng.free() } }
 	mut generator := Osc.init(rng)
 	generator.p_valid = math.nan()
 	assert generator.choose_validity() == .valid

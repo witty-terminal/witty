@@ -124,12 +124,12 @@ pub fn (mut self ArenaAllocator) reset(mode ArenaResetMode) bool {
 	return true
 }
 
-fn (mut self ArenaAllocator) create_node(previous_len uint, minimum_size uint) &ArenaBufNode {
+fn (mut self ArenaAllocator) create_node(previous_len uint, minimum_size uint) ?&ArenaBufNode {
 	actual_min_size := minimum_size + sizeof(ArenaBufNode) + 16
 	big_enough_len := previous_len + actual_min_size
 	len := big_enough_len + big_enough_len / 2
 	ptr := self.child_allocator.alloc_bytes(len, alignment_log[ArenaBufNode](), 0)
-	if isnil(ptr) { return unsafe { nil } }
+	if isnil(ptr) { return none }
 	mut node := unsafe { &ArenaBufNode(ptr) }
 	unsafe {
 		*node = ArenaBufNode{
@@ -146,8 +146,7 @@ fn (mut self ArenaAllocator) create_node(previous_len uint, minimum_size uint) &
 pub fn (mut self ArenaAllocator) alloc_bytes(n uint, alignment u8) voidptr {
 	ptr_align := uint(1) << alignment
 	mut node := self.first
-	if isnil(node) { node = self.create_node(0, n + ptr_align) }
-	if isnil(node) { return unsafe { nil } }
+	if isnil(node) { node = self.create_node(0, n + ptr_align) or { return unsafe { nil } } }
 	for {
 		base := uint(node) + sizeof(ArenaBufNode)
 		capacity := node.data - sizeof(ArenaBufNode)
@@ -169,8 +168,7 @@ pub fn (mut self ArenaAllocator) alloc_bytes(n uint, alignment u8) voidptr {
 			}
 			node.data = bigger_size
 		} else {
-			node = self.create_node(capacity, n + ptr_align)
-			if isnil(node) { return unsafe { nil } }
+			node = self.create_node(capacity, n + ptr_align) or { return unsafe { nil } }
 		}
 	}
 	return unsafe { nil }

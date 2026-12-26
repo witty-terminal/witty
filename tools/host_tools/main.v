@@ -30,7 +30,7 @@ fn main() {
 			action := build_data.detect_action(os.args) or { fail(err) }
 			text := build_data.generate_build_data(action)
 			mut stdout := os.stdout()
-			stdout.write_full_buffer(text.str, uint(text.len)) or { fail(err) }
+			stdout.write_string(text) or { fail(err) }
 		}
 		else {
 			fail(error('unknown host tool ${name}'))

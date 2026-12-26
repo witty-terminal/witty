@@ -5,7 +5,7 @@ import terminal_c
 
 @[export: 'ghostty_wasm_alloc_opaque']
 fn ghostty_wasm_alloc_opaque_export() voidptr {
-	return voidptr(lib_allocator.alloc_opaque())
+	return voidptr(unsafe { lib_allocator.alloc_opaque() })
 }
 
 @[export: 'ghostty_wasm_free_opaque']
@@ -25,7 +25,7 @@ fn ghostty_wasm_free_u8_array_export(raw voidptr, len uint) {
 
 @[export: 'ghostty_wasm_alloc_u16_array']
 fn ghostty_wasm_alloc_u16_array_export(len uint) voidptr {
-	return voidptr(lib_allocator.alloc_u16_array(len))
+	return voidptr(unsafe { lib_allocator.alloc_u16_array(len) })
 }
 
 @[export: 'ghostty_wasm_free_u16_array']
@@ -45,7 +45,7 @@ fn ghostty_wasm_free_u8_export(raw voidptr) {
 
 @[export: 'ghostty_wasm_alloc_usize']
 fn ghostty_wasm_alloc_usize_export() voidptr {
-	return voidptr(lib_allocator.alloc_usize())
+	return voidptr(unsafe { lib_allocator.alloc_usize() })
 }
 
 @[export: 'ghostty_wasm_free_usize']
