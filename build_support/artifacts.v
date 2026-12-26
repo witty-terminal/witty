@@ -541,7 +541,7 @@ fn (d Driver) link_library(object string, output string, deps NativeDeps, vt boo
 			if vt { 'libwitty-vt.0.dylib' } else { os.base(output) }]
 		if vt { command << ['-current_version', '0.1.0', '-compatibility_version', '0.1.0'] }
 	} else if vt && d.cfg.target.os != 'windows' {
-		command << '-Wl,-soname,libwitty-vt.so.0'
+		command << ['-Wl,-soname,libwitty-vt.so.0', '-Wl,--no-undefined']
 	} else if d.cfg.target.os == 'windows' {
 		command << '-Wl,--export-all-symbols'
 	}
