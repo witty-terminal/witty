@@ -685,8 +685,8 @@ pub fn should_include_theme(theme_filter ColorScheme, theme_config configpkg.Con
 // directory). If you're running Ghostty from the source, this is the
 // `zig-out/share/witty/themes` directory.
 //
-// You can also set the `GHOSTTY_RESOURCES_DIR` environment variable to point
-// to the resources directory.
+// You can also set the `WITTY_RESOURCES_DIR` environment variable to point
+// to the resources directory (`GHOSTTY_RESOURCES_DIR` is supported as a legacy fallback).
 //
 // Flags:
 //

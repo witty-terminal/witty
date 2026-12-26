@@ -1450,6 +1450,7 @@ import configpkg
 import apprt
 import datastruct
 import font
+import fontstyle
 import input
 import log
 import math
@@ -1467,6 +1468,7 @@ import ui
 import global_state
 import highlight
 import renderer as rendererpkg
+import security
 import simd
 import termio as termiopkg
 import unicode
@@ -2806,6 +2808,16 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 
 	derived := DerivedConfig.from_config(&resolved)!
 	termio_config := termiopkg.DerivedConfig.init(&resolved)!
+	font_size := if self.font_size_adjusted {
+		self.font_size
+	} else {
+		mut s := self.font_size
+		s.points = derived.original_font_size
+		s
+	}
+	font_changed := self.font_grid == unsafe { nil }
+		|| !derived_font_config_equal(&self.config.font, &derived.font)
+		|| !desired_font_size_equal(self.font_size, font_size)
 	self.config.deinit()
 	self.config = derived
 
@@ -2822,15 +2834,10 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 		log.warn('failed to deactivate key tables err=${err}')
 	}
 
-	// Update font size (preserving manual adjustments)
-	font_size := if self.font_size_adjusted {
-		self.font_size
-	} else {
-		mut s := self.font_size
-		s.points = self.config.original_font_size
-		s
+	// Update font grid only when font configuration or effective font size changed.
+	if font_changed {
+		self.set_font_size(font_size)!
 	}
-	self.set_font_size(font_size)!
 
 	// Notify renderer and IO of config change
 	renderer_message := rendererpkg.RendererMessage.init_change_config(&resolved)!
@@ -2855,6 +2862,93 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 		.config_change,
 		apprt.ActionValue(apprt.ConfigChange{ config: &resolved }),
 	)!
+}
+
+fn desired_font_size_equal(a DesiredSize, b DesiredSize) bool {
+	return a.points == b.points && a.xdpi == b.xdpi && a.ydpi == b.ydpi
+}
+
+fn metrics_modifier_opt_equal(a ?font.MetricsModifier, b ?font.MetricsModifier) bool {
+	av := a or { return b == none }
+	bv := b or { return false }
+	return match av {
+		font.MetricsModifierPercent {
+			bv is font.MetricsModifierPercent && av.value == (bv as font.MetricsModifierPercent).value
+		}
+		font.MetricsModifierAbsolute {
+			bv is font.MetricsModifierAbsolute && av.value == (bv as font.MetricsModifierAbsolute).value
+		}
+	}
+}
+
+fn font_style_equal(a fontstyle.FontStyle, b fontstyle.FontStyle) bool {
+	if a.tag() != b.tag() {
+		return false
+	}
+	return (a.name_value() or { '' }) == (b.name_value() or { '' })
+}
+
+fn font_variations_equal(a []font.Variation, b []font.Variation) bool {
+	if a.len != b.len {
+		return false
+	}
+	for i, item in a {
+		if item.id.value != b[i].id.value || item.value != b[i].value {
+			return false
+		}
+	}
+	return true
+}
+
+fn font_descriptor_equal(a font.Descriptor, b font.Descriptor) bool {
+	return a.family == b.family && a.style == b.style && a.size == b.size
+		&& a.bold == b.bold && a.italic == b.italic && a.monospace == b.monospace
+		&& font_variations_equal(a.variations, b.variations)
+}
+
+fn codepoint_map_equal(a font.CodepointMap, b font.CodepointMap) bool {
+	if a.entries.len != b.entries.len {
+		return false
+	}
+	for i, entry in a.entries {
+		other := b.entries[i]
+		if entry.range[0] != other.range[0] || entry.range[1] != other.range[1]
+			|| !font_descriptor_equal(entry.descriptor, other.descriptor) {
+			return false
+		}
+	}
+	return true
+}
+
+fn derived_font_config_equal(a &font.DerivedConfig, b &font.DerivedConfig) bool {
+	return a.font_family == b.font_family
+		&& a.font_family_bold == b.font_family_bold
+		&& a.font_family_italic == b.font_family_italic
+		&& a.font_family_bold_italic == b.font_family_bold_italic
+		&& font_style_equal(a.font_style, b.font_style)
+		&& font_style_equal(a.font_style_bold, b.font_style_bold)
+		&& font_style_equal(a.font_style_italic, b.font_style_italic)
+		&& font_style_equal(a.font_style_bold_italic, b.font_style_bold_italic)
+		&& font_variations_equal(a.font_variation, b.font_variation)
+		&& font_variations_equal(a.font_variation_bold, b.font_variation_bold)
+		&& font_variations_equal(a.font_variation_italic, b.font_variation_italic)
+		&& font_variations_equal(a.font_variation_bold_italic, b.font_variation_bold_italic)
+		&& codepoint_map_equal(a.font_codepoint_map, b.font_codepoint_map)
+		&& a.font_synthetic_style == b.font_synthetic_style
+		&& metrics_modifier_opt_equal(a.adjust_cell_width, b.adjust_cell_width)
+		&& metrics_modifier_opt_equal(a.adjust_cell_height, b.adjust_cell_height)
+		&& metrics_modifier_opt_equal(a.adjust_font_baseline, b.adjust_font_baseline)
+		&& metrics_modifier_opt_equal(a.adjust_underline_position, b.adjust_underline_position)
+		&& metrics_modifier_opt_equal(a.adjust_underline_thickness, b.adjust_underline_thickness)
+		&& metrics_modifier_opt_equal(a.adjust_strikethrough_position, b.adjust_strikethrough_position)
+		&& metrics_modifier_opt_equal(a.adjust_strikethrough_thickness, b.adjust_strikethrough_thickness)
+		&& metrics_modifier_opt_equal(a.adjust_overline_position, b.adjust_overline_position)
+		&& metrics_modifier_opt_equal(a.adjust_overline_thickness, b.adjust_overline_thickness)
+		&& metrics_modifier_opt_equal(a.adjust_cursor_thickness, b.adjust_cursor_thickness)
+		&& metrics_modifier_opt_equal(a.adjust_cursor_height, b.adjust_cursor_height)
+		&& metrics_modifier_opt_equal(a.adjust_box_thickness, b.adjust_box_thickness)
+		&& metrics_modifier_opt_equal(a.adjust_icon_height, b.adjust_icon_height)
+		&& a.freetype_load_flags == b.freetype_load_flags
 }
 
 // has_selection returns true if the terminal has a selection.
@@ -5962,9 +6056,10 @@ fn (mut self Surface) process_links(pos apprt.CursorPos) !bool {
 				sel:  link.selection
 				trim: false
 			})!
-			// Try resolving as local path first.
+			// Try resolving as local path first, routing through file:// validation.
 			if resolved := self.resolve_path_for_opening(url) {
-				self.open_url(apprt.OpenUrl{ kind: .unknown, url: resolved })!
+				canon := security.canonicalize_path(resolved)!
+				self.open_url(apprt.OpenUrl{ kind: .unknown, url: 'file://${canon}' })!
 			} else {
 				self.open_url(apprt.OpenUrl{ kind: .unknown, url: url })!
 			}
@@ -5982,14 +6077,41 @@ fn (mut self Surface) process_links(pos apprt.CursorPos) !bool {
 }
 
 fn (mut self Surface) open_url(action apprt.OpenUrl) ! {
+	mut safe_action := action
+	if action.kind in [.text, .html] && os.is_abs_path(action.url) && !action.url.starts_with('//') {
+		safe_action = apprt.OpenUrl{
+			kind: action.kind
+			url:  security.canonicalize_path(action.url)!
+		}
+	} else {
+		_ = security.validate_open_uri(action.url, security.UriValidationConfig{
+			allow_file_scheme:     true
+			file_scheme_confirmed: false
+		}) or {
+			if err.msg() == 'file URI requires explicit user confirmation'
+				&& !isnil(self.rt_app) && !isnil(self.rt_app.action_fn) {
+				handled := self.rt_app.perform_action(
+					apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
+					.open_url,
+					apprt.ActionValue(action),
+				)!
+				if !handled {
+					return err
+				}
+				return
+			}
+			return err
+		}
+		safe_action = action
+	}
 	handled := self.rt_app.perform_action(
 		apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
 		.open_url,
-		apprt.ActionValue(action),
+		apprt.ActionValue(safe_action),
 	)!
 	if !handled {
 		log.warn('apprt did not handle open URL action, falling back to default opener')
-		internal_os.open(action.kind, action.url)!
+		internal_os.open(safe_action.kind, safe_action.url.trim_space())!
 	}
 }
 

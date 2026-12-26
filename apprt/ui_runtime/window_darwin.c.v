@@ -15,7 +15,7 @@ fn C.witty_ui_macos_set_display_p3(window voidptr)
 fn C.witty_ui_macos_set_background(window voidptr, color u32, translucent bool, shadow bool)
 fn C.witty_ui_macos_configure_render_targets(window voidptr)
 
-fn identify_window(_ string) {}
+fn identify_window_with_instance(_ string, _ string) {}
 
 fn quit_window() { C.witty_ui_macos_quit() }
 

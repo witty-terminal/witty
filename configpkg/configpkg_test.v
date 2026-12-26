@@ -3771,6 +3771,45 @@ fn test_preferred_xdg_path_uses_new_then_legacy_name() ! {
 	assert preferred_xdg_path()! == new_path
 }
 
+fn test_load_default_files_loads_both_witty_config_and_config_witty_in_order() ! {
+	dir := os.join_path(os.temp_dir(), 'witty-config-both-${os.getpid()}')
+	witty_dir := os.join_path(dir, 'witty')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(witty_dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	old_xdg := os.getenv_opt('XDG_CONFIG_HOME')
+	os.setenv('XDG_CONFIG_HOME', dir, true)
+	defer {
+		if value := old_xdg {
+			os.setenv('XDG_CONFIG_HOME', value, true)
+		} else {
+			os.unsetenv('XDG_CONFIG_HOME')
+		}
+	}
+
+	plain_path := os.join_path(witty_dir, 'config')
+	override_path := os.join_path(witty_dir, 'config.witty')
+
+	// When only $XDG_CONFIG_HOME/witty/config exists, it loads and does not create config.witty.
+	os.write_file(plain_path, 'font-size = 15\nbackground-opacity = 0.85\n')!
+	mut base_only := Config.default_config()
+	base_only.load_default_files()!
+	assert base_only.font_size == 15
+	assert base_only.background_opacity == 0.85
+	assert !os.exists(override_path)
+	assert preferred_xdg_path()! == plain_path
+
+	// When both exist, config.witty overrides config while preserving non-overridden keys.
+	os.write_file(override_path, 'font-size = 19\n')!
+	mut combined := Config.default_config()
+	combined.load_default_files()!
+	assert combined.font_size == 19
+	assert combined.background_opacity == 0.85
+	assert preferred_xdg_path()! == override_path
+}
+
 fn expect_open_file_error(path string, want OpenFileError) {
 	mut file := open(path) or {
 		got := open_file_error_of(err) or {

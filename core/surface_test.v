@@ -2052,3 +2052,45 @@ fn test_command_finished_notification_failure_does_not_abort_message_dispatch() 
 	surf.handle_message(apprt.SurfaceMessageSearchTotal{ total: 9 })!
 	assert surf.command_timer == none
 }
+
+fn test_surface_open_url_enforces_uri_allowlist() ! {
+	mut runtime := apprt.RuntimeApp{ actions_handled: true }
+	mut surf := make_test_surface()
+	surf.rt_app = &runtime
+
+	for blocked in ['javascript:alert(1)', 'data:text/html,<script>', 'vbscript:msgbox(1)',
+		'smb://server/share', 'file://remote-host/etc/passwd'] {
+		if _ := surf.open_url(apprt.OpenUrl{ kind: .unknown, url: blocked }) {
+			assert false, 'expected Surface.open_url to reject ${blocked}'
+		}
+	}
+	assert runtime.actions.len == 0
+
+	// Headless surface without an interactive confirmation handler rejects unconfirmed file://.
+	if _ := surf.open_url(apprt.OpenUrl{ kind: .unknown, url: 'file:///etc/passwd' }) {
+		assert false, 'expected unconfirmed file:// to be rejected when headless'
+	}
+
+	// Interactive runtime with action_fn receives local file:// so UI can prompt.
+	mut interactive := apprt.RuntimeApp{
+		user_data: &RuntimeCallbackProbe{}
+		action_fn: runtime_action_probe
+	}
+	surf.rt_app = &interactive
+	surf.open_url(apprt.OpenUrl{ kind: .unknown, url: 'file:///tmp/safe.txt' })!
+}
+
+fn test_derived_font_config_equal_skips_redundant_font_reloads() ! {
+	cfg_a := Config.default_config()
+	mut cfg_b := Config.default_config()
+	cfg_b.cursor_opacity = 0.4
+
+	da := DerivedConfig.from_config(&cfg_a)!
+	db := DerivedConfig.from_config(&cfg_b)!
+	assert derived_font_config_equal(&da.font, &db.font)
+
+	mut cfg_c := Config.default_config()
+	cfg_c.font_family = ['DejaVu Sans Mono']
+	dc := DerivedConfig.from_config(&cfg_c)!
+	assert !derived_font_config_equal(&da.font, &dc.font)
+}

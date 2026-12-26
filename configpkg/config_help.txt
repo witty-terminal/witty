@@ -1040,9 +1040,9 @@ Setting a key multiple times will overwrite previous entries.
 will result in `foo=baz` being passed to the launched commands.
 
 These environment variables will override any existing environment
-variables set by Witty. For example, if you set `GHOSTTY_RESOURCES_DIR`
-then the value you set here will override the value Witty typically
-automatically injects.
+variables set by Witty. For example, if you set `WITTY_RESOURCES_DIR`
+(or the legacy fallback `GHOSTTY_RESOURCES_DIR`) then the value you set
+here will override the value Witty typically automatically injects.
 
 These environment variables _will not_ be passed to commands run by Witty
 for other purposes, like `open` or `xdg-open` used to open URLs in your
@@ -1206,7 +1206,7 @@ The setting that will change the application class value.
 
 On X11, this controls the class field of the `WM_CLASS` property.
 
-The default is `com.alexander.witty`.
+The default is `com.witty_terminal.witty`.
 
 x11-instance-name
 This controls the instance name field of the `WM_CLASS` X11 property when
