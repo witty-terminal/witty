@@ -88,10 +88,19 @@ fn io_value_slice_address_name[E](_ []E) !string {
 
 // Bind the pointee through a local zero witness so aliases name their native
 // pointee type. Current V keeps pointer aliases through `$zero(P.unaliased_typ)`.
-fn io_value_array_pointer_address_name[P](_ P) !string {
+fn io_value_array_direct_pointer_address_name[T](_ &T) !string {
+	mut pointee := $zero(T)
+	return io_value_pointee_witness_address_name(&pointee)
+}
+
+fn io_value_array_pointer_address_name[P](value P) !string {
 	$if P is $pointer {
-		mut pointee := $zero(P.pointee_type)
-		return io_value_pointee_witness_address_name(&pointee)
+		$if P !is $alias {
+			return io_value_array_direct_pointer_address_name(value)
+		} $else {
+			mut pointee := $zero(P.pointee_type)
+			return io_value_pointee_witness_address_name(&pointee)
+		}
 	}
 	return error('unsupported print_value array-pointer address element')
 }
@@ -246,14 +255,20 @@ fn io_value_optional_direct_address[T](mut stream WriteStream, value ?&T) ! {
 }
 
 fn io_value_optional_address_dispatch[P](mut stream WriteStream, value ?P) ! {
+	$if P !is $pointer {
+		return error('unsupported print_value pointer carrier')
+	} $else {
+		return io_value_optional_pointer_address_dispatch(mut stream, value)
+	}
+}
+
+fn io_value_optional_pointer_address_dispatch[P](mut stream WriteStream, value ?P) ! {
 	$if P.pointee_type is $array_fixed {
 		return error('unsupported print_value array-pointer address')
 	}
 	// Keep optional unwrapping outside reflected branches in V's generic parser.
 	payload := value or { $zero(P) }
-	$if P !is $pointer {
-		return error('unsupported print_value pointer carrier')
-	} $else $if P !is $alias {
+	$if P !is $alias {
 		return io_value_optional_direct_address(mut stream, value)
 	} $else {
 		// Rebuild the native pointer from its pointee: current V keeps pointer
