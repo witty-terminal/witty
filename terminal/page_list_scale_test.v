@@ -338,7 +338,8 @@ fn test_scrollback_1m_and_10m_scaling_budget() ! {
 
 		// Verify O(log P) scrolling across the full depth.
 		pl.scroll(PageScrollRow{ n: mid })
-		assert pl.scrollbar().offset == mid
+		sb := pl.scrollbar()
+		assert sb.offset == mid
 		pl.scroll(PageScrollActive{})
 
 		// Verify fast cold history clear (CSI 3 J path).

@@ -81,11 +81,19 @@ pub mut:
 	data          ?string
 }
 
+pub enum TerminalStreamMode as u8 {
+	hot
+	cold
+}
+
 pub struct TerminalStreamOptions {
 pub mut:
-	terminal_rows u16 = 80
-	terminal_cols u16 = 120
-	data          ?string
+	mode                 TerminalStreamMode = .hot
+	terminal_rows        u16                = 80
+	terminal_cols        u16                = 120
+	max_scrollback       uint               = 10_000
+	max_scrollback_lines uint
+	data                 ?string
 }
 
 pub struct TerminalParserOptions {
@@ -637,12 +645,25 @@ mut:
 	data DataFile
 }
 
+// Create a TerminalStream benchmark instance with hot or cold scrollback limits.
 pub fn TerminalStream.create(opts TerminalStreamOptions) !&TerminalStream {
+	mut eff_scrollback := opts.max_scrollback
+	mut eff_lines := opts.max_scrollback_lines
+	if opts.mode == .cold {
+		if eff_scrollback <= 10_000 {
+			eff_scrollback = 64_000_000
+		}
+		if eff_lines == 0 {
+			eff_lines = 1_000_000
+		}
+	}
 	mut ptr := &TerminalStream{
 		opts:     opts
 		terminal: terminal.Terminal.init(terminal.Options{
-			rows: opts.terminal_rows
-			cols: opts.terminal_cols
+			rows:                 opts.terminal_rows
+			cols:                 opts.terminal_cols
+			max_scrollback:       eff_scrollback
+			max_scrollback_lines: eff_lines
 		})!
 	}
 	// The source's stream holds a pointer to the handler stored beside it;

@@ -1,0 +1,516 @@
+#ifndef WITTY_TERMINAL_PAGE_COLD_FAST_H
+#define WITTY_TERMINAL_PAGE_COLD_FAST_H
+
+#include "page_storage.h"
+#include <stdint.h>
+#include <string.h>
+
+#define WITTY_COLD_LZ_HASH_BITS 13U
+#define WITTY_COLD_LZ_HASH_SIZE (1U << WITTY_COLD_LZ_HASH_BITS)
+
+static inline uint16_t witty_cold_read_u16(const uint8_t *p) {
+    uint16_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static inline uint32_t witty_cold_read_u32(const uint8_t *p) {
+    uint32_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static inline uint64_t witty_cold_read_u64(const uint8_t *p) {
+    uint64_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static inline void witty_cold_write_u16(uint8_t *p, uint16_t v) {
+    memcpy(p, &v, sizeof(v));
+}
+
+static inline void witty_cold_write_u32(uint8_t *p, uint32_t v) {
+    memcpy(p, &v, sizeof(v));
+}
+
+static inline void witty_cold_write_u64(uint8_t *p, uint64_t v) {
+    memcpy(p, &v, sizeof(v));
+}
+
+static inline uint16_t witty_cold_pack_row_flags(const WittyPageRow *h) {
+    uint16_t v = 0;
+    if (h->wrap) v |= (uint16_t)(1U << 0);
+    if (h->wrap_continuation) v |= (uint16_t)(1U << 1);
+    if (h->grapheme) v |= (uint16_t)(1U << 2);
+    if (h->styled) v |= (uint16_t)(1U << 3);
+    if (h->hyperlink) v |= (uint16_t)(1U << 4);
+    v |= (uint16_t)((h->semantic_prompt & 0x3U) << 5);
+    if (h->kitty_virtual_placeholder) v |= (uint16_t)(1U << 7);
+    if (h->dirty) v |= (uint16_t)(1U << 8);
+    return v;
+}
+
+static inline void witty_cold_unpack_row_flags(uint16_t v, WittyPageRow *h) {
+    h->wrap = (v & (1U << 0)) != 0;
+    h->wrap_continuation = (v & (1U << 1)) != 0;
+    h->grapheme = (v & (1U << 2)) != 0;
+    h->styled = (v & (1U << 3)) != 0;
+    h->hyperlink = (v & (1U << 4)) != 0;
+    h->semantic_prompt = (uint64_t)((v >> 5) & 0x3U);
+    h->kitty_virtual_placeholder = (v & (1U << 7)) != 0;
+    h->dirty = (v & (1U << 8)) != 0;
+}
+
+static inline void witty_cold_ascii_signatures(uint64_t *out_tmpl, uint64_t *out_mask) {
+    WittyPageCell tmpl;
+    WittyPageCell mask;
+    memset(&tmpl, 0, sizeof(tmpl));
+    memset(&mask, 0, sizeof(mask));
+    tmpl.content_tag = 0;
+    mask.content_tag = 3;
+    mask.codepoint = 0x1FFFFFU ^ 0x7FU;
+    mask.style_id = 0xFFFFU;
+    mask.wide = 3;
+    mask.is_protected = 1;
+    mask.has_hyperlink = 1;
+    mask.semantic_content = 3;
+    memcpy(out_tmpl, &tmpl, sizeof(uint64_t));
+    memcpy(out_mask, &mask, sizeof(uint64_t));
+}
+
+// Fast single-pass C row serializer for rows without graphemes or hyperlinks.
+// Encodes rows [start_y .. size_rows) into dst starting at dst_pos, returning
+// the new dst offset and setting *out_next_y to size_rows (or the first row y
+// requiring slow-path grapheme/hyperlink handling).
+static inline uint32_t witty_cold_pack_rows_batch(
+    const uint8_t *base,
+    uint32_t rows_offset,
+    uint16_t start_y,
+    uint16_t size_rows,
+    uint16_t size_cols,
+    uint8_t *dst,
+    uint32_t dst_pos,
+    uint16_t *out_next_y
+) {
+    const WittyPageRow *headers = (const WittyPageRow *)(base + rows_offset);
+    uint8_t *p = dst + dst_pos;
+    uint64_t ascii_tmpl = 0;
+    uint64_t ascii_mask = 0;
+    witty_cold_ascii_signatures(&ascii_tmpl, &ascii_mask);
+
+    uint16_t y = start_y;
+    for (; y < size_rows; y++) {
+        const WittyPageRow *hdr = &headers[y];
+        if (hdr->grapheme || hdr->hyperlink) {
+            break;
+        }
+        uint8_t *row_start = p;
+        const WittyPageCell *cells = (const WittyPageCell *)(base + hdr->cells_offset);
+        const uint64_t *u = (const uint64_t *)cells;
+
+        uint16_t row_flags = witty_cold_pack_row_flags(hdr);
+        uint16_t trimmed = size_cols;
+        while (trimmed > 0 && u[trimmed - 1] == 0) {
+            trimmed--;
+        }
+        if (trimmed == 0 && row_flags == 0) {
+            *p++ = 0x00;
+            continue;
+        }
+
+        *p++ = 0x01;
+        witty_cold_write_u16(p, row_flags);
+        p += 2;
+        witty_cold_write_u16(p, trimmed);
+        p += 2;
+
+        uint16_t x = 0;
+        while (x < trimmed) {
+            if (((u[x] ^ ascii_tmpl) & ascii_mask) == 0) {
+                uint16_t max_run = trimmed - x;
+                if (max_run > 127) {
+                    max_run = 127;
+                }
+                uint8_t *len_p = p++;
+                *p++ = (uint8_t)cells[x].codepoint;
+                uint16_t run = 1;
+                while (run < max_run && ((u[x + run] ^ ascii_tmpl) & ascii_mask) == 0) {
+                    *p++ = (uint8_t)cells[x + run].codepoint;
+                    run++;
+                }
+                *len_p = (uint8_t)run;
+                x += run;
+                continue;
+            }
+
+            const WittyPageCell *c = &cells[x];
+            if (c->has_hyperlink || c->content_tag == 1) {
+                p = row_start;
+                *out_next_y = y;
+                return (uint32_t)(p - dst);
+            }
+            if (c->content_tag == 0 && c->codepoint < 0x10000U && c->style_id < 256U
+                && !c->is_protected && c->semantic_content == 0) {
+                *p++ = 0xC1;
+                witty_cold_write_u16(p, (uint16_t)c->codepoint);
+                p += 2;
+                *p++ = (uint8_t)c->style_id;
+                *p++ = (uint8_t)c->wide;
+            } else {
+                *p++ = 0xC0;
+                witty_cold_write_u64(p, u[x]);
+                p += 8;
+            }
+            x++;
+        }
+    }
+
+    *out_next_y = y;
+    return (uint32_t)(p - dst);
+}
+
+// Fast C row deserializer for rows without 0xC2 grapheme/hyperlink cells.
+// Decodes starting at row *io_y, stream offset *io_pos. Stops before decoding
+// a row that contains a 0xC2 cell? Better: clears/resets at row boundary or
+// pauses right at *io_x inside *io_y / *io_pos with *out_trimmed set.
+static inline int witty_cold_unpack_rows_batch(
+    const uint8_t *src,
+    uint32_t src_len,
+    uint32_t *io_pos,
+    uint8_t *base,
+    uint32_t rows_offset,
+    uint16_t *io_y,
+    uint16_t size_rows,
+    int has_styles,
+    const uint16_t *style_remap,
+    uint32_t style_remap_len,
+    uint16_t *out_x,
+    uint16_t *out_trimmed
+) {
+    WittyPageRow *headers = (WittyPageRow *)(base + rows_offset);
+    uint32_t pos = *io_pos;
+    uint16_t y = *io_y;
+
+    for (; y < size_rows; y++) {
+        if (pos >= src_len) {
+            break;
+        }
+        uint8_t kind = src[pos++];
+        if (kind == 0x00) {
+            continue;
+        }
+        uint16_t row_flags = witty_cold_read_u16(src + pos);
+        pos += 2;
+        uint16_t trimmed = witty_cold_read_u16(src + pos);
+        pos += 2;
+        witty_cold_unpack_row_flags(row_flags, &headers[y]);
+
+        WittyPageCell *cells = (WittyPageCell *)(base + headers[y].cells_offset);
+        uint64_t *u = (uint64_t *)cells;
+        uint16_t x = 0;
+
+        while (x < trimmed) {
+            uint8_t tag = src[pos++];
+            if (tag >= 1U && tag <= 0x7FU) {
+                uint16_t run = (uint16_t)tag;
+                for (uint16_t i = 0; i < run; i++) {
+                    WittyPageCell c;
+                    memset(&c, 0, sizeof(c));
+                    c.content_tag = 0;
+                    c.codepoint = (uint32_t)src[pos + i];
+                    cells[x + i] = c;
+                }
+                pos += run;
+                x += run;
+                continue;
+            }
+            if (tag >= 0x80U && tag <= 0xBFU) {
+                uint16_t rep = (uint16_t)(tag & 0x3FU) + 4U;
+                uint8_t sub = src[pos++];
+                uint64_t raw = 0;
+                if (sub == 0x01) {
+                    WittyPageCell c;
+                    memset(&c, 0, sizeof(c));
+                    c.content_tag = 0;
+                    c.codepoint = (uint32_t)src[pos++];
+                    memcpy(&raw, &c, sizeof(raw));
+                } else {
+                    raw = witty_cold_read_u64(src + pos);
+                    pos += 8;
+                    if (has_styles) {
+                        WittyPageCell c;
+                        memcpy(&c, &raw, sizeof(c));
+                        if (c.style_id != 0 && (uint32_t)c.style_id < style_remap_len) {
+                            c.style_id = style_remap[c.style_id];
+                            memcpy(&raw, &c, sizeof(raw));
+                        }
+                    }
+                }
+                for (uint16_t i = 0; i < rep; i++) {
+                    u[x + i] = raw;
+                }
+                x += rep;
+                continue;
+            }
+            if (tag == 0xC1) {
+                uint16_t cp = witty_cold_read_u16(src + pos);
+                pos += 2;
+                uint8_t sid = src[pos++];
+                uint8_t w = src[pos++];
+                uint16_t mapped_sid = 0;
+                if (has_styles && sid != 0 && (uint32_t)sid < style_remap_len) {
+                    mapped_sid = style_remap[sid];
+                }
+                WittyPageCell c;
+                memset(&c, 0, sizeof(c));
+                c.content_tag = 0;
+                c.codepoint = (uint32_t)cp;
+                c.style_id = mapped_sid;
+                c.wide = w;
+                cells[x] = c;
+                x++;
+                continue;
+            }
+            if (tag == 0xC0) {
+                uint64_t raw = witty_cold_read_u64(src + pos);
+                pos += 8;
+                if (has_styles) {
+                    WittyPageCell c;
+                    memcpy(&c, &raw, sizeof(c));
+                    if (c.style_id != 0 && (uint32_t)c.style_id < style_remap_len) {
+                        c.style_id = style_remap[c.style_id];
+                        memcpy(&raw, &c, sizeof(raw));
+                    }
+                }
+                u[x] = raw;
+                x++;
+                continue;
+            }
+            // 0xC2: hand back exact cell position (pos points right at 8-byte raw cell).
+            *io_y = y;
+            *io_pos = pos;
+            *out_x = x;
+            *out_trimmed = trimmed;
+            return 1;
+        }
+    }
+
+    *io_y = y;
+    *io_pos = pos;
+    *out_x = 0;
+    *out_trimmed = 0;
+    return 0;
+}
+
+static inline uint32_t witty_cold_lz_hash4(const uint8_t *p) {
+    uint32_t v = witty_cold_read_u32(p);
+    return ((v * 2654435761U) >> (32U - WITTY_COLD_LZ_HASH_BITS)) & (WITTY_COLD_LZ_HASH_SIZE - 1U);
+}
+
+static inline uint8_t *witty_cold_emit_ext_len(uint8_t *op, uint32_t extra) {
+    while (extra >= 255U) {
+        *op++ = 255U;
+        extra -= 255U;
+    }
+    *op++ = (uint8_t)extra;
+    return op;
+}
+
+// Fast pointer-based LZ4-style hash compressor with skip-step acceleration
+// and 8-byte match extension. Returns compressed size, or 0 if expansion
+// prevents at least 16 bytes of savings.
+static inline uint32_t witty_lz4_compress_fast(
+    const uint8_t *src,
+    uint32_t src_len,
+    uint8_t *dst,
+    uint32_t dst_cap,
+    uint32_t *hash_buf
+) {
+    if (src_len < 16U || dst_cap < 16U) {
+        return 0;
+    }
+    memset(hash_buf, 0, WITTY_COLD_LZ_HASH_SIZE * sizeof(uint32_t));
+
+    const uint32_t savings_limit = (src_len > 16U) ? (src_len - 16U) : 0U;
+    const uint32_t effective_limit = (dst_cap < savings_limit) ? dst_cap : savings_limit;
+    if (effective_limit == 0U) {
+        return 0;
+    }
+
+    uint8_t *op = dst;
+    uint8_t *const dst_end = dst + effective_limit;
+    const uint8_t *const src_end = src + src_len;
+    const uint8_t *const mf_limit = src_end - 12U;
+
+    uint32_t ip = 0;
+    uint32_t anchor = 0;
+    uint32_t step_ctr = 1U << 7;
+
+    if (ip < src_len - 12U) {
+        while (src + ip < mf_limit) {
+            uint32_t h = witty_cold_lz_hash4(src + ip);
+            uint32_t cand = hash_buf[h];
+            hash_buf[h] = ip + 1U;
+
+            if (cand == 0U) {
+                ip += (step_ctr++ >> 7);
+                continue;
+            }
+            uint32_t cpos = cand - 1U;
+            uint32_t offset = ip - cpos;
+            if (offset == 0U || offset > 65535U ||
+                witty_cold_read_u32(src + cpos) != witty_cold_read_u32(src + ip)) {
+                ip += (step_ctr++ >> 7);
+                continue;
+            }
+
+            step_ctr = 1U << 7;
+
+            uint32_t mlen = 4U;
+            const uint8_t *m_a = src + cpos + 4U;
+            const uint8_t *m_b = src + ip + 4U;
+            const uint8_t *m_end = src_end - 8U;
+            while (m_b <= m_end) {
+                uint64_t a = witty_cold_read_u64(m_a);
+                uint64_t b = witty_cold_read_u64(m_b);
+                uint64_t diff = a ^ b;
+                if (diff != 0ULL) {
+#if defined(__clang__) || defined(__GNUC__)
+                    mlen += (uint32_t)(__builtin_ctzll(diff) >> 3);
+#else
+                    while (src[cpos + mlen] == src[ip + mlen]) {
+                        mlen++;
+                    }
+#endif
+                    goto match_len_done;
+                }
+                m_a += 8;
+                m_b += 8;
+                mlen += 8U;
+            }
+            while (src + ip + mlen < src_end && src[cpos + mlen] == src[ip + mlen]) {
+                mlen++;
+            }
+
+match_len_done:;
+            uint32_t lit_len = ip - anchor;
+            uint32_t m_extra = mlen - 4U;
+            if (op + 1U + (lit_len / 255U + 1U) + lit_len + 2U + (m_extra / 255U + 1U) >= dst_end) {
+                return 0;
+            }
+
+            uint8_t lit_nib = (lit_len >= 15U) ? 15U : (uint8_t)lit_len;
+            uint8_t m_nib = (m_extra >= 15U) ? 15U : (uint8_t)m_extra;
+            *op++ = (uint8_t)((lit_nib << 4) | m_nib);
+            if (lit_len >= 15U) {
+                op = witty_cold_emit_ext_len(op, lit_len - 15U);
+            }
+            if (lit_len > 0U) {
+                memcpy(op, src + anchor, lit_len);
+                op += lit_len;
+            }
+            witty_cold_write_u16(op, (uint16_t)offset);
+            op += 2;
+            if (m_extra >= 15U) {
+                op = witty_cold_emit_ext_len(op, m_extra - 15U);
+            }
+
+            ip += mlen;
+            anchor = ip;
+        }
+    }
+
+    uint32_t rem_lit = src_len - anchor;
+    if (op + 1U + (rem_lit / 255U + 1U) + rem_lit >= dst_end) {
+        return 0;
+    }
+    uint8_t lit_nib = (rem_lit >= 15U) ? 15U : (uint8_t)rem_lit;
+    *op++ = (uint8_t)(lit_nib << 4);
+    if (rem_lit >= 15U) {
+        op = witty_cold_emit_ext_len(op, rem_lit - 15U);
+    }
+    if (rem_lit > 0U) {
+        memcpy(op, src + anchor, rem_lit);
+        op += rem_lit;
+    }
+
+    return (uint32_t)(op - dst);
+}
+
+static inline uint32_t witty_lz4_decompress_fast(
+    const uint8_t *src,
+    uint32_t src_len,
+    uint8_t *dst,
+    uint32_t raw_len
+) {
+    const uint8_t *ip = src;
+    const uint8_t *const src_end = src + src_len;
+    uint8_t *op = dst;
+    uint8_t *const dst_end = dst + raw_len;
+
+    while (ip < src_end) {
+        uint8_t tok = *ip++;
+        uint32_t lit_len = (uint32_t)(tok >> 4);
+        if (lit_len == 15U) {
+            while (ip < src_end) {
+                uint8_t b = *ip++;
+                lit_len += (uint32_t)b;
+                if (b < 255U) {
+                    break;
+                }
+            }
+        }
+        if ((uint32_t)(src_end - ip) < lit_len || (uint32_t)(dst_end - op) < lit_len) {
+            return 0;
+        }
+        if (lit_len > 0U) {
+            memcpy(op, ip, lit_len);
+            ip += lit_len;
+            op += lit_len;
+        }
+        if (ip >= src_end) {
+            break;
+        }
+
+        if ((uint32_t)(src_end - ip) < 2U) {
+            return 0;
+        }
+        uint32_t offset = (uint32_t)witty_cold_read_u16(ip);
+        ip += 2;
+        if (offset == 0U || offset > (uint32_t)(op - dst)) {
+            return 0;
+        }
+
+        uint32_t mlen = (uint32_t)(tok & 0x0FU) + 4U;
+        if ((tok & 0x0FU) == 15U) {
+            while (ip < src_end) {
+                uint8_t b = *ip++;
+                mlen += (uint32_t)b;
+                if (b < 255U) {
+                    break;
+                }
+            }
+        }
+        if ((uint32_t)(dst_end - op) < mlen) {
+            return 0;
+        }
+
+        uint8_t *ref = op - offset;
+        if (offset == 1U) {
+            memset(op, ref[0], mlen);
+            op += mlen;
+        } else if (offset >= mlen) {
+            memcpy(op, ref, mlen);
+            op += mlen;
+        } else {
+            while (mlen-- > 0U) {
+                *op++ = *ref++;
+            }
+        }
+    }
+
+    return (uint32_t)(op - dst);
+}
+
+#endif

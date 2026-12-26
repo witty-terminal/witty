@@ -4078,12 +4078,17 @@ fn (mut self PageList) create_page(cap PageCapacity) !&PageNode {
 }
 
 fn (mut self PageList) create_page_from_buffer(cap PageCapacity, buffer &u8, length uint) !&PageNode {
+	mut empty_rows := []RowData{}
+	return self.create_page_from_buffer_with_rows(cap, buffer, length, mut empty_rows)
+}
+
+fn (mut self PageList) create_page_from_buffer_with_rows(cap PageCapacity, buffer &u8, length uint, mut rows []RowData) !&PageNode {
 	mut page := self.pool.nodes.create()!
 	layout := Page.layout(cap)
 	unsafe { vmemset(buffer, 0, int(length)) }
 	unsafe {
 		*page = PageNode{
-			data:       Page.init_buf(OffsetBuf.init(buffer), layout)
+			data:       Page.init_buf_with_rows(OffsetBuf.init(buffer), layout, mut rows)
 			serial:     self.page_serial
 			gen:        self.next_node_gen
 			list_id:    self.list_id
@@ -4130,22 +4135,38 @@ fn (mut self PageList) destroy_node(node &PageNode) {
 	self.pool.nodes.destroy(node)
 }
 
-fn (mut self PageList) try_archive_old_hot_page(needed_len uint) ?&u8 {
-	if isnil(self.cold_cache) || !self.cold_enabled() || self.page_count <= uint(hot_pages_limit) {
+fn (self &PageList) hot_page_limit() uint {
+	ms := self.max_size()
+	if ms >= uint(128) * 1024 * 1024 {
+		return uint(hot_pages_limit)
+	}
+	budget_pages := ms / standard_page_size()
+	mut limit := budget_pages / 4
+	if limit < 4 {
+		limit = 4
+	} else if limit > uint(hot_pages_limit) {
+		limit = uint(hot_pages_limit)
+	}
+	return limit
+}
+
+fn (mut self PageList) try_archive_old_hot_page(needed_len uint) ?ArchiveHotResult {
+	hot_lim := self.hot_page_limit()
+	if isnil(self.cold_cache) || !self.cold_enabled() || self.page_count <= hot_lim {
 		return none
 	}
 	mut rows_from_end := uint(0)
 	mut cur := self.pages.last
-	mut hops := 0
+	mut hops := uint(0)
 	for {
 		n := cur or { return none }
 		rows_from_end += uint(n.data.size.rows)
-		if hops >= hot_pages_limit {
+		if hops >= hot_lim {
 			if isnil(n.cold) && n.data.rows.len > 0 && n.data.size.rows > 0
 				&& rows_from_end - uint(n.data.size.rows) >= uint(self.rows) {
 				mut cand := unsafe { n }
 				old_mem_len := uint(cand.data.memory.len)
-				res := self.cold_cache.archive_hot_node(mut cand) or { return none }
+				mut res := self.cold_cache.archive_hot_node(mut cand) or { return none }
 				self.hot_bytes -= old_mem_len
 				self.cold_bytes += cand.cold.blob_len
 				self.page_size = self.hot_bytes + self.cold_bytes
@@ -4153,10 +4174,11 @@ fn (mut self PageList) try_archive_old_hot_page(needed_len uint) ?&u8 {
 				self.structure_epoch++
 				if buf := res.recycled {
 					if needed_len <= standard_page_size() {
-						return buf
+						return res
 					}
 					unsafe { vmemset(buf, 0, int(old_mem_len)) }
 					self.pool.pages.destroy(buf)
+					res.recycled = none
 				}
 				return none
 			}
@@ -4368,8 +4390,14 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 	cap := initial_capacity(self.cols)
 	needed_len := page_backing_size(cap)
 
-	// Tiered archiving: compress oldest hot page past hot window and reuse its buffer.
-	mut recycled_buf := self.try_archive_old_hot_page(needed_len)
+	// Tiered archiving: compress oldest hot page past hot window and reuse its buffer + rows view.
+	mut archived := self.try_archive_old_hot_page(needed_len)
+	mut recycled_buf := ?&u8(none)
+	mut recycled_rows := []RowData{}
+	if mut a := archived {
+		recycled_buf = a.recycled
+		recycled_rows = a.rows
+	}
 	mut recycled_used := false
 	defer {
 		if !recycled_used {
@@ -4467,10 +4495,11 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 		}
 	}
 
-	// Allocate new page (reusing recycled buffer when available)
+	// Allocate new page (reusing recycled buffer + rows view when available)
 	mut new_node := &PageNode(unsafe { nil })
 	if buf := recycled_buf {
-		new_node = self.create_page_from_buffer(cap, buf, standard_page_size())!
+		new_node = self.create_page_from_buffer_with_rows(cap, buf, standard_page_size(),
+			mut recycled_rows)!
 		recycled_used = true
 	} else {
 		new_node = self.create_page(cap)!
@@ -5742,14 +5771,18 @@ pub fn (self &PageList) clone_alloc(allocator lib_allocator.Allocator, opts Page
 	for {
 		chunk := it.next() or { break }
 		needed_len := page_backing_size(chunk.node.data.capacity)
-		mut recycled := result.try_archive_old_hot_page(needed_len)
+		mut archived := result.try_archive_old_hot_page(needed_len)
 		mut new_node := &PageNode(unsafe { nil })
-		if buf := recycled {
-			new_node = result.create_page_from_buffer(chunk.node.data.capacity, buf,
-				standard_page_size()) or {
-				unsafe { vmemset(buf, 0, int(standard_page_size())) }
-				result.pool.pages.destroy(buf)
-				return err
+		if mut a := archived {
+			if buf := a.recycled {
+				new_node = result.create_page_from_buffer_with_rows(chunk.node.data.capacity,
+					buf, standard_page_size(), mut a.rows) or {
+					unsafe { vmemset(buf, 0, int(standard_page_size())) }
+					result.pool.pages.destroy(buf)
+					return err
+				}
+			} else {
+				new_node = result.create_page(chunk.node.data.capacity)!
 			}
 		} else {
 			new_node = result.create_page(chunk.node.data.capacity)!
@@ -5891,10 +5924,15 @@ fn (mut self ReflowCursor) cursor_new_page(mut list PageList, cap PageCapacity) 
 	new_rows := self.new_rows
 
 	needed_len := page_backing_size(cap)
-	mut recycled := list.try_archive_old_hot_page(needed_len)
+	mut archived := list.try_archive_old_hot_page(needed_len)
 	mut node := &PageNode(unsafe { nil })
-	if buf := recycled {
-		node = list.create_page_from_buffer(cap, buf, standard_page_size())!
+	if mut a := archived {
+		if buf := a.recycled {
+			node = list.create_page_from_buffer_with_rows(cap, buf, standard_page_size(),
+				mut a.rows)!
+		} else {
+			node = list.create_page(cap)!
+		}
 	} else {
 		node = list.create_page(cap)!
 	}
