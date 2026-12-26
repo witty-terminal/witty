@@ -2117,8 +2117,9 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 	// Get our configuration
 	mut derived_config := DerivedConfig.from_config(config)!
 	derived_config.command = if value := command { value.string_val().clone() } else { '' }
+	mut config_owned := false
 	defer {
-		if !init_ok {
+		if !init_ok && !config_owned {
 			derived_config.deinit()
 		}
 	}
@@ -2181,26 +2182,6 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 		}
 	}
 
-	// Create our terminal grid with the initial size
-	renderer_config := rendererpkg.DerivedConfig.init(config)!
-	self.renderer = Renderer.init(rendererpkg.RendererOpts{
-		metal_view:      rt_surface.renderer_view
-		metal_shares_gg: rt_surface.renderer_shares_gg
-		content_scale:   f64(content_scale.x)
-		font_grid:       font_grid
-		config:          renderer_config
-		size:            self.size
-		surface_mailbox: rendererpkg.SurfaceMailbox{
-			user_data: voidptr(&self)
-			push_fn:   renderer_surface_event_push
-		}
-	})!
-	defer {
-		if !init_ok {
-			self.renderer.deinit()
-		}
-	}
-
 	// The mutex used to protect our renderer state.
 	self.renderer_state = RendererState{
 		mutex: sync.new_mutex()
@@ -2211,7 +2192,7 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 		}
 	}
 
-	// Create the renderer thread
+	// Create the renderer thread state (holds &self.renderer pointer before Renderer.init).
 	self.renderer_thread = RendererThread.init(config, &self.renderer, &self.renderer_state, rendererpkg.Wakeup{
 		user_data: voidptr(&self)
 		notify_fn: surface_renderer_wakeup
@@ -2231,12 +2212,19 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 	}
 
 	self.config = derived_config
+	config_owned = true
+	defer {
+		if !init_ok {
+			self.config.deinit()
+		}
+	}
 
 	// Our conditional state is initialized to the app state. This
 	// lets us get the most likely correct color theme and so on.
 	self.config_conditional_state = app.config_conditional_state
 
-	// Start our IO implementation
+	// Start our IO implementation before Renderer.init so the shell process
+	// spawns and runs rc initialization in parallel with GL/shader setup.
 	mut env := rt_surface.default_termio_env() or {
 		// If an error occurs, we don't want to block surface startup.
 		log.warn('error getting env map for surface err=${err}')
@@ -2299,6 +2287,41 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 		}
 	}
 
+	// Start our IO thread early so shell fork/exec overlaps with Renderer.init.
+	self.io_thread.running = true
+	mut writer := unsafe { &self.io_thread.impl }
+	mut termio := unsafe { &self.io.impl }
+	self.io_os_thread = spawn writer.thread_main(mut termio)
+	defer {
+		if !init_ok {
+			self.io_thread.impl.stop.notify() or {}
+			if io_thr := self.io_os_thread {
+				io_thr.wait()
+				self.io_os_thread = none
+			}
+		}
+	}
+
+	// Create our terminal grid with the initial size
+	renderer_config := rendererpkg.DerivedConfig.init(config)!
+	self.renderer = Renderer.init(rendererpkg.RendererOpts{
+		metal_view:      rt_surface.renderer_view
+		metal_shares_gg: rt_surface.renderer_shares_gg
+		content_scale:   f64(content_scale.x)
+		font_grid:       font_grid
+		config:          renderer_config
+		size:            self.size
+		surface_mailbox: rendererpkg.SurfaceMailbox{
+			user_data: voidptr(&self)
+			push_fn:   renderer_surface_event_push
+		}
+	})!
+	defer {
+		if !init_ok {
+			self.renderer.deinit()
+		}
+	}
+
 	// Report initial cell size on surface creation
 	self.rt_app.perform_action(
 		apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
@@ -2325,12 +2348,6 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 	// Start our renderer thread
 	mut render_thread := unsafe { &self.renderer_thread }
 	self.renderer_os_thread = spawn render_thread.thread_main()
-
-	// Start our IO thread
-	self.io_thread.running = true
-	mut writer := unsafe { &self.io_thread.impl }
-	mut termio := unsafe { &self.io.impl }
-	self.io_os_thread = spawn writer.thread_main(mut termio)
 
 	// Send the initial window size once the renderer is ready.
 	if requested := initial_size {
@@ -2808,9 +2825,13 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 
 	derived := DerivedConfig.from_config(&resolved)!
 	termio_config := termiopkg.DerivedConfig.init(&resolved)!
-	font_size := if self.font_size_adjusted {
+	prev_original_font_size := self.config.original_font_size
+	font_size := if self.font_size_adjusted && derived.original_font_size == prev_original_font_size {
 		self.font_size
 	} else {
+		if derived.original_font_size != prev_original_font_size {
+			self.font_size_adjusted = false
+		}
 		mut s := self.font_size
 		s.points = derived.original_font_size
 		s
@@ -3060,6 +3081,9 @@ pub fn (mut self Surface) set_font_size(size DesiredSize) ! {
 		set:     &self.app.font_grid_set
 		old_key: self.font_grid_key
 		new_key: font_grid_key
+	}), datastruct.blocking_queue_forever)
+	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.ResizeMessage{
+		size: self.size
 	}), datastruct.blocking_queue_forever)
 
 	// Once we've sent the key we can replace our key

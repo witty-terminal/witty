@@ -39,6 +39,10 @@ pub fn effective_window_alpha(config &configpkg.Config) bool {
 }
 
 fn run_window(mut app App) {
+	check_display_available() or {
+		app.failure = err
+		return
+	}
 	config := app.runtime.config
 	path := app.screenshot
 	app_id := effective_window_app_id(&config)

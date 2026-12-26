@@ -511,3 +511,49 @@ fn test_premap_window_options_honor_cli_class_title_and_opacity() ! {
 	assert effective_window_title(&default_cfg) == 'Witty'
 	assert effective_window_app_id(&default_cfg).starts_with('com.witty_terminal.witty')
 }
+
+fn test_no_display_preflight_guard_checks_display_and_wayland_env() {
+	assert !has_linux_display_env('', '')
+	assert !has_linux_display_env('   ', '\t')
+	assert has_linux_display_env(':0', '')
+	assert has_linux_display_env('', 'wayland-1')
+	assert has_linux_display_env(':1', 'wayland-1')
+}
+
+fn test_reload_config_updates_font_size_and_family_live() ! {
+	base := os.join_path(os.temp_dir(), 'witty-font-reload-test-${os.getpid()}')
+	xdg := os.join_path(base, 'xdg')
+	witty_dir := os.join_path(xdg, 'witty')
+	os.rmdir_all(base) or {}
+	os.mkdir_all(witty_dir)!
+	defer {
+		os.rmdir_all(base) or {}
+	}
+	old_xdg := os.getenv_opt('XDG_CONFIG_HOME')
+	os.setenv('XDG_CONFIG_HOME', xdg, true)
+	defer {
+		if value := old_xdg {
+			os.setenv('XDG_CONFIG_HOME', value, true)
+		} else {
+			os.unsetenv('XDG_CONFIG_HOME')
+		}
+	}
+
+	cfg_path := os.join_path(witty_dir, 'config.witty')
+	os.write_file(cfg_path, 'font-size = 12\nfont-family = Monospace\n')!
+
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+	initial_cfg := configpkg.Config.load_args([])!
+	h.app.core.update_config(mut h.app.runtime, &initial_cfg)!
+	assert h.app.runtime.config.font_size == 12
+	assert h.app.runtime.config.font_family == ['Monospace']
+
+	// Edit config on disk and drive the SIGUSR2 reload path.
+	os.write_file(cfg_path, 'font-size = 18\nfont-family = DejaVu Sans Mono\n')!
+	h.app.reload_config_from_signal()
+	assert h.app.runtime.config.font_size == 18
+	assert h.app.runtime.config.font_family == ['DejaVu Sans Mono']
+}
