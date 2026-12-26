@@ -28,29 +28,64 @@ pub mut:
 @[heap]
 pub struct ColdWarmCache {
 pub mut:
-	list          &PageList = unsafe { nil }
-	slots         [4]&PageNode
-	lru           [4]u64
-	rows_pool     [4][]RowData
-	tick          u64
-	scratch       []u8
-	decomp        []u8
-	lz_hash       []u32
-	grapheme_tmp  []u32
-	style_remap   []u16
-	hl_remap      []u16
+	page_alloc       lib_allocator.Allocator
+	slots            [4]&PageNode
+	lru              [4]u64
+	rows_pool        [4][]RowData
+	warm_bufs        [4]&u8
+	warm_buf_count   int
+	pinned_node      voidptr = unsafe { nil }
+	cold_bytes_delta i64
+	tick             u64
+	scratch          []u8
+	decomp           []u8
+	lz_hash          []u32
+	grapheme_tmp     []u32
+	style_remap      []u16
+	hl_remap         []u16
 }
 
-fn ColdWarmCache.init(list &PageList) &ColdWarmCache {
+struct ArchiveHotResult {
+pub:
+	recycled ?&u8
+}
+
+fn ColdWarmCache.init(page_alloc lib_allocator.Allocator) &ColdWarmCache {
 	return &ColdWarmCache{
-		list:        unsafe { list }
-		scratch:     []u8{cap: 65536}
-		decomp:      []u8{cap: 65536}
-		lz_hash:     []u32{len: cold_lz_hash_size}
+		page_alloc:   page_alloc
+		scratch:      []u8{cap: 65536}
+		decomp:       []u8{cap: 65536}
+		lz_hash:      []u32{len: cold_lz_hash_size}
 		grapheme_tmp: []u32{cap: 16}
-		style_remap: []u16{len: 256}
-		hl_remap:    []u16{len: 256}
+		style_remap:  []u16{len: 256}
+		hl_remap:     []u16{len: 256}
 	}
+}
+
+fn (mut self ColdWarmCache) alloc_warm_buffer(need_len uint, pooled bool) &u8 {
+	if pooled && self.warm_buf_count > 0 {
+		self.warm_buf_count--
+		buf := self.warm_bufs[self.warm_buf_count]
+		self.warm_bufs[self.warm_buf_count] = unsafe { nil }
+		return buf
+	}
+	buf := self.page_alloc.alloc_bytes(need_len, page_pool_alignment_log(), 0)
+	if isnil(buf) {
+		panic('cold warm cache failed to allocate warm page buffer (${need_len} bytes)')
+	}
+	return buf
+}
+
+fn (mut self ColdWarmCache) free_or_cache_warm_buffer(buf &u8, mem_len uint) {
+	if isnil(buf) {
+		return
+	}
+	if mem_len == standard_page_size() && self.warm_buf_count < cold_warm_cache_cap {
+		self.warm_bufs[self.warm_buf_count] = unsafe { buf }
+		self.warm_buf_count++
+		return
+	}
+	self.page_alloc.free_bytes(buf, mem_len, page_pool_alignment_log(), 0)
 }
 
 fn (mut self ColdWarmCache) deinit() {
@@ -63,6 +98,16 @@ fn (mut self ColdWarmCache) deinit() {
 		self.lru[i] = 0
 		self.rows_pool[i] = []
 	}
+	for i in 0 .. self.warm_buf_count {
+		buf := self.warm_bufs[i]
+		if !isnil(buf) {
+			self.page_alloc.free_bytes(buf, standard_page_size(), page_pool_alignment_log(), 0)
+			self.warm_bufs[i] = unsafe { nil }
+		}
+	}
+	self.warm_buf_count = 0
+	self.pinned_node = unsafe { nil }
+	self.cold_bytes_delta = 0
 	self.scratch = []
 	self.decomp = []
 	self.lz_hash = []
@@ -89,15 +134,7 @@ fn (mut self ColdWarmCache) detach_page_memory(mut node PageNode, slot_idx int) 
 		if slot_idx >= 0 && slot_idx < cold_warm_cache_cap {
 			self.rows_pool[slot_idx] = node.data.rows
 		}
-		if uint(node.data.memory.len) <= standard_page_size() {
-			unsafe { vmemset(node.data.memory.data, 0, node.data.memory.len) }
-			if !isnil(self.list) {
-				self.list.pool.pages.destroy(node.data.memory.data)
-			}
-		} else if !isnil(self.list) {
-			self.list.pool.pages.arena.child_allocator.free_bytes(node.data.memory.data,
-				uint(node.data.memory.len), page_pool_alignment_log(), 0)
-		}
+		self.free_or_cache_warm_buffer(node.data.memory.data, uint(node.data.memory.len))
 	}
 	node.data.memory = []
 	node.data.rows = []
@@ -151,18 +188,7 @@ fn (mut self ColdWarmCache) recompress_node(mut node PageNode) {
 		*node.cold = *new_cold
 		free(new_cold)
 	}
-	if !isnil(self.list) {
-		new_cold_len := node.cold.blob_len
-		if new_cold_len >= old_len {
-			delta := new_cold_len - old_len
-			self.list.cold_bytes += delta
-			self.list.page_size += delta
-		} else {
-			delta := old_len - new_cold_len
-			self.list.cold_bytes -= delta
-			self.list.page_size -= delta
-		}
-	}
+	self.cold_bytes_delta += i64(node.cold.blob_len) - i64(old_len)
 	node.warm_dirty = false
 }
 
@@ -174,13 +200,9 @@ fn (mut self ColdWarmCache) pick_slot() int {
 	}
 	mut best := -1
 	mut best_lru := ~u64(0)
-	vp_node := if !isnil(self.list) && self.list.viewport == .pin {
-		voidptr(self.list.viewport_pin.node)
-	} else {
-		unsafe { nil }
-	}
+	vp_node := self.pinned_node
 	for i in 0 .. cold_warm_cache_cap {
-		if voidptr(self.slots[i]) == vp_node {
+		if !isnil(vp_node) && voidptr(self.slots[i]) == vp_node {
 			continue
 		}
 		if self.lru[i] < best_lru {
@@ -207,6 +229,7 @@ fn (mut self ColdWarmCache) warm_node(mut node PageNode) {
 		return
 	}
 
+	target_cols := node.data.size.cols
 	slot := self.pick_slot()
 	mut reused_buf := &u8(unsafe { nil })
 	mut reused_len := uint(0)
@@ -241,17 +264,7 @@ fn (mut self ColdWarmCache) warm_node(mut node PageNode) {
 	}
 
 	if isnil(reused_buf) {
-		if pooled {
-			reused_buf = self.list.pool.pages.create() or {
-				panic('cold warm cache failed to allocate pooled page buffer: ${err}')
-			}
-		} else {
-			reused_buf = self.list.pool.pages.arena.child_allocator.alloc_bytes(layout.total_size,
-				page_pool_alignment_log(), 0)
-			if isnil(reused_buf) {
-				panic('cold warm cache failed to allocate non-standard page buffer')
-			}
-		}
+		reused_buf = self.alloc_warm_buffer(need_len, pooled)
 		reused_len = need_len
 	}
 	unsafe { vmemset(reused_buf, 0, int(reused_len)) }
@@ -259,7 +272,7 @@ fn (mut self ColdWarmCache) warm_node(mut node PageNode) {
 	buf := OffsetBuf.init(reused_buf)
 	mut page := Page.init_buf_with_rows(buf, layout, mut reused_rows)
 	page.memory = lib_allocator.borrowed_array[u8](reused_buf, int(reused_len), int(reused_len))
-	self.decompress_into_page(node.cold, mut page)
+	self.decompress_into_page(node.cold, target_cols, mut page)
 	node.data = page
 	node.warm_dirty = false
 	self.slots[slot] = unsafe { &node }
@@ -269,7 +282,7 @@ fn (mut self ColdWarmCache) warm_node(mut node PageNode) {
 
 // Archive a hot page into ColdPageData, returning its freed backing buffer
 // if it was standard-sized so the caller can immediately reuse it without mmap.
-fn (mut self ColdWarmCache) archive_hot_node(mut node PageNode) ?&u8 {
+fn (mut self ColdWarmCache) archive_hot_node(mut node PageNode) ?ArchiveHotResult {
 	if !isnil(node.cold) || node.data.rows.len == 0 {
 		return none
 	}
@@ -282,8 +295,8 @@ fn (mut self ColdWarmCache) archive_hot_node(mut node PageNode) ?&u8 {
 	if !isnil(old_mem.data) {
 		if uint(old_mem.len) <= standard_page_size() {
 			recycled = old_mem.data
-		} else if !isnil(self.list) {
-			self.list.pool.pages.arena.child_allocator.free_bytes(old_mem.data, uint(old_mem.len),
+		} else {
+			self.page_alloc.free_bytes(old_mem.data, uint(old_mem.len),
 				page_pool_alignment_log(), 0)
 		}
 	}
@@ -294,7 +307,9 @@ fn (mut self ColdWarmCache) archive_hot_node(mut node PageNode) ?&u8 {
 	node.data.styles = StyleSet{}
 	node.data.grapheme_map = PageOffsetMap[GraphemeAllocation]{}
 	node.data.hyperlink_map = PageOffsetMap[u16]{}
-	return recycled
+	return ArchiveHotResult{
+		recycled: recycled
+	}
 }
 
 // ============================================================
@@ -786,7 +801,7 @@ fn (mut self ColdWarmCache) ensure_hl_remap_cap(id int) {
 	}
 }
 
-fn (mut self ColdWarmCache) decompress_into_page(cold &ColdPageData, mut page Page) {
+fn (mut self ColdWarmCache) decompress_into_page(cold &ColdPageData, target_cols u16, mut page Page) {
 	raw_view := if cold.compressed {
 		src := lib_allocator.borrowed_array[u8](cold.blob, int(cold.blob_len), int(cold.blob_len))
 		self.lz_decompress(src, int(cold.raw_len))
@@ -1009,11 +1024,13 @@ fn (mut self ColdWarmCache) decompress_into_page(cold &ColdPageData, mut page Pa
 		}
 	}
 
-	// Apply any pending non-reflow column shrink that occurred while cold.
-	if cold.clamped_cols < page.size.cols {
+	// Apply any pending non-reflow column shrink that occurred while cold,
+	// then restore the cold node's current logical column count (which may
+	// have grown back after shrinking while staying within capacity.cols).
+	if cold.clamped_cols < size_cols {
 		for y in 0 .. int(page.size.rows) {
-			page.clear_cells(uint(y), uint(cold.clamped_cols), uint(page.size.cols))
+			page.clear_cells(uint(y), uint(cold.clamped_cols), uint(size_cols))
 		}
-		page.size.cols = cold.clamped_cols
 	}
+	page.size.cols = target_cols
 }

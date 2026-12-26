@@ -3,6 +3,24 @@ module terminal
 import os
 import time
 
+fn scale_write_row_ascii(mut pl PageList, screen_y uint, text string) {
+	p := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: u32(screen_y) })) or {
+		panic('scale_write_row_ascii: missing pin at y=${screen_y}')
+	}
+	mut rac := p.row_and_cell()
+	mut node := unsafe { p.node }
+	limit := if text.len < int(pl.cols) { text.len } else { int(pl.cols) }
+	for x in 0 .. limit {
+		unsafe {
+			rac.row.cells[x] = CellData{
+				content_tag: .codepoint
+				codepoint:   u32(text[x])
+			}
+		}
+	}
+	node.mark_warm_dirty()
+}
+
 fn scale_read_row_ascii(pl &PageList, screen_y uint, max_len int) string {
 	p := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: u32(screen_y) })) or { return '' }
 	rac := p.row_and_cell()
@@ -413,4 +431,85 @@ fn test_alternate_screen_preserves_primary_scrollback_and_has_zero_history() ! {
 	assert t.screens.active_key == .primary
 	assert t.screens.active.pages.total_rows == primary_rows_before
 	assert scale_read_row_ascii(&t.screens.active.pages, 0, 14) == 'primary line 0'
+}
+
+fn test_cold_page_shrink_then_grow_without_reflow() ! {
+	mut pages := PageList.init(80, 24, uint(16 * 1024 * 1024))!
+	defer { pages.deinit() }
+	pages.set_max_lines(20_000)
+
+	// Write row 0 while page 0 is hot, then grow past hot_pages_limit so page 0
+	// is genuinely compressed to cold storage (`rows.len == 0`) before resizing.
+	scale_write_row_ascii(mut pages, 0, 'ABCDEFGHIJ_TAIL_0123456789_KEEP40_CLEAR_TAIL_XYZ')
+	pages.grow_rows(5_000)!
+	assert pages.pages.first or { return error('missing first') }.is_cold()
+
+	// Shrink cold pages to 40 cols, then grow back to 100 cols while still cold.
+	pages.resize(PageResizeOpts{ cols: u16(40), reflow: false })!
+	assert pages.cols == 40
+	assert pages.pages.first or { return error('missing first') }.is_cold()
+	pages.resize(PageResizeOpts{ cols: u16(100), reflow: false })!
+	assert pages.cols == 100
+
+	// Reading row 0 warms the cold page cleanly: [0..40) preserved, [40..100) cleared.
+	row_pin := pages.pin(Point.new(.screen, Coordinate{ x: 0, y: 0 })) or {
+		return error('missing row 0 pin')
+	}
+	cells := row_pin.cells(.all)
+	assert cells.len == 100
+	assert scale_read_row_ascii(&pages, 0, 10) == 'ABCDEFGHIJ'
+	for x in 40 .. 100 {
+		assert cells[x].codepoint == 0
+	}
+	pages.assert_integrity()
+}
+
+fn test_pin_invalidated_when_page_node_recycled() ! {
+	mut pages := PageList.init(80, 24, uint(8 * 1024 * 1024))!
+	defer { pages.deinit() }
+
+	cap := initial_capacity(80)
+	pages.grow_rows(uint(cap.rows) * 2)!
+	first := pages.pages.first or { return error('missing first') }
+	second := first.next or { return error('missing second') }
+	stale_pin := pages.pin(Point.new(.screen, Coordinate{ x: 2, y: uint(first.data.size.rows) })) or {
+		return error('missing second page pin')
+	}
+	assert voidptr(stale_pin.node) == voidptr(second)
+	assert stale_pin.node_gen == second.gen
+	assert pages.pin_is_valid(stale_pin)
+
+	// Erase the second page so its PageNode returns to pool.nodes, then grow to
+	// allocate a fresh page that recycles the same PageNode pointer.
+	pages.erase_page(second)
+	assert !pages.pin_is_valid(stale_pin)
+	assert pages.point_from_pin(.screen, stale_pin) == none
+
+	pages.grow_rows(uint(cap.rows))!
+	assert !pages.pin_is_valid(stale_pin)
+	assert pages.point_from_pin(.screen, stale_pin) == none
+}
+
+fn test_reflow_page_count_parity_and_value_moved_cold_access() ! {
+	// Return PageList by value and verify Pin.row_and_cell warms cold pages without rebind.
+	mut pages := PageList.init(80, 24, uint(8 * 1024 * 1024))!
+	defer { pages.deinit() }
+	pages.set_max_lines(20_000)
+	scale_write_row_ascii(mut pages, 5, 'moved-cold-row-5')
+	pages.grow_rows(5_000)!
+	assert pages.pages.first or { return error('missing first') }.is_cold()
+
+	// Exercise resize reflow narrow -> wide and verify page_count matches linked-list traversal.
+	pages.resize(PageResizeOpts{ cols: u16(12), reflow: true })!
+	pages.resize(PageResizeOpts{ cols: u16(60), reflow: true })!
+
+	mut actual := uint(0)
+	mut cur := pages.pages.first
+	for {
+		n := cur or { break }
+		actual++
+		cur = n.next
+	}
+	assert pages.total_pages() == actual
+	assert scale_read_row_ascii(&pages, 5, 16) == 'moved-cold-row-5'
 }

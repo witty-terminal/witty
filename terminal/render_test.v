@@ -773,3 +773,30 @@ fn test_render_state_dirty_row_range_and_clean_skip() ! {
 	assert state.dirty == .partial
 	assert (state.dirty_row_range() or { [u16(99), 99]! }) == [u16(2), 3]!
 }
+
+fn test_render_state_fast_clean_clears_selection_when_dropped() ! {
+	mut t := Terminal.init(Options{ cols: 10, rows: 4 })!
+	defer { t.deinit() }
+	mut screen := t.screens.active
+	p1 := screen.pages.pin(Point.new(.active, Coordinate{ x: 1, y: 1 })) or { panic('no pin') }
+	p2 := screen.pages.pin(Point.new(.active, Coordinate{ x: 4, y: 1 })) or { panic('no pin') }
+	screen.select(Selection.init(p1, p2, false))!
+
+	mut state := RenderState.empty()
+	defer { state.deinit() }
+	state.update(mut t)
+	assert (state.row_data[1].selection or { [u16(0), 0]! }) == [u16(1), 4]!
+
+	// Reset render dirty state and drop s.selection directly without dirtying
+	// screen flags so fast_clean runs on the next RenderState.update.
+	state.dirty = .false_
+	for mut r in state.row_data {
+		r.dirty = false
+	}
+	screen.selection = none
+	state.update(mut t)
+	assert state.row_data[1].selection == none
+	assert state.row_data[1].dirty
+	assert state.dirty == .partial
+	assert (state.dirty_row_range() or { [u16(99), 99]! }) == [u16(1), 1]!
+}

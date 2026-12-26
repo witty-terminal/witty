@@ -401,8 +401,8 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 		if fast_clean {
 			if sel := s.selection {
 				any_dirty = self.update_selection(s, sel, redraw, false)
-			} else {
-				self.selection_cache = none
+			} else if self.clear_stale_selection() {
+				any_dirty = true
 			}
 			if any_dirty && self.dirty == .false_ {
 				self.dirty = .partial
@@ -580,8 +580,8 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	// we can cache.
 	if sel := s.selection {
 		any_dirty = self.update_selection(s, sel, redraw, any_dirty)
-	} else {
-		self.selection_cache = none
+	} else if self.clear_stale_selection() {
+		any_dirty = true
 	}
 
 	// Handle dirty state.
@@ -646,6 +646,24 @@ fn (self &RenderState) update_redraw(t &Terminal, viewport_pin Pin) bool {
 	}
 
 	return false
+}
+
+// Clear any cached selection intervals from row_data when s.selection is none.
+fn (mut self RenderState) clear_stale_selection() bool {
+	if self.selection_cache == none {
+		return false
+	}
+	mut cleared := false
+	for y, mut row in self.row_data {
+		if row.selection != none {
+			row.selection = none
+			row.dirty = true
+			self.mark_dirty_row_bound(u16(y))
+			cleared = true
+		}
+	}
+	self.selection_cache = none
+	return cleared
 }
 
 // The `selection:` block of RenderState.update.

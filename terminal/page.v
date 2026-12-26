@@ -2529,6 +2529,7 @@ pub mut:
 	next         ?&PageNode
 	data         Page
 	serial       u64
+	gen          u64
 	list_id      u64
 	row_offset   u64
 	offset_stale bool
