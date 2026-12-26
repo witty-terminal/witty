@@ -17,6 +17,7 @@ mut:
 	frame        ui.Rect
 	title        string = 'Terminal'
 	search       bool
+	find_pending bool
 	query        string
 	matches      ?uint
 	selected     ?uint

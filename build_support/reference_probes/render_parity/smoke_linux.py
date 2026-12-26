@@ -122,8 +122,10 @@ def check_ui_input(binary, output):
         def key(*keys):
             subprocess.run(["xdotool", "key", *keys], check=True, timeout=5)
 
-        key("ctrl+alt+7")
-        subprocess.run(["xdotool", "type", "find only"], check=True, timeout=5)
+        # Send the shortcut and text in one burst, before the next layout
+        # can mount the search field. No search text may reach the shell.
+        subprocess.run(["xdotool", "key", "--delay", "0", "ctrl+alt+7",
+                        "type", "--delay", "0", "find only"], check=True, timeout=5)
         key("Escape")
         for contents, shortcut in [("first", None), ("split", "ctrl+alt+9"), ("tab", "ctrl+alt+8")]:
             if shortcut:
