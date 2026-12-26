@@ -400,3 +400,54 @@ fn test_linux_wayland_app_id_wm_class_and_background_opacity_parity() ! {
 	assert root.box.transparent
 	assert root.box.bg == 0x1e1e2e
 }
+
+fn has_ui_element_id(el ui.Element, target string) bool {
+	if el.id == target {
+		return true
+	}
+	for child in el.children {
+		if has_ui_element_id(child, target) {
+			return true
+		}
+	}
+	return false
+}
+
+fn test_agent_panel_palette_screen_and_control_wiring() ! {
+	clear_agent_states()
+	defer {
+		clear_agent_states()
+	}
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+	prev_g := g_app
+	g_app = h.app
+	defer {
+		g_app = prev_g
+	}
+
+	h.app.palette = true
+	entries := h.app.filtered_palette_entries()
+	mut found_entry := PaletteEntry{}
+	mut found := false
+	for entry in entries {
+		if entry.id == 'palette-builtin-agent-panel' {
+			found_entry = entry
+			found = true
+			break
+		}
+	}
+	assert found
+	assert found_entry.title == 'Toggle Command Blocks'
+
+	h.app.execute_palette_entry(found_entry)
+	assert !h.app.palette
+	opened_root := h.app.screen(ui.rect(0, 0, 800, 600))
+	assert has_ui_element_id(opened_root, 'agent-panel-overlay')
+
+	handle_control('agent-close')
+	closed_root := h.app.screen(ui.rect(0, 0, 800, 600))
+	assert !has_ui_element_id(closed_root, 'agent-panel-overlay')
+}

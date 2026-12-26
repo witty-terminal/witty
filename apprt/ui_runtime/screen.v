@@ -65,6 +65,7 @@ fn (mut app App) screen(bounds ui.Rect) ui.Element {
 			panel, [ui.label('', app.toast, ui.rect(12, 0, width - 24, 44), foreground)])
 	}
 	if app.palette { children << app.palette_view(bounds) }
+	if agent_overlay := app.agent_overlay_view(bounds) { children << agent_overlay }
 	if menu := app.context_menu { children << context_view(menu, bounds) }
 	if dialog := app.dialog { children << dialog_view(dialog, bounds) }
 	bg := screen_background_color(&app.runtime.config)
@@ -331,6 +332,9 @@ fn handle_control(id string) {
 			}
 			else {}
 		}
+		return
+	}
+	if app.handle_agent_panel_control(id) {
 		return
 	}
 	if app.palette {
