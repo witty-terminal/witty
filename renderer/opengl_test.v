@@ -3,7 +3,11 @@ module renderer
 import font
 import opengl
 
-$if renderer_opengl ?|| ( !renderer_metal ?&& !macos && !ios ) {
+fn C.witty_gl_test_resolver_pointer() voidptr
+fn C.witty_gl_test_resolver_gl33_pointer() voidptr
+fn C.witty_gl_test_resolver_gl21_pointer() voidptr
+
+$if !vinix ? && !renderer_software ? && (renderer_opengl ?|| ( !renderer_metal ?&& !macos && !ios )) {
 	fn test_image_texture_format_source_layout_and_ordinals() {
 		assert sizeof(ImageTextureFormat) == 1
 		assert u8(ImageTextureFormat.gray) == 0
@@ -175,10 +179,68 @@ $if renderer_opengl ?|| ( !renderer_metal ?&& !macos && !ios ) {
 	}
 
 	fn test_opengl_shader_include_expansion_matches_source_preprocessor() {
-		expanded := expand_gl_shader(gl_cell_text_vertex_shader_raw)
-		assert expanded.starts_with('#version 430 core')
-		assert !expanded.starts_with('#include "common.glsl"')
-		assert expanded.contains('layout(location = 0) in uvec2 glyph_pos;')
+		assert opengl_min_version_major == 3
+		assert opengl_min_version_minor == 3
+		assert opengl_preferred_version_major == 4
+		assert opengl_preferred_version_minor == 3
+		assert opengl_swap_chain_count == 2
+
+		expanded33 := expand_gl_shader_for_tier(gl_cell_text_vertex_shader_raw, .gl33)
+		assert expanded33.starts_with('#version 330 core')
+		assert !expanded33.starts_with('#include "common.glsl"')
+		assert expanded33.contains('layout(std140) uniform Globals')
+		assert expanded33.contains('uniform usamplerBuffer bg_cells;')
+		assert expanded33.contains('texelFetch(bg_cells')
+		assert expanded33.contains('layout(location = 0) in uvec2 glyph_pos;')
+
+		// Ensure no GL 3.3 shader contains GL 4.2+ layout(binding=...) outside #ifdef WITTY_GL_430.
+		shaders := [
+			gl_bg_color_fragment_shader_raw,
+			gl_cell_bg_fragment_shader_raw,
+			gl_cell_text_vertex_shader_raw,
+			gl_cell_text_fragment_shader_raw,
+			gl_image_vertex_shader_raw,
+			gl_image_fragment_shader_raw,
+			gl_bg_image_vertex_shader_raw,
+			gl_bg_image_fragment_shader_raw,
+		]
+		for raw in shaders {
+			src33 := expand_gl_shader_for_tier(raw, .gl33)
+			assert src33.starts_with('#version 330 core')
+			for line in src33.split_into_lines() {
+				trimmed := line.trim_space()
+				if trimmed.contains('layout(binding') {
+					// Only permitted inside #ifdef WITTY_GL_430 blocks.
+					assert src33.contains('#ifdef WITTY_GL_430')
+				}
+			}
+		}
+
+		expanded43 := expand_gl_shader_for_tier(gl_cell_text_vertex_shader_raw, .gl43)
+		assert expanded43.starts_with('#version 430 core')
+		assert expanded43.contains('#define WITTY_GL_430 1')
+		assert expanded43.contains('layout(binding = 1, std430) readonly buffer bg_cells')
+	}
+
+	fn test_opengl_context_negotiation_and_khr_debug_gating() ! {
+		caps43 := negotiate_opengl_context(C.witty_gl_test_resolver_pointer())!
+		assert caps43.major == 4 && caps43.minor == 3
+		assert opengl.select_shader_tier(caps43) == .gl43
+		opengl.unload()
+
+		// OpenGL 3.3 without GL_KHR_debug or SSBO must succeed cleanly.
+		caps33 := negotiate_opengl_context(C.witty_gl_test_resolver_gl33_pointer())!
+		assert caps33.major == 3 && caps33.minor == 3
+		assert !caps33.has_khr_debug
+		assert opengl.select_shader_tier(caps33) == .gl33
+		opengl.unload()
+
+		// OpenGL 2.1 must fail negotiation cleanly so callers fall back to software.
+		if _ := negotiate_opengl_context(C.witty_gl_test_resolver_gl21_pointer()) {
+			assert false, 'OpenGL 2.1 should fail capability negotiation'
+		} else {
+			assert err.msg().contains('OpenGL 2.1')
+		}
 	}
 
 	fn test_opengl_shader_vertex_layouts_match_source() {

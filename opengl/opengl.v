@@ -131,6 +131,8 @@ fn C.witty_glTexImage2D(target u32, level int, internalformat int, width int, he
 
 fn C.witty_glTexSubImage2D(target u32, level int, xoffset int, yoffset int, width int, height int, format u32, typ u32, pixels voidptr)
 
+fn C.witty_glTexBuffer(target u32, internalformat u32, buffer u32)
+
 fn C.witty_glCopyTexSubImage2D(target u32, level int, xoffset int, yoffset int, x int, y int, width int, height int)
 
 fn C.witty_glGenVertexArrays(n int, arrays &u32)
@@ -165,6 +167,8 @@ fn C.witty_glGetProgramInfoLog(program u32, max_length int, length &int, info_lo
 
 fn C.witty_glUseProgram(program u32)
 
+fn C.witty_glGetUniformBlockIndex(program u32, uniform_block_name &u8) u32
+
 fn C.witty_glUniformBlockBinding(program u32, index u32, binding u32)
 
 fn C.witty_glGetUniformLocation(program u32, name &u8) int
@@ -198,6 +202,28 @@ fn C.witty_glCheckFramebufferStatus(target u32) u32
 fn C.witty_glBlitFramebuffer(src_x0 int, src_y0 int, src_x1 int, src_y1 int, dst_x0 int, dst_y0 int, dst_x1 int, dst_y1 int, mask u32, filter u32) int
 
 fn C.witty_glDebugMessageCallback(callback voidptr, user_param voidptr) int
+
+fn C.witty_glFenceSync(condition u32, flags u32) voidptr
+
+fn C.witty_glClientWaitSync(sync voidptr, flags u32, timeout u64) u32
+
+fn C.witty_glDeleteSync(sync voidptr)
+
+fn C.witty_glIsSync(sync voidptr) u8
+
+fn C.witty_gl_version_packed() int
+
+fn C.witty_gl_has_extension(name &u8) int
+
+fn C.witty_gl_has_khr_debug() int
+
+fn C.witty_gl_has_ssbo() int
+
+fn C.witty_gl_has_vertex_attrib_binding() int
+
+fn C.witty_gl_has_sync() int
+
+fn C.witty_gl_has_texture_buffer() int
 
 fn C.witty_glGenRenderbuffers(n int, renderbuffers &u32)
 
@@ -241,6 +267,79 @@ pub fn version_major(res u32) u32 {
 
 pub fn version_minor(res u32) u32 {
 	return res % 10_000
+}
+
+// GLShaderTier describes the runtime OpenGL feature tier.
+pub enum GLShaderTier as u8 {
+	unsupported
+	gl33
+	gl43
+}
+
+// GLCapabilities holds queried OpenGL version and extension support for the
+// currently loaded thread-local context.
+pub struct GLCapabilities {
+pub:
+	major                    u32
+	minor                    u32
+	has_khr_debug            bool
+	has_ssbo                 bool
+	has_vertex_attrib_binding bool
+	has_sync                 bool
+	has_texture_buffer       bool
+}
+
+// capabilities queries the loaded Glad context for version and extension flags.
+pub fn capabilities() GLCapabilities {
+	packed := C.witty_gl_version_packed()
+	if packed <= 0 {
+		return GLCapabilities{}
+	}
+	res := u32(packed)
+	return GLCapabilities{
+		major:                    version_major(res)
+		minor:                    version_minor(res)
+		has_khr_debug:            C.witty_gl_has_khr_debug() != 0
+		has_ssbo:                 C.witty_gl_has_ssbo() != 0
+		has_vertex_attrib_binding: C.witty_gl_has_vertex_attrib_binding() != 0
+		has_sync:                 C.witty_gl_has_sync() != 0
+		has_texture_buffer:       C.witty_gl_has_texture_buffer() != 0
+	}
+}
+
+// select_shader_tier selects the highest supported OpenGL shader/buffer path:
+// GL 4.3 fast path (SSBO + ARB_vertex_attrib_binding), GL 3.3 Core fallback
+// (TBO + classic VAO attributes), or unsupported (< 3.3).
+pub fn select_shader_tier(caps GLCapabilities) GLShaderTier {
+	if (caps.major > 4 || (caps.major == 4 && caps.minor >= 3)) && caps.has_ssbo
+		&& caps.has_vertex_attrib_binding {
+		return .gl43
+	}
+	if (caps.major > 3 || (caps.major == 3 && caps.minor >= 3)) && caps.has_texture_buffer {
+		return .gl33
+	}
+	return .unsupported
+}
+
+pub fn has_extension(name string) bool {
+	if name.len == 0 {
+		return false
+	}
+	return C.witty_gl_has_extension(name.str) != 0
+}
+
+pub fn has_khr_debug() bool {
+	return C.witty_gl_has_khr_debug() != 0
+}
+
+pub fn has_sync() bool {
+	return C.witty_gl_has_sync() != 0
+}
+
+pub fn current_program_id() u32 {
+	mut id := i32(0)
+	C.witty_glGetIntegerv(C.GL_CURRENT_PROGRAM, &id)
+	return if id > 0 { u32(id) } else { u32(0) }
 }
 
 // ============================================================
@@ -452,6 +551,50 @@ pub const gl_double = u32(C.GL_DOUBLE)
 pub const gl_half_float = u32(C.GL_HALF_FLOAT)
 pub const gl_unsigned_byte = u32(C.GL_UNSIGNED_BYTE)
 
+pub const gl_sync_gpu_commands_complete = u32(C.GL_SYNC_GPU_COMMANDS_COMPLETE)
+pub const gl_sync_flush_commands_bit = u32(C.GL_SYNC_FLUSH_COMMANDS_BIT)
+pub const gl_already_signaled = u32(C.GL_ALREADY_SIGNALED)
+pub const gl_timeout_expired = u32(C.GL_TIMEOUT_EXPIRED)
+pub const gl_condition_signaled = u32(C.GL_CONDITION_SATISFIED)
+pub const gl_wait_failed = u32(C.GL_WAIT_FAILED)
+pub const gl_invalid_index = u32(C.GL_INVALID_INDEX)
+
+// Sync wraps a GLsync fence object for non-blocking GPU completion tracking.
+pub struct Sync {
+pub mut:
+	handle voidptr = unsafe { nil }
+}
+
+pub fn Sync.fence() !Sync {
+	handle := C.witty_glFenceSync(gl_sync_gpu_commands_complete, 0)
+	if handle == unsafe { nil } {
+		get_error()!
+		return error('glFenceSync unavailable')
+	}
+	return Sync{
+		handle: handle
+	}
+}
+
+pub fn (s Sync) is_valid() bool {
+	return s.handle != unsafe { nil }
+}
+
+pub fn (s Sync) client_wait(flush bool, timeout_ns u64) u32 {
+	if s.handle == unsafe { nil } {
+		return gl_already_signaled
+	}
+	flags := if flush { gl_sync_flush_commands_bit } else { u32(0) }
+	return C.witty_glClientWaitSync(s.handle, flags, timeout_ns)
+}
+
+pub fn (mut s Sync) destroy() {
+	if s.handle != unsafe { nil } {
+		C.witty_glDeleteSync(s.handle)
+		s.handle = unsafe { nil }
+	}
+}
+
 // DebugMessageCallback matches GLDEBUGPROC.
 pub type DebugMessageCallback = fn (source u32, typ u32, id u32, severity u32, length int, message &u8, user_param voidptr)
 
@@ -476,6 +619,7 @@ pub enum BufferTarget as u32 {
 	element_array = C.GL_ELEMENT_ARRAY_BUFFER
 	uniform       = C.GL_UNIFORM_BUFFER
 	storage       = C.GL_SHADER_STORAGE_BUFFER
+	texture       = C.GL_TEXTURE_BUFFER
 }
 
 pub enum BufferUsage as u32 {
@@ -560,6 +704,14 @@ pub fn (b BufferBinding) set_data[T](data T, usage BufferUsage) ! {
 pub fn (b BufferBinding) set_sub_data[T](offset uint, data T) ! {
 	info := buffer_data_info(data)
 	C.witty_glBufferSubData(u32(b.target), int(offset), info.size, info.ptr)
+	get_error()!
+}
+
+pub fn (b BufferBinding) set_sub_data_raw(offset uint, ptr voidptr, byte_len uint) ! {
+	if byte_len == 0 || ptr == unsafe { nil } {
+		return
+	}
+	C.witty_glBufferSubData(u32(b.target), int(offset), int(byte_len), ptr)
 	get_error()!
 }
 
@@ -665,6 +817,8 @@ pub enum TextureInternalFormat as i32 {
 	rgba             = C.GL_RGBA8
 	srgb             = C.GL_SRGB8
 	srgba            = C.GL_SRGB8_ALPHA8
+	r32ui            = C.GL_R32UI
+	rgba32ui         = C.GL_RGBA32UI
 	rgba_compressed  = 0x8e8c // GL_COMPRESSED_RGBA_BPTC_UNORM
 	srgba_compressed = 0x8e8d // GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM
 }
@@ -758,6 +912,11 @@ pub fn (b TextureBinding) sub_image_2d(level int, xoffset int, yoffset int, widt
 
 pub fn (b TextureBinding) copy_sub_image_2d(level int, xoffset int, yoffset int, x int, y int, width int, height int) ! {
 	C.witty_glCopyTexSubImage2D(u32(b.target), level, xoffset, yoffset, x, y, width, height)
+	get_error()!
+}
+
+pub fn (b TextureBinding) buffer(internal_format TextureInternalFormat, buf Buffer) ! {
+	C.witty_glTexBuffer(u32(b.target), u32(internal_format), buf.id)
 	get_error()!
 }
 
@@ -986,8 +1145,31 @@ pub fn (b ProgramBinding) unbind() {
 	C.witty_glUseProgram(0)
 }
 
+pub fn (p Program) uniform_block_index(name string) !u32 {
+	idx := C.witty_glGetUniformBlockIndex(p.id, name.str)
+	get_error()!
+	if idx == gl_invalid_index {
+		return error('UniformBlockNameInvalid')
+	}
+	return idx
+}
+
 pub fn (p Program) uniform_block_binding(index u32, binding u32) ! {
 	C.witty_glUniformBlockBinding(p.id, index, binding)
+	get_error()!
+}
+
+pub fn (p Program) bind_uniform_block(name string, binding u32) ! {
+	idx := p.uniform_block_index(name)!
+	p.uniform_block_binding(idx, binding)!
+}
+
+pub fn (p Program) set_uniform_if_present(name string, value int) ! {
+	loc := C.witty_glGetUniformLocation(p.id, name.str)
+	if loc < 0 {
+		return
+	}
+	C.witty_glUniform1i(loc, value)
 	get_error()!
 }
 

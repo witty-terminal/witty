@@ -31,6 +31,10 @@ pub fn (mut self SpirvLog) deinit() {
 // format. The shader order is preserved.
 //
 pub fn load_from_files(paths configpkg.RepeatablePath, target Target) ![]string {
+	return load_from_files_for_glsl_version(paths, target, 430)
+}
+
+pub fn load_from_files_for_glsl_version(paths configpkg.RepeatablePath, target Target, glsl_version u32) ![]string {
 	mut shaders := []string{cap: paths.items.len}
 	for item in paths.items {
 		path := match item {
@@ -39,7 +43,7 @@ pub fn load_from_files(paths configpkg.RepeatablePath, target Target) ![]string 
 		}
 
 		optional := item is configpkg.PathOptional
-		shader := load_from_file(path, target) or {
+		shader := load_from_file_for_glsl_version(path, target, glsl_version) or {
 			if optional && is_missing_file_error(err) {
 				continue
 			}
@@ -53,6 +57,10 @@ pub fn load_from_files(paths configpkg.RepeatablePath, target Target) ![]string 
 // Load a single shader from a file and convert it to the target language
 // ready to be used with renderers.
 pub fn load_from_file(path string, target Target) !string {
+	return load_from_file_for_glsl_version(path, target, 430)
+}
+
+pub fn load_from_file_for_glsl_version(path string, target Target, glsl_version u32) !string {
 	if !os.exists(path) {
 		return error('shader file not found: ${path}')
 	}
@@ -84,7 +92,7 @@ pub fn load_from_file(path string, target Target) !string {
 		return err
 	}
 	return match target {
-		.glsl { glsl_from_spv(spv)! }
+		.glsl { glsl_from_spv_version(spv, glsl_version)! }
 		.msl { msl_from_spv(spv)! }
 	}
 }
@@ -146,18 +154,22 @@ pub fn spirv_from_glsl_logged(src string, mut diagnostics SpirvLog) ![]u8 {
 }
 
 pub fn msl_from_spv(spv []u8) !string {
-	return source_from_spv(spv, .msl)
+	return source_from_spv(spv, .msl, 430)
 }
 
 pub fn glsl_from_spv(spv []u8) !string {
-	return source_from_spv(spv, .glsl)
+	return source_from_spv(spv, .glsl, 430)
+}
+
+pub fn glsl_from_spv_version(spv []u8, glsl_version u32) !string {
+	return source_from_spv(spv, .glsl, glsl_version)
 }
 
 fn spirv_cross_error(_ voidptr, message &char) {
 	log.warn('spirv-cross error message=${unsafe { cstring_to_vstring(message) }}')
 }
 
-fn source_from_spv(spv []u8, target Target) !string {
+fn source_from_spv(spv []u8, target Target, glsl_version u32) !string {
 	if spv.len % 4 != 0 { return error('SpirvInvalid') }
 	mut context := voidptr(unsafe { nil })
 	if C.spvc_context_create(&context) != C.SPVC_SUCCESS { return error('SpvcFailed') }
@@ -185,8 +197,14 @@ fn source_from_spv(spv []u8, target Target) !string {
 			return error('SpvcFailed')
 		}
 	} else {
-		if C.spvc_compiler_options_set_uint(options, C.SPVC_COMPILER_OPTION_GLSL_VERSION, 430) != C.SPVC_SUCCESS {
+		if C.spvc_compiler_options_set_uint(options, C.SPVC_COMPILER_OPTION_GLSL_VERSION, glsl_version) != C.SPVC_SUCCESS {
 			return error('SpvcFailed')
+		}
+		if glsl_version < 420 {
+			if C.spvc_compiler_options_set_bool(options,
+				C.SPVC_COMPILER_OPTION_GLSL_ENABLE_420PACK_EXTENSION, false) != C.SPVC_SUCCESS {
+				return error('SpvcFailed')
+			}
 		}
 	}
 	if C.spvc_compiler_install_compiler_options(compiler, options) != C.SPVC_SUCCESS {

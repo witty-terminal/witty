@@ -1,6 +1,6 @@
 module renderer
 
-$if (linux || windows) && !vinix ? {
+$if (linux || windows) && !vinix ? && !renderer_software ? {
 	import opengl
 
 	pub struct ScreenshotFrame {
@@ -13,6 +13,9 @@ $if (linux || windows) && !vinix ? {
 	// screenshot_frame reads the completed target, including custom shader passes.
 	// The caller must make the surface's GL context current.
 	pub fn (mut r Renderer) screenshot_frame() !ScreenshotFrame {
+		if r.software_fallback {
+			return r.software_screenshot_frame()
+		}
 		r.draw_mutex.lock()
 		defer { r.draw_mutex.unlock() }
 		target := r.api.last_target or { return error('no completed terminal frame') }
@@ -33,5 +36,16 @@ $if (linux || windows) && !vinix ? {
 			}
 		}
 		return ScreenshotFrame{ width: width, height: height, rgba: pixels }
+	}
+} $else $if (linux || windows) && renderer_software ? {
+	pub struct ScreenshotFrame {
+	pub:
+		width  int
+		height int
+		rgba   []u8
+	}
+
+	pub fn (mut r Renderer) screenshot_frame() !ScreenshotFrame {
+		return r.software_screenshot_frame()
 	}
 }

@@ -41,6 +41,7 @@
     X(void, , TexParameteri, (unsigned int target, unsigned int pname, int param), (target, pname, param)) \
     X(void, , TexImage2D, (unsigned int target, int level, int internalformat, int width, int height, int border, unsigned int format, unsigned int type, void *pixels), (target, level, internalformat, width, height, border, format, type, pixels)) \
     X(void, , TexSubImage2D, (unsigned int target, int level, int xoffset, int yoffset, int width, int height, unsigned int format, unsigned int type, void *pixels), (target, level, xoffset, yoffset, width, height, format, type, pixels)) \
+    X(void, , TexBuffer, (unsigned int target, unsigned int internalformat, unsigned int buffer), (target, internalformat, buffer)) \
     X(void, , CopyTexSubImage2D, (unsigned int target, int level, int xoffset, int yoffset, int x, int y, int width, int height), (target, level, xoffset, yoffset, x, y, width, height)) \
     X(void, , GenVertexArrays, (int n, unsigned int *arrays), (n, arrays)) \
     X(void, , BindVertexArray, (unsigned int array), (array)) \
@@ -58,6 +59,7 @@
     X(void, , GetProgramiv, (unsigned int program, unsigned int pname, int *params), (program, pname, params)) \
     X(void, , GetProgramInfoLog, (unsigned int program, int maxLength, int *length, unsigned char *infoLog), (program, maxLength, length, (GLchar *)infoLog)) \
     X(void, , UseProgram, (unsigned int program), (program)) \
+    X(unsigned int, return, GetUniformBlockIndex, (unsigned int program, unsigned char *uniformBlockName), (program, (const GLchar *)uniformBlockName)) \
     X(void, , UniformBlockBinding, (unsigned int program, unsigned int uniformBlockIndex, unsigned int uniformBlockBinding), (program, uniformBlockIndex, uniformBlockBinding)) \
     X(int, return, GetUniformLocation, (unsigned int program, unsigned char *name), (program, (const GLchar *)name)) \
     X(void, , Uniform1i, (int location, int v0), (location, v0)) \
@@ -128,8 +130,21 @@ int witty_glBlitFramebuffer(
 	unsigned int filter
 );
 int witty_glDebugMessageCallback(void *callback, void *user_param);
+void *witty_glFenceSync(unsigned int condition, unsigned int flags);
+unsigned int witty_glClientWaitSync(void *sync, unsigned int flags, uint64_t timeout);
+void witty_glDeleteSync(void *sync);
+unsigned char witty_glIsSync(void *sync);
+int witty_gl_version_packed(void);
+int witty_gl_has_extension(const char *name);
+int witty_gl_has_khr_debug(void);
+int witty_gl_has_ssbo(void);
+int witty_gl_has_vertex_attrib_binding(void);
+int witty_gl_has_sync(void);
+int witty_gl_has_texture_buffer(void);
 int witty_gl_read_rgba8(int width, int height, void *pixels);
 void *witty_gl_test_resolver_pointer(void);
+void *witty_gl_test_resolver_gl33_pointer(void);
+void *witty_gl_test_resolver_gl21_pointer(void);
 int witty_gl_test_context_loaded(void);
 
 #endif

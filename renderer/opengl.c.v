@@ -4,7 +4,7 @@ import configpkg
 import font
 import log
 
-$if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	import opengl
 
 	// Graphics API wrapper for OpenGL.
@@ -17,22 +17,30 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		// Alpha blending mode
 		blending configpkg.AlphaBlending
 
+		// Queried OpenGL capabilities and selected shader/buffer tier.
+		caps opengl.GLCapabilities
+		tier opengl.GLShaderTier = .gl43
+
 		// The most recently presented target, in case the runtime needs to
 		// present it again without redrawing the terminal contents.
-		last_target    ?GLTarget
-		texture_output bool
-		texture_target ?GLTarget
+		last_target          ?GLTarget
+		texture_output       bool
+		texture_target       ?GLTarget
+		texture_target_fresh bool
 	mut:
 		gg GGOpenGLContext
 	}
 
-	// We require at least OpenGL 4.3
-	pub const opengl_min_version_major = 4
+	// Minimum required OpenGL Core profile version (3.3), with 4.3 fast path
+	// selected dynamically when supported by the driver.
+	pub const opengl_min_version_major = 3
 	pub const opengl_min_version_minor = 3
+	pub const opengl_preferred_version_major = 4
+	pub const opengl_preferred_version_minor = 3
 
-	// Because OpenGL's frame completion is always
-	// sync, we have no need for multi-buffering.
-	pub const opengl_swap_chain_count = 1
+	// Double-buffered swap chain paired with GLsync fences avoids blocking the
+	// CPU on glFinish() while keeping atlas/target VRAM compact.
+	pub const opengl_swap_chain_count = 2
 
 	// The fragCoord for OpenGL shaders is +Y = up.
 	pub const opengl_custom_shader_y_is_down = false
@@ -41,34 +49,63 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	// context belongs to the application runtime and may not be current when the
 	// renderer itself is allocated.
 	pub fn OpenGLAPI.init(options RendererOptions) !OpenGLAPI {
+		caps := opengl.capabilities()
+		detected := opengl.select_shader_tier(caps)
 		return OpenGLAPI{
 			blending: options.config.blending
+			caps:     caps
+			tier:     if detected != .unsupported { detected } else { .gl43 }
 		}
 	}
 
-	// prepare_context loads and configures the OpenGL context made current by the
-	// application runtime.
-	pub fn prepare_opengl_context(get_proc_address voidptr) ! {
+	pub fn (mut self OpenGLAPI) refresh_capabilities() opengl.GLShaderTier {
+		caps := opengl.capabilities()
+		if caps.major == 0 {
+			return self.tier
+		}
+		self.caps = caps
+		detected := opengl.select_shader_tier(caps)
+		if detected != .unsupported {
+			self.tier = detected
+		}
+		return detected
+	}
+
+	// negotiate_opengl_context loads Glad and returns the context capabilities,
+	// gating KHR_debug behind runtime detection so OpenGL 3.3 drivers never fail.
+	pub fn negotiate_opengl_context(get_proc_address voidptr) !opengl.GLCapabilities {
 		version := opengl.load(get_proc_address)!
-		major := opengl.version_major(version)
-		minor := opengl.version_minor(version)
-		if major < opengl_min_version_major
-			|| (major == opengl_min_version_major && minor < opengl_min_version_minor) {
-			opengl.unload()
-			return error('OpenGL ${major}.${minor} is too old; Witty requires OpenGL ${opengl_min_version_major}.${opengl_min_version_minor}')
+		mut caps := opengl.capabilities()
+		if caps.major == 0 {
+			caps = opengl.GLCapabilities{
+				major: opengl.version_major(version)
+				minor: opengl.version_minor(version)
+			}
 		}
-		opengl.enable(opengl.gl_debug_output) or {
+		tier := opengl.select_shader_tier(caps)
+		if tier == .unsupported {
 			opengl.unload()
-			return err
+			return error('OpenGL ${caps.major}.${caps.minor} is too old; Witty requires OpenGL ${opengl_min_version_major}.${opengl_min_version_minor}')
 		}
-		opengl.debug_message_callback(opengl_debug_message, unsafe { nil }) or {
-			opengl.unload()
-			return err
+		if caps.has_khr_debug {
+			opengl.enable(opengl.gl_debug_output) or {
+				log.warn('GL_KHR_debug reported but GL_DEBUG_OUTPUT enable failed: ${err}')
+			}
+			opengl.debug_message_callback(opengl_debug_message, unsafe { nil }) or {
+				log.warn('GL_KHR_debug reported but glDebugMessageCallback failed: ${err}')
+			}
 		}
 		opengl.enable(opengl.gl_framebuffer_srgb) or {
 			opengl.unload()
 			return err
 		}
+		return caps
+	}
+
+	// prepare_context loads and configures the OpenGL context made current by the
+	// application runtime.
+	pub fn prepare_opengl_context(get_proc_address voidptr) ! {
+		_ = negotiate_opengl_context(get_proc_address)!
 	}
 
 	fn opengl_debug_message(source u32, typ u32, id u32, severity u32, length int, message &u8, user_param voidptr) {
@@ -108,12 +145,13 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	pub fn (mut self OpenGLAPI) deinit() {
 		self.release_gg()
 		self.last_target = none
+		self.texture_target_fresh = false
 		if mut output := self.texture_target { output.deinit() }
 		self.texture_target = none
 	}
 
 	fn (mut self OpenGLAPI) release_gg() {
-		$if linux && !renderer_metal ? && !vinix ? {
+		$if linux && !renderer_metal ? && !vinix ? && !renderer_software ? {
 			if self.gg.handle != unsafe { nil } {
 				current := self.gg.native == C.witty_gg_gl_current_context()
 				if current {
@@ -186,8 +224,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 
 	// init_shaders initializes the built-in and optional post-process pipelines.
 	pub fn (self &OpenGLAPI) init_shaders(custom_shaders []string) !GLShaders {
-		_ = self
-		return GLShaders.init(custom_shaders)
+		return GLShaders.init_with_tier(custom_shaders, self.tier)
 	}
 
 	// init_target creates an off-screen render target suitable for presentation.
@@ -237,6 +274,7 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			opengl.blit_framebuffer(0, 0, int(target.width), int(target.height), 0, 0,
 				int(target.width), int(target.height), opengl.gl_color_buffer_bit, .nearest)!
 			self.last_target = target
+			self.texture_target_fresh = true
 			return
 		}
 		opengl.blit_framebuffer(0, 0, int(target.width), int(target.height), 0, 0, int(target.width), int(target.height), opengl.gl_color_buffer_bit, .nearest)!
@@ -244,9 +282,18 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	}
 
 	// present_last_target presents the previous target again when a full redraw
-	// is unnecessary but the runtime swapped its default framebuffer.
+	// is unnecessary. In texture_output mode, if the off-screen texture already
+	// matches the last rendered target, avoid redundant framebuffer blits.
 	pub fn (mut self OpenGLAPI) present_last_target() ! {
 		if target := self.last_target {
+			if self.texture_output && self.texture_target_fresh {
+				if output := self.texture_target {
+					if output.width == target.width && output.height == target.height
+						&& output.texture != 0 {
+						return
+					}
+				}
+			}
 			self.present(target)!
 		}
 	}

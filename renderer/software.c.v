@@ -1,0 +1,267 @@
+module renderer
+
+import configpkg
+import font
+import font.shaper as fontshaper
+import log
+import sync
+
+// SoftwareFramebuffer holds a reusable CPU pixel surface for Vinix and
+// desktop software fallback when OpenGL 3.3+ is unavailable or disabled.
+pub struct SoftwareFramebuffer {
+pub mut:
+	pixels    []u32
+	rgba      []u8
+	width     u32
+	height    u32
+	has_frame bool
+}
+
+pub fn (mut fb SoftwareFramebuffer) reserve(width u32, height u32) ! {
+	if width == 0 || height == 0 || width > 8192 || height > 8192 {
+		return error('invalid software framebuffer dimensions ${width}x${height}')
+	}
+	count := int(width) * int(height)
+	if fb.pixels.len != count {
+		fb.pixels = []u32{len: count}
+	}
+	rgba_len := count * 4
+	if fb.rgba.len != rgba_len {
+		fb.rgba = []u8{len: rgba_len}
+	}
+	fb.width = width
+	fb.height = height
+}
+
+pub fn (mut fb SoftwareFramebuffer) deinit() {
+	fb.pixels = []u32{}
+	fb.rgba = []u8{}
+	fb.width = 0
+	fb.height = 0
+	fb.has_frame = false
+}
+
+$if !wasm32 && !renderer_webgl ? {
+	// enable_software_fallback switches a desktop renderer into CPU raster mode
+	// when an OpenGL 3.3+ context cannot be initialized.
+	pub fn (mut r Renderer) enable_software_fallback() {
+		if r.draw_mutex != unsafe { nil } {
+			r.draw_mutex.lock()
+		}
+		defer {
+			if r.draw_mutex != unsafe { nil } {
+				r.draw_mutex.unlock()
+			}
+		}
+		r.software_fallback = true
+		r.mark_dirty()
+		r.cells_rebuilt = true
+	}
+
+	pub fn (r &Renderer) is_software_fallback() bool {
+		return r.software_fallback
+	}
+
+	pub fn (r &Renderer) is_software() bool {
+		$if vinix ? || renderer_software ? {
+			return true
+		}
+		return r.software_fallback
+	}
+
+	// draw_software_frame writes a terminal frame to a caller-owned BGRA buffer.
+	pub fn (mut r Renderer) draw_software_frame(pixels voidptr, width u32, height u32, force bool) bool {
+		if pixels == unsafe { nil } || width == 0 || height == 0 {
+			return false
+		}
+		if r.draw_mutex != unsafe { nil } {
+			r.draw_mutex.lock()
+		}
+		defer {
+			if r.draw_mutex != unsafe { nil } {
+				r.draw_mutex.unlock()
+			}
+		}
+		return r.draw_software_frame_locked(pixels, width, height, force)
+	}
+
+	fn (mut r Renderer) draw_software_frame_locked(pixels voidptr, width u32, height u32, force bool) bool {
+		if width != r.size.screen.width || height != r.size.screen.height {
+			// The I/O and renderer threads apply a pane resize asynchronously.
+			return false
+		}
+		if !force && !r.cells_rebuilt {
+			return false
+		}
+		if r.font_grid == unsafe { nil } {
+			return false
+		}
+		u := &r.uniforms
+		p := u.padding_extend
+		padding := u32(p.left) | (u32(p.right) << 1) | (u32(p.up) << 2) | (u32(p.down) << 3)
+		mut grid := r.font_grid
+		grid.lock.rlock()
+		defer { grid.lock.runlock() }
+		frame := C.witty_raster_frame{
+			pixels:           pixels
+			width:            i32(width)
+			height:           i32(height)
+			stride:           uint(width)
+			cell_width:       i32(r.size.cell.width)
+			cell_height:      i32(r.size.cell.height)
+			columns:          i32(u.grid_size[0])
+			rows:             i32(u.grid_size[1])
+			glyph_x:          i32(r.size.padding.left)
+			glyph_y:          i32(r.size.padding.top)
+			background_x:     i32(u.grid_padding[3])
+			background_y:     i32(u.grid_padding[0])
+			padding_extend:   padding
+			minimum_contrast: u.min_contrast
+			cursor_col:       u.cursor_pos[0]
+			cursor_row:       u.cursor_pos[1]
+			background:       [u.bg_color[0], u.bg_color[1], u.bg_color[2], u8(255)]!
+			cursor:           u.cursor_color
+			cursor_wide:      u.bools.cursor_wide
+			srgb_output:      true
+			bg_cells:         r.cells.bg_cells.data
+			bg_count:         uint(r.cells.bg_cells.len)
+			grayscale:        grid.atlas_grayscale.data.data
+			color:            grid.atlas_color.data.data
+			grayscale_size:   grid.atlas_grayscale.size
+			color_size:       grid.atlas_color.size
+		}
+		C.witty_window_raster_background(&frame)
+		for glyphs in r.cells.fg_rows.lists {
+			if glyphs.len > 0 {
+				C.witty_window_raster_glyphs(&frame, glyphs.data, uint(glyphs.len))
+			}
+		}
+		r.cells_rebuilt = false
+		return true
+	}
+
+	// draw_software_framebuffer renders into the renderer-owned SoftwareFramebuffer
+	// (reused across frames) and converts to RGBA8 for desktop UI presentation.
+	pub fn (mut r Renderer) draw_software_framebuffer(width u32, height u32, force bool) bool {
+		if width == 0 || height == 0 {
+			return false
+		}
+		if r.draw_mutex != unsafe { nil } {
+			r.draw_mutex.lock()
+		}
+		defer {
+			if r.draw_mutex != unsafe { nil } {
+				r.draw_mutex.unlock()
+			}
+		}
+		return r.draw_software_framebuffer_locked(width, height, force)
+	}
+
+	fn (mut r Renderer) draw_software_framebuffer_locked(width u32, height u32, force bool) bool {
+		resized := r.software_fb.width != width || r.software_fb.height != height
+		if r.size.screen.width != width || r.size.screen.height != height {
+			r.size.screen = ScreenSize{
+				width:  width
+				height: height
+			}
+			r.update_screen_size_uniforms()
+		}
+		r.software_fb.reserve(width, height) or { return false }
+		drawn := r.draw_software_frame_locked(r.software_fb.pixels.data, width, height,
+			force || resized || !r.software_fb.has_frame)
+		if drawn {
+			pixel_count := uint(width) * uint(height)
+			C.witty_window_raster_bgra_to_rgba(r.software_fb.pixels.data, r.software_fb.rgba.data,
+				pixel_count)
+			r.software_fb.has_frame = true
+		}
+		return drawn
+	}
+
+	// software_framebuffer_rgba returns the latest rendered RGBA8 pixels and size.
+	pub fn (r &Renderer) software_framebuffer_rgba() ([]u8, u32, u32) {
+		return r.software_fb.rgba, r.software_fb.width, r.software_fb.height
+	}
+}
+
+$if (linux || windows) && !vinix ? {
+	fn (mut r Renderer) software_screenshot_frame() !ScreenshotFrame {
+		if r.draw_mutex != unsafe { nil } {
+			r.draw_mutex.lock()
+		}
+		defer {
+			if r.draw_mutex != unsafe { nil } {
+				r.draw_mutex.unlock()
+			}
+		}
+		width := r.size.screen.width
+		height := r.size.screen.height
+		if width == 0 || height == 0 {
+			return error('no completed terminal frame')
+		}
+		_ = r.draw_software_framebuffer_locked(width, height, !r.software_fb.has_frame)
+		if !r.software_fb.has_frame {
+			return error('no completed terminal frame')
+		}
+		return ScreenshotFrame{
+			width:  int(r.software_fb.width)
+			height: int(r.software_fb.height)
+			rgba:   r.software_fb.rgba.clone()
+		}
+	}
+}
+
+$if vinix ? || renderer_software ? {
+	pub struct SoftwareAPI {
+	mut:
+		blending configpkg.AlphaBlending
+	}
+
+	// The shared renderer stores these handles for its GPU backends.
+	pub struct SoftwareResources {
+	mut:
+		grayscale_modified u64
+		color_modified     u64
+	}
+
+	fn (mut resources SoftwareResources) deinit() {}
+
+	fn (mut api SoftwareAPI) deinit() {}
+
+	fn (mut image Image) upload(_ &SoftwareAPI) ! {
+		return error('GPU image upload is unavailable with the software renderer')
+	}
+
+	fn Renderer.init_software(opts RendererOpts) !Renderer {
+		shaper := fontshaper.NativeShaper.init_backend(opts.font_grid.backend(), font.ShaperOptions{
+			features: opts.config.font_features
+		})!
+		mut result := Renderer{
+			draw_mutex:        sync.new_mutex()
+			surface_mailbox:   opts.surface_mailbox
+			api:               SoftwareAPI{
+				blending: opts.config.blending
+			}
+			images:            ImageRenderState.empty()
+			config:            opts.config
+			grid_metrics:      opts.font_grid.metrics
+			size:              opts.size
+			font_grid:         opts.font_grid
+			font_shaper:       shaper
+			font_shaper_cache: font.ShaperCache.init()
+			software_fallback: true
+			uniforms:          Uniforms{
+				min_contrast: opts.config.min_contrast
+				cursor_pos:   [u16(0xffff), u16(0xffff)]!
+				bg_color:     [opts.config.background.r, opts.config.background.g,
+					opts.config.background.b, u8(255)]!
+			}
+		}
+		if opts.config.custom_shaders.items.len > 0 {
+			log.warn('Custom shaders require a GPU renderer')
+		}
+		result.update_font_grid_uniforms()
+		result.update_screen_size_uniforms()
+		return result
+	}
+}

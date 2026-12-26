@@ -9,17 +9,23 @@
 #endif
 
 static WITTY_GL_THREAD_LOCAL GladGLContext witty_gl_context;
+static WITTY_GL_THREAD_LOCAL int witty_gl_loaded_version = 0;
 
 int witty_gl_load(void *get_proc_address) {
+	int ver = 0;
 	if (get_proc_address != 0) {
-		return gladLoadGLContext(&witty_gl_context, (GLADloadfunc)get_proc_address);
+		ver = gladLoadGLContext(&witty_gl_context, (GLADloadfunc)get_proc_address);
+	} else {
+		ver = gladLoaderLoadGLContext(&witty_gl_context);
 	}
-	return gladLoaderLoadGLContext(&witty_gl_context);
+	witty_gl_loaded_version = ver;
+	return ver;
 }
 
 void witty_gl_unload(void) {
 	gladLoaderUnloadGLContext(&witty_gl_context);
 	memset(&witty_gl_context, 0, sizeof(witty_gl_context));
+	witty_gl_loaded_version = 0;
 }
 
 int witty_glVertexBindingDivisor(unsigned int bindingindex, unsigned int divisor) {
@@ -118,6 +124,113 @@ int witty_glDebugMessageCallback(void *callback, void *user_param) {
 	return 1;
 }
 
+void *witty_glFenceSync(unsigned int condition, unsigned int flags) {
+	if (witty_gl_context.FenceSync == 0) {
+		return 0;
+	}
+	return (void *)witty_gl_context.FenceSync((GLenum)condition, (GLbitfield)flags);
+}
+
+unsigned int witty_glClientWaitSync(void *sync, unsigned int flags, uint64_t timeout) {
+	if (witty_gl_context.ClientWaitSync == 0 || sync == 0) {
+		return GL_WAIT_FAILED;
+	}
+	return (unsigned int)witty_gl_context.ClientWaitSync((GLsync)sync, (GLbitfield)flags, (GLuint64)timeout);
+}
+
+void witty_glDeleteSync(void *sync) {
+	if (witty_gl_context.DeleteSync != 0 && sync != 0) {
+		witty_gl_context.DeleteSync((GLsync)sync);
+	}
+}
+
+unsigned char witty_glIsSync(void *sync) {
+	if (witty_gl_context.IsSync == 0 || sync == 0) {
+		return GL_FALSE;
+	}
+	return (unsigned char)witty_gl_context.IsSync((GLsync)sync);
+}
+
+int witty_gl_version_packed(void) {
+	return witty_gl_loaded_version;
+}
+
+int witty_gl_has_extension(const char *name) {
+	if (name == 0 || witty_gl_loaded_version == 0) {
+		return 0;
+	}
+	if (witty_gl_context.VERSION_3_0 && witty_gl_context.GetIntegerv != 0 && witty_gl_context.GetStringi != 0) {
+		GLint count = 0;
+		witty_gl_context.GetIntegerv(GL_NUM_EXTENSIONS, &count);
+		for (GLint i = 0; i < count; ++i) {
+			const char *ext = (const char *)witty_gl_context.GetStringi(GL_EXTENSIONS, (GLuint)i);
+			if (ext != 0 && strcmp(ext, name) == 0) {
+				return 1;
+			}
+		}
+		return 0;
+	}
+	if (witty_gl_context.GetString != 0) {
+		const char *exts = (const char *)witty_gl_context.GetString(GL_EXTENSIONS);
+		if (exts == 0) {
+			return 0;
+		}
+		size_t len = strlen(name);
+		const char *cur = exts;
+		while ((cur = strstr(cur, name)) != 0) {
+			if ((cur == exts || cur[-1] == ' ') && (cur[len] == ' ' || cur[len] == '\0')) {
+				return 1;
+			}
+			cur += len;
+		}
+	}
+	return 0;
+}
+
+int witty_gl_has_khr_debug(void) {
+	if (witty_gl_loaded_version == 0 || witty_gl_context.DebugMessageCallback == 0) {
+		return 0;
+	}
+	return witty_gl_context.VERSION_4_3 || witty_gl_has_extension("GL_KHR_debug");
+}
+
+int witty_gl_has_ssbo(void) {
+	if (witty_gl_loaded_version == 0 || witty_gl_context.BindBufferBase == 0) {
+		return 0;
+	}
+	return witty_gl_context.VERSION_4_3 || witty_gl_has_extension("GL_ARB_shader_storage_buffer_object");
+}
+
+int witty_gl_has_vertex_attrib_binding(void) {
+	if (witty_gl_loaded_version == 0) {
+		return 0;
+	}
+	if (witty_gl_context.VertexAttribBinding == 0 ||
+		witty_gl_context.VertexAttribFormat == 0 ||
+		witty_gl_context.VertexAttribIFormat == 0 ||
+		witty_gl_context.BindVertexBuffer == 0 ||
+		witty_gl_context.VertexBindingDivisor == 0) {
+		return 0;
+	}
+	return witty_gl_context.VERSION_4_3 || witty_gl_has_extension("GL_ARB_vertex_attrib_binding");
+}
+
+int witty_gl_has_sync(void) {
+	if (witty_gl_loaded_version == 0) {
+		return 0;
+	}
+	return witty_gl_context.FenceSync != 0 &&
+		witty_gl_context.ClientWaitSync != 0 &&
+		witty_gl_context.DeleteSync != 0;
+}
+
+int witty_gl_has_texture_buffer(void) {
+	if (witty_gl_loaded_version == 0 || witty_gl_context.TexBuffer == 0) {
+		return 0;
+	}
+	return witty_gl_context.VERSION_3_1 || witty_gl_has_extension("GL_ARB_texture_buffer_object");
+}
+
 int witty_gl_read_rgba8(int width, int height, void *pixels) {
 	if (!witty_gl_context.ReadPixels) {
 		return 0;
@@ -150,6 +263,27 @@ static const GLubyte *witty_gl_test_get_string(GLenum name) {
 	return (const GLubyte *)"";
 }
 
+static const GLubyte *witty_gl_test_get_string_gl33(GLenum name) {
+	if (name == GL_VERSION) {
+		return (const GLubyte *)"3.3.0 Witty Glad test";
+	}
+	return (const GLubyte *)"";
+}
+
+static const GLubyte *witty_gl_test_get_string_gl21(GLenum name) {
+	if (name == GL_VERSION) {
+		return (const GLubyte *)"2.1 Witty Glad test";
+	}
+	return (const GLubyte *)"";
+}
+
+static const GLubyte *witty_gl_test_get_stringi_gl33(GLenum name, GLuint index) {
+	if (name == GL_EXTENSIONS && index == 0) {
+		return (const GLubyte *)"GL_ARB_texture_buffer_object";
+	}
+	return (const GLubyte *)"";
+}
+
 static void witty_gl_test_get_integerv(GLenum name, GLint *value) {
 	if (name == GL_VIEWPORT) {
 		value[0] = 7;
@@ -159,6 +293,14 @@ static void witty_gl_test_get_integerv(GLenum name, GLint *value) {
 	} else if (value != 0) {
 		*value = 0;
 	}
+}
+
+static void witty_gl_test_get_integerv_gl33(GLenum name, GLint *value) {
+	if (name == GL_NUM_EXTENSIONS && value != 0) {
+		*value = 1;
+		return;
+	}
+	witty_gl_test_get_integerv(name, value);
 }
 
 static GLenum witty_gl_test_get_error(void) {
@@ -181,8 +323,59 @@ static GLADapiproc witty_gl_test_resolver(const char *name) {
 	return (GLADapiproc)witty_gl_test_noop;
 }
 
+static GLADapiproc witty_gl_test_resolver_gl33(const char *name) {
+	if (strcmp(name, "glGetString") == 0) {
+		return (GLADapiproc)witty_gl_test_get_string_gl33;
+	}
+	if (strcmp(name, "glGetStringi") == 0) {
+		return (GLADapiproc)witty_gl_test_get_stringi_gl33;
+	}
+	if (strcmp(name, "glGetIntegerv") == 0) {
+		return (GLADapiproc)witty_gl_test_get_integerv_gl33;
+	}
+	if (strcmp(name, "glGetError") == 0) {
+		return (GLADapiproc)witty_gl_test_get_error;
+	}
+	if (strcmp(name, "glDebugMessageCallback") == 0 ||
+		strcmp(name, "glBindVertexBuffer") == 0 ||
+		strcmp(name, "glVertexAttribBinding") == 0 ||
+		strcmp(name, "glVertexAttribFormat") == 0 ||
+		strcmp(name, "glVertexAttribIFormat") == 0 ||
+		strcmp(name, "glVertexAttribLFormat") == 0 ||
+		strcmp(name, "glVertexBindingDivisor") == 0) {
+		return 0;
+	}
+	return (GLADapiproc)witty_gl_test_noop;
+}
+
+static GLADapiproc witty_gl_test_resolver_gl21(const char *name) {
+	if (strcmp(name, "glGetString") == 0) {
+		return (GLADapiproc)witty_gl_test_get_string_gl21;
+	}
+	if (strcmp(name, "glGetIntegerv") == 0) {
+		return (GLADapiproc)witty_gl_test_get_integerv;
+	}
+	if (strcmp(name, "glGetError") == 0) {
+		return (GLADapiproc)witty_gl_test_get_error;
+	}
+	if (strcmp(name, "glTexBuffer") == 0 ||
+		strcmp(name, "glDebugMessageCallback") == 0 ||
+		strcmp(name, "glFenceSync") == 0) {
+		return 0;
+	}
+	return (GLADapiproc)witty_gl_test_noop;
+}
+
 void *witty_gl_test_resolver_pointer(void) {
 	return (void *)witty_gl_test_resolver;
+}
+
+void *witty_gl_test_resolver_gl33_pointer(void) {
+	return (void *)witty_gl_test_resolver_gl33;
+}
+
+void *witty_gl_test_resolver_gl21_pointer(void) {
+	return (void *)witty_gl_test_resolver_gl21;
 }
 
 int witty_gl_test_context_loaded(void) {

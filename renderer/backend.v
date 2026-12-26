@@ -24,7 +24,7 @@ pub fn Backend.default_() Backend {
 }
 
 pub fn Backend.selected_() Backend {
-	$if vinix ? { return .software }
+	$if vinix ? || renderer_software ? { return .software }
 	$if renderer_opengl ? { return .opengl }
 	$if renderer_metal ? { return .metal }
 	$if renderer_webgl ? { return .webgl }

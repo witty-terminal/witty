@@ -941,13 +941,28 @@ pub mut:
 	search_highlights_scratch []terminal.RenderFlattenedHighlight
 	selected_highlight_scratch []terminal.RenderFlattenedHighlight = []terminal.RenderFlattenedHighlight{len: 1}
 
+	// Clean-frame skip state: avoids redundant rebuild_cells and GPU uploads
+	// when terminal state, cursor blink, focus, preedit, links, and overlay
+	// are unchanged since the previous frame.
+	has_rendered_frame        bool
+	last_cursor_blink_visible bool
+	last_focused_for_frame    bool = true
+	last_preedit_hash         u64
+	last_links_hash           u64
+	last_overlay_active       bool
+
+	// Desktop CPU software fallback state (used when GL 3.3+ is unavailable
+	// or when built with -d renderer_software / -d vinix).
+	software_fallback bool
+	software_fb       SoftwareFramebuffer
+
 	// Health of the most recently completed frame.
 	health Health = .healthy
 }
 
 // Initialize the renderer.
 pub fn Renderer.init(opts RendererOpts) !Renderer {
-	$if vinix ? {
+	$if vinix ? || renderer_software ? {
 		return Renderer.init_software(opts)
 	} $else $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 		return Renderer.init_metal(opts)
@@ -999,8 +1014,9 @@ pub fn (mut self Renderer) deinit() {
 	$if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 		self.deinit_metal_swap_chain()
 	} $else {
-		$if !vinix ? { self.deinit_opengl_swap_chain() }
+		$if !vinix ? && !renderer_software ? { self.deinit_opengl_swap_chain() }
 	}
+	self.software_fb.deinit()
 	self.shaders.deinit()
 
 	self.images.deinit()
@@ -1035,6 +1051,7 @@ pub fn (mut self Renderer) deinit() {
 // Mark the full screen as dirty so that we redraw everything.
 pub fn (mut self Renderer) mark_dirty() {
 	self.terminal_state.dirty = .full
+	self.has_rendered_frame = false
 }
 
 // True if our renderer has animations so that a higher frequency
@@ -1272,16 +1289,45 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 		self.draw_mutex.lock()
 	}
 
-	// Build our GPU cells.
-	cs := style(&self.terminal_state, StyleOptions{
-		preedit:       critical.preedit != none
-		focused:       self.focused
-		blink_visible: cursor_blink_visible
-	})
-	self.rebuild_cells(critical.preedit, cs, &self.links_scratch) or {
-		// This means we weren't able to allocate our buffer to update the
-		// cells. In this case, we continue with our old buffer.
-		log.warn('error rebuilding GPU cells err=${err}')
+	bg_alpha := background_color_alpha(self.config.background_opacity, self.config.background_blur)
+	new_bg_color := [
+		self.terminal_state.colors.background.r,
+		self.terminal_state.colors.background.g,
+		self.terminal_state.colors.background.b,
+		bg_alpha,
+	]!
+	preedit_hash := preedit_content_hash(critical.preedit)
+	links_hash := links_content_hash(&self.links_scratch)
+	overlay_active := self.overlay != none
+	grid_size_diff := self.cells.size.rows != self.terminal_state.rows
+		|| self.cells.size.columns != self.terminal_state.cols
+	bg_color_changed := new_bg_color != self.uniforms.bg_color
+
+	can_skip_rebuild := self.has_rendered_frame && self.terminal_state.dirty == .false_
+		&& !grid_size_diff && !self.search_matches_dirty
+		&& cursor_blink_visible == self.last_cursor_blink_visible
+		&& self.focused == self.last_focused_for_frame
+		&& preedit_hash == self.last_preedit_hash && links_hash == self.last_links_hash
+		&& overlay_active == self.last_overlay_active && !bg_color_changed
+
+	if !can_skip_rebuild {
+		// Build our GPU cells.
+		cs := style(&self.terminal_state, StyleOptions{
+			preedit:       critical.preedit != none
+			focused:       self.focused
+			blink_visible: cursor_blink_visible
+		})
+		self.rebuild_cells(critical.preedit, cs, &self.links_scratch) or {
+			// This means we weren't able to allocate our buffer to update the
+			// cells. In this case, we continue with our old buffer.
+			log.warn('error rebuilding GPU cells err=${err}')
+		}
+		self.has_rendered_frame = true
+		self.last_cursor_blink_visible = cursor_blink_visible
+		self.last_focused_for_frame = self.focused
+		self.last_preedit_hash = preedit_hash
+		self.last_links_hash = links_hash
+		self.last_overlay_active = overlay_active
 	}
 
 	// The scrollbar is only emitted during draws so we also check the
@@ -1292,13 +1338,7 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 	}
 
 	// Update our background color.
-	bg_alpha := background_color_alpha(self.config.background_opacity, self.config.background_blur)
-	self.uniforms.bg_color = [
-		self.terminal_state.colors.background.r,
-		self.terminal_state.colors.background.g,
-		self.terminal_state.colors.background.b,
-		bg_alpha,
-	]!
+	self.uniforms.bg_color = new_bg_color
 
 	// Prepare the rebuilt overlay image for upload, or unload the prior image
 	// when every overlay feature has been disabled.
@@ -1547,7 +1587,7 @@ fn (mut self Renderer) draw_frame_to_target(sync_ bool, window ?WindowRenderTarg
 		}
 		self.draw_frame_metal(sync_, window)!
 	} $else {
-		$if !vinix ? { self.draw_frame_opengl(sync_)! }
+		$if !vinix ? && !renderer_software ? { self.draw_frame_opengl(sync_)! }
 	}
 	return true
 }
@@ -1928,7 +1968,7 @@ fn (mut self Renderer) update_custom_shader_uniforms_for_frame() ! {
 		mut pixel_x := f32(u32(cursor.grid_pos[0]) * cell.width + padding.left)
 		// Top edge of the cell the cursor is in
 		mut pixel_y := f32(u32(cursor.grid_pos[1]) * cell.height + padding.top)
-		$if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+		$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 			pixel_y = f32(screen.height) - pixel_y
 		}
 
@@ -2872,7 +2912,7 @@ pub enum Health as int {
 
 // This is called early right after surface creation.
 pub fn surface_init() ! {
-	$if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+	$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		OpenGLAPI.surface_init()!
 	}
 }
@@ -2880,21 +2920,21 @@ pub fn surface_init() ! {
 // This is called just prior to spinning up the renderer thread for
 // final main thread setup requirements.
 pub fn (r &Renderer) finalize_surface_init() ! {
-	$if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+	$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		r.api.finalize_surface_init()!
 	}
 }
 
 // Callback called by renderer.Thread when it begins.
 pub fn (r &Renderer) thread_enter() ! {
-	$if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+	$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		r.api.thread_enter()!
 	}
 }
 
 // Callback called by renderer.Thread when it exits.
 pub fn (r &Renderer) thread_exit() {
-	$if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+	$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 		r.api.thread_exit()
 	}
 }
@@ -2929,12 +2969,16 @@ pub fn (mut r Renderer) loop_exit() {
 // reinitialized due to any of the events mentioned in
 // the doc comment for display_unrealized.
 pub fn (mut r Renderer) display_realized() ! {
-	$if vinix ? {
+	$if vinix ? || renderer_software ? {
 		r.mark_dirty()
 	} $else $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 		r.mark_dirty()
 		return
 	} $else {
+		if r.software_fallback {
+			r.mark_dirty()
+			return
+		}
 		r.api.display_realized()
 		if r.draw_mutex != unsafe { nil } {
 			r.draw_mutex.lock()
@@ -2944,13 +2988,16 @@ pub fn (mut r Renderer) display_realized() ! {
 				r.draw_mutex.unlock()
 			}
 		}
+		_ = r.api.refresh_capabilities()
 		if r.frames.len != 0 || !r.shaders.defunct {
 			return error('OpenGL display resources are already initialized')
 		}
 		if !r.swap_chain_defunct {
 			return error('OpenGL swap chain is not defunct')
 		}
-		post_shaders := load_from_files(r.config.custom_shaders, .glsl) or {
+		glsl_ver := if r.api.tier == .gl33 { u32(330) } else { u32(430) }
+		post_shaders := load_from_files_for_glsl_version(r.config.custom_shaders, .glsl,
+			glsl_ver) or {
 			log.warn('error loading custom shaders err=${err}')
 			[]string{}
 		}
@@ -2972,7 +3019,10 @@ pub fn (mut r Renderer) display_realized() ! {
 // This can happen because the surface is being closed but also when
 // moving the window between displays or splitting.
 pub fn (mut r Renderer) display_unrealized() {
-	$if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+	$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+		if r.software_fallback {
+			return
+		}
 		if r.draw_mutex != unsafe { nil } {
 			r.draw_mutex.lock()
 		}
@@ -2985,4 +3035,29 @@ pub fn (mut r Renderer) display_unrealized() {
 		r.shaders.deinit()
 		r.api.deinit()
 	}
+}
+
+fn preedit_content_hash(preedit ?RenderPreedit) u64 {
+	p := preedit or { return 0 }
+	mut h := u64(0xcbf29ce484222325)
+	for cp in p.codepoints {
+		h ^= u64(cp.codepoint)
+		h *= 0x100000001b3
+		h ^= if cp.wide { u64(1) } else { u64(0) }
+		h *= 0x100000001b3
+	}
+	return if h == 0 { u64(1) } else { h }
+}
+
+fn links_content_hash(links &terminal.CellSet) u64 {
+	if links.len == 0 {
+		return 0
+	}
+	mut h := u64(links.len) ^ u64(0x9e3779b97f4a7c15)
+	for k, v in *links {
+		if v {
+			h ^= k * 0xbf58476d1ce4e5b9
+		}
+	}
+	return if h == 0 { u64(1) } else { h }
 }

@@ -2,6 +2,10 @@ module opengl
 
 fn C.witty_gl_test_resolver_pointer() voidptr
 
+fn C.witty_gl_test_resolver_gl33_pointer() voidptr
+
+fn C.witty_gl_test_resolver_gl21_pointer() voidptr
+
 fn C.witty_gl_test_context_loaded() int
 
 fn test_glad_custom_loader_lifecycle() {
@@ -12,8 +16,44 @@ fn test_glad_custom_loader_lifecycle() {
 	get_error() or { panic(err) }
 	viewport := viewport_rect() or { panic(err) }
 	assert viewport == [7, 11, 640, 480]!
+	caps43 := capabilities()
+	assert caps43.major == 4 && caps43.minor == 3
+	assert caps43.has_khr_debug
+	assert caps43.has_ssbo
+	assert caps43.has_vertex_attrib_binding
+	assert caps43.has_sync
+	assert caps43.has_texture_buffer
+	assert select_shader_tier(caps43) == .gl43
 	unload()
 	assert C.witty_gl_test_context_loaded() == 0
+	assert capabilities() == GLCapabilities{}
+}
+
+fn test_glad_gl33_and_gl21_capability_tiers() {
+	v33 := load(C.witty_gl_test_resolver_gl33_pointer()) or { panic(err) }
+	assert version_major(v33) == 3
+	assert version_minor(v33) == 3
+	caps33 := capabilities()
+	assert caps33.major == 3 && caps33.minor == 3
+	assert !caps33.has_khr_debug
+	assert !caps33.has_ssbo
+	assert !caps33.has_vertex_attrib_binding
+	assert caps33.has_sync
+	assert caps33.has_texture_buffer
+	assert has_extension('GL_ARB_texture_buffer_object')
+	assert !has_extension('GL_KHR_debug')
+	assert select_shader_tier(caps33) == .gl33
+	if _ := debug_message_callback(fn (_ u32, _ u32, _ u32, _ u32, _ int, _ &u8, _ voidptr) {}, unsafe { nil }) {
+		assert false, 'glDebugMessageCallback must fail when unavailable on GL 3.3'
+	}
+	unload()
+
+	v21 := load(C.witty_gl_test_resolver_gl21_pointer()) or { panic(err) }
+	assert version_major(v21) == 2
+	assert version_minor(v21) == 1
+	caps21 := capabilities()
+	assert select_shader_tier(caps21) == .unsupported
+	unload()
 }
 
 fn test_compile_surface() {
@@ -36,6 +76,12 @@ fn test_compile_surface() {
 	_ = gl_half_float
 	_ = gl_unsigned_int
 	_ = BufferTarget.storage
+	_ = BufferTarget.texture
+	_ = TextureInternalFormat.r32ui
+	_ = TextureInternalFormat.rgba32ui
+	_ = GLShaderTier.gl33
+	_ = GLShaderTier.gl43
+	_ = Sync{}
 }
 
 fn test_native_enum_widths_match_ghostty_c_types() {
