@@ -50,7 +50,7 @@ fn test_native_shaper_selected_backend_reaches_native_face() ! {
 		assert cells[1].glyph_index > 0
 		if backend == .coretext_noshape {
 			loaded := grid.resolver.collection.get_face(run.font_index)!
-			assert cells[0].glyph_index == loaded.glyph_index(u32(`A`)) or { 0 }
+			assert cells[0].glyph_index == loaded.glyph_id(u32(`A`)) or { 0 }
 		}
 		selected.end_frame()
 		selected.deinit()
@@ -77,7 +77,7 @@ fn test_native_discovery_deferred_load_preserves_render_backend() ! {
 		assert face.backend == backend
 		assert (!isnil(face.face.handle)) == backend.has_freetype()
 		assert (!isnil(face.ct_font)) == !backend.has_freetype()
-		assert face.glyph_index(u32(`A`)) != none
+		assert face.glyph_id(u32(`A`)) != none
 	}
 	for backend in [font.Backend.freetype, .web_canvas] {
 		mut discover := font.Discover.init_backend(backend)

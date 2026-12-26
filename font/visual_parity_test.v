@@ -63,7 +63,7 @@ fn test_visual_parity_powerline_and_nerd_font_constraints() {
 		assert false, 'missing Powerline U+E0B0 constraint'
 		return
 	}
-	pl_idx := nf_face.glyph_index(0xe0b0) or {
+	pl_idx := nf_face.glyph_id(0xe0b0) or {
 		assert false, 'missing U+E0B0 glyph in JetBrainsMonoNerdFont'
 		return
 	}
@@ -81,7 +81,7 @@ fn test_visual_parity_powerline_and_nerd_font_constraints() {
 		assert false, 'missing Nerd Font U+EA61 constraint'
 		return
 	}
-	icon_idx := nf_face.glyph_index(0xea61) or {
+	icon_idx := nf_face.glyph_id(0xea61) or {
 		assert false, 'missing U+EA61 glyph in JetBrainsMonoNerdFont'
 		return
 	}
@@ -170,7 +170,7 @@ fn test_visual_parity_color_vs_text_emoji_atlases() {
 	assert text_idx.index.idx() != emoji_idx.index.idx()
 
 	mut text_face := grid.resolver.collection.get_face(text_idx.index)!
-	text_gi := text_face.glyph_index(0x270c) or { panic('missing text victory hand') }
+	text_gi := text_face.glyph_id(0x270c) or { panic('missing text victory hand') }
 	text_render := grid.render_glyph(text_idx.index, text_gi, RenderOptions{
 		grid_metrics: grid.metrics
 		cell_width:   1
@@ -179,7 +179,7 @@ fn test_visual_parity_color_vs_text_emoji_atlases() {
 	assert text_render.glyph.width > 0
 
 	mut emoji_face := grid.resolver.collection.get_face(emoji_idx.index)!
-	emoji_gi := emoji_face.glyph_index(0x270c) or { panic('missing emoji victory hand') }
+	emoji_gi := emoji_face.glyph_id(0x270c) or { panic('missing emoji victory hand') }
 	emoji_render := grid.render_glyph(emoji_idx.index, emoji_gi, RenderOptions{
 		grid_metrics: grid.metrics
 		cell_width:   2

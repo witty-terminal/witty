@@ -60,7 +60,7 @@ fn test_shared_grid_render_glyph_cache() {
 	defer { grid.deinit() }
 	value := grid.get_index(u32(`A`), .regular, none) or { panic(err) }
 	face := grid.resolver.collection.get_face(value.index) or { panic(err) }
-	glyph_index := face.glyph_index(u32(`A`)) or { panic('missing A') }
+	glyph_index := face.glyph_id(u32(`A`)) or { panic('missing A') }
 	opts := RenderOptions{ grid_metrics: grid.metrics }
 	first := grid.render_glyph(value.index, glyph_index, opts) or { panic(err) }
 	count := grid.glyphs.len
@@ -116,7 +116,7 @@ fn test_shared_grid_render_glyph_tripwire_rolls_back_cache() {
 	defer { grid.deinit() }
 	value := grid.get_index(u32(`A`), .regular, none) or { panic(err) }
 	face := grid.resolver.collection.get_face(value.index) or { panic(err) }
-	glyph_index := face.glyph_index(u32(`A`)) or { panic('missing A') }
+	glyph_index := face.glyph_id(u32(`A`)) or { panic('missing A') }
 	opts := RenderOptions{ grid_metrics: grid.metrics }
 	key := GlyphKey{value.index, glyph_index, opts}
 	hash := key.hash_key()

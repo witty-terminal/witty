@@ -329,7 +329,7 @@ pub fn (mut self SharedGrid) render_codepoint(cp u32, style Style, p ?Presentati
 		self.lock.runlock()
 		return err
 	}
-	glyph_index := face.glyph_index(cp) or {
+	glyph_index := face.glyph_id(cp) or {
 		self.lock.runlock()
 		return RenderValue{}
 	}

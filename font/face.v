@@ -1364,9 +1364,9 @@ pub fn (mut self Face) set_variations(vs []Variation, opts FaceOptions) ! {
 	self.face.set_var_design_coordinates(coords)!
 }
 
-// glyph_index returns the glyph index for the given Unicode code point.
+// glyph_id returns the glyph index for the given Unicode code point.
 // If this face doesn't support this glyph, none is returned.
-pub fn (self Face) glyph_index(cp u32) ?u32 {
+pub fn (self Face) glyph_id(cp u32) ?u32 {
 	if self.backend == .web_canvas { return self.web_canvas.glyph_index(cp) }
 	if !self.backend.has_freetype() { return self.coretext.glyph_index(cp) }
 	return self.face.get_char_index(cp)

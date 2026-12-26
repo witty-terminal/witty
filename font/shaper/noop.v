@@ -111,7 +111,7 @@ pub fn (mut self NoopShaper) shape(run font.TextRun) ![]font.ShapeCell {
 	mut grid := unsafe { run.grid }
 	face := grid.resolver.collection.get_face(run.font_index)!
 	for entry in state.codepoints {
-		glyph_index := face.glyph_index(entry.codepoint) or {
+		glyph_index := face.glyph_id(entry.codepoint) or {
 			return error('text run contains an unsupported codepoint')
 		}
 		self.cell_buf << font.ShapeCell{

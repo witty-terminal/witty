@@ -598,7 +598,7 @@ pub fn (self Entry) has_codepoint(cp u32, p_mode PresentationMode) bool {
 fn (self Entry) has_codepoint_explicit(cp u32, p Presentation) bool {
 	return match self.face {
 		Face {
-			index := self.face.glyph_index(cp) or { return false }
+			index := self.face.glyph_id(cp) or { return false }
 			match p {
 				.text { !self.face.is_color_glyph(index) }
 				.emoji { self.face.is_color_glyph(index) }
@@ -611,7 +611,7 @@ fn (self Entry) has_codepoint_explicit(cp u32, p Presentation) bool {
 // has_codepoint_any checks for a codepoint with any presentation.
 fn (self Entry) has_codepoint_any(cp u32) bool {
 	return match self.face {
-		Face { self.face.glyph_index(cp) != none }
+		Face { self.face.glyph_id(cp) != none }
 		DeferredFace { self.face.has_codepoint(cp, none) }
 	}
 }
@@ -1168,7 +1168,7 @@ pub fn (mut self Collection) complete_styles(synthetic_config FontSyntheticStyle
 
 		// We want a normal text font (not color-only).
 		// For mixed color/non-color fonts, accept if it has basic ASCII.
-		if !face.has_color() || face.glyph_index(u32(`A`)) != none {
+		if !face.has_color() || face.glyph_id(u32(`A`)) != none {
 			regular_entry = entry
 			break
 		}

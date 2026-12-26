@@ -270,6 +270,6 @@ fn test_coretext_deferred_face_queries_and_load() {
 			}
 		}) or { panic(err) }
 		defer { freetype_face.deinit() }
-		assert freetype_face.glyph_index(u32(`A`)) != none
+		assert freetype_face.glyph_id(u32(`A`)) != none
 	}
 }

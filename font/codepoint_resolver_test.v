@@ -284,10 +284,10 @@ fn test_get_presentation() {
 	defer { r.deinit() }
 	assert r.get_presentation(Index.init_special(.sprite), 0x2500) or { panic(err) } == .text
 	regular_face := r.collection.get_face(Index{}) or { panic(err) }
-	regular_glyph := regular_face.glyph_index(0x41) or { panic('missing regular A') }
+	regular_glyph := regular_face.glyph_id(0x41) or { panic('missing regular A') }
 	assert r.get_presentation(Index{}, regular_glyph) or { panic(err) } == .text
 	emoji_face := r.collection.get_face(emoji_idx) or { panic(err) }
-	emoji_glyph := emoji_face.glyph_index(0x1f978) or { panic('missing emoji glyph') }
+	emoji_glyph := emoji_face.glyph_id(0x1f978) or { panic('missing emoji glyph') }
 	assert r.get_presentation(emoji_idx, emoji_glyph) or { panic(err) } == .emoji
 }
 
@@ -298,7 +298,7 @@ fn test_render_glyph() {
 	}
 	defer { r.deinit() }
 	mut face := r.collection.get_face(Index{}) or { panic(err) }
-	glyph_index := face.glyph_index(0x41) or { panic('missing A') }
+	glyph_index := face.glyph_id(0x41) or { panic('missing A') }
 	metrics := Metrics.calc(face.get_metrics())
 	mut atlas := Atlas.init(512, .grayscale)!
 	defer { atlas.deinit() }

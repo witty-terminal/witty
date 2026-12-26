@@ -79,10 +79,10 @@ fn test_render_all_ascii() {
 	defer { face.deinit() }
 	mut metrics := Metrics.calc(face.get_metrics())
 	for cp := u32(32); cp < 127; cp++ {
-		idx := face.glyph_index(cp) or { panic('missing visible ASCII ${cp}') }
+		idx := face.glyph_id(cp) or { panic('missing visible ASCII ${cp}') }
 		face.render_glyph(mut atlas, idx, RenderOptions{ grid_metrics: metrics }) or { panic(err) }
 	}
-	a_idx := face.glyph_index(u32(`A`)) or { panic('missing A') }
+	a_idx := face.glyph_id(u32(`A`)) or { panic('missing A') }
 	g1 := face.render_glyph(mut atlas, a_idx, RenderOptions{ grid_metrics: metrics }) or { panic(err) }
 	assert g1.height == 11
 	face.set_face_size(FaceOptions{
@@ -104,7 +104,7 @@ fn test_color_emoji() {
 		size: DesiredSize{ points: 12, xdpi: 96, ydpi: 96 }
 	}) or { panic(err) }
 	defer { face.deinit() }
-	idx := face.glyph_index(0x1f978) or { panic('missing emoji') }
+	idx := face.glyph_id(0x1f978) or { panic('missing emoji') }
 	face.render_glyph(mut atlas, idx, RenderOptions{
 		grid_metrics: Metrics.calc(face.get_metrics())
 		constraint: Constraint{
@@ -204,7 +204,7 @@ fn check_spleen_bitmap(data []u8) {
 	mut face := Face.init_mem(lib, data, FaceOptions{
 		size: DesiredSize{ points: 12, xdpi: 96, ydpi: 96 }
 	}) or { panic(err) }
-	idx := face.glyph_index(u32(`A`)) or { panic('missing A') }
+	idx := face.glyph_id(u32(`A`)) or { panic('missing A') }
 	face.deinit()
 	check_bitmap_font(data, idx, pattern)
 }
