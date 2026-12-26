@@ -132,7 +132,34 @@ fn test_sentry_transport_persists_event_envelopes_locally() {
 		return
 	}
 	assert stored.ends_with('.wittycrash')
-	assert os.read_bytes(stored)! == data
+	stored_text := os.read_file(stored)!
+	assert stored_text.contains('{"message":"boom"}')
+	$if !windows {
+		dir_stat := os.lstat(root)!
+		assert (dir_stat.mode & u32(0o777)) == u32(0o700)
+		file_stat := os.lstat(stored)!
+		assert (file_stat.mode & u32(0o777)) == u32(0o600)
+	}
+}
+
+fn test_telemetry_disabled_by_default_and_crash_scrubbing() {
+	policy := telemetry_policy()
+	assert !policy.enabled
+	assert !policy.upload_enabled
+	assert !upload_enabled()
+	assert !is_upload_allowed(false)
+	assert !is_upload_allowed(true)
+
+	home := os.home_dir()
+	raw := '{"dsn":"https://secret@ingest.sentry.io/1"}\n{"type":"event"}\n{"message":"token=ghp_1234567890abcdef1234","extra":{"HISTFILE":"${home}/.zsh_history"}}'.bytes()
+	scrubbed := scrub_crash_envelope_bytes(raw)!
+	text := scrubbed.bytestr()
+	assert !text.contains('ghp_1234567890abcdef1234')
+	assert !text.contains('https://secret@ingest.sentry.io/1')
+	if home.len > 1 {
+		assert !text.contains(home)
+	}
+	assert text.contains('[REDACTED]')
 }
 
 // Compatibility helper for envelope unit tests. Production capture uses the
@@ -150,9 +177,8 @@ fn persist_sentry_envelope(data []u8, dir Dir) !PersistSentryEnvelopeResult {
 		return PersistSentryEnvelopeResult{}
 	}
 
-	os.mkdir_all(dir.path)!
-	path := os.join_path(dir.path, '${rand.uuid_v4()}.wittycrash')
-	os.write_file_array(path, data)!
+	scrubbed := scrub_crash_envelope_bytes(data)!
+	path := write_secure_crash_report(dir.path, '${rand.uuid_v4()}.wittycrash', scrubbed)!
 	return PersistSentryEnvelopeResult{
 		path: path
 	}

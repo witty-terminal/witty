@@ -1,0 +1,76 @@
+module security
+
+fn test_kitty_non_direct_mediums_blocked_by_default() {
+	for medium in [KittyMedium.file, .temporary_file, .shared_memory] {
+		if _ := validate_kitty_transmission(KittyTransmissionRequest{
+			medium:      medium
+			width:       10
+			height:      10
+			bpp:         3
+			payload_len: 300
+		}, KittyTransmissionPolicy{}) {
+			assert false, 'expected non-direct medium ${medium} to be blocked'
+		}
+	}
+	// Direct medium within bounds passes.
+	validate_kitty_transmission(KittyTransmissionRequest{
+		medium:      .direct
+		width:       100
+		height:      100
+		bpp:         4
+		payload_len: 40000
+	}, KittyTransmissionPolicy{})!
+
+	// Explicit opt-in policy permits non-direct when required by trusted config.
+	validate_kitty_transmission(KittyTransmissionRequest{
+		medium:      .file
+		width:       10
+		height:      10
+		bpp:         3
+		payload_len: 300
+	}, KittyTransmissionPolicy{ allow_non_direct: true })!
+}
+
+fn test_kitty_dimension_and_overflow_caps() {
+	if _ := validate_kitty_transmission(KittyTransmissionRequest{
+		medium:      .direct
+		width:       10001
+		height:      10
+		bpp:         4
+		payload_len: 100
+	}, KittyTransmissionPolicy{}) {
+		assert false, 'expected oversized width rejection'
+	}
+	// 10000 * 10000 * 4 = 400 MB exceeds default 64 MiB byte cap.
+	if _ := validate_kitty_transmission(KittyTransmissionRequest{
+		medium:      .direct
+		width:       10000
+		height:      10000
+		bpp:         4
+		payload_len: 1024
+	}, KittyTransmissionPolicy{}) {
+		assert false, 'expected decoded byte cap rejection'
+	}
+}
+
+fn test_osc_apc_and_sixel_bounds() {
+	validate_osc_payload(default_osc_normal_bytes, false)!
+	if _ := validate_osc_payload(default_osc_normal_bytes + 1, false) {
+		assert false, 'normal OSC above cap must fail'
+	}
+	validate_osc_payload(max_osc_clipboard_bytes, true)!
+	if _ := validate_osc_payload(max_osc_clipboard_bytes + 1, true) {
+		assert false, 'clipboard OSC above cap must fail'
+	}
+	validate_apc_payload(max_apc_payload_bytes)!
+	if _ := validate_apc_payload(max_apc_payload_bytes + 1) {
+		assert false, 'APC above cap must fail'
+	}
+	validate_sixel_dimensions(800, 600, 1024)!
+	if _ := validate_sixel_dimensions(0, 100, 10) {
+		assert false, 'zero Sixel dimension must fail'
+	}
+	if _ := validate_sixel_dimensions(5000, 100, 10) {
+		assert false, 'oversized Sixel dimension must fail'
+	}
+}

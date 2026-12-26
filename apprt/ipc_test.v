@@ -1,5 +1,8 @@
 module apprt
 
+import encoding.binary
+import os
+
 // Test IpcTarget sumtype with class variant.
 fn test_ipc_target_class() {
 	t := IpcTarget(IpcTargetClass{ class: 'my-ghostty' })
@@ -99,4 +102,103 @@ fn test_ipc_c_projection_sizes() {
 	assert sizeof(IpcActionCValue) == sizeof(voidptr)
 	assert sizeof(IpcTargetC) == if sizeof(voidptr) == 8 { 16 } else { 8 }
 	assert sizeof(IpcActionC) == if sizeof(voidptr) == 8 { 16 } else { 8 }
+}
+
+fn test_ipc_class_and_action_validation() {
+	assert validate_ipc_class('com.witty_terminal.witty')! == 'com.witty_terminal.witty'
+	for bad in ['', '../evil', 'a/b', 'a\\b', 'bad\x00name', 'bad\nname', 'x'.repeat(ipc_max_class_len + 1)] {
+		if _ := validate_ipc_class(bad) {
+			assert false, 'expected IPC class rejection: ${bad}'
+		}
+	}
+
+	// Empty present arguments or NUL bytes or oversized payloads must fail.
+	if _ := validate_ipc_action(IpcAction{ new_window: IpcNewWindow{ arguments: []string{} } }) {
+		assert false, 'empty arguments list must fail'
+	}
+	if _ := validate_ipc_action(IpcAction{ new_window: IpcNewWindow{ arguments: ['ok\x00bad'] } }) {
+		assert false, 'NUL argument must fail'
+	}
+	oversized := 'a'.repeat(ipc_max_message_bytes)
+	if _ := validate_ipc_action(IpcAction{ new_window: IpcNewWindow{ arguments: [oversized] } }) {
+		assert false, 'oversized IPC action must fail'
+	}
+
+	// Disallowed action tag in frame must fail.
+	mut bad_frame := [u8(0), 0, 0, 99, 0]
+	if _ := decode_ipc_frame(bad_frame) {
+		assert false, 'disallowed IPC action tag must fail'
+	}
+
+	// Valid roundtrip encode/decode.
+	action := IpcAction{ new_window: IpcNewWindow{ arguments: ['zsh', '-l'] } }
+	wire := encode_ipc_frame(action)!
+	assert binary.big_endian_u32(wire[0..4]) == ipc_wire_magic
+	body_len := int(binary.big_endian_u32(wire[4..8]))
+	decoded := decode_ipc_frame(wire[8..8 + body_len])!
+	decoded_args := decoded.new_window.arguments or { panic('expected decoded args') }
+	assert decoded_args == ['zsh', '-l']
+}
+
+fn test_ipc_socket_permissions_and_peer_uid_verification() {
+	$if !windows {
+		root := os.join_path(os.temp_dir(), 'witty-ipc-sec-${os.getpid()}')
+		os.rmdir_all(root) or {}
+		defer {
+			os.rmdir_all(root) or {}
+		}
+		sock_dir := os.join_path(root, 'run')
+		ensure_secure_ipc_dir(sock_dir)!
+		dir_stat := os.lstat(sock_dir)!
+		assert (dir_stat.mode & u32(0o777)) == u32(ipc_dir_mode)
+
+		// Insecure group/other permissions on IPC dir must be rejected.
+		os.chmod(sock_dir, 0o755)!
+		if _ := verify_secure_ipc_dir(sock_dir) {
+			assert false, 'expected 0o755 IPC directory to be rejected'
+		}
+		os.chmod(sock_dir, ipc_dir_mode)!
+
+		// Symlink IPC directory must be rejected.
+		link_dir := os.join_path(root, 'link-run')
+		os.symlink(sock_dir, link_dir)!
+		if _ := verify_secure_ipc_dir(link_dir) {
+			assert false, 'expected symlink IPC directory to be rejected'
+		}
+
+		// Live Unix domain socket listen, connect, SO_PEERCRED, and frame roundtrip.
+		sock_path := os.join_path(sock_dir, 'witty.sock')
+		server_fd := listen_secure_ipc_socket(sock_path)!
+		defer {
+			os.fd_close(server_fd)
+		}
+		sock_stat := os.lstat(sock_path)!
+		assert sock_stat.get_filetype() == .socket
+		assert (sock_stat.mode & u32(0o777)) == u32(ipc_socket_mode)
+
+		client_fd := connect_secure_ipc_socket(sock_path)!
+		defer {
+			os.fd_close(client_fd)
+		}
+		accepted_fd := accept_secure_ipc_client(server_fd)!
+		defer {
+			os.fd_close(accepted_fd)
+		}
+		peer_uid := verify_ipc_peer_uid(accepted_fd)!
+		assert peer_uid == u32(os.getuid())
+
+		send_ipc_action(client_fd, IpcAction{
+			new_window: IpcNewWindow{ arguments: ['nvim', 'README.md'] }
+		})!
+		received := recv_ipc_action(accepted_fd)!
+		args := received.new_window.arguments or { panic('expected args') }
+		assert args == ['nvim', 'README.md']
+
+		// Overly permissive socket mode must be rejected by connect.
+		os.chmod(sock_path, 0o666)!
+		if bad_fd := connect_secure_ipc_socket(sock_path) {
+			os.fd_close(bad_fd)
+			assert false, 'expected 0o666 socket to be rejected'
+		}
+	}
 }

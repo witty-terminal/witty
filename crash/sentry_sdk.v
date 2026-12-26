@@ -41,6 +41,8 @@ struct C.sentry_uuid_t {
 
 fn C.sentry_options_new() voidptr
 fn C.sentry_options_free(options voidptr)
+fn C.sentry_options_set_dsn_n(options voidptr, dsn &char, length uint)
+fn C.sentry_options_set_auto_session_tracking(options voidptr, val int)
 fn C.sentry_options_set_release_n(options voidptr, release &char, length uint)
 fn C.sentry_transport_new(callback fn (voidptr, voidptr)) voidptr
 fn C.sentry_options_set_transport(options voidptr, transport voidptr)
@@ -136,6 +138,10 @@ fn sentry_init_thread_internal() ! {
 		mut initialized := false
 		defer { if !initialized { C.sentry_options_free(opts) } }
 		info := sentry_state.info
+		// Explicitly clear any SENTRY_DSN inherited from the process environment
+		// and disable automatic session telemetry; Witty persists local crash dumps only.
+		C.sentry_options_set_dsn_n(opts, unsafe { nil }, 0)
+		C.sentry_options_set_auto_session_tracking(opts, 0)
 		C.sentry_options_set_release_n(opts, &char(info.release.str), uint(info.release.len))
 		C.sentry_options_set_transport(opts, transport)
 		C.sentry_options_set_before_send(opts, sentry_before_send, unsafe { nil })
@@ -145,6 +151,10 @@ fn sentry_init_thread_internal() ! {
 		}
 		if cache.len == 0 {
 			cache = internal_os.cache(internal_os.Options{ subdir: 'witty/sentry' })!
+		}
+		os.mkdir_all(cache) or {}
+		$if !windows {
+			os.chmod(cache, 0o700) or {}
 		}
 		C.sentry_options_set_database_path_n(opts, &char(cache.str), uint(cache.len))
 		if buildcfg.slow_runtime_safety { C.sentry_options_set_debug(opts, 1) }
@@ -237,16 +247,23 @@ fn sentry_transport_send_internal(envelope voidptr) ! {
 			log.info('sentry envelope does not contain crash, discarding')
 			return
 		}
+		scrubbed_bytes := scrub_crash_envelope_bytes(bytes)!
 		uuid := C.sentry_uuid_new_v4()
 		mut name := []u8{len: 37}
 		C.sentry_uuid_as_string(&uuid, &char(name.data))
 		dir := default_dir()!
 		os.mkdir_all(dir.path)!
+		$if !windows {
+			os.chmod(dir.path, 0o700)!
+		}
 		path := os.join_path(dir.path, name[..36].bytestr() + '.wittycrash')
 		mut file := os.create(path)!
 		defer { file.close() }
+		$if !windows {
+			os.chmod(path, 0o600)!
+		}
 		mut writer := source_file_writer.FileWriter.init(file.fd, 4096)
-		source_file_writer.write_all(mut writer, bytes)!
+		source_file_writer.write_all(mut writer, scrubbed_bytes)!
 		writer.flush()!
 		log.warn('crash report written to disk path=${path}')
 	}

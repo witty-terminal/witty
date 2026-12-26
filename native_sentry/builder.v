@@ -30,7 +30,19 @@ pub:
 	flags   []string
 }
 
-// Source: pkg/sentry/build.zig and pkg/breakpad/build.zig, as selected by
+pub fn telemetry_upload_supported() bool {
+	return false
+}
+
+pub fn verify_no_network_transport(libs []Library) ! {
+	for lib in libs {
+		for src in lib.sources {
+			if src.contains('sentry_transport_curl') || src.contains('sentry_transport_winhttp') {
+				return error('network telemetry transport is forbidden in native_sentry')
+			}
+		}
+	}
+}
 // SharedDeps (.breakpad backend; .none transport). No network transport links.
 // Sentry precedes Breakpad, which it uses, in link order.
 pub fn libraries(repo_root string, os_tag string) ![]Library {
@@ -61,7 +73,7 @@ pub fn libraries(repo_root string, os_tag string) ![]Library {
 		sentry_sources << 'src/modulefinder/sentry_modulefinder_apple.c'
 	}
 	sentry_root := os.join_path(repo_root, 'thirdparty', 'sentry')
-	return [
+	libs := [
 		Library{
 			name:    'sentry'
 			root:    sentry_root
@@ -77,6 +89,8 @@ pub fn libraries(repo_root string, os_tag string) ![]Library {
 			flags:   ['-I' + vendor, '-I' + os.join_path(breakpad_root, 'src')]
 		},
 	]
+	verify_no_network_transport(libs)!
+	return libs
 }
 
 pub fn build(repo_root string, options Options) ![]string {

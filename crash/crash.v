@@ -2,6 +2,7 @@ module crash
 
 import os
 import internal_os
+import security
 
 #include "@VMODROOT/crash/mtime.h"
 
@@ -52,6 +53,60 @@ pub fn thread_state() ?ThreadState {
 pub fn initialize() ! { initialize_with_info(BuildInfo{})! }
 
 pub fn shutdown() { sentry_shutdown() }
+
+pub fn telemetry_policy() security.TelemetryPolicy {
+	return security.default_telemetry_policy()
+}
+
+pub fn upload_enabled() bool {
+	return false
+}
+
+pub fn is_upload_allowed(explicit_user_opt_in bool) bool {
+	return security.is_telemetry_allowed(telemetry_policy(), explicit_user_opt_in)
+}
+
+// scrub_crash_envelope_bytes redacts environment secrets, credentials, private
+// home paths, and shell command history entries from crash event payloads
+// before any local crash dump is written to disk.
+pub fn scrub_crash_envelope_bytes(data []u8) ![]u8 {
+	mut parsed := Envelope.parse(data)!
+	defer {
+		parsed.deinit()
+	}
+	home_dir := os.home_dir()
+	if dsn := parsed.headers.get_raw('dsn') {
+		_ = dsn
+		parsed.headers.set_string('dsn', '[REDACTED]')
+	}
+	for idx in 0 .. parsed.items.len {
+		mut item := parsed.items[idx]
+		if mut item is EncodedItem {
+			if item.typ == .event {
+				scrubbed := security.scrub_crash_payload(item.payload.bytestr(), home_dir)
+				item.payload = scrubbed.bytes()
+				if item.headers.get_raw('length') != none {
+					item.headers.set_raw('length', '${item.payload.len}')!
+				}
+				parsed.items[idx] = Item(item)
+			}
+		}
+	}
+	return parsed.serialize()
+}
+
+pub fn write_secure_crash_report(dir_path string, filename string, data []u8) !string {
+	os.mkdir_all(dir_path)!
+	$if !windows {
+		os.chmod(dir_path, 0o700)!
+	}
+	path := os.join_path(dir_path, filename)
+	os.write_file_array(path, data)!
+	$if !windows {
+		os.chmod(path, 0o600)!
+	}
+	return path
+}
 
 fn sentry_envelope_should_discard(envelope &Envelope) bool {
 	for item in envelope.items {
