@@ -40,9 +40,38 @@ fn test_canonicalize_path_blocks_traversal_and_symlinks() {
 	sub := os.join_path(trusted_dir, 'subdir')
 	assert is_path_within_trusted_roots(sub, [trusted_dir])
 
-	// NUL byte path must fail.
-	if _ := canonicalize_path(trusted_dir + '\x00evil') {
-		assert false, 'expected NUL path rejection'
+	// NUL, newline, CR, and tab control bytes in paths must fail to prevent TrustStore injection.
+	for bad in [
+		trusted_dir + '\x00evil',
+		trusted_dir + '\nPATH\t/tmp/evil',
+		trusted_dir + '\rPATH\t/tmp/evil',
+		trusted_dir + '\textra',
+	] {
+		if _ := canonicalize_path(bad) {
+			assert false, 'expected path control byte rejection for ${bad}'
+		}
+	}
+}
+
+fn test_trust_store_rejects_record_delimiter_injection() {
+	root := os.join_path(os.temp_dir(), 'witty-trust-inj-${os.getpid()}')
+	os.rmdir_all(root) or {}
+	os.mkdir_all(root)!
+	defer {
+		os.rmdir_all(root) or {}
+	}
+	mut store := TrustStore.new(os.join_path(root, 'trust-store.tsv'))
+	for bad in [
+		'/tmp/ok\nPATH\t/etc',
+		'/tmp/ok\r\nFILE\t' + 'a'.repeat(64) + '\t/etc/passwd',
+		'/tmp/ok\tcolumn',
+	] {
+		if _ := store.trust_path(bad) {
+			assert false, 'trust_path must reject delimiter injection: ${bad}'
+		}
+		if _ := store.trust_config_file(bad, 'font-size = 12'.bytes()) {
+			assert false, 'trust_config_file must reject delimiter injection: ${bad}'
+		}
 	}
 }
 

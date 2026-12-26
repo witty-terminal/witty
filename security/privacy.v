@@ -116,10 +116,9 @@ fn redact_url_userinfo(input string) string {
 		auth_start := idx + 3
 		mut j := auth_start
 		mut at_pos := -1
-		for j < input.len && input[j] !in [`/`, ` `, `\t`, `\n`, `\r`, `"`, `'`] {
+		for j < input.len && input[j] !in [`/`, `?`, `#`, ` `, `\t`, `\n`, `\r`, `"`, `'`] {
 			if input[j] == `@` {
 				at_pos = j
-				break
 			}
 			j++
 		}

@@ -74,21 +74,29 @@ pub fn is_sensitive_config_key(key string) bool {
 	]
 }
 
+fn reject_path_control_bytes(path string) ! {
+	for b in path.bytes() {
+		if b == 0 || b == `\n` || b == `\r` || b == `\t` {
+			return error('path contains disallowed control byte 0x${b:02x}')
+		}
+	}
+}
+
 // canonicalize_path resolves symlinks on the longest existing ancestor and
-// normalizes '.' and '..' components without allowing NUL bytes.
+// normalizes '.' and '..' components without allowing NUL or record-delimiter
+// control bytes.
 pub fn canonicalize_path(raw_path string) !string {
 	if raw_path.len == 0 {
 		return error('empty path')
 	}
-	if raw_path.contains_u8(0) {
-		return error('path contains NUL byte')
-	}
+	reject_path_control_bytes(raw_path)!
 	abs := os.abs_path(raw_path)
 	if os.exists(abs) {
 		resolved := os.real_path(abs)
 		if resolved.len == 0 {
 			return error('failed to canonicalize path')
 		}
+		reject_path_control_bytes(resolved)!
 		return trim_trailing_slash(resolved)
 	}
 	mut cur := abs
@@ -117,6 +125,7 @@ pub fn canonicalize_path(raw_path string) !string {
 			base_real = os.join_path(base_real, seg)
 		}
 	}
+	reject_path_control_bytes(base_real)!
 	return trim_trailing_slash(base_real)
 }
 
@@ -206,6 +215,7 @@ pub fn (store &TrustStore) save() ! {
 	paths.sort()
 	for p in paths {
 		if store.trusted_paths[p] {
+			reject_path_control_bytes(p)!
 			lines << 'PATH\t${p}'
 		}
 	}
@@ -214,6 +224,7 @@ pub fn (store &TrustStore) save() ! {
 	for p in cfg_paths {
 		digest := store.trusted_configs[p]
 		if digest.len == 64 {
+			reject_path_control_bytes(p)!
 			lines << 'FILE\t${digest}\t${p}'
 		}
 	}
