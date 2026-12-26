@@ -35,7 +35,13 @@ fn test_string_element_address_names_compose_with_options_and_arrays() ! {
 	view := AddressOptionalTextRows(string_element_address_view(optional, ~uint(0), 0))
 	writer.print_address(view)!
 	pair := ?AddressTextPair(none)
-	pairs := AddressOptionalTextPairs(string_element_address_view(pair, uint(0x1234), 0))
+	mut pairs := AddressOptionalTextPairs{}
+	unsafe {
+		mut raw := &array(&pairs)
+		raw.data = voidptr(uint(0x1234))
+		raw.len = 0
+		raw.cap = 0
+	}
 	writer.print_value('*', FormatOptions{}, pairs, 0)!
 	nested := unsafe { &AddressTextNested(voidptr(uint(0))) }
 	writer.print_address(nested)!

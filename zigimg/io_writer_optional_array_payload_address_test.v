@@ -6,7 +6,7 @@ type AddressPayloadOptionalItems = [3]?u8
 type AddressPayloadValues = []?AddressPayloadPair
 
 struct ArrayPayloadAddressArgs {
-	value []?AddressPayloadPair
+	value AddressPayloadValues
 }
 
 fn array_payload_address_view[E](_ E, address uint, length int) []?E {
@@ -75,8 +75,13 @@ fn test_optional_array_payload_address_failures_preserve_write_boundaries() ! {
 fn test_optional_array_payload_addresses_compose_with_print_and_outer_optionals() ! {
 	mut buffer := []u8{len: 128}
 	mut writer := WriteStream.init_memory(mut buffer)
-	zero := AddressPayloadPair{}
-	view := array_payload_address_view(zero, uint(0x1234), 0)
+	mut view := AddressPayloadValues{}
+	unsafe {
+		mut raw := &array(&view)
+		raw.data = voidptr(uint(0x1234))
+		raw.len = 0
+		raw.cap = 0
+	}
 	writer.print('a{[value]*}b', ArrayPayloadAddressArgs{view})!
 	writer.print_value('?*', FormatOptions{ width: ~uint(0) }, ?AddressPayloadValues(view), 0)!
 	writer.print_value('?*', FormatOptions{ width: 6, fill: `_` }, ?AddressPayloadValues(none), 0)!

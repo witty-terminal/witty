@@ -60,11 +60,20 @@ fn io_print_size[T](args T, specifier FormatSpecifier, mut state FormatArgState)
 			state.next_arg(index) or { return error('too few arguments') }
 			mut current := uint(0)
 			$for field in T.fields {
-				if current == index { return io_print_size_value(args.$(field.name)) }
+				if current == index { return io_print_size_value_ptr(unsafe { &args.$(field.name) }) }
 				current++
 			}
 			return error('too few arguments')
 		}
+	}
+}
+
+fn io_print_size_value_ptr[P](value_ptr P) !IoPrintSize {
+	$if P is $pointer {
+		value := unsafe { *value_ptr }
+		return io_print_size_value(value)
+	} $else {
+		return error('unsupported print size pointer')
 	}
 }
 
@@ -73,11 +82,20 @@ fn io_print_value[T](mut stream WriteStream, args T, part IoPrintPart) ! {
 	mut current := uint(0)
 	$for field in T.fields {
 		if current == index {
-			return io_print_field(mut stream, part, args.$(field.name))
+			return io_print_field_ptr(mut stream, part, unsafe { &args.$(field.name) })
 		}
 		current++
 	}
 	return error('too few arguments')
+}
+
+fn io_print_field_ptr[P](mut stream WriteStream, part IoPrintPart, value_ptr P) ! {
+	$if P is $pointer {
+		value := unsafe { *value_ptr }
+		return io_print_field(mut stream, part, value)
+	} $else {
+		return error('unsupported print argument pointer')
+	}
 }
 
 // Keep reflected error fields out of V's unused print_value specializations.

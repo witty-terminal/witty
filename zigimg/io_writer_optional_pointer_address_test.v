@@ -69,7 +69,13 @@ fn test_optional_pointer_address_partial_writes_preserve_prefix_and_digits() ! {
 				writer.print_value('*', FormatOptions{}, view, 0) or { status = err.msg() }
 			}
 			if api == 2 {
-				alias_view := OptionalPointerValues(view)
+				mut alias_view := OptionalPointerValues{}
+	unsafe {
+		mut raw := &array(&alias_view)
+		raw.data = voidptr(uint(0x1234))
+		raw.len = 0
+		raw.cap = 0
+	}
 				writer.print_value('?*', FormatOptions{ width: ~uint(0) }, ?OptionalPointerValues(alias_view), 0) or { status = err.msg() }
 			}
 			if api == 3 { writer.print_address(array_pointer) or { status = err.msg() } }
@@ -86,7 +92,13 @@ fn test_optional_pointer_address_partial_writes_preserve_prefix_and_digits() ! {
 
 fn test_optional_pointer_addresses_compose_with_print_aliases_and_optionals() ! {
 	view := optional_pointer_address_view(?&u8(none), uint(0x1234), 0)
-	alias_view := OptionalPointerValues(view)
+	mut alias_view := OptionalPointerValues{}
+	unsafe {
+		mut raw := &array(&alias_view)
+		raw.data = voidptr(uint(0x1234))
+		raw.len = 0
+		raw.cap = 0
+	}
 	mut buffer := []u8{len: 128}
 	mut writer := WriteStream.init_memory(mut buffer)
 	writer.print('L{[value]*}R', OptionalPointerAddressArgs{view})!

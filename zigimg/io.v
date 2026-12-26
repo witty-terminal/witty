@@ -399,9 +399,7 @@ pub fn (mut stream ReadStream) take_enum[T, E](endian E) !T {
 			}
 		}
 		value := unsafe { T(word) }
-		$for attribute in T.attributes {
-			if attribute.name == 'non_exhaustive' { return value }
-		}
+		if io_enum_is_non_exhaustive[T]() { return value }
 		$for entry in T.values {
 			if value == unsafe { T(entry.value) } { return value }
 		}
@@ -411,15 +409,41 @@ pub fn (mut stream ReadStream) take_enum[T, E](endian E) !T {
 	}
 }
 
+fn io_enum_attr_has_non_exhaustive[U](_ U) bool {
+	$for attribute in U.attributes {
+		if attribute.name == 'non_exhaustive' {
+			return true
+		}
+	}
+	return false
+}
+
+fn io_enum_attr_has_non_exhaustive_ref[P](p P) bool {
+	$if P is $pointer {
+		v := unsafe { *p }
+		return io_enum_attr_has_non_exhaustive(v)
+	}
+	return false
+}
+
+fn io_enum_is_non_exhaustive[T]() bool {
+	$if T is $alias {
+		u := $zero(T.unaliased_typ)
+		return io_enum_attr_has_non_exhaustive_ref(&u)
+	}
+	$for attribute in T.attributes {
+		if attribute.name == 'non_exhaustive' {
+			return true
+		}
+	}
+	return false
+}
+
 // Source requires a nonexhaustive enum at compile time. V's explicit marker
 // is checked before any input is touched; type/endian checks remain static.
 pub fn (mut stream ReadStream) take_enum_nonexhaustive[T, E](endian E) !T {
 	$if T.indirections >= 0 && (T.unaliased_typ is $enum) {
-		mut nonexhaustive := false
-		$for attribute in T.attributes {
-			if attribute.name == 'non_exhaustive' { nonexhaustive = true }
-		}
-		if !nonexhaustive { panic('take_enum_nonexhaustive requires @[non_exhaustive]') }
+		if !io_enum_is_non_exhaustive[T]() { panic('take_enum_nonexhaustive requires @[non_exhaustive]') }
 		return stream.take_enum[T, E](endian)
 	} $else {
 		$compile_error('take_enum_nonexhaustive requires an enum type')
@@ -2149,22 +2173,26 @@ fn io_address_optional_pointer[T](mut stream WriteStream, value ?&T) ! {
 	return io_address_integer(mut stream, address)
 }
 
-fn io_address_slice[T](mut stream WriteStream, value []T) ! {
+fn io_address_slice_elem_prefix[T](mut stream WriteStream, _ &T) ! {
 	$if T is $option {
 		witness := $zero(T)
 		name := io_value_optional_address_name(witness)!
-		stream.write_all((name + '@').bytes())!
+		return stream.write_all((name + '@').bytes())
 	} $else $if T.unaliased_typ is $array_fixed || T.unaliased_typ is $array || T.unaliased_typ is string {
 		witness := T{}
 		name := io_value_array_address_name(witness)!
-		stream.write_all((name + '@').bytes())!
+		return stream.write_all((name + '@').bytes())
 	} $else $if T is $pointer {
 		witness := $zero(T)
 		name := io_value_array_address_name(witness)!
-		stream.write_all((name + '@').bytes())!
+		return stream.write_all((name + '@').bytes())
 	} $else {
-		stream.write_all((io_address_type_name[T]() + '@').bytes())!
+		return stream.write_all((io_address_type_name[T]() + '@').bytes())
 	}
+}
+
+fn io_address_slice[T](mut stream WriteStream, value []T) ! {
+	io_address_slice_elem_prefix(mut stream, unsafe { &T(nil) })!
 	return io_address_integer(mut stream, uint(value.data))
 }
 
@@ -2187,8 +2215,17 @@ pub fn (mut stream WriteStream) print_address[P](value P) ! {
 	} $else $if P.indirections >= 0 && (P.unaliased_typ is $array) {
 		$if P is $pointer {
 			return io_address_pointer(mut stream, value)
-		} $else {
+		} $else $if P.unaliased_typ is []voidptr {
+			stream.write_all('*anyopaque@'.bytes())!
+			addr := uint(unsafe { (&array(&value)).data })
+			return io_address_integer(mut stream, addr)
+		} $else $if P !is $alias {
 			return io_address_slice(mut stream, value)
+		} $else {
+			elem_ptr := if false { unsafe { &value[0] } } else { unsafe { nil } }
+			io_address_slice_elem_prefix(mut stream, elem_ptr)!
+			addr := uint(unsafe { (&array(&value)).data })
+			return io_address_integer(mut stream, addr)
 		}
 	} $else $if P is $pointer {
 		$if P is $alias {

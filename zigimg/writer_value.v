@@ -77,17 +77,15 @@ fn io_value_enum[T](mut stream WriteStream, format string, options FormatOptions
 			}
 		}
 		if format == 't' { panic('invalid enum value') }
-		$for attribute in T.attributes {
-			if attribute.name == 'non_exhaustive' {
-				stream.write_all('@enumFromInt('.bytes())!
-				minus_one, zero := i64(-1), i64(0)
-				if unsafe { T(minus_one) < T(zero) } {
-					stream.print_int[i64](i64(value), 10, .lower, FormatOptions{})!
-				} else {
-					stream.print_int[u64](u64(value), 10, .lower, FormatOptions{})!
-				}
-				return stream.write_byte(`)`)
+		if io_enum_is_non_exhaustive[T]() {
+			stream.write_all('@enumFromInt('.bytes())!
+			minus_one, zero := i64(-1), i64(0)
+			if unsafe { T(minus_one) < T(zero) } {
+				stream.print_int[i64](i64(value), 10, .lower, FormatOptions{})!
+			} else {
+				stream.print_int[u64](u64(value), 10, .lower, FormatOptions{})!
 			}
+			return stream.write_byte(`)`)
 		}
 		panic('invalid enum value')
 	} $else {
@@ -134,6 +132,47 @@ fn io_value_error[E](mut stream WriteStream, format string, options FormatOption
 	if options.width != none { panic('reached unreachable code') }
 	mut vectors := ['error.'.bytes(), value.msg().bytes()]
 	return stream.write_vec_all(mut vectors)
+}
+
+fn io_value_slice_addr_elem[T](mut stream WriteStream, _ &T, addr uint) ! {
+	$if T is $option {
+		io_address_slice_elem_prefix(mut stream, unsafe { &T(nil) })!
+		return io_address_integer(mut stream, addr)
+	} $else $if T.unaliased_typ is $array_fixed || T.unaliased_typ is $array || T.unaliased_typ is string {
+		io_address_slice_elem_prefix(mut stream, unsafe { &T(nil) })!
+		return io_address_integer(mut stream, addr)
+	} $else $if T.unaliased_typ is $int || T.unaliased_typ is f32 || T.unaliased_typ is f64
+		|| T.unaliased_typ is bool {
+		io_address_slice_elem_prefix(mut stream, unsafe { &T(nil) })!
+		return io_address_integer(mut stream, addr)
+	} $else $if T.unaliased_typ is voidptr || T is $pointer {
+		io_address_slice_elem_prefix(mut stream, unsafe { &T(nil) })!
+		return io_address_integer(mut stream, addr)
+	} $else {
+		return error('unsupported print_value pointer format')
+	}
+}
+
+fn io_value_slice_alias[S](mut stream WriteStream, format string, options FormatOptions, value S, max_depth uint) ! {
+	if format == '*' {
+		addr := uint(unsafe { (&array(&value)).data })
+		$if S.unaliased_typ is []voidptr {
+			stream.write_all('*anyopaque@'.bytes())!
+			return io_address_integer(mut stream, addr)
+		} $else {
+			elem_ptr := if false { unsafe { &value[0] } } else { unsafe { nil } }
+			return io_value_slice_addr_elem(mut stream, elem_ptr, addr)
+		}
+	}
+	if format != 'any' { return error('unsupported print_value slice format') }
+	if max_depth == 0 { return stream.write_all('{ ... }'.bytes()) }
+	stream.write_all('{ '.bytes())!
+	for i in 0 .. value.len {
+		element := value[i]
+		stream.print_value(format, options, element, max_depth - 1)!
+		if i != value.len - 1 { stream.write_all(', '.bytes())! }
+	}
+	return stream.write_all(' }'.bytes())
 }
 
 fn io_value_slice[T](mut stream WriteStream, format string, options FormatOptions, value []T, max_depth uint) ! {
@@ -397,7 +436,11 @@ pub fn (mut stream WriteStream) print_value[T](format string, options FormatOpti
 	} $else $if T.indirections >= 0 && (T.unaliased_typ is $array_fixed) {
 		return io_value_array(mut stream, format, options, value[..], max_depth)
 	} $else $if T.indirections >= 0 && (T.unaliased_typ is $array) {
-		return io_value_slice(mut stream, format, options, value, max_depth)
+		$if T is $alias {
+			return io_value_slice_alias(mut stream, format, options, value, max_depth)
+		} $else {
+			return io_value_slice(mut stream, format, options, value, max_depth)
+		}
 	} $else $if T.indirections >= 0 && (T.unaliased_typ is $enum) {
 		return io_value_enum[T](mut stream, format, options, value)
 	} $else $if T.indirections >= 0 && (T.unaliased_typ is $sumtype) {
