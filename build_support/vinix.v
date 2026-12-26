@@ -11,7 +11,7 @@ fn (d Driver) prepare_vinix_ui() ! {
 	if !os.is_file(stage) {
 		return error('set WITTY_VINIX_SOURCE to a Vinix checkout with desktop/tools/stage_ui')
 	}
-	checked_process(d.cfg.root, ['bash', '.github/scripts/install-ui.sh'])!
+	checked_process(d.cfg.root, [d.cfg.compiler, 'run', '.github/scripts/install_ui.vsh'])!
 	upstream := d.cache_path('ui-modules', 'ui')
 	modules := d.vinix_module_dir()
 	destination := os.join_path(modules, 'ui')

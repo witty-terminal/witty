@@ -27,7 +27,7 @@ test: $(BUILD_TOOL)
 
 # Type-check the Witty codebase using the C backend
 check:
-	bash .github/scripts/install-ui.sh
+	"$(V)" run .github/scripts/install_ui.vsh
 	"$(V)" -b c -path "$(CURDIR)|$(CURDIR)/.witty-build/ui-modules|@vlib|@vmodules" -d managed_native -d app_runtime_ui -d ui_custom_rendering -check .
 
 # Build internal benchmark binaries (witty-bench, witty-gen); pass BENCH_ARGS to run
