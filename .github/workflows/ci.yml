@@ -63,7 +63,7 @@ jobs:
       - name: Install V
         run: bash .github/scripts/install-v.sh
       - name: Install UI
-        run: bash .github/scripts/install-ui.sh
+        run: v run .github/scripts/install_ui.vsh
       - name: Check
         run: v -b c -path "$PWD|$PWD/.witty-build/ui-modules|@vlib|@vmodules" -d app_runtime_ui -d ui_custom_rendering -check .
       - name: Build
@@ -72,9 +72,9 @@ jobs:
         # A cached build can omit declarations for specialized destructors.
         env:
           VFLAGS: -cc clang -nocache
-        run: bash .github/scripts/ci-build.sh install -Demit-xcframework=false -Demit-macos-app=true
+        run: v run .github/scripts/ci_build.vsh install -Demit-xcframework=false -Demit-macos-app=true
       - name: Check relocated VT SDK
-        run: bash .github/scripts/check-vt.sh "$RUNNER_TEMP/witty"
+        run: v run .github/scripts/check_vt.vsh "$RUNNER_TEMP/witty"
       - name: Sign, notarize and assess the release app
         if: inputs.release_tag != ''
         env:
@@ -83,7 +83,7 @@ jobs:
           APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-        run: bash .github/scripts/sign-macos.sh
+        run: v run .github/scripts/sign_macos.vsh
       - name: Verify app binary
         # arm64 only, and not tied to the CI runner's V install (libgc.dylib).
         run: |
@@ -159,7 +159,7 @@ jobs:
           path: ${{ inputs.release_tag != '' && format('{0}/witty-macos-arm64.tar.gz', runner.temp) || format('{0}/witty', runner.temp) }}
           if-no-files-found: ${{ inputs.release_tag != '' && 'error' || 'warn' }}
       - name: Test
-        run: bash .github/scripts/ci-test.sh
+        run: v run .github/scripts/ci_test.vsh
 
   linux:
     name: linux (${{ matrix.arch }})
@@ -198,9 +198,9 @@ jobs:
           test -s "$RUNNER_TEMP/witty.1.md"
           test -s "$RUNNER_TEMP/witty.vim"
       - name: Build
-        run: bash .github/scripts/ci-build.sh install
+        run: v run .github/scripts/ci_build.vsh install
       - name: Check relocated VT SDK
-        run: bash .github/scripts/check-vt.sh "$RUNNER_TEMP/witty"
+        run: v run .github/scripts/check_vt.vsh "$RUNNER_TEMP/witty"
       - name: Verify installed executable
         run: |
           test -z "$(find "$RUNNER_TEMP/witty" -iname '*ghostty*' -print -quit)"
@@ -225,7 +225,7 @@ jobs:
       - name: Capture Linux terminal screenshots
         run: |
           xvfb-run -a -s "-screen 0 1440x900x24" \
-            python3 build_support/reference_probes/render_parity/smoke_linux.py \
+            v run build_support/reference_probes/render_parity/smoke_linux.vsh \
             "$RUNNER_TEMP/witty/bin/witty" --output "$RUNNER_TEMP/linux-screenshot-smoke"
       - name: Upload screenshot diagnostics on failure
         if: failure()
@@ -243,7 +243,7 @@ jobs:
           path: ${{ inputs.release_tag != '' && format('{0}/witty-linux-{1}.tar.gz', runner.temp, matrix.arch) || format('{0}/witty', runner.temp) }}
           if-no-files-found: ${{ inputs.release_tag != '' && 'error' || 'warn' }}
       - name: Test
-        run: xvfb-run -a -s "-screen 0 1440x900x24" bash .github/scripts/ci-test.sh
+        run: xvfb-run -a -s "-screen 0 1440x900x24" v run .github/scripts/ci_test.vsh
 
   windows:
     name: windows (${{ matrix.arch }})
@@ -298,7 +298,7 @@ jobs:
       - name: Install V
         run: bash .github/scripts/install-v.sh
       - name: Install UI
-        run: bash .github/scripts/install-ui.sh
+        run: v run .github/scripts/install_ui.vsh
       - name: Check that glslang's SpvBuilder header compiles on its own
         run: |
           "$CXX" --target=${{ matrix.arch }}-w64-windows-gnu -std=c++17 -fsyntax-only \
@@ -309,9 +309,9 @@ jobs:
           root=$(cygpath -am "$PWD")
           v -b c -path "$root|$root/.witty-build/ui-modules|@vlib|@vmodules" -d managed_native -d app_runtime_ui -d ui_custom_rendering -check .
       - name: Build Witty and libwitty-vt
-        run: bash .github/scripts/ci-build.sh install
+        run: v run .github/scripts/ci_build.vsh install
       - name: Check relocated VT SDK
-        run: bash .github/scripts/check-vt.sh "$RUNNER_TEMP/witty"
+        run: v run .github/scripts/check_vt.vsh "$RUNNER_TEMP/witty"
       - name: Verify installed executable and library
         run: |
           exe="$RUNNER_TEMP/witty/bin/witty.exe"
@@ -364,11 +364,11 @@ jobs:
           curl -fsSL --retry 3 https://github.com/pal1000/mesa-dist-win/releases/download/26.3.2/mesa3d-26.3.2-release-msvc.7z -o "$mesa"
           echo "c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08  $mesa" | sha256sum -c -
           7z x "$mesa" "-o$RUNNER_TEMP/witty-mesa" x64/opengl32.dll x64/libgallium_wgl.dll
-          python .github/scripts/windows-smoke.py
+          v run .github/scripts/windows_smoke.vsh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: witty-windows-${{ matrix.arch }}
           path: ${{ inputs.release_tag != '' && format('{0}/witty*-windows-{1}.zip', runner.temp, matrix.arch) || format('{0}/witty', runner.temp) }}
           if-no-files-found: ${{ inputs.release_tag != '' && 'error' || 'warn' }}
       - name: Test
-        run: bash .github/scripts/ci-test.sh
+        run: v run .github/scripts/ci_test.vsh

@@ -166,7 +166,7 @@ jobs:
           tag, version, github_repo, repo_dir, *archives = sys.argv[1:]
           repo_path = Path(repo_dir)
           install_v = (repo_path / ".github/scripts/install-v.sh").read_text(encoding="utf-8")
-          install_ui = (repo_path / ".github/scripts/install-ui.sh").read_text(encoding="utf-8")
+          install_ui = (repo_path / ".github/scripts/install_ui.vsh").read_text(encoding="utf-8")
 
           def extract_pin(text: str, pattern: str, label: str) -> str:
               m = re.search(pattern, text)
@@ -177,7 +177,7 @@ jobs:
           v_pin = extract_pin(install_v, r"WITTY_V_REF:-([0-9a-f]{40})", "vlang/v")
           vc_pin = extract_pin(install_v, r"WITTY_VC_REF:-([0-9a-f]{40})", "vlang/vc")
           fastc_pin = extract_pin(install_v, r"WITTY_FASTC_REF:-([0-9a-f]{40})", "fastc")
-          ui_pin = extract_pin(install_ui, r"revision=([0-9a-f]{40})", "vlang/ui")
+          ui_pin = extract_pin(install_ui, r"ui_revision\s*=\s*'([0-9a-f]{40})'", "vlang/ui")
 
           repo_url = f"https://github.com/{github_repo}"
           sbom_name = f"witty-{tag}-sbom.cdx.json"

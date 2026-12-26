@@ -32,16 +32,16 @@ jobs:
       - name: Install V
         run: bash .github/scripts/install-v.sh
       - name: Install UI
-        run: bash .github/scripts/install-ui.sh
+        run: v run .github/scripts/install_ui.vsh
       - name: Build Witty
         run: |
-          bash .github/scripts/ci-build.sh install --system \
+          v run .github/scripts/ci_build.vsh install --system \
             -Doptimize=ReleaseSafe -Demit-docs=false -Dsimd=false
       - name: Compare with Ghostty 1.4.0
         env:
           INSTALL_GHOSTTY_REFERENCE: 1
         run: |
-          bash .github/scripts/linux-render-parity.sh \
+          v run .github/scripts/linux_render_parity.vsh \
             "$RUNNER_TEMP/witty/bin/witty" "$RUNNER_TEMP/render-parity" \
             --fixture ansi --fixture unicode --fixture ls --fixture vim --fixture less --fixture tmux
       - name: Upload screenshots and comparison report
