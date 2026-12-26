@@ -150,7 +150,7 @@ pub fn (mut self Condition) broadcast() {
 // BlockingQueue is Ghostty's fixed-size, non-blocking-pop queue. Pushes may
 // fail immediately, wait forever, or wait for a nanosecond timeout. A drain
 // iterator holds the queue lock until it is deinitialized.
-@[heap]
+@[heap; nocopy]
 pub struct BlockingQueue[T] {
 mut:
 	data     []T

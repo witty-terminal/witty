@@ -2,6 +2,26 @@ module lib_allocator
 
 import buildcfg
 
+@[noalloc]
+fn C.witty_decommit_interior_pages(voidptr, uint) uint
+
+const raw_pool_decommit_min_bytes = uint(65536)
+const raw_pool_hot_free_cap = uint(2)
+
+pub struct MemoryPoolStats {
+pub:
+	live_items              uint
+	free_items              uint
+	peak_live_items         uint
+	item_size               uint
+	live_bytes              u64
+	pooled_free_bytes       u64
+	peak_live_bytes         u64
+	arena_capacity_bytes    uint
+	decommitted_bytes_total u64
+	decommit_count          u64
+}
+
 // Zig 0.15.2 std.heap.MemoryPoolExtra's fixed-size allocator and intrusive
 // free list. item_size/alignment are the source's comptime specialization
 // parameters; RawMemoryPool also represents PagePool's [std_size]u8 items.
@@ -12,7 +32,12 @@ pub mut:
 	item_alignment u8
 	growable       bool = true
 mut:
-	free_list voidptr
+	free_list               voidptr
+	live_items              uint
+	free_items              uint
+	peak_live_items         uint
+	decommitted_bytes_total u64
+	decommit_count          u64
 }
 
 struct MemoryPoolFreeNode {
@@ -60,12 +85,15 @@ pub fn (mut pool RawMemoryPool) preheat(size uint) ! {
 			}
 		}
 		pool.free_list = node
+		pool.free_items++
 	}
 }
 
 pub fn (mut pool RawMemoryPool) reset(mode ArenaResetMode) bool {
 	ok := pool.arena.reset(mode)
 	pool.free_list = unsafe { nil }
+	pool.live_items = 0
+	pool.free_items = 0
 	return ok
 }
 
@@ -73,17 +101,41 @@ pub fn (mut pool RawMemoryPool) create() !voidptr {
 	mut ptr := pool.free_list
 	if !isnil(ptr) {
 		pool.free_list = unsafe { (&MemoryPoolFreeNode(ptr)).next }
+		if pool.free_items > 0 {
+			pool.free_items--
+		}
 	} else if pool.growable {
 		ptr = pool.alloc_new()!
 	} else {
 		return error('OutOfMemory')
 	}
+	pool.live_items++
+	if pool.live_items > pool.peak_live_items {
+		pool.peak_live_items = pool.live_items
+	}
 	if buildcfg.runtime_safety { unsafe { vmemset(ptr, 0xaa, int(pool.item_size)) } }
 	return ptr
 }
 
+@[noalloc]
+fn (pool &RawMemoryPool) can_decommit_free_items() bool {
+	return !pool.arena.scanned && pool.item_size >= raw_pool_decommit_min_bytes
+		&& pool.item_alignment >= 12
+}
+
+@[noalloc]
 pub fn (mut pool RawMemoryPool) destroy(ptr voidptr) {
 	if buildcfg.runtime_safety { unsafe { vmemset(ptr, 0xaa, int(pool.item_size)) } }
+	if pool.live_items > 0 {
+		pool.live_items--
+	}
+	if pool.can_decommit_free_items() && pool.free_items >= raw_pool_hot_free_cap {
+		decommitted := C.witty_decommit_interior_pages(ptr, pool.item_size)
+		if decommitted > 0 {
+			pool.decommitted_bytes_total = pool.decommitted_bytes_total + u64(decommitted)
+			pool.decommit_count++
+		}
+	}
 	mut node := unsafe { &MemoryPoolFreeNode(ptr) }
 	unsafe {
 		*node = MemoryPoolFreeNode{
@@ -91,6 +143,50 @@ pub fn (mut pool RawMemoryPool) destroy(ptr voidptr) {
 		}
 	}
 	pool.free_list = node
+	pool.free_items++
+}
+
+// trim decommits OS interior pages for pooled free items beyond max_hot_free
+// while keeping the intrusive LIFO free list intact for zero-alloc reuse.
+@[noalloc]
+pub fn (mut pool RawMemoryPool) trim(max_hot_free uint) uint {
+	if !pool.can_decommit_free_items() {
+		return 0
+	}
+	mut newly_decommitted := uint(0)
+	mut kept := uint(0)
+	mut cur := pool.free_list
+	for !isnil(cur) {
+		next := unsafe { (&MemoryPoolFreeNode(cur)).next }
+		if kept < max_hot_free {
+			kept++
+		} else {
+			decommitted := C.witty_decommit_interior_pages(cur, pool.item_size)
+			if decommitted > 0 {
+				newly_decommitted = newly_decommitted + decommitted
+				pool.decommitted_bytes_total = pool.decommitted_bytes_total + u64(decommitted)
+				pool.decommit_count++
+			}
+		}
+		cur = next
+	}
+	return newly_decommitted
+}
+
+@[noalloc]
+pub fn (pool &RawMemoryPool) stats() MemoryPoolStats {
+	return MemoryPoolStats{
+		live_items:              pool.live_items
+		free_items:              pool.free_items
+		peak_live_items:         pool.peak_live_items
+		item_size:               pool.item_size
+		live_bytes:              u64(pool.live_items) * u64(pool.item_size)
+		pooled_free_bytes:       u64(pool.free_items) * u64(pool.item_size)
+		peak_live_bytes:         u64(pool.peak_live_items) * u64(pool.item_size)
+		arena_capacity_bytes:    pool.arena.query_capacity()
+		decommitted_bytes_total: pool.decommitted_bytes_total
+		decommit_count:          pool.decommit_count
+	}
 }
 
 fn (mut pool RawMemoryPool) alloc_new() !voidptr {
@@ -106,13 +202,26 @@ pub mut:
 
 pub fn MemoryPool.init[T](allocator Allocator) MemoryPool[T] {
 	return MemoryPool[T]{
-		raw: RawMemoryPool.init(allocator, sizeof(T), alignment_log[T](), true, true)
+		raw: RawMemoryPool.init(allocator, sizeof(T), alignment_log[T](), true, !is_pointer_free_scalar[T]())
+	}
+}
+
+pub fn MemoryPool.init_noscan[T](allocator Allocator) MemoryPool[T] {
+	return MemoryPool[T]{
+		raw: RawMemoryPool.init(allocator, sizeof(T), alignment_log[T](), true, false)
 	}
 }
 
 pub fn MemoryPool.init_preheated[T](allocator Allocator, initial_size uint) !MemoryPool[T] {
 	return MemoryPool[T]{
-		raw: RawMemoryPool.init_preheated(allocator, sizeof(T), alignment_log[T](), true, true,
+		raw: RawMemoryPool.init_preheated(allocator, sizeof(T), alignment_log[T](), true,
+			!is_pointer_free_scalar[T](), initial_size)!
+	}
+}
+
+pub fn MemoryPool.init_preheated_noscan[T](allocator Allocator, initial_size uint) !MemoryPool[T] {
+	return MemoryPool[T]{
+		raw: RawMemoryPool.init_preheated(allocator, sizeof(T), alignment_log[T](), true, false,
 			initial_size)!
 	}
 }
@@ -131,4 +240,12 @@ pub fn (mut pool MemoryPool[T]) deinit() {
 
 pub fn (mut pool MemoryPool[T]) reset(mode ArenaResetMode) bool {
 	return pool.raw.reset(mode)
+}
+
+pub fn (mut pool MemoryPool[T]) trim(max_hot_free uint) uint {
+	return pool.raw.trim(max_hot_free)
+}
+
+pub fn (pool &MemoryPool[T]) stats() MemoryPoolStats {
+	return pool.raw.stats()
 }

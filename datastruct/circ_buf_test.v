@@ -119,3 +119,24 @@ fn test_circ_buf_ensure_unused_capacity() {
 	assert buf.capacity() == 2
 	assert buf.storage == [-1, -1]
 }
+
+fn test_circ_buf_wrap_rotate_and_resize_churn() {
+	mut buf := new_circ_buf[u32](8, 0)
+	defer { buf.deinit() }
+	for step in 0 .. 500 {
+		buf.append_slice_assume_capacity([u32(step), u32(step + 1), u32(step + 2)])
+		buf.delete_oldest(3)
+	}
+	buf.append_slice_assume_capacity([u32(10), 20, 30, 40, 50])
+	buf.rotate_to_zero()
+	assert buf.tail == 0
+	assert buf.len() == 5
+	mut slices := buf.get_ptr_slice(0, 5)
+	assert slices.first == [u32(10), 20, 30, 40, 50]
+	assert slices.second.len == 0
+	buf.resize(16)
+	assert buf.capacity() == 16
+	assert buf.len() == 5
+	assert *buf.first()? == 10
+	assert *buf.last()? == 50
+}

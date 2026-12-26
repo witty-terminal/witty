@@ -146,3 +146,56 @@ fn test_native_arena_registers_v_descriptor_references() ! {
 		assert byte == u8(i)
 	}
 }
+
+fn test_memory_pool_stats_noscan_and_large_page_trim_churn() ! {
+	mut scalar_pool := MemoryPool.init_preheated[u64](c_allocator, 4)!
+	defer { scalar_pool.deinit() }
+	assert !scalar_pool.raw.arena.scanned
+	s0 := scalar_pool.stats()
+	assert s0.free_items == 4 && s0.live_items == 0
+
+	mut arena := ArenaAllocator.init(c_allocator, false)
+	defer { arena.deinit() }
+	_ = arena.alloc_bytes(64, 3)
+	_ = arena.alloc_bytes(128, 3)
+	ast := arena.stats()
+	assert ast.node_count >= 1
+	assert ast.used_bytes == 192
+	assert ast.peak_used_bytes == 192
+	assert ast.capacity_bytes >= 192
+
+	// Large unscanned page-aligned pool should decommit interior pages beyond hot cache.
+	item_bytes := uint(128 * 1024)
+	mut large := RawMemoryPool.init(c_allocator, item_bytes, 12, true, false)
+	defer { large.deinit() }
+	mut held := []voidptr{cap: 16}
+	for round in 0 .. 4 {
+		held.clear()
+		for _ in 0 .. 8 {
+			p := large.create()!
+			unsafe { vmemset(p, u8(round + 1), int(item_bytes)) }
+			held << p
+		}
+		for p in held {
+			large.destroy(p)
+		}
+	}
+	st := large.stats()
+	assert st.live_items == 0
+	assert st.free_items == 8
+	assert st.peak_live_items == 8
+	$if linux {
+		assert st.decommitted_bytes_total > 0
+		assert st.decommit_count > 0
+	}
+	_ = large.trim(0)
+	// Pop again and ensure LIFO slot is writable and reusable cleanly.
+	p_reused := large.create()!
+	unsafe {
+		(&u8(p_reused))[0] = 0x77
+		(&u8(p_reused))[item_bytes - 1] = 0x88
+		assert (&u8(p_reused))[0] == 0x77
+		assert (&u8(p_reused))[item_bytes - 1] == 0x88
+	}
+	large.destroy(p_reused)
+}

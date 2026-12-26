@@ -43,16 +43,16 @@ pub fn (mut self CacheTable[K, V, X]) put(key K, value V) ?CacheEntry[K, V] {
 		key:   key
 		value: value
 	}
-	mut bucket := self.buckets[idx]
-	if bucket.len < int(self.bucket_size) {
-		bucket << entry
-		self.buckets[idx] = bucket
+	if self.buckets[idx].cap == 0 {
+		self.buckets[idx] = []CacheEntry[K, V]{cap: int(self.bucket_size)}
+	}
+	if self.buckets[idx].len < int(self.bucket_size) {
+		self.buckets[idx] << entry
 		return none
 	}
-	assert bucket.len == int(self.bucket_size)
+	assert self.buckets[idx].len == int(self.bucket_size)
 
-	evicted := fastmem.rotate_in(mut bucket, entry)
-	self.buckets[idx] = bucket
+	evicted := fastmem.rotate_in(mut self.buckets[idx], entry)
 	$for method in X.methods {
 		$if method.name == 'evicted' {
 			self.context.evicted(evicted.key, evicted.value)
@@ -64,14 +64,18 @@ pub fn (mut self CacheTable[K, V, X]) put(key K, value V) ?CacheEntry[K, V] {
 // get searches newest-first and promotes a hit to most-recently used.
 pub fn (mut self CacheTable[K, V, X]) get(key K) ?V {
 	idx := int(self.context.hash(key) % u64(self.bucket_count))
-	mut bucket := self.buckets[idx]
-	mut i := bucket.len
+	bucket_len := self.buckets[idx].len
+	mut i := bucket_len
 	for i > 0 {
 		i--
-		if self.context.eql(key, bucket[i].key) {
-			entry := bucket[i]
-			fastmem.rotate_once(mut bucket[i..])
-			self.buckets[idx] = bucket
+		if self.context.eql(key, self.buckets[idx][i].key) {
+			entry := self.buckets[idx][i]
+			if i < bucket_len - 1 {
+				for j := i; j + 1 < bucket_len; j++ {
+					self.buckets[idx][j] = self.buckets[idx][j + 1]
+				}
+				self.buckets[idx][bucket_len - 1] = entry
+			}
 			return entry.value
 		}
 	}
@@ -100,10 +104,12 @@ const cache_table_bucket_size = 8
 
 struct U64CacheContext {}
 
+@[noalloc]
 fn (_ &U64CacheContext) hash(key u64) u64 {
 	return key
 }
 
+@[noalloc]
 fn (_ &U64CacheContext) eql(a u64, b u64) bool {
 	return a == b
 }

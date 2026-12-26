@@ -3,11 +3,24 @@ module lib_allocator
 // Source values are inline. V sum types contain GC pointers, so allocator-
 // owned containers must register their backing ranges with V's collector.
 pub fn register_value_storage(ptr voidptr, bytes uint) {
+	if isnil(ptr) || bytes == 0 {
+		return
+	}
 	$if gcboehm ? { C.GC_add_roots(ptr, unsafe { &u8(ptr) + bytes }) }
 }
 
 pub fn unregister_value_storage(ptr voidptr, bytes uint) {
+	if isnil(ptr) || bytes == 0 {
+		return
+	}
 	$if gcboehm ? { C.GC_remove_roots(ptr, unsafe { &u8(ptr) + bytes }) }
+}
+
+fn is_pointer_free_scalar[T]() bool {
+	$if T is $int || T is $float || T is $bool || T is $enum {
+		return true
+	}
+	return false
 }
 
 // AlignProbe places a T after one byte, so the offset of `value` is T's alignment.
@@ -49,16 +62,17 @@ pub fn (mut self ArrayList[T]) ensure_total_capacity(allocator Allocator, minimu
 		raw = allocator.remap_bytes(old, self.capacity * sizeof(T), alignment_log[T](),
 			capacity * sizeof(T), 0)
 	}
+	scanned := !is_pointer_free_scalar[T]()
 	if isnil(raw) {
 		raw = allocator.alloc_bytes(capacity * sizeof(T), alignment_log[T](), 0)
 		if isnil(raw) { return error('OutOfMemory') }
-		register_value_storage(raw, capacity * sizeof(T))
+		if scanned { register_value_storage(raw, capacity * sizeof(T)) }
 		if self.items.len > 0 { unsafe { vmemcpy(raw, old, self.items.len * int(sizeof(T))) } }
 		if self.capacity > 0 {
-			unregister_value_storage(old, self.capacity * sizeof(T))
+			if scanned { unregister_value_storage(old, self.capacity * sizeof(T)) }
 			allocator.free_bytes(old, self.capacity * sizeof(T), alignment_log[T](), 0)
 		}
-	} else {
+	} else if scanned {
 		unregister_value_storage(old, self.capacity * sizeof(T))
 		register_value_storage(raw, capacity * sizeof(T))
 	}
@@ -86,7 +100,9 @@ pub fn borrowed_array[T](data voidptr, len int, capacity int) []T {
 
 pub fn (mut self ArrayList[T]) deinit(allocator Allocator) {
 	if self.capacity > 0 {
-		unregister_value_storage(self.items.data, self.capacity * sizeof(T))
+		if !is_pointer_free_scalar[T]() {
+			unregister_value_storage(self.items.data, self.capacity * sizeof(T))
+		}
 		allocator.free_bytes(self.items.data, self.capacity * sizeof(T), alignment_log[T](), 0)
 	}
 	self.items = []T{}

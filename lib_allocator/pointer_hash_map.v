@@ -42,7 +42,7 @@ pub fn (table &PointerHashMap[K, V]) count() u32 {
 }
 
 fn pointer_map_hash[K](key K) u64 {
-	return internal_hash.wyhash(unsafe { (&u8(&key)).vbytes(int(sizeof(K))) }, 0)
+	return internal_hash.wyhash_ptr(unsafe { &u8(&key) }, int(sizeof(K)), 0)
 }
 
 fn pointer_map_align(n uint, alignment uint) uint {

@@ -11,7 +11,49 @@ $if windows {
 
 fn C.witty_page_pool_map(uint, u8, u8) voidptr
 fn C.witty_page_pool_unmap(voidptr, uint)
+@[noalloc]
+fn C.witty_page_pool_decommit(voidptr, uint) uint
 fn C.witty_page_pool_realloc(voidptr, uint, uint, int) voidptr
+@[noalloc]
+fn C.witty_page_pool_get_stats() C.WittyPagePoolStats
+
+@[typedef]
+struct C.WittyPagePoolStats {
+	live_bytes        u64
+	peak_bytes        u64
+	decommitted_bytes u64
+	map_calls         u64
+	unmap_calls       u64
+	decommit_calls    u64
+}
+
+pub struct PagePoolStats {
+pub:
+	live_bytes        u64
+	peak_bytes        u64
+	decommitted_bytes u64
+	map_calls         u64
+	unmap_calls       u64
+	decommit_calls    u64
+}
+
+@[noalloc]
+pub fn page_pool_decommit(memory voidptr, n uint) uint {
+	return C.witty_page_pool_decommit(memory, n)
+}
+
+@[noalloc]
+pub fn page_pool_stats() PagePoolStats {
+	raw := C.witty_page_pool_get_stats()
+	return PagePoolStats{
+		live_bytes:        raw.live_bytes
+		peak_bytes:        raw.peak_bytes
+		decommitted_bytes: raw.decommitted_bytes
+		map_calls:         raw.map_calls
+		unmap_calls:       raw.unmap_calls
+		decommit_calls:    raw.decommit_calls
+	}
+}
 
 fn page_pool_alloc(ctx voidptr, n uint, alignment u8, _ uint) voidptr {
 	assert n > 0

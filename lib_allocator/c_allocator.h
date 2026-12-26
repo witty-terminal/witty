@@ -16,6 +16,11 @@ extern size_t malloc_size(const void *ptr);
 #define WITTY_HAS_POSIX_MEMALIGN 0
 #endif
 
+#if (defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)) && !defined(__EMSCRIPTEN__)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
 static void *witty_c_aligned_alloc(size_t len, uint8_t alignment) {
     if (alignment >= sizeof(size_t) * 8) return NULL;
     const size_t bytes = (size_t)1 << alignment;
@@ -57,6 +62,44 @@ static size_t witty_c_aligned_size(void *ptr) {
     return _msize(raw) - delta;
 #else
     (void)raw; (void)delta;
+    return 0;
+#endif
+}
+
+/* Decommits OS pages strictly inside [ptr + page, align_down(ptr + len, page))
+ * so an intrusive free-list header at ptr[0..8) remains intact while physical
+ * memory for large pooled pages is returned to the OS kernel. */
+static size_t witty_decommit_interior_pages(void *ptr, size_t len) {
+#if (defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)) && !defined(__EMSCRIPTEN__)
+    if (!ptr || len == 0) return 0;
+    long raw_page = sysconf(_SC_PAGESIZE);
+    if (raw_page <= 0) return 0;
+    size_t page = (size_t)raw_page;
+    if (len <= page) return 0;
+    uintptr_t start = ((uintptr_t)ptr + page + page - 1) & ~(page - 1);
+    uintptr_t end = ((uintptr_t)ptr + len) & ~(page - 1);
+    if (end <= start) return 0;
+    size_t decommit_len = end - start;
+#ifdef __linux__
+    if (madvise((void *)start, decommit_len, MADV_DONTNEED) == 0) {
+        return decommit_len;
+    }
+#elif defined(__APPLE__) && defined(MADV_FREE_REUSABLE)
+    if (madvise((void *)start, decommit_len, MADV_FREE_REUSABLE) == 0) {
+        return decommit_len;
+    }
+#elif defined(__APPLE__) && defined(MADV_FREE)
+    if (madvise((void *)start, decommit_len, MADV_FREE) == 0) {
+        return decommit_len;
+    }
+#else
+    if (madvise((void *)start, decommit_len, MADV_DONTNEED) == 0) {
+        return decommit_len;
+    }
+#endif
+    return 0;
+#else
+    (void)ptr; (void)len;
     return 0;
 #endif
 }

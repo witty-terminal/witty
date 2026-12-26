@@ -29,7 +29,7 @@ fn array_set_cache_line() uint {
 }
 
 fn array_set_hash[T](key T) u32 {
-	return u32(internal_hash.wyhash(unsafe { (&u8(&key)).vbytes(int(sizeof(T))) }, 0))
+	return u32(internal_hash.wyhash_ptr(unsafe { &u8(&key) }, int(sizeof(T)), 0))
 }
 
 fn (set &PointerArraySet[T]) index_len() uint {
