@@ -117,6 +117,47 @@ static void *witty_page_pool_realloc(void *memory,size_t old,size_t length,int m
     }
     return wanted<=previous?memory:NULL;
 }
+#elif defined(__EMSCRIPTEN__)
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#if !defined(__EMSCRIPTEN_major__) && !defined(_GNU_SOURCE) && (!defined(_POSIX_C_SOURCE) || _POSIX_C_SOURCE < 200112L)
+int posix_memalign(void **memptr, size_t alignment, size_t size);
+#endif
+static size_t witty_page_pool_page_size(void) {
+    long sc = sysconf(_SC_PAGESIZE);
+    return sc > 0 ? (size_t)sc : 65536;
+}
+static void *witty_page_pool_map(size_t n, uint8_t alignment, uint8_t tag) {
+    (void)tag;
+    if (n == 0 || alignment >= sizeof(size_t) * 8) return NULL;
+    size_t page = witty_page_pool_page_size();
+    if (n >= SIZE_MAX - page) return NULL;
+    size_t req_align = (size_t)1 << alignment;
+    size_t align = req_align > sizeof(void *) ? req_align : sizeof(void *);
+    void *ptr = NULL;
+    if (posix_memalign(&ptr, align, n) != 0 || !ptr) return NULL;
+    memset(ptr, 0, n);
+    witty_pp_record_add(witty_pool_align(n, page));
+    atomic_fetch_add_explicit(&witty_pp_map_calls, 1, memory_order_relaxed);
+    return ptr;
+}
+static void witty_page_pool_unmap(void *memory, size_t length) {
+    if (!memory) return;
+    size_t page = witty_page_pool_page_size();
+    free(memory);
+    witty_pp_record_sub(witty_pool_align(length, page));
+    atomic_fetch_add_explicit(&witty_pp_unmap_calls, 1, memory_order_relaxed);
+}
+static size_t witty_page_pool_decommit(void *memory, size_t length) {
+    (void)memory;
+    (void)length;
+    return 0;
+}
+static void *witty_page_pool_realloc(void *memory, size_t old, size_t length, int may_move) {
+    (void)may_move;
+    return length <= old ? memory : NULL;
+}
 #else
 #include <sys/mman.h>
 #include <unistd.h>
