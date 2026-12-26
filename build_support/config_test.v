@@ -1,5 +1,7 @@
 module build_support
 
+import os
+
 fn test_config_source_defaults_and_cross_target_decisions() ! {
 	root := @VMODROOT
 	base_version := read_version_file(root)!
@@ -70,7 +72,36 @@ fn test_config_rejects_invalid_build_options() {
 		['-Dtarget=aarch64-vinix', '-Drenderer=opengl'],
 		['-Dtarget=aarch64-vinix', '-Dflatpak'],
 		['-Dtarget=wasm32-freestanding', '-Drenderer=software'],
+		['-Dtarget=aarch64-macos', '-Dwayland=true'],
+		['-Dtarget=x86_64-linux-gnu', '-Dwayland=maybe'],
 		['-Dtarget=x86_64-vinix-gnu']] {
 		if _ := init_config(@VMODROOT, args) { assert false } else { assert err.msg().len > 0 }
 	}
+}
+
+fn test_wayland_option_and_x11_fallback_detection() ! {
+	root := @VMODROOT
+	wl_on := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dwayland=true'])!
+	assert wl_on.wayland
+	assert 'sokol_wayland' in wl_on.options(.exe)!
+	assert 'sokol_wayland' !in wl_on.options(.lib)!
+
+	wl_off := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dwayland=false'])!
+	assert !wl_off.wayland
+	assert 'sokol_wayland' !in wl_off.options(.exe)!
+
+	wl_sw := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Drenderer=software', '-Dwayland=true'])!
+	assert 'sokol_wayland' !in wl_sw.options(.exe)!
+
+	tmp := os.join_path(os.temp_dir(), 'witty-wayland-probe-${os.getpid()}')
+	sapp_dir := os.join_path(tmp, 'vlib', 'sokol', 'sapp')
+	os.mkdir_all(sapp_dir)!
+	defer { os.rmdir_all(tmp) or {} }
+	fake_v := os.join_path(tmp, 'v')
+	os.write_file(fake_v, '#!/bin/sh\nexit 0\n')!
+	wl_file := os.join_path(sapp_dir, 'sapp_wayland_linux.v')
+	os.write_file(wl_file, 'module sapp\npub fn wl_run(desc &Desc) {}\n')!
+	assert !sokol_wayland_x11_fallback_supported(fake_v)
+	os.write_file(wl_file, 'module sapp\npub fn wl_run(desc &Desc) { x11_run() }\n')!
+	assert sokol_wayland_x11_fallback_supported(fake_v)
 }

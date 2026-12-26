@@ -59,3 +59,10 @@ pub fn compile_options(root string, mode Mode, artifact Artifact, explicit_versi
 
 	return args
 }
+
+pub fn linux_wayland_options(enabled bool) []string {
+	if !enabled {
+		return []string{}
+	}
+	return ['-d', 'sokol_wayland']
+}
