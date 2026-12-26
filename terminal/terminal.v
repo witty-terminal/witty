@@ -3227,8 +3227,8 @@ pub fn (mut self Terminal) set_cursor_pos(row_req uint, col_req uint) {
 	self.screens.active.cursor.pending_wrap = false
 
 	// Calculate our new x/y
-	row := if row_req == 0 { 1 } else { row_req }
-	col := if col_req == 0 { 1 } else { col_req }
+	row := if row_req == 0 { uint(1) } else { row_req }
+	col := if col_req == 0 { uint(1) } else { col_req }
 
 	x_with_offset := if col > uint(x_max - x_offset) {
 		x_max

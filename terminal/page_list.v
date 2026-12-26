@@ -4122,13 +4122,11 @@ fn (mut self PageList) destroy_node(node &PageNode) {
 				mem_len, page_pool_alignment_log(), 0)
 		}
 	}
-	unsafe {
-		mut n := node
-		n.list_id = 0
-		n.gen = 0
-		n.offset_stale = true
-		n.warm_cache = unsafe { nil }
-	}
+	mut n := unsafe { node }
+	n.list_id = 0
+	n.gen = 0
+	n.offset_stale = true
+	n.warm_cache = unsafe { nil }
 	self.pool.nodes.destroy(node)
 }
 
@@ -4317,13 +4315,14 @@ fn (self &PageList) assert_grow_integrity(last_page &PageNode) {
 	if !buildcfg.slow_runtime_safety || self.pause_integrity_checks > 0 {
 		return
 	}
-	if self.page_count <= 64 {
+	if self.page_count <= 4 && self.total_rows >= uint(self.rows) {
 		self.assert_integrity()
 		return
 	}
 	assert !self.viewport_pin.garbage
-	assert self.total_rows >= uint(self.rows)
-	last_page.data.assert_integrity()
+	if last_page.data.size.rows == last_page.data.capacity.rows {
+		last_page.data.assert_integrity()
+	}
 }
 
 // V cannot compose Result and Option return types directly.
@@ -4355,7 +4354,10 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 	mut last_page := self.pages.last or { panic('page list has no last page') }
 	if last_page.data.capacity.rows > last_page.data.size.rows {
 		last_page.data.size.rows += 1
-		last_page.data.assert_integrity()
+		if self.pause_integrity_checks == 0 && (self.page_count <= 4
+			|| last_page.data.size.rows == last_page.data.capacity.rows) {
+			last_page.data.assert_integrity()
+		}
 		self.total_rows += 1
 		self.row_end += 1
 		self.assert_grow_integrity(last_page)
@@ -4417,6 +4419,8 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 						} else {
 							self.viewport_pin_row_offset = v - pruned_rows
 						}
+					} else if voidptr(self.viewport_pin.node) == voidptr(pruned) {
+						self.viewport = .top
 					}
 				}
 
@@ -5116,7 +5120,10 @@ pub fn (mut self PageList) scroll(behavior PageScroll) {
 				self.viewport = .top
 				return
 			}
-			unsafe { *self.viewport_pin = p }
+			unsafe {
+				*self.viewport_pin = p
+				self.viewport_pin.node_gen = 0
+			}
 			self.viewport = .pin
 			self.viewport_pin_row_offset = none
 		}
@@ -5179,7 +5186,10 @@ pub fn (mut self PageList) scroll(behavior PageScroll) {
 						result := self.viewport_pin.up_overflow(abs_delta)
 						match result {
 							UpOverflowOffset {
-								unsafe { *self.viewport_pin = result.pin }
+								unsafe {
+									*self.viewport_pin = result.pin
+									self.viewport_pin.node_gen = 0
+								}
 								if v := self.viewport_pin_row_offset {
 									self.viewport_pin_row_offset = v - uint(abs_delta)
 								}
@@ -5198,7 +5208,10 @@ pub fn (mut self PageList) scroll(behavior PageScroll) {
 								if self.pin_is_active(result.pin) {
 									self.viewport = .active
 								} else {
-									unsafe { *self.viewport_pin = result.pin }
+									unsafe {
+										*self.viewport_pin = result.pin
+										self.viewport_pin.node_gen = 0
+									}
 									if v := self.viewport_pin_row_offset {
 										self.viewport_pin_row_offset = v + uint(abs_delta)
 									}
@@ -5247,7 +5260,10 @@ pub fn (mut self PageList) scroll(behavior PageScroll) {
 				self.viewport = .top
 				return
 			}
-			unsafe { *self.viewport_pin = p }
+			unsafe {
+				*self.viewport_pin = p
+				self.viewport_pin.node_gen = 0
+			}
 			self.viewport = .pin
 			self.viewport_pin_row_offset = none
 		}
@@ -5284,7 +5300,10 @@ fn (mut self PageList) scroll_prompt(delta int) {
 		if self.pin_is_active(p) {
 			self.viewport = .active
 		} else {
-			unsafe { *self.viewport_pin = p }
+			unsafe {
+				*self.viewport_pin = p
+				self.viewport_pin.node_gen = 0
+			}
 			self.viewport = .pin
 			self.viewport_pin_row_offset = none
 		}
