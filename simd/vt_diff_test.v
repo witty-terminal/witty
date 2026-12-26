@@ -236,11 +236,18 @@ fn test_index_of_differential_boundaries() {
 }
 
 fn test_codepoint_width_boundaries() {
-	for cp in u32(0) .. u32(0x300) {
+	for cp in u32(0x20) .. u32(0x7f) {
 		assert codepoint_width(cp) == 1
 	}
 	assert codepoint_width(0x0300) == 0 // combining grave accent
+	assert codepoint_width(0x061c) == 0 // Arabic letter mark
+	assert codepoint_width(0x070f) == 1 // Syriac abbreviation mark
+	assert codepoint_width(0x0890) == 1 // Arabic pound mark
+	assert codepoint_width(0x0897) == 0 // Arabic pepet
+	assert codepoint_width(0x115f) == 0 // Hangul choseong filler
 	assert codepoint_width(0x200b) == 0 // zero width space
+	assert codepoint_width(0x2028) == 0 // line separator
+	assert codepoint_width(0x2630) == 2 // trigram for heaven
 	assert codepoint_width(0x1100) == 2 // Hangul jamo
 	assert codepoint_width(0x3400) == 2 // CJK Ext A
 	assert codepoint_width(0x4e00) == 2 // CJK Unified
@@ -253,8 +260,8 @@ fn test_codepoint_width_boundaries() {
 	assert codepoint_width(0xe0100) == 0 // variation selector supplement
 	assert codepoint_width(0x200000) == 1
 
-	// Full Plane 2 and Plane 3 parity against unicode.get(cp).width().
-	for cp in u32(0x20000) .. u32(0x40000) {
+	// Full Unicode 0..0x10FFFF parity against unicode.get(cp).width().
+	for cp in u32(0) .. u32(0x110000) {
 		assert codepoint_width(cp) == i8(unicode.get(cp).width())
 	}
 }
