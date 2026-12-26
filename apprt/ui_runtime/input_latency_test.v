@@ -361,11 +361,6 @@ fn test_sanitize_render_scale_bounds_and_invalid_inputs() {
 
 fn test_default_window_class_matches_platform() {
 	debug := buildcfg.mode_string in ['Debug', 'ReleaseSafe']
-	$if linux {
-		expected := if debug { 'com.witty_terminal.witty-debug' } else { 'com.witty_terminal.witty' }
-		assert default_window_class() == expected
-	} $else {
-		expected := if debug { 'com.alexander.witty-debug' } else { 'com.alexander.witty' }
-		assert default_window_class() == expected
-	}
+	expected := if debug { 'com.witty_terminal.witty-debug' } else { 'com.witty_terminal.witty' }
+	assert default_window_class() == expected
 }

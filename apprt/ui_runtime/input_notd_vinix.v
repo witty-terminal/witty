@@ -109,9 +109,27 @@ fn window_event(event &gg.Event) bool {
 		if app.dialog != none || app.palette || app.context_menu != none {
 			app.dialog = none
 			app.palette = false
+			app.palette_mode = .commands
 			app.context_menu = none
 			ui.focus('')
 			return true
+		}
+	}
+	if app.palette && event.typ == .key_down {
+		match event.key_code {
+			.up {
+				app.palette_move_selection(-1)
+				return true
+			}
+			.down {
+				app.palette_move_selection(1)
+				return true
+			}
+			.enter {
+				app.palette_execute_selected()
+				return true
+			}
+			else {}
 		}
 	}
 	if app.dialog != none || app.palette || app.context_menu != none { return false }

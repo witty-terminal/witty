@@ -1,5 +1,8 @@
 module witty_macos
 
+import os
+import security
+
 #flag darwin -framework CoreServices
 #flag darwin -framework UniformTypeIdentifiers
 #insert "@VMODROOT/witty_macos/open_url_abi.h"
@@ -73,8 +76,54 @@ fn source_text_editor(url ObjId) ObjId {
 	return source_default_application(msg_id(C.witty_open_url_plain_text_type(), 'identifier'))
 }
 
+fn has_explicit_uri_scheme(value string) bool {
+	colon := value.index(':') or { return false }
+	if colon == 0 {
+		return false
+	}
+	for i, ch in value[..colon].bytes() {
+		if i == 0 {
+			if !((ch >= `a` && ch <= `z`) || (ch >= `A` && ch <= `Z`)) {
+				return false
+			}
+		} else if !((ch >= `a` && ch <= `z`) || (ch >= `A` && ch <= `Z`)
+			|| (ch >= `0` && ch <= `9`) || ch in [`+`, `-`, `.`]) {
+			return false
+		}
+	}
+	return true
+}
+
+fn validate_darwin_open_target(value string, kind i32) !string {
+	if value.len == 0 {
+		return error('empty URL')
+	}
+	for b in value.bytes() {
+		if b == 0 || b < 0x20 || b == 0x7f {
+			return error('URL contains disallowed control character')
+		}
+	}
+	if value.starts_with('//') {
+		return error('UNC network path is blocked')
+	}
+	if !has_explicit_uri_scheme(value) && (kind == 1 || kind == 2) {
+		if !utf8_str_valid(value) {
+			return error('invalid UTF-8 in local path')
+		}
+		if os.is_abs_path(value) || !value.starts_with('-') {
+			return security.canonicalize_path(value)
+		}
+	}
+	validated := security.validate_open_uri(value, security.UriValidationConfig{
+		allow_file_scheme:     true
+		file_scheme_confirmed: kind == 1 || kind == 2
+	})!
+	return validated.normalized
+}
+
 fn source_open_url_with_workspace(value string, kind i32, workspace ObjId) bool {
-	url := source_url(value)
+	safe_value := validate_darwin_open_target(value, kind) or { return false }
+	url := source_url(safe_value)
 	if kind == 1 {
 		editor := source_text_editor(url)
 		if !is_nil(editor) {

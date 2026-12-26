@@ -1,0 +1,402 @@
+module ui_runtime
+
+import apprt
+import configpkg
+import core
+import datastruct
+import gg
+import os
+import renderer
+import security
+import sync
+import terminal
+import time
+import ui
+import xev
+
+struct UxTestHarness {
+mut:
+	core_app         &core.App
+	rt_app           &apprt.RuntimeApp
+	term             terminal.Terminal
+	renderer_mailbox &datastruct.BlockingQueue[renderer.RendererMessage]
+	renderer_wakeup  xev.Async
+	derived          core.DerivedConfig
+	surf             core.Surface
+	pane             &Pane
+	app              &App
+	prev_app         &App
+}
+
+fn new_ux_test_harness() !&UxTestHarness {
+	core_app := &core.App{
+		mailbox: core.MailboxQueue.create()!
+	}
+	rt_app := &apprt.RuntimeApp{
+		config: configpkg.Config.default_config()
+	}
+	mut term := terminal.Terminal.init(terminal.Options{
+		cols: 80
+		rows: 24
+	})!
+	renderer_mailbox := renderer.Mailbox.create()!
+	renderer_wakeup := xev.Async.init()!
+	derived := core.DerivedConfig.from_config(&rt_app.config)!
+
+	mut h := &UxTestHarness{
+		core_app:         core_app
+		rt_app:           rt_app
+		term:             term
+		renderer_mailbox: renderer_mailbox
+		renderer_wakeup:  renderer_wakeup
+		derived:          derived
+		pane:             unsafe { nil }
+		app:              unsafe { nil }
+		prev_app:         g_app
+	}
+	h.surf = core.Surface{
+		app:             h.core_app
+		rt_app:          h.rt_app
+		rt_surface:      &apprt.RuntimeSurface{}
+		config:          h.derived
+		size:            renderer.Size{
+			screen: renderer.ScreenSize{ width: 800, height: 480 }
+			cell:   renderer.CellSize{ width: 10, height: 20 }
+		}
+		renderer_state:  core.RendererState{
+			mutex:     sync.new_mutex()
+			terminal_: &h.term
+		}
+		renderer_thread: renderer.RendererThread{
+			mailbox: h.renderer_mailbox
+			wakeup:  h.renderer_wakeup
+		}
+	}
+	h.pane = &Pane{
+		id:      1
+		surface: &h.surf
+		host:    &apprt.RuntimeSurface{
+			content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+		}
+		frame:   ui.rect(0, 0, 800, 480)
+	}
+	tree := datastruct.SplitTree.new[Pane](h.pane)
+	h.app = &App{
+		core:       h.core_app
+		runtime:    h.rt_app
+		tabs:       [
+			Tab{
+				id:     1
+				tree:   tree
+				active: datastruct.handle_root
+			},
+		]
+		active_tab: 0
+		ready:      true
+	}
+	g_app = h.app
+	return h
+}
+
+fn (mut h UxTestHarness) close() {
+	g_app = h.prev_app
+	for mut tab in h.app.tabs {
+		tab.tree.free()
+	}
+	h.derived.deinit()
+	h.renderer_wakeup.deinit()
+	h.renderer_mailbox.destroy()
+	h.term.deinit()
+	h.core_app.mailbox.destroy()
+}
+
+fn test_open_url_and_hover_sanitization_security_boundaries() ! {
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+
+	// Hover URL previews strip control bytes and Unicode bidi overrides.
+	assert h.app.pane_action(mut h.pane, apprt.RuntimeAction{
+		action: .mouse_over_link
+		data:   apprt.ActionValue(apprt.MouseOverLink{
+			url: 'https://example.com/\x1b[31m\u202eevil'
+		})
+	})!
+	assert h.pane.hover_url == 'https://example.com/[31mevil'
+
+	// Blocked URI schemes are rejected and surfaced via toast.
+	for bad in ['javascript:alert(1)', 'data:text/html,<script>', 'smb://evil/share'] {
+		if _ := h.app.app_action(apprt.RuntimeAction{
+			action: .open_url
+			data:   apprt.ActionValue(apprt.OpenUrl{ kind: .unknown, url: bad })
+		}) {
+			assert false, 'expected ${bad} to be blocked'
+		}
+		assert h.app.toast.starts_with('Blocked unsafe URL:')
+	}
+
+	// Local file:// URIs require an interactive confirmation dialog instead of auto-opening.
+	assert h.app.app_action(apprt.RuntimeAction{
+		action: .open_url
+		data:   apprt.ActionValue(apprt.OpenUrl{ kind: .unknown, url: 'file:///tmp/readme.txt' })
+	})!
+	dialog := h.app.dialog or {
+		assert false, 'expected confirmation dialog for local file:// URI'
+		return
+	}
+	assert dialog.action == .open_file
+	assert dialog.title == 'Open local file?'
+}
+
+fn test_software_fallback_presentation_lifecycle_and_guards() ! {
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+
+	old_env := os.getenv_opt('WITTY_RENDERER')
+	os.setenv('WITTY_RENDERER', 'software', true)
+	defer {
+		if val := old_env {
+			os.setenv('WITTY_RENDERER', val, true)
+		} else {
+			os.unsetenv('WITTY_RENDERER')
+		}
+	}
+
+	detect_runtime_renderer_fallback(mut h.app)
+	assert h.app.software_fallback
+
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 8, rows: 4 })!
+	defer {
+		term.deinit()
+	}
+	mut r := renderer.Renderer{}
+	assert !r.is_software_fallback()
+	r.enable_software_fallback()
+	assert r.is_software_fallback()
+	assert r.is_software()
+
+	// Guarded prepare_draw_for_pane and restore_ui_state must succeed without GL calls.
+	h.pane.surface.renderer.enable_software_fallback()
+	prepare_draw_for_pane(h.pane, apprt.SurfaceSize{ width: 320, height: 240 })!
+	restore_ui_state()
+}
+
+fn test_single_instance_ipc_server_roundtrip() ! {
+	$if !windows && !vinix ? {
+		runtime_dir := os.join_path(os.temp_dir(), 'witty-ui-ipc-test-${os.getpid()}')
+		os.rmdir_all(runtime_dir) or {}
+		os.mkdir_all(runtime_dir)!
+		os.chmod(runtime_dir, 0o700)!
+		defer {
+			os.rmdir_all(runtime_dir) or {}
+		}
+		old_xdg := os.getenv_opt('XDG_RUNTIME_DIR')
+		os.setenv('XDG_RUNTIME_DIR', runtime_dir, true)
+		defer {
+			if val := old_xdg {
+				os.setenv('XDG_RUNTIME_DIR', val, true)
+			} else {
+				os.unsetenv('XDG_RUNTIME_DIR')
+			}
+		}
+
+		mut h := new_ux_test_harness()!
+		defer {
+			h.close()
+		}
+		class_name := 'com.witty_terminal.witty.test_${os.getpid()}'
+		h.app.start_ipc_server(class_name, fn () {})!
+		defer {
+			h.app.stop_ipc_server()
+		}
+
+		assert send_single_instance_ipc(class_name, ['ls', '-la'])!
+		mut actions := []apprt.IpcAction{}
+		for _ in 0 .. 100 {
+			actions = h.app.ipc_server.drain_actions()
+			if actions.len > 0 {
+				break
+			}
+			time.sleep(5 * time.millisecond)
+		}
+		assert actions.len == 1
+		assert actions[0].new_window.arguments or { []string{} } == ['ls', '-la']
+	}
+}
+
+fn test_command_palette_filtering_navigation_and_session_save_restore() ! {
+	base := os.join_path(os.temp_dir(), 'witty-session-test-${os.getpid()}')
+	trusted_dir := os.join_path(base, 'trusted-ws')
+	untrusted_dir := os.join_path(base, 'untrusted-ws')
+	os.rmdir_all(base) or {}
+	os.mkdir_all(trusted_dir)!
+	os.mkdir_all(untrusted_dir)!
+	defer {
+		os.rmdir_all(base) or {}
+	}
+
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+
+	// Command palette navigation & filtering.
+	assert h.app.app_action(apprt.RuntimeAction{ action: .toggle_command_palette })!
+	assert h.app.palette
+	h.app.palette_query = 'theme'
+	entries := h.app.filtered_palette_entries()
+	assert entries.any(it.special == .switch_theme)
+	h.app.palette_move_selection(1)
+	assert dispatch_window_event(&gg.Event{ typ: .key_down, key_code: .escape })
+	assert !h.app.palette
+
+	// Session save/restore enforces TrustStore on working directories.
+	session_path := os.join_path(base, 'session.json')
+	state := SessionState{
+		version:    1
+		active_tab: 0
+		theme:      ''
+		tabs:       [
+			SessionTab{
+				active_pane: 0
+				root:        SessionSplitNode{
+					is_split: true
+					vertical: false
+					ratio:    0.5
+					left:     [
+						SessionSplitNode{
+							pane: SessionPaneData{ cwd: trusted_dir, title: 'trusted\x1b]0;' }
+						},
+					]
+					right:    [
+						SessionSplitNode{
+							pane: SessionPaneData{ cwd: untrusted_dir, title: 'untrusted' }
+						},
+					]
+				}
+			},
+		]
+	}
+	save_session(session_path, state)!
+	loaded := load_session(session_path)!
+	assert loaded.tabs.len == 1
+
+	mut store := security.TrustStore.new(os.join_path(base, 'trusted.tsv'))
+	store.trust_path(trusted_dir)!
+	plan := build_restore_session_plan(loaded, &store, [os.join_path(base, 'xdg')])
+	assert plan.panes.len == 2
+	assert plan.panes[0].cwd_trusted
+	assert plan.panes[0].cwd == os.real_path(trusted_dir)
+	assert plan.panes[0].title == 'trusted]0;'
+	assert !plan.panes[1].cwd_trusted
+	assert plan.panes[1].cwd == ''
+	assert plan.untrusted_cwds == [os.real_path(untrusted_dir)]
+}
+
+fn test_benchmark_live_config_reload_and_tab_split_latency() ! {
+	base := os.join_path(os.temp_dir(), 'witty-ux-bench-${os.getpid()}')
+	xdg_witty := os.join_path(base, 'witty')
+	os.rmdir_all(base) or {}
+	os.mkdir_all(xdg_witty)!
+	defer {
+		os.rmdir_all(base) or {}
+	}
+	old_xdg := os.getenv_opt('XDG_CONFIG_HOME')
+	os.setenv('XDG_CONFIG_HOME', base, true)
+	defer {
+		if val := old_xdg {
+			os.setenv('XDG_CONFIG_HOME', val, true)
+		} else {
+			os.unsetenv('XDG_CONFIG_HOME')
+		}
+	}
+	os.write_file(os.join_path(xdg_witty, 'config.witty'),
+		'background = #1e1e2e\nforeground = #cdd6f4\ncursor-opacity = 0.9\n')!
+
+	// Benchmark 1: Live config reload (load + parse + conditional eval + core update).
+	mut core_app := core.App.create()!
+	defer {
+		core_app.deinit()
+	}
+	mut rt_app := apprt.RuntimeApp{
+		config: configpkg.Config.load_args([])!
+	}
+	reload_iters := 10
+	mut reload_total_ns := i64(0)
+	for i in 0 .. reload_iters {
+		t0 := time.sys_mono_now()
+		mut next_cfg := configpkg.Config.load_args(['--cursor-opacity=0.${(i % 8) + 1}'])!
+		core_app.update_config(mut rt_app, &next_cfg)!
+		reload_total_ns += time.sys_mono_now() - t0
+	}
+	reload_avg_ms := f64(reload_total_ns) / f64(reload_iters) / 1_000_000.0
+	println('BENCHMARK live_config_reload avg=${reload_avg_ms:.3f}ms')
+	assert reload_avg_ms < 10.0, 'live config reload avg ${reload_avg_ms:.3f}ms exceeded 10ms target'
+
+	// Benchmark 2: Tab & split tree + Surface/Terminal creation latency.
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+	split_iters := 10
+	mut split_total_ns := i64(0)
+	mut created_terms := []terminal.Terminal{cap: split_iters}
+	defer {
+		for mut t in created_terms {
+			t.deinit()
+		}
+	}
+	for i in 0 .. split_iters {
+		t0 := time.sys_mono_now()
+		t := terminal.Terminal.init(terminal.Options{ cols: 80, rows: 24 })!
+		created_terms << t
+		pane := &Pane{
+			id:      i + 10
+			surface: unsafe { nil }
+			host:    &apprt.RuntimeSurface{
+				content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+			}
+			frame:   ui.rect(0, 0, 800, 480)
+		}
+		mut insert := datastruct.SplitTree.new[Pane](pane)
+		mut tab := &h.app.tabs[0]
+		tree := tab.tree.split_(tab.active, .right, 0.5, &insert)
+		insert.free()
+		tab.tree.free()
+		tab.tree = tree
+		split_total_ns += time.sys_mono_now() - t0
+	}
+	split_avg_ms := f64(split_total_ns) / f64(split_iters) / 1_000_000.0
+	println('BENCHMARK tab_split_creation avg=${split_avg_ms:.3f}ms')
+	assert split_avg_ms < 15.0, 'tab/split creation avg ${split_avg_ms:.3f}ms exceeded 15ms target'
+}
+
+fn test_linux_wayland_app_id_wm_class_and_background_opacity_parity() ! {
+	mut cfg := configpkg.Config.default_config()
+	app_id := effective_window_app_id(&cfg)
+	assert app_id.starts_with('com.witty_terminal.witty')
+	assert effective_x11_instance_name(&cfg) == 'witty'
+	assert !screen_is_transparent(&cfg)
+
+	cfg.class = 'com.witty_terminal.witty'
+	cfg.x11_instance_name = 'witty-hyprland'
+	cfg.background = configpkg.ColorRGB{ r: 0x1e, g: 0x1e, b: 0x2e }
+	cfg.background_opacity = 0.8
+	assert effective_window_app_id(&cfg) == 'com.witty_terminal.witty'
+	assert effective_x11_instance_name(&cfg) == 'witty-hyprland'
+	assert screen_background_color(&cfg) == 0x1e1e2e
+	assert screen_is_transparent(&cfg)
+
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+	h.app.runtime.config = cfg.clone()
+	root := h.app.screen(ui.rect(0, 0, 800, 600))
+	assert root.kind == .screen
+	assert root.box.transparent
+	assert root.box.bg == 0x1e1e2e
+}

@@ -207,3 +207,30 @@ pub fn open_absolute(theme string, mut diags diagnostics.DiagnosticList) ?os.Fil
 		return none
 	}
 }
+
+// list_themes returns sorted, deduplicated theme names discovered across
+// user config and Witty resources theme directories.
+pub fn list_themes() []string {
+	mut seen := map[string]bool{}
+	mut names := []string{}
+	mut it := LocationIterator.new()
+	for {
+		entry := it.next() or { break }
+		if !os.is_dir(entry.dir) {
+			continue
+		}
+		files := os.ls(entry.dir) or { continue }
+		for name in files {
+			if name.starts_with('.') {
+				continue
+			}
+			full := os.join_path(entry.dir, name)
+			if os.is_file(full) && name !in seen {
+				seen[name] = true
+				names << name
+			}
+		}
+	}
+	names.sort()
+	return names
+}

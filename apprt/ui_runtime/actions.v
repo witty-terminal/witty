@@ -3,7 +3,9 @@ module ui_runtime
 import apprt
 import configpkg
 import internal_os
+import os
 import osc
+import security
 import terminal
 import ui
 
@@ -112,18 +114,36 @@ fn (mut app App) app_action(event apprt.RuntimeAction) !bool {
 				} else {
 					configpkg.Config.load_argv(internal_os.process_args())!
 				}
+				if theme_name := app.theme_override {
+					if !data.soft {
+						config.theme = configpkg.ThemePair{
+							light: theme_name
+							dark:  theme_name
+						}
+						config.finalize()!
+					}
+				}
 				if app.screenshot != '' {
 					config.wait_after_command = true
 					config.window_show_tab_bar = .never
 				}
 				app.core.update_config(mut app.runtime, &config)!
-				if text := config_diagnostics(&config) {
+				if summary := config.untrusted_summary() {
+					app.dialog = Dialog{
+						title:   'Untrusted configuration'
+						message: summary
+						button:  'Trust & Reload'
+						action:  .trust_config
+					}
+				} else if text := config_diagnostics(&config) {
 					app.dialog = Dialog{ title: 'Configuration', message: text }
 				}
 			}
 		}
 		.toggle_command_palette {
 			app.palette = !app.palette
+			app.palette_mode = .commands
+			app.palette_selected = 0
 			if app.palette {
 				app.palette_query = ''
 				ui.focus('palette-query')
@@ -132,15 +152,15 @@ fn (mut app App) app_action(event apprt.RuntimeAction) !bool {
 			}
 		}
 		.config_change {
-			$if macos {
-				if app.ready && event.target is apprt.AppTarget {
-					configure_window_background(&app.runtime.config)
-				}
+			if app.ready && event.target is apprt.AppTarget {
+				configure_window_background(&app.runtime.config)
 			}
 		}
 		.render {}
 		.open_url {
-			if data is apprt.OpenUrl { internal_os.open(data.kind, data.url)! }
+			if data is apprt.OpenUrl {
+				app.handle_open_url(data)!
+			}
 		}
 		.desktop_notification {
 			if data is apprt.DesktopNotificationValue {
@@ -214,7 +234,7 @@ fn (mut app App) pane_action(mut pane Pane, event apprt.RuntimeAction) !bool {
 		}
 		.mouse_over_link {
 			if data is apprt.MouseOverLink {
-				pane.hover_url = data.url.clone()
+				pane.hover_url = security.sanitize_uri_for_display(data.url)
 			}
 		}
 
@@ -251,4 +271,37 @@ fn (mut app App) set_inspector(mut pane Pane, show bool) ! {
 		pane.surface.deactivate_inspector()
 	}
 	pane.inspector = show
+}
+
+fn (mut app App) handle_open_url(data apprt.OpenUrl) ! {
+	if data.kind in [.text, .html] && os.is_abs_path(data.url) && !data.url.starts_with('//') {
+		canon := security.canonicalize_path(data.url)!
+		internal_os.open(data.kind, canon)!
+		return
+	}
+	validated := security.validate_open_uri(data.url, security.UriValidationConfig{
+		allow_file_scheme:     true
+		file_scheme_confirmed: false
+	}) or {
+		if err.msg() == 'file URI requires explicit user confirmation' {
+			_ = security.validate_open_uri(data.url, security.UriValidationConfig{
+				allow_file_scheme:     true
+				file_scheme_confirmed: true
+			}) or {
+				app.toast = 'Blocked unsafe URL: ${security.sanitize_uri_for_display(data.url)}'
+				return err
+			}
+			app.dialog = Dialog{
+				title:    'Open local file?'
+				message:  security.sanitize_uri_for_display(data.url)
+				button:   'Open'
+				action:   .open_file
+				open_url: data
+			}
+			return
+		}
+		app.toast = 'Blocked unsafe URL: ${security.sanitize_uri_for_display(data.url)}'
+		return err
+	}
+	internal_os.open(data.kind, validated.normalized)!
 }

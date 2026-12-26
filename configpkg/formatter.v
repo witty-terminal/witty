@@ -196,7 +196,8 @@ pub fn (c &Config) changed(new &Config, key string) bool {
 	$for field in Config.fields {
 		$if !field.is_map && field.name != 'command_palette_entry' && field.name != 'keybind' {
 			if field.name !in ['diagnostics', 'conditional_state', 'link', 'replay_steps',
-				'xdg_terminal_exec'] && field.name.replace('_', '-') == key {
+				'xdg_terminal_exec', 'loaded_sources', 'untrusted_sources']
+				&& field.name.replace('_', '-') == key {
 				return !comparison.deep_equal(c.$(field.name), new.$(field.name))
 			}
 		}

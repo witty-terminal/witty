@@ -60,7 +60,6 @@ fn (mut app App) new_split(direction apprt.SplitDirection) ! {
 	}, 0.5, &insert)
 	tab.tree.free()
 	tab.tree = tree
-	app.focus_pane_id(previous.id)
 	app.focus_pane_id(pane.id)
 }
 

@@ -11,13 +11,14 @@
 #include <X11/Xutil.h>
 #include "sokol_app.h"
 
-static inline void witty_ui_x11_identify(const char *class_name) {
+static inline void witty_ui_x11_identify(const char *class_name, const char *instance_name) {
     if (!class_name || !class_name[0]) return;
     Display *display = (Display *)sapp_x11_get_display();
     Window window = (Window)sapp_x11_get_window();
     if (!display || !window) return;
 
-    XClassHint hint = { .res_name = "witty", .res_class = (char *)class_name };
+    const char *res_name = (instance_name && instance_name[0]) ? instance_name : "witty";
+    XClassHint hint = { .res_name = (char *)res_name, .res_class = (char *)class_name };
     XSetClassHint(display, window, &hint);
 
     unsigned long pid = (unsigned long)getpid();
@@ -30,6 +31,23 @@ static inline void witty_ui_x11_identify(const char *class_name) {
     if (gtk_app_id != None && utf8_string != None) {
         XChangeProperty(display, window, gtk_app_id, utf8_string, 8, PropModeReplace,
             (const unsigned char *)class_name, (int)strlen(class_name));
+    }
+    XFlush(display);
+}
+
+static inline void witty_ui_x11_set_opacity(double opacity) {
+    Display *display = (Display *)sapp_x11_get_display();
+    Window window = (Window)sapp_x11_get_window();
+    if (!display || !window) return;
+    Atom opacity_atom = XInternAtom(display, "_NET_WM_WINDOW_OPACITY", False);
+    if (opacity_atom == None) return;
+    if (opacity >= 1.0) {
+        XDeleteProperty(display, window, opacity_atom);
+    } else {
+        double clamped = opacity < 0.0 ? 0.0 : opacity;
+        unsigned long value = (unsigned long)(clamped * 0xffffffffu);
+        XChangeProperty(display, window, opacity_atom, XA_CARDINAL, 32, PropModeReplace,
+            (const unsigned char *)&value, 1);
     }
     XFlush(display);
 }

@@ -1,5 +1,6 @@
 module ui_runtime
 
+import configpkg
 import internal_os
 import terminal
 import ui
@@ -26,7 +27,9 @@ fn vinix_ready(request_fd int, response_fd int) {
 
 fn initial_window_scale() f64 { return 1.0 }
 
-fn identify_window(_ string) {}
+fn identify_window_with_instance(_ string, _ string) {}
+
+fn configure_window_background(_ &configpkg.Config) {}
 
 fn set_initial_window_size(_ u32, _ u32) bool { return false }
 
@@ -43,3 +46,5 @@ fn quit_window() { ui.quit() }
 fn default_arrow_cursor() PaneCursor { return PaneCursor{} }
 
 fn update_mouse_cursor(_ PaneCursor) {}
+
+fn detect_runtime_renderer_fallback(mut _app App) {}

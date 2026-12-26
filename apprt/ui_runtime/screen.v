@@ -1,11 +1,13 @@
 module ui_runtime
 
 import apprt
+import configpkg
 import datastruct
 import input
 import internal_os
 import log
 import math
+import security
 import ui
 
 const bar_height = 34.0
@@ -21,6 +23,8 @@ enum DialogAction {
 	close
 	close_tabs
 	clipboard
+	open_file
+	trust_config
 }
 
 struct Dialog {
@@ -31,6 +35,7 @@ struct Dialog {
 	pane_id   int
 	panes     []int
 	clipboard ?apprt.ClipboardRequest
+	open_url  ?apprt.OpenUrl
 }
 
 fn (mut app App) screen(bounds ui.Rect) ui.Element {
@@ -62,7 +67,27 @@ fn (mut app App) screen(bounds ui.Rect) ui.Element {
 	if app.palette { children << app.palette_view(bounds) }
 	if menu := app.context_menu { children << context_view(menu, bounds) }
 	if dialog := app.dialog { children << dialog_view(dialog, bounds) }
-	return ui.screen(0x202124, children)
+	bg := screen_background_color(&app.runtime.config)
+	base := ui.screen(bg, children)
+	if screen_is_transparent(&app.runtime.config) {
+		return ui.Element{
+			...base
+			box: ui.BoxStyle{
+				bg:          bg
+				transparent: true
+			}
+		}
+	}
+	return base
+}
+
+pub fn screen_background_color(config &configpkg.Config) u32 {
+	bg := config.background
+	return u32(bg.r) << 16 | u32(bg.g) << 8 | u32(bg.b)
+}
+
+pub fn screen_is_transparent(config &configpkg.Config) bool {
+	return config.background_opacity < 1.0
 }
 
 fn (app &App) show_tabs() bool {
@@ -269,6 +294,38 @@ fn handle_control(id string) {
 							mut pane := app.pane_by_id(dialog.pane_id) or { return }
 							pane.surface.complete_clipboard_request(request, dialog.message, true) or { log.warn(err.msg()) }
 						}
+					}
+					.open_file {
+						if open_req := dialog.open_url {
+							validated := security.validate_open_uri(open_req.url, security.UriValidationConfig{
+								allow_file_scheme:     true
+								file_scheme_confirmed: true
+							}) or {
+								log.warn('blocked unsafe file URI: ${err}')
+								return
+							}
+							internal_os.open(open_req.kind, validated.normalized) or {
+								log.warn(err.msg())
+							}
+						}
+					}
+					.trust_config {
+						mut store := configpkg.load_trust_store()
+						for _, src in app.runtime.config.untrusted_sources {
+							store.trust_config_file(src.path, src.content) or {
+								log.warn('failed to trust config ${src.path}: ${err}')
+								continue
+							}
+							for issue in src.report.issues {
+								if issue.key == 'working-directory' && issue.value.len > 0 {
+									store.trust_path(issue.value) or {
+										log.warn('failed to trust working-directory ${issue.value}: ${err}')
+									}
+								}
+							}
+						}
+						store.save() or { log.warn('failed to save trust store: ${err}') }
+						app.reload_config_from_signal()
 					}
 				}
 			}

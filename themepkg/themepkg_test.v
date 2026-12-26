@@ -125,3 +125,31 @@ fn test_open_named_theme_uses_location_order_and_reports_attempts() ! {
 	assert open('missing', mut missing_diags) == none
 	assert missing_diags.items()[0].message == 'theme "missing" not found, tried path "${os.join_path(theme_dir, 'missing')}"'
 }
+
+fn test_list_themes_discovers_sorted_deduplicated_themes() ! {
+	dir := os.join_path(os.temp_dir(), 'witty-theme-list-${os.getpid()}')
+	theme_dir := os.join_path(dir, 'witty', 'themes')
+	os.rmdir_all(dir) or {}
+	os.mkdir_all(theme_dir)!
+	defer {
+		os.rmdir_all(dir) or {}
+	}
+	previous_xdg := os.getenv_opt('XDG_CONFIG_HOME')
+	os.setenv('XDG_CONFIG_HOME', dir, true)
+	defer {
+		if value := previous_xdg {
+			os.setenv('XDG_CONFIG_HOME', value, true)
+		} else {
+			os.unsetenv('XDG_CONFIG_HOME')
+		}
+	}
+	os.write_file(os.join_path(theme_dir, 'zeta-theme'), 'background = #111111\n')!
+	os.write_file(os.join_path(theme_dir, 'alpha-theme'), 'background = #222222\n')!
+	os.write_file(os.join_path(theme_dir, '.hidden-ignored'), 'background = #333333\n')!
+
+	names := list_themes()
+	assert 'alpha-theme' in names
+	assert 'zeta-theme' in names
+	assert '.hidden-ignored' !in names
+	assert names.index('alpha-theme') < names.index('zeta-theme')
+}

@@ -988,7 +988,7 @@ fn clipboard_for(clipboard_type int) ObjId {
 		0 { msg_id(get_class('NSPasteboard'), 'generalPasteboard') }
 		1 {
 			if is_nil(g_selection_pasteboard) {
-				pasteboard := msg_id1(get_class('NSPasteboard'), 'pasteboardWithName:', nsstring('com.alexander.witty.selection'))
+				pasteboard := msg_id1(get_class('NSPasteboard'), 'pasteboardWithName:', nsstring('com.witty_terminal.witty.selection'))
 				g_selection_pasteboard = msg_id(pasteboard, 'retain')
 			}
 			g_selection_pasteboard
