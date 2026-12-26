@@ -16,6 +16,36 @@ $if macos && renderer_opengl ? {
 }
 
 $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+	import opengl
+
+	$if linux || windows {
+		fn C.glColorMask(red u8, green u8, blue u8, alpha u8)
+	}
+
+	const gl_cull_face_cap = u32(0x0b44)
+	const gl_depth_test_cap = u32(0x0b71)
+	const gl_stencil_test_cap = u32(0x0b90)
+	const gl_scissor_test_cap = u32(0x0c11)
+
+	fn prepare_opengl_render_state(linear bool, width u32, height u32) {
+		// UI/Sokol passes disable GL_FRAMEBUFFER_SRGB on default passes and set
+		// glColorMask(true, true, true, false) via sokol_gl/gg. Restore full RGBA
+		// writes, viewport, and sRGB framebuffer encoding for our .srgba target.
+		$if linux || windows {
+			C.glColorMask(1, 1, 1, 1)
+		}
+		opengl.disable(gl_scissor_test_cap) or {}
+		opengl.disable(gl_depth_test_cap) or {}
+		opengl.disable(gl_cull_face_cap) or {}
+		opengl.disable(gl_stencil_test_cap) or {}
+		opengl.viewport(0, 0, int(width), int(height)) or {}
+		if linear {
+			opengl.enable(opengl.gl_framebuffer_srgb) or {}
+		} else {
+			opengl.disable(opengl.gl_framebuffer_srgb) or {}
+		}
+	}
+
 	fn Renderer.init_opengl(opts RendererOpts) !Renderer {
 		mut font_shaper := fontshaper.NativeShaper.init_backend(opts.font_grid.backend(), font.ShaperOptions{
 			features: opts.config.font_features
@@ -287,6 +317,8 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			}
 		}
 		mut pass := frame.render_pass(terminal_attachment)!
+		prepare_opengl_render_state(self.config.blending.is_linear(), surface_width,
+			surface_height)
 
 		if image := self.bg_image {
 			if image is ImageReady && image.texture.id != 0 {
@@ -372,6 +404,8 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 					}
 				}
 				mut post_pass := frame.render_pass(attachment)!
+				prepare_opengl_render_state(self.config.blending.is_linear(), surface_width,
+					surface_height)
 				mut post_step := GLRenderStepFast{
 					pipeline:      &self.shaders.post_pipelines[index]
 					uniforms:      state.uniforms

@@ -20,6 +20,7 @@ $if (linux || windows) && !vinix ? && !renderer_software ? {
 		defer { r.draw_mutex.unlock() }
 		target := r.api.last_target or { return error('no completed terminal frame') }
 		width, height := int(target.width), int(target.height)
+		opengl.finish()
 		pixels := opengl.Framebuffer{ id: target.fbo }.read_rgba8(u32(target.width),
 			u32(target.height))!
 		data := unsafe { &u8(pixels.data) }
