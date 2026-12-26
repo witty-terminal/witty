@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-revision=f4e1cfb82d6f304e5b59592506b6f50d58e0083e
+revision=765ff3dc4f543a30fe1f1e1f7963c7ee4bb5c21c
 modules="${1:-$root/.witty-build/ui-modules}"
 destination="$modules/ui"
 

@@ -162,6 +162,9 @@ $if !vinix ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
 	}
 
 	pub fn GLFrame.begin(mut api OpenGLAPI, mut target GLTarget) !GLFrame {
+		$if linux && !renderer_metal ? && !vinix ? {
+			C.witty_gg_gl_save_ui_state()
+		}
 		return GLFrame{
 			api:    unsafe { &api }
 			target: unsafe { &target }

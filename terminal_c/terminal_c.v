@@ -89,6 +89,7 @@ pub fn key_event_new() &KeyEvent {
 
 // key_event_new_alloc is the allocator-aware constructor used by the C ABI.
 // It preserves Ghostty's Result + output-pointer allocation contract.
+@[unsafe]
 pub fn key_event_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &KeyEvent) {
 	selected := lib_allocator.default(allocator)
 	raw := selected.alloc_bytes(sizeof(KeyEvent), object_alignment, 0)
@@ -216,6 +217,7 @@ pub fn key_encoder_new() &KeyEncoder {
 	return &KeyEncoder{}
 }
 
+@[unsafe]
 pub fn key_encoder_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &KeyEncoder) {
 	selected := lib_allocator.default(allocator)
 	raw := selected.alloc_bytes(sizeof(KeyEncoder), object_alignment, 0)
@@ -321,6 +323,7 @@ pub fn osc_new() OscParser {
 	}
 }
 
+@[unsafe]
 pub fn osc_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &OscParser) {
 	selected := lib_allocator.default(allocator)
 	raw := selected.alloc_bytes(sizeof(OscParser), object_alignment, 0)
@@ -429,6 +432,7 @@ pub fn sgr_new() &SgrParser {
 	}
 }
 
+@[unsafe]
 pub fn sgr_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &SgrParser) {
 	selected := lib_allocator.default(allocator)
 	raw := selected.alloc_bytes(sizeof(SgrParser), object_alignment, 0)

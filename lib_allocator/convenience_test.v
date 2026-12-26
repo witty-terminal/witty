@@ -2,7 +2,7 @@ module lib_allocator
 
 fn test_scalar_convenience_allocations_are_writable_and_nullable_on_free() {
 	assert sizeof(Opaque) == sizeof(voidptr)
-	opaque := alloc_opaque()
+	opaque := unsafe { alloc_opaque() }
 	assert !isnil(opaque)
 	unsafe {
 		opaque.value = voidptr(uint(0x1234))
@@ -20,7 +20,7 @@ fn test_scalar_convenience_allocations_are_writable_and_nullable_on_free() {
 	free_u8(byte)
 	free_u8(unsafe { nil })
 
-	word := alloc_usize()
+	word := unsafe { alloc_usize() }
 	assert !isnil(word)
 	unsafe {
 		*word = uint(0x12345678)
@@ -43,7 +43,7 @@ fn test_array_convenience_allocations_preserve_element_width() {
 	}
 	free_u8_array(bytes, 3)
 
-	words := alloc_u16_array(2)
+	words := unsafe { alloc_u16_array(2) }
 	assert !isnil(words)
 	unsafe {
 		words[0] = 0x1234
@@ -56,8 +56,8 @@ fn test_array_convenience_allocations_preserve_element_width() {
 	zero_bytes := alloc_u8_array(0)
 	assert !isnil(zero_bytes)
 	free_u8_array(zero_bytes, 0)
-	zero_words := alloc_u16_array(0)
+	zero_words := unsafe { alloc_u16_array(0) }
 	assert !isnil(zero_words)
 	free_u16_array(zero_words, 0)
-	assert isnil(alloc_u16_array(allocator_max_usize))
+	assert isnil(unsafe { alloc_u16_array(allocator_max_usize) })
 }

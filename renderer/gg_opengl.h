@@ -98,6 +98,8 @@ static inline void witty_gg_gl_end_pass(void *capture) {
 	free(scope);
 }
 
+static inline void witty_gg_gl_save_ui_state(void) {}
+
 static inline void witty_gg_gl_restore_ui_state(void) {
 	if (sg_isvalid()) {
 		sg_v_gl_bind_vertex_array();
@@ -117,13 +119,40 @@ static inline void witty_gg_gl_commit(void *state) {
 	sg_v_gl_select_state(previous);
 }
 #else
+#if defined(SOKOL_GLCORE)
+#ifndef GL_GLEXT_PROTOTYPES
+#define GL_GLEXT_PROTOTYPES
+#endif
+#include <GL/gl.h>
+
+static GLuint witty_gg_saved_ui_vao = 0;
+
+static inline void witty_gg_gl_save_ui_state(void) {
+	GLint vao = 0;
+	glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+	if (vao > 0) {
+		witty_gg_saved_ui_vao = (GLuint)vao;
+	}
+}
+
+static inline void witty_gg_gl_restore_ui_state(void) {
+	if (sg_isvalid()) {
+		if (witty_gg_saved_ui_vao != 0) {
+			glBindVertexArray(witty_gg_saved_ui_vao);
+		}
+		sg_reset_state_cache();
+	}
+}
+#else
+static inline void witty_gg_gl_save_ui_state(void) {}
+static inline void witty_gg_gl_restore_ui_state(void) {}
+#endif
 static inline void *witty_gg_gl_current_context(void) { return NULL; }
 static inline void *witty_gg_gl_setup(const sg_desc *desc) { return NULL; }
 static inline void witty_gg_gl_destroy(void *state, bool current) {}
 static inline void *witty_gg_gl_begin_pass(void *state, const sg_pass *pass) { return NULL; }
 static inline void witty_gg_gl_end_pass(void *capture) {}
 static inline void witty_gg_gl_commit(void *state) {}
-static inline void witty_gg_gl_restore_ui_state(void) {}
 #endif
 
 #endif

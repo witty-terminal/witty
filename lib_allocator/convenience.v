@@ -17,6 +17,7 @@ pub mut:
 
 const allocator_max_usize = ~uint(0)
 
+@[unsafe]
 pub fn alloc_opaque() &Opaque {
 	raw := unsafe { malloc(sizeof(Opaque)) }
 	if isnil(raw) {
@@ -49,6 +50,7 @@ pub fn free_u8_array(ptr &u8, len uint) {
 	}
 }
 
+@[unsafe]
 pub fn alloc_u16_array(len uint) &u16 {
 	if len > allocator_max_usize / sizeof(u16) {
 		return unsafe { nil }
@@ -77,6 +79,7 @@ pub fn free_u8(ptr &u8) {
 	free_u8_array(ptr, 1)
 }
 
+@[unsafe]
 pub fn alloc_usize() &uint {
 	raw := unsafe { malloc(sizeof(uint)) }
 	if isnil(raw) {

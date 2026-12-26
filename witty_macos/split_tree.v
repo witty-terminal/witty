@@ -83,17 +83,17 @@ pub fn (t NativeSplitTree) inserting(view voidptr, at voidptr, direction SplitNe
 	replacement := &NativeSplitNode{axis: axis, left: native_split_leaf(left_view), right: native_split_leaf(right_view)}
 	return NativeSplitTree{root: t.root.replacing(path, replacement)!}
 }
-fn (n &NativeSplitNode) remove(target &NativeSplitNode) &NativeSplitNode {
-	if n == unsafe { nil } || n.equal(target) { return unsafe { nil } }
+fn (n &NativeSplitNode) remove(target &NativeSplitNode) ?&NativeSplitNode {
+	if n == unsafe { nil } || n.equal(target) { return none }
 	if n.is_leaf() { return n }
-	left := n.left.remove(target)
-	right := n.right.remove(target)
+	left := n.left.remove(target) or { unsafe { nil } }
+	right := n.right.remove(target) or { unsafe { nil } }
 	if left == unsafe { nil } { return right }
 	if right == unsafe { nil } { return left }
 	return &NativeSplitNode{axis: n.axis, ratio: n.ratio, left: left, right: right}
 }
 pub fn (t NativeSplitTree) removing(target &NativeSplitNode) NativeSplitTree {
-	return NativeSplitTree{root: t.root.remove(target), zoomed: if t.zoomed.equal(target) { unsafe { nil } } else { t.zoomed }}
+	return NativeSplitTree{root: t.root.remove(target) or { unsafe { nil } }, zoomed: if t.zoomed.equal(target) { unsafe { nil } } else { t.zoomed }}
 }
 pub fn (t NativeSplitTree) replacing(target &NativeSplitNode, replacement &NativeSplitNode) !NativeSplitTree {
 	path := t.root.path(target) or { return error('viewNotFound') }

@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build upstream V at a pinned commit, using its own bootstrap for vc and
-# TinyCC. The pin keeps CI reproducible: V master changes semantics often
-# (e.g. implicit slice clones). Bump it after a green run with
-# WITTY_V_REF=master (the CI workflow's `v_ref` input).
-v_ref=${WITTY_V_REF:-e83d5a08c41121a418b345bf2a88f47d84eef025}
+# Build unpatched upstream V at a pinned commit, using its own bootstrap for vc
+# and TinyCC. No global V patches are applied; bump the pins after a green run
+# with WITTY_V_REF=master.
+v_ref=${WITTY_V_REF:-abb0ed032a38b4830b3198cd508ef89ce24699bb}
 temp_root="$RUNNER_TEMP"
 if [[ "$RUNNER_OS" == Windows ]]; then
   temp_root=$(cygpath -u "$temp_root")
@@ -28,8 +27,7 @@ git -C "$v_root" fetch --quiet --depth 1 origin "$v_ref"
 git -C "$v_root" checkout --quiet --detach FETCH_HEAD
 git -C "$v_root" log -1 --format='V source %H'
 
-"$(dirname "${BASH_SOURCE[0]}")/patch-v.sh" "$v_root" "$RUNNER_OS"
-pin_vc "$v_root" "${WITTY_VC_REF:-dcf7c6cafab57381d087aa7d63de2e22e229cf6f}"
+pin_vc "$v_root" "${WITTY_VC_REF:-188583a143782b69329b3d453217a2b5a05c2668}"
 
 unset VEXE
 if [[ "$RUNNER_OS" == Windows ]]; then
@@ -45,10 +43,9 @@ fi
 "$v_exe" version
 echo "VEXE=$v_exe" >> "$GITHUB_ENV"
 
-# v.mod selects FastC for native macOS debug and Linux executables. Witty needs FastC
-# fixes newer than the pinned V, while the UI still needs the pinned gg. Build FastC
-# from a newer V with the pinned, patched graphics and font libraries.
-fastc_ref=${WITTY_FASTC_REF:-0dc7046b55fdea29807da6dda133dc93473832b9}
+# Native macOS debug and Linux executables can use FastC from the same upstream V
+# commit when compiled with all backends enabled.
+fastc_ref=${WITTY_FASTC_REF:-abb0ed032a38b4830b3198cd508ef89ce24699bb}
 if [[ "$RUNNER_OS" != Windows && "$fastc_ref" != none ]]; then
   fastc_root=$(mktemp -d "$temp_root/vfastc.XXXXXX")
   git init --quiet "$fastc_root"
@@ -56,14 +53,8 @@ if [[ "$RUNNER_OS" != Windows && "$fastc_ref" != none ]]; then
   git -C "$fastc_root" fetch --quiet --depth 1 origin "$fastc_ref"
   git -C "$fastc_root" checkout --quiet --detach FETCH_HEAD
   git -C "$fastc_root" log -1 --format='FastC source %H'
-  pin_vc "$fastc_root" "${WITTY_FASTC_VC_REF:-9002ea40aa64d6f2f1b110f4a37c61d433e571b7}"
-  for library in vlib/gg vlib/sokol vlib/fontstash thirdparty/fontstash thirdparty/sokol; do
-    rm -rf "${fastc_root:?}/$library"
-    cp -R "$v_root/$library" "$fastc_root/$library"
-  done
+  pin_vc "$fastc_root" "${WITTY_FASTC_VC_REF:-188583a143782b69329b3d453217a2b5a05c2668}"
   make -C "$fastc_root" CC=clang VFLAGS='-cc clang'
-  # An optimized compiler with every backend generates C faster than the plain build, which
-  # would also build its full FastC compiler on first use, inside the first timed build.
   (cd "$fastc_root" && ./v -prod -no-prod-options -cflags -O2 -all-backends -o vfast cmd/v)
   "$fastc_root/vfast" version
   echo "FASTC=$fastc_root/vfast" >> "$GITHUB_ENV"
