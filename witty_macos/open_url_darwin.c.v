@@ -1,5 +1,6 @@
 module witty_macos
 
+import encoding.utf8
 import os
 import security
 
@@ -107,7 +108,7 @@ fn validate_darwin_open_target(value string, kind i32) !string {
 		return error('UNC network path is blocked')
 	}
 	if !has_explicit_uri_scheme(value) && (kind == 1 || kind == 2) {
-		if !utf8_str_valid(value) {
+		if !utf8.validate_str(value) {
 			return error('invalid UTF-8 in local path')
 		}
 		if os.is_abs_path(value) || !value.starts_with('-') {

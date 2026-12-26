@@ -39,6 +39,8 @@ fn test_config_source_defaults_and_cross_target_decisions() ! {
 	assert !embedded.emit_macos_app
 	wasm := init_config(root, ['-Dtarget=wasm32-freestanding', '-Dversion-string=${base_version}'])!
 	assert !wasm.simd && !wasm.i18n && !wasm.sentry
+	assert wasm.mode == .release_small
+	assert '-prod' in wasm.options(.wasm_module)!
 	assert wasm.renderer == 'webgl' && wasm.font_backend == 'web_canvas'
 	assert wasm.wasm_target == 'browser' && wasm.wasm_shared
 	ios := init_config(root, ['-Dtarget=aarch64-ios-simulator', '-Dversion-string=${base_version}'])!

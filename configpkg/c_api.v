@@ -103,7 +103,7 @@ pub fn (mut c Config) c_get(key string, ptr voidptr) bool {
 			if field.name.len > 0 && field.name[0] != `_` && field.name == normalized_key
 				&& field.name !in ['diagnostics', 'conditional_state', 'conditional_set',
 					'replay_steps', 'xdg_terminal_exec', 'capi_strings', 'loaded_sources',
-					'untrusted_sources'] {
+					'untrusted_sources', 'cli_config_files'] {
 				$if field.unaliased_typ is string {
 					c_write_cstring(ptr, &char(c.$(field.name).str))
 					return true

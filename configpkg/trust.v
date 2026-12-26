@@ -343,6 +343,28 @@ fn (mut c Config) gate_sensitive_fields_from_untrusted(fields ParsedTrustFields)
 	}
 }
 
+fn (mut c Config) record_cli_config_files(pre_cli_count int) {
+	start := if c.config_file.items.len < pre_cli_count { 0 } else { pre_cli_count }
+	for i in start .. c.config_file.items.len {
+		raw_path := match c.config_file.items[i] {
+			PathOptional { c.config_file.items[i].path }
+			PathRequired { c.config_file.items[i].path }
+		}
+		if raw_path.len == 0 {
+			continue
+		}
+		c.cli_config_files[raw_path] = true
+		if canon := security.canonicalize_path(raw_path) {
+			c.cli_config_files[canon] = true
+		}
+	}
+}
+
+fn (c &Config) is_explicit_cli_config_source(raw_path string, canon_path string) bool {
+	return (c.cli_config_files[raw_path] or { false })
+		|| (c.cli_config_files[canon_path] or { false })
+}
+
 // trusted_clipboard_deny_flags inspects all trusted loaded sources to determine
 // whether a trusted config explicitly set clipboard-read=deny or
 // clipboard-write=deny prior to untrusted overrides.
@@ -356,6 +378,7 @@ fn (c &Config) trusted_clipboard_deny_flags(store &security.TrustStore, trusted_
 		is_trusted_source := security.is_path_within_trusted_roots(canon_path, trusted_roots)
 			|| store.is_path_trusted(canon_path)
 			|| store.is_config_trusted(canon_path, content)
+			|| c.is_explicit_cli_config_source(raw_path, canon_path)
 		if !is_trusted_source {
 			continue
 		}
@@ -378,7 +401,8 @@ pub fn (mut c Config) apply_trust_gate(store &security.TrustStore, trusted_roots
 		canon_path := security.canonicalize_path(raw_path) or { raw_path }
 		if security.is_path_within_trusted_roots(canon_path, trusted_roots)
 			|| store.is_path_trusted(canon_path)
-			|| store.is_config_trusted(canon_path, content) {
+			|| store.is_config_trusted(canon_path, content)
+			|| c.is_explicit_cli_config_source(raw_path, canon_path) {
 			continue
 		}
 		fields := parse_trust_fields(canon_path, content)

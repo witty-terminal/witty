@@ -46,7 +46,7 @@ pub fn thread_main_windows(fd pty.Fd, quit internal_os.PipeFd, io &Termio) {
 	for {
 		for {
 			mut n := u32(0)
-			if !C.ReadFile(fd, &buf[0], u32(buf.len), &n, unsafe { nil }) {
+			if !C.ReadFile(fd, unsafe { &buf[0] }, u32(buf.len), &n, unsafe { nil }) {
 				code := C.GetLastError()
 				if code == 995 { break } // ERROR_OPERATION_ABORTED
 				if code in [38, 109, 232] { return } // EOF or closed pipe

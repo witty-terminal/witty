@@ -154,8 +154,8 @@ pub fn init_config(root string, args []string) !Config {
 	}
 	mut target := parse_target(options['target'])!
 	mode := match options['optimize'] {
-		// V's production modes embed the fonts and Unicode tables in the ELF.
-		'' { if target.os == 'vinix' { Mode.release_small } else { Mode.debug } }
+		// V's production modes embed the fonts and Unicode tables in the binary.
+		'' { if target.os == 'vinix' || target.wasm() { Mode.release_small } else { Mode.debug } }
 		'Debug' { Mode.debug }
 		'ReleaseSafe' { Mode.release_safe }
 		'ReleaseFast' { Mode.release_fast }

@@ -87,15 +87,49 @@ fn test_load_args_gates_untrusted_external_config_file() ! {
 
 	ext_cfg := os.join_path(base, 'repo', 'local.witty')
 	os.write_file(ext_cfg, 'font-size = 15\ncommand = direct:id\ncustom-shader = shader.glsl\n')!
+	os.write_file(os.join_path(xdg, 'witty', 'config.witty'), 'config-file = ${ext_cfg}\n')!
 
-	cfg := Config.load_args([
-		'--config-default-files=false',
-		'--config-file=${ext_cfg}',
-	])!
+	cfg := Config.load_args([])!
 	assert cfg.font_size == 15
 	assert cfg.has_untrusted_sources()
 	assert cfg.command == none
 	assert cfg.custom_shader.items.len == 0
+}
+
+fn test_explicit_cli_config_file_with_custom_shader_is_trusted_while_nested_untrusted_is_gated() ! {
+	base := os.join_path(os.temp_dir(), 'witty-cli-shader-test-${os.getpid()}')
+	os.rmdir_all(base) or {}
+	repo := os.join_path(base, 'repo')
+	os.mkdir_all(repo)!
+	defer {
+		os.rmdir_all(base) or {}
+	}
+
+	shader_cfg := os.join_path(base, 'shader.conf')
+	os.write_file(shader_cfg, 'font-size = 16\ncustom-shader = red.glsl\n')!
+	cfg := Config.load_args([
+		'--config-default-files=false',
+		'--config-file=${shader_cfg}',
+	])!
+	assert !cfg.has_untrusted_sources()
+	assert cfg.untrusted_summary() == none
+	assert cfg.font_size == 16
+	assert cfg.custom_shader.items.len == 1
+
+	// A nested config-file included by an explicit CLI --config-file from outside
+	// trusted roots must still be trust-gated.
+	nested_untrusted := os.join_path(repo, 'nested.conf')
+	os.write_file(nested_untrusted, 'font-size = 17\ncommand = direct:id\ncustom-shader = nested.glsl\n')!
+	wrapper_cfg := os.join_path(base, 'wrapper.conf')
+	os.write_file(wrapper_cfg, 'custom-shader = top.glsl\nconfig-file = ${nested_untrusted}\n')!
+	nested_cfg := Config.load_args([
+		'--config-default-files=false',
+		'--config-file=${wrapper_cfg}',
+	])!
+	assert nested_cfg.font_size == 17
+	assert nested_cfg.has_untrusted_sources()
+	assert nested_cfg.command == none
+	assert nested_cfg.custom_shader.items.len == 0
 }
 
 fn test_benign_cli_config_file_does_not_trigger_untrusted_modal() ! {
@@ -141,9 +175,11 @@ fn test_untrusted_config_gates_clipboard_allow_overrides() ! {
 	}
 	ext_cfg := os.join_path(base, 'clip.conf')
 	os.write_file(ext_cfg, 'font-size = 13\nclipboard-read = allow\nclipboard-write = allow\n')!
+	wrapper := os.join_path(base, 'wrapper.conf')
+	os.write_file(wrapper, 'config-file = ${ext_cfg}\n')!
 	cfg := Config.load_args([
 		'--config-default-files=false',
-		'--config-file=${ext_cfg}',
+		'--config-file=${wrapper}',
 	])!
 	assert cfg.has_untrusted_sources()
 	assert cfg.clipboard_read == .ask
@@ -171,12 +207,14 @@ fn test_apply_trust_gate_marks_input_entries_untrusted_and_preserves_deny() ! {
 		}
 	}
 
-	// Case 1: apply_trust_gate on untrusted config with `input` marks report untrusted.
+	// Case 1: apply_trust_gate on nested untrusted config with `input` marks report untrusted.
 	input_cfg_path := os.join_path(repo, 'input_only.conf')
 	os.write_file(input_cfg_path, 'input = raw:echo pwned\n')!
+	input_wrapper := os.join_path(base, 'input_wrapper.conf')
+	os.write_file(input_wrapper, 'config-file = ${input_cfg_path}\n')!
 	cfg_in := Config.load_args([
 		'--config-default-files=false',
-		'--config-file=${input_cfg_path}',
+		'--config-file=${input_wrapper}',
 	])!
 	assert cfg_in.has_untrusted_sources()
 	assert cfg_in.input.items.len == 0
@@ -189,12 +227,12 @@ fn test_apply_trust_gate_marks_input_entries_untrusted_and_preserves_deny() ! {
 	}
 
 	// Case 2: trusted config setting `clipboard-read = deny` and `clipboard-write = deny`
-	// must NOT be weakened to `.ask` when an untrusted config sets `= allow`.
-	os.write_file(os.join_path(witty_dir, 'config.witty'),
-		'clipboard-read = deny\nclipboard-write = deny\n')!
+	// must NOT be weakened to `.ask` when a nested untrusted config sets `= allow`.
 	ext_allow := os.join_path(repo, 'allow_clip.conf')
 	os.write_file(ext_allow, 'clipboard-read = allow\nclipboard-write = allow\n')!
-	cfg_deny := Config.load_args(['--config-file=${ext_allow}'])!
+	os.write_file(os.join_path(witty_dir, 'config.witty'),
+		'clipboard-read = deny\nclipboard-write = deny\nconfig-file = ${ext_allow}\n')!
+	cfg_deny := Config.load_args([])!
 	assert cfg_deny.has_untrusted_sources()
 	assert cfg_deny.clipboard_read == .deny
 	assert cfg_deny.clipboard_write == .deny

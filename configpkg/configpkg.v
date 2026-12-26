@@ -4038,6 +4038,7 @@ pub mut:
 	// File sources loaded during config resolution and untrusted sources gated by security.TrustStore.
 	loaded_sources    map[string][]u8
 	untrusted_sources map[string]UntrustedConfigSource
+	cli_config_files  map[string]bool
 }
 
 // MacOSDockDropBehavior controls behavior when dropping onto the macOS dock.
@@ -4892,6 +4893,7 @@ pub fn (c Config) clone() Config {
 	result.capi_strings = map[string]string{}
 	result.loaded_sources = c.loaded_sources.clone()
 	result.untrusted_sources = c.untrusted_sources.clone()
+	result.cli_config_files = c.cli_config_files.clone()
 	if cmd := c.command {
 		result.command = cmd.clone()
 	}
@@ -7373,8 +7375,10 @@ pub fn (mut c Config) load_cli_args(args []string) ! {
 		return
 	}
 	mut iter := cli_args.ArgsIterator.new(args)
+	pre_cli_count := c.config_file.items.len
 	c.load_iter_internal(mut iter, true)
 	c.expand_paths(os.getwd())!
+	c.record_cli_config_files(pre_cli_count)
 }
 
 // load_iter loads configuration from any translated CLI iterator. Iterator
@@ -9137,7 +9141,8 @@ fn is_config_key(key string) bool {
 	$for field in Config.fields {
 		if field.name == normalized_key
 			&& field.name !in ['diagnostics', 'conditional_state', 'conditional_set', 'replay_steps',
-				'xdg_terminal_exec', 'capi_strings', 'loaded_sources', 'untrusted_sources'] {
+				'xdg_terminal_exec', 'capi_strings', 'loaded_sources', 'untrusted_sources',
+				'cli_config_files'] {
 			return true
 		}
 	}
