@@ -185,3 +185,27 @@ fn test_parser_ground_fast_path_matches_table_for_all_256_bytes() {
 		}
 	}
 }
+
+fn test_csi_256_digit_param_saturation_differential() ! {
+	for digits in [255, 256, 257] {
+		mut p := Parser.init()
+		p.next(0x1b)
+		p.next(u8(`[`))
+		for _ in 0 .. digits {
+			p.next(u8(`1`))
+		}
+		assert p.param_acc_idx == 255
+		actions := p.next(u8(`C`))
+		t := actions.transition_action or {
+			assert false, 'missing CSI action for ${digits} digits'
+			return
+		}
+		assert t is CSIAction
+		if t is CSIAction {
+			assert t.params == [u16(65535)]
+		}
+
+		payload := ('\x1b[' + '1'.repeat(digits) + 'mX\x1b[' + '9'.repeat(digits) + 'C').bytes()
+		run_chunked_vs_byte_parity(4, 20, payload, [1, 7, 64, 512])!
+	}
+}

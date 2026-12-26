@@ -501,8 +501,10 @@ fn (mut self Parser) process_csi_param_byte(c u8) {
 		v := u32(self.param_acc) * 10 + u32(c - 0x30)
 		self.param_acc = if v > 65535 { u16(65535) } else { u16(v) }
 
-		// Match @addWithOverflow on Ghostty's u8 digit counter.
-		self.param_acc_idx++
+		// Saturate digit counter so >=256 digits still finalize the parameter.
+		if self.param_acc_idx < 255 {
+			self.param_acc_idx++
+		}
 	} else if c == 0x3A || c == 0x3B {
 		// Colon or semicolon separator
 		if self.params_idx < max_params {
