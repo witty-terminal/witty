@@ -33,7 +33,7 @@ void main() {
             //
             // Since the alpha is premultiplied, we need to divide
             // it out before unlinearizing and re-multiply it after.
-            if (!use_linear_blending) {
+            if (!use_linear_blending && color.a > 0.0) {
                 color.rgb /= vec3(color.a);
                 color = unlinearize(color);
                 color.rgb *= vec3(color.a);
@@ -89,9 +89,11 @@ void main() {
 
             // Otherwise we need to unlinearize the color. Since the alpha is
             // premultiplied, we need to divide it out before unlinearizing.
-            color.rgb /= vec3(color.a);
-            color = unlinearize(color);
-            color.rgb *= vec3(color.a);
+            if (color.a > 0.0) {
+                color.rgb /= vec3(color.a);
+                color = unlinearize(color);
+                color.rgb *= vec3(color.a);
+            }
 
             out_FragColor = color;
             return;
