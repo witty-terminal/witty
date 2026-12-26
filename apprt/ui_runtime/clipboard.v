@@ -8,18 +8,18 @@ import ui
 
 $if !windows {
 	#include <fcntl.h>
-	#include <poll.h>
+	#include "@VMODROOT/internal_os/posix_poll.h"
 	#include <unistd.h>
 
-	struct C.pollfd {
+	struct ClipboardPollFd {
 	mut:
 		fd      i32
 		events  i16
 		revents i16
 	}
 
-	fn C.poll(fds &C.pollfd, nfds uint, timeout int) int
-	fn C.fcntl(fd int, cmd int, arg ...int) int
+	fn C.witty_posix_poll(fds voidptr, nfds u32, timeout int) int
+	fn C.fcntl(fd i32, cmd i32, arg ...voidptr) i32
 	fn C.read(fd int, buf voidptr, count uint) int
 	fn C.write(fd int, buf voidptr, count uint) int
 }
@@ -85,9 +85,9 @@ $if !windows {
 		if fd < 0 {
 			return
 		}
-		flags := C.fcntl(fd, C.F_GETFL, 0)
+		flags := C.fcntl(i32(fd), i32(C.F_GETFL), unsafe { nil })
 		if flags >= 0 {
-			_ = C.fcntl(fd, C.F_SETFL, flags | C.O_NONBLOCK)
+			_ = C.fcntl(i32(fd), i32(C.F_SETFL), unsafe { voidptr(uint(flags | C.O_NONBLOCK)) })
 		}
 	}
 
@@ -154,7 +154,7 @@ fn exec_clipboard_write_pipe(executable string, args []string, payload string) b
 		}
 
 		for {
-			mut pollfds := [3]C.pollfd{}
+			mut pollfds := [3]ClipboardPollFd{}
 			mut nfds := 0
 			mut stdin_slot := -1
 			mut stdout_slot := -1
@@ -162,7 +162,7 @@ fn exec_clipboard_write_pipe(executable string, args []string, payload string) b
 
 			if process.stdio_fd[0] != -1 && offset < payload.len {
 				stdin_slot = nfds
-				pollfds[nfds] = C.pollfd{
+				pollfds[nfds] = ClipboardPollFd{
 					fd:     i32(process.stdio_fd[0])
 					events: i16(C.POLLOUT)
 				}
@@ -170,7 +170,7 @@ fn exec_clipboard_write_pipe(executable string, args []string, payload string) b
 			}
 			if process.stdio_fd[1] != -1 {
 				stdout_slot = nfds
-				pollfds[nfds] = C.pollfd{
+				pollfds[nfds] = ClipboardPollFd{
 					fd:     i32(process.stdio_fd[1])
 					events: i16(C.POLLIN)
 				}
@@ -178,7 +178,7 @@ fn exec_clipboard_write_pipe(executable string, args []string, payload string) b
 			}
 			if process.stdio_fd[2] != -1 {
 				stderr_slot = nfds
-				pollfds[nfds] = C.pollfd{
+				pollfds[nfds] = ClipboardPollFd{
 					fd:     i32(process.stdio_fd[2])
 					events: i16(C.POLLIN)
 				}
@@ -189,7 +189,7 @@ fn exec_clipboard_write_pipe(executable string, args []string, payload string) b
 			}
 
 			timeout_ms := if process.stdio_fd[0] == -1 { 20 } else { 100 }
-			ready := C.poll(&pollfds[0], uint(nfds), timeout_ms)
+			ready := C.witty_posix_poll(voidptr(&pollfds[0]), u32(nfds), timeout_ms)
 			if ready < 0 {
 				if C.errno == C.EINTR {
 					continue
@@ -289,14 +289,14 @@ fn read_clipboard_tool_bounded(executable string, args []string, allow_escape bo
 
 		mut tmp := [4096]u8{}
 		for process.stdio_fd[1] != -1 || process.stdio_fd[2] != -1 {
-			mut pollfds := [2]C.pollfd{}
+			mut pollfds := [2]ClipboardPollFd{}
 			mut nfds := 0
 			mut stdout_slot := -1
 			mut stderr_slot := -1
 
 			if process.stdio_fd[1] != -1 {
 				stdout_slot = nfds
-				pollfds[nfds] = C.pollfd{
+				pollfds[nfds] = ClipboardPollFd{
 					fd:     i32(process.stdio_fd[1])
 					events: i16(C.POLLIN)
 				}
@@ -304,7 +304,7 @@ fn read_clipboard_tool_bounded(executable string, args []string, allow_escape bo
 			}
 			if process.stdio_fd[2] != -1 {
 				stderr_slot = nfds
-				pollfds[nfds] = C.pollfd{
+				pollfds[nfds] = ClipboardPollFd{
 					fd:     i32(process.stdio_fd[2])
 					events: i16(C.POLLIN)
 				}
@@ -314,7 +314,7 @@ fn read_clipboard_tool_bounded(executable string, args []string, allow_escape bo
 				break
 			}
 
-			ready := C.poll(&pollfds[0], uint(nfds), 100)
+			ready := C.witty_posix_poll(voidptr(&pollfds[0]), u32(nfds), 100)
 			if ready < 0 {
 				if C.errno == C.EINTR {
 					continue
