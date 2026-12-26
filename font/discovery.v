@@ -388,13 +388,15 @@ struct CachedPrimaryEntry {
 @[heap]
 struct FontconfigDiscoveryState {
 mut:
-	fc_config      fontconfig.Config
-	config_loaded  bool
-	fonts_loaded   bool
-	lock           &sync.Mutex = unsafe { nil }
-	disk_loaded    bool
-	cache_sig      string
-	primary_cache  map[u64]CachedPrimaryEntry
+	fc_config            fontconfig.Config
+	config_loaded        bool
+	fonts_loaded         bool
+	lock                 &sync.Mutex = unsafe { nil }
+	disk_loaded          bool
+	fallback_disk_loaded bool
+	cache_sig            string
+	primary_cache        map[u64]CachedPrimaryEntry
+	fallback_cache       map[u64]CachedPrimaryEntry
 }
 
 // FontconfigDiscovery discovers fonts using the fontconfig library (Linux).
@@ -477,17 +479,20 @@ pub fn (fd &FontconfigDiscovery) discover_first(desc Descriptor) !DeferredFaceVa
 			state.load_primary_cache_locked()
 		}
 		if cached := state.primary_cache[desc_hash] {
-			if cached.sig == state.cache_sig && cached.path.len > 0 && os.exists(cached.path)
-				&& os.file_last_mod_unix(cached.path) == cached.mtime {
-				state.lock.unlock()
-				return DeferredFaceValue{
-					has_value: true
-					face:      DeferredFace{
-						path:        cached.path
-						face_index:  cached.face_index
-						family_name: cached.family
-						full_name:   cached.fullname
-						variations:  desc.variations.clone()
+			if cached.sig == state.cache_sig && cached.path.len > 0 {
+				if st := os.stat(cached.path) {
+					if i64(st.mtime) == cached.mtime {
+						state.lock.unlock()
+						return DeferredFaceValue{
+							has_value: true
+							face:      DeferredFace{
+								path:        cached.path
+								face_index:  cached.face_index
+								family_name: cached.family
+								full_name:   cached.fullname
+								variations:  desc.variations.clone()
+							}
+						}
 					}
 				}
 			}
@@ -589,15 +594,116 @@ pub fn (fd &FontconfigDiscovery) discover_fallback(mut collection Collection, de
 	return fd.discover(desc)!
 }
 
+fn fallback_cache_key(desc Descriptor) u64 {
+	mut h := SourceHash{}
+	h.put_u32(desc.codepoint)
+	h.put_bool(desc.bold)
+	h.put_bool(desc.italic)
+	return h.final()
+}
+
+// discover_fallback_cached returns a previously resolved fallback font path
+// from the persistent cache without initializing Fontconfig.
+pub fn (fd &FontconfigDiscovery) discover_fallback_cached(desc Descriptor) ?DeferredFaceValue {
+	if desc.codepoint == 0 || fd.state == unsafe { nil }
+		|| os.getenv('WITTY_DISABLE_FONT_CACHE') == '1' {
+		return none
+	}
+	key := fallback_cache_key(desc)
+	mut state := unsafe { fd.state }
+	state.lock.lock()
+	defer { state.lock.unlock() }
+	if !state.fallback_disk_loaded {
+		state.load_fallback_cache_locked()
+	}
+	cached := state.fallback_cache[key] or { return none }
+	if cached.sig != state.cache_sig || cached.path.len == 0 {
+		return none
+	}
+	st := os.stat(cached.path) or { return none }
+	if i64(st.mtime) != cached.mtime {
+		return none
+	}
+	mut codepoints := map[u32]bool{}
+	codepoints[desc.codepoint] = true
+	return DeferredFaceValue{
+		has_value: true
+		face:      DeferredFace{
+			path:        cached.path
+			face_index:  cached.face_index
+			family_name: cached.family
+			full_name:   cached.fullname
+			codepoints:  codepoints
+			variations:  desc.variations.clone()
+		}
+	}
+}
+
+// record_fallback_cache persists a resolved Fontconfig fallback face for desc.
+pub fn (fd &FontconfigDiscovery) record_fallback_cache(desc Descriptor, face &DeferredFace) {
+	if desc.codepoint == 0 || fd.state == unsafe { nil } || isnil(face.fontconfig_pattern)
+		|| os.getenv('WITTY_DISABLE_FONT_CACHE') == '1' {
+		return
+	}
+	file_val := face.fontconfig_pattern.get(.file, 0) or { return }
+	if file_val !is fontconfig.ValueString {
+		return
+	}
+	path := (file_val as fontconfig.ValueString).value
+	if path.len == 0 || path.contains('\t') || path.contains('\n') {
+		return
+	}
+	st := os.stat(path) or { return }
+	index_val := face.fontconfig_pattern.get(.index, 0) or { fontconfig.ValueInteger{ value: 0 } }
+	face_index := if index_val is fontconfig.ValueInteger { index_val.value } else { i32(0) }
+	fam_val := face.fontconfig_pattern.get(.family, 0) or { fontconfig.ValueString{ value: '' } }
+	family := if fam_val is fontconfig.ValueString {
+		fam_val.value.replace('\t', ' ').replace('\n', ' ')
+	} else {
+		''
+	}
+	full_val := face.fontconfig_pattern.get(.fullname, 0) or {
+		fontconfig.ValueString{ value: family }
+	}
+	fullname := if full_val is fontconfig.ValueString {
+		full_val.value.replace('\t', ' ').replace('\n', ' ')
+	} else {
+		family
+	}
+	key := fallback_cache_key(desc)
+	mut state := unsafe { fd.state }
+	state.lock.lock()
+	state.fallback_cache[key] = CachedPrimaryEntry{
+		sig:        state.cache_sig
+		path:       path
+		face_index: face_index
+		family:     family
+		fullname:   fullname
+		mtime:      i64(st.mtime)
+	}
+	state.save_fallback_cache_locked()
+	state.lock.unlock()
+}
+
+fn file_mtime_or_zero(path string) i64 {
+	if path.len == 0 {
+		return 0
+	}
+	if st := os.stat(path) {
+		return i64(st.mtime)
+	}
+	return 0
+}
+
 fn fontconfig_cache_signature() string {
 	fc_file := os.getenv('FONTCONFIG_FILE')
-	fc_file_mtime := if fc_file.len > 0 && os.exists(fc_file) { os.file_last_mod_unix(fc_file) } else { i64(0) }
-	etc_mtime := if os.exists('/etc/fonts/fonts.conf') { os.file_last_mod_unix('/etc/fonts/fonts.conf') } else { i64(0) }
+	fc_file_mtime := file_mtime_or_zero(fc_file)
+	etc_mtime := file_mtime_or_zero('/etc/fonts/fonts.conf')
 	user_cfg := fontconfig_user_conf_path()
-	user_cfg_mtime := if user_cfg.len > 0 && os.exists(user_cfg) { os.file_last_mod_unix(user_cfg) } else { i64(0) }
-	sys_fonts_mtime := if os.exists('/usr/share/fonts') { os.file_last_mod_unix('/usr/share/fonts') } else { i64(0) }
+	user_cfg_mtime := file_mtime_or_zero(user_cfg)
+	sys_fonts_mtime := file_mtime_or_zero('/usr/share/fonts')
 	user_fonts_dir := os.join_path(os.home_dir(), '.local', 'share', 'fonts')
-	user_fonts_mtime := if os.is_dir(user_fonts_dir) { os.file_last_mod_unix(user_fonts_dir) } else { i64(0) }
+	user_fonts_mtime := file_mtime_or_zero(user_fonts_dir)
 	return '${fc_file}|${fc_file_mtime}|${etc_mtime}|${user_cfg_mtime}|${sys_fonts_mtime}|${user_fonts_mtime}'
 }
 
@@ -608,6 +714,62 @@ fn fontconfig_user_conf_path() string {
 		return ''
 	}
 	return os.join_path(base, 'fontconfig', 'fonts.conf')
+}
+
+fn fontconfig_fallback_cache_path() string {
+	xdg := os.getenv('XDG_CACHE_HOME')
+	base := if xdg.len > 0 { xdg } else { os.join_path(os.home_dir(), '.cache') }
+	if base.len == 0 {
+		return ''
+	}
+	return os.join_path(base, 'witty', 'fontconfig-fallback-v1.tsv')
+}
+
+fn (mut state FontconfigDiscoveryState) load_fallback_cache_locked() {
+	state.fallback_disk_loaded = true
+	path := fontconfig_fallback_cache_path()
+	if path.len == 0 || !os.is_file(path) {
+		return
+	}
+	content := os.read_file(path) or { return }
+	for line in content.split_into_lines() {
+		if line.len == 0 {
+			continue
+		}
+		parts := line.split('\t')
+		if parts.len != 7 {
+			continue
+		}
+		key := parts[0].u64()
+		if key == 0 {
+			continue
+		}
+		state.fallback_cache[key] = CachedPrimaryEntry{
+			sig:        parts[1]
+			path:       parts[2]
+			face_index: i32(parts[3].int())
+			mtime:      parts[4].i64()
+			family:     parts[5]
+			fullname:   parts[6]
+		}
+	}
+}
+
+fn (state &FontconfigDiscoveryState) save_fallback_cache_locked() {
+	path := fontconfig_fallback_cache_path()
+	if path.len == 0 {
+		return
+	}
+	dir := os.dir(path)
+	os.mkdir_all(dir) or { return }
+	mut lines := []string{cap: state.fallback_cache.len}
+	for key, entry in state.fallback_cache {
+		if entry.path.len == 0 {
+			continue
+		}
+		lines << '${key}\t${entry.sig}\t${entry.path}\t${entry.face_index}\t${entry.mtime}\t${entry.family}\t${entry.fullname}'
+	}
+	os.write_file(path, lines.join('\n') + '\n') or {}
 }
 
 fn fontconfig_primary_cache_path() string {

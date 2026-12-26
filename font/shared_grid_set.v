@@ -220,14 +220,21 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 	// Our built-in font will be used as a backup. If no configured regular
 	// face exists yet, load the embedded regular face eagerly so grid metrics
 	// can be computed; defer the remaining fallback faces until first miss.
-	if c.regular_faces.len == 0 {
+	used_embedded_primary := c.regular_faces.len == 0
+	embedded_text_adjustment := if used_embedded_primary {
+		SizeAdjustment.none_
+	} else {
+		default_fallback_adjustment
+	}
+	if used_embedded_primary {
 		_ = c.add(Face.init_mem(self.font_lib, embedded_variable, load_options.face_options())!, AddOptions{
 			style:           .regular
 			fallback:        true
-			size_adjustment: default_fallback_adjustment
+			size_adjustment: .none_
 		})!
 	} else {
 		c.add_pending_embedded(PendingEmbeddedFace{
+			kind: .text_style
 			data: embedded_variable
 			opts: AddOptions{
 				style:           .regular
@@ -239,6 +246,7 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 
 	// Bold variant with weight=700
 	c.add_pending_embedded(PendingEmbeddedFace{
+		kind:       .text_style
 		data:       embedded_variable
 		variations: [
 			Variation{
@@ -251,22 +259,24 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 		opts: AddOptions{
 			style:           .bold
 			fallback:        true
-			size_adjustment: default_fallback_adjustment
+			size_adjustment: embedded_text_adjustment
 		}
 	})
 
 	// Italic variant
 	c.add_pending_embedded(PendingEmbeddedFace{
+		kind: .text_style
 		data: embedded_variable_italic
 		opts: AddOptions{
 			style:           .italic
 			fallback:        true
-			size_adjustment: default_fallback_adjustment
+			size_adjustment: embedded_text_adjustment
 		}
 	})
 
 	// Bold-italic variant with weight=700
 	c.add_pending_embedded(PendingEmbeddedFace{
+		kind:       .text_style
 		data:       embedded_variable_italic
 		variations: [
 			Variation{
@@ -279,12 +289,13 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 		opts: AddOptions{
 			style:           .bold_italic
 			fallback:        true
-			size_adjustment: default_fallback_adjustment
+			size_adjustment: embedded_text_adjustment
 		}
 	})
 
 	// Nerd-font symbols fallback.
 	c.add_pending_embedded(PendingEmbeddedFace{
+		kind: .symbols
 		data: embedded_symbols_nerd_font
 		opts: AddOptions{
 			style:    .regular
@@ -320,6 +331,7 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 	}
 	if add_embedded_emoji {
 		c.add_pending_embedded(PendingEmbeddedFace{
+			kind: .emoji_color
 			data: embedded_emoji
 			opts: AddOptions{
 				style:           .regular
@@ -328,6 +340,7 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 			}
 		})
 		c.add_pending_embedded(PendingEmbeddedFace{
+			kind: .emoji_text
 			data: embedded_emoji_text
 			opts: AddOptions{
 				style:           .regular
@@ -358,13 +371,8 @@ fn add_discovered_face(mut collection Collection, disco &Discover, desc Descript
 		return false
 	}
 	mut deferred := value.face
-	mut name_buf := []u8{len: 256}
-	name := deferred.name(mut name_buf) or {
-		deferred.deinit()
-		return err
-	}
-	log.info('font ${opts.style}: ${name}')
 	if isnil(deferred.fontconfig_pattern) && isnil(deferred.coretext.ct_font) && deferred.path.len > 0 {
+		log.info('font ${opts.style}: ${deferred.full_name}')
 		if lo := collection.load_options {
 			if face := deferred.load(lo.library, lo.face_options()) {
 				collection.add(face, opts) or {
@@ -391,6 +399,12 @@ fn add_discovered_face(mut collection Collection, disco &Discover, desc Descript
 		}
 		return true
 	}
+	mut name_buf := []u8{len: 256}
+	name := deferred.name(mut name_buf) or {
+		deferred.deinit()
+		return err
+	}
+	log.info('font ${opts.style}: ${name}')
 	collection.add_deferred(deferred, opts) or {
 		deferred.deinit()
 		return err

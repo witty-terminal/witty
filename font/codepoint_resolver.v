@@ -305,10 +305,10 @@ pub fn (mut self CodepointResolver) get_index(cp u32, style Style, p ?Presentati
 		return value
 	}
 
-	// Lazily materialize embedded fallback faces on the first glyph miss
-	// before falling back across styles or scanning system font catalogs.
+	// Lazily materialize only the embedded fallback faces relevant to this
+	// miss before falling back across styles or scanning system font catalogs.
 	if self.collection.has_pending_embedded() {
-		self.collection.ensure_embedded_fallbacks() or {
+		self.collection.ensure_embedded_fallbacks_for(cp, style, p_mode) or {
 			log.warn('embedded fallback initialization failed err=${err}')
 		}
 		if value := self.collection.get_index(cp, style, p_mode) {
@@ -336,6 +336,30 @@ pub fn (mut self CodepointResolver) get_index(cp u32, style Style, p ?Presentati
 				italic: style == .italic || style == .bold_italic
 				monospace: false
 			}
+			if cached_fb := self.discover.discover_fallback_cached(desc) {
+				if cached_fb.has_value {
+					mut cached_deferred := cached_fb.face
+					if face := cached_deferred.load(load_opts.library, load_opts.face_options()) {
+						entry_check := Entry{
+							face:     EntryFace(face)
+							fallback: true
+						}
+						if entry_check.has_codepoint(cp, p_mode) {
+							if idx := self.collection.add(face, AddOptions{
+								style:           style
+								fallback:        true
+								size_adjustment: default_fallback_adjustment
+							}) {
+								cached_deferred.deinit()
+								return idx
+							}
+						}
+						mut owned_face := face
+						owned_face.deinit()
+					}
+					cached_deferred.deinit()
+				}
+			}
 			if mut it := self.discover.discover_fallback(mut self.collection, desc) {
 				defer { it.deinit() }
 				for {
@@ -358,6 +382,7 @@ pub fn (mut self CodepointResolver) get_index(cp u32, style Style, p ?Presentati
 					mut name_buf := []u8{len: 256}
 					name := deferred.name(mut name_buf) or { '<error>' }
 					log.info('found codepoint 0x${cp:X} in fallback face=${name}')
+					self.discover.record_fallback_cache(desc, &deferred)
 					idx := self.collection.add_deferred(deferred, AddOptions{
 						style: style
 						fallback: true

@@ -327,4 +327,26 @@ fn test_fontconfig_lazy_init_and_fast_path_equivalence() {
 	full_path := (full_face.fontconfig_pattern.get(.file, 0)! as fontconfig.ValueString).value
 	assert fc.state.fonts_loaded
 	assert first_path == full_path
+
+	// Fallback cache lookup / persistence for codepoint discovery.
+	fb_desc := Descriptor{
+		codepoint: 0x0041
+		size:      12
+	}
+	mut fb_it := fc.discover(fb_desc)!
+	defer { fb_it.deinit() }
+	fb_val := fb_it.next()!
+	assert fb_val.has_value
+	mut fb_face := fb_val.face
+	defer { fb_face.deinit() }
+	fc.record_fallback_cache(fb_desc, &fb_face)
+	if os.getenv('WITTY_DISABLE_FONT_CACHE') != '1' {
+		cached_fb := fc.discover_fallback_cached(fb_desc) or {
+			assert false, 'expected persistent fallback cache hit'
+			return
+		}
+		assert cached_fb.has_value
+		assert cached_fb.face.path.len > 0
+		assert cached_fb.face.codepoints[0x0041]
+	}
 }

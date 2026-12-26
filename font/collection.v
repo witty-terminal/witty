@@ -760,11 +760,19 @@ pub fn (s FontSyntheticStyle) format_entry() string {
 // Collection
 // ============================================================
 
+pub enum PendingEmbeddedKind as u8 {
+	text_style
+	symbols
+	emoji_color
+	emoji_text
+}
+
 // PendingEmbeddedFace defers memory-face initialization and metrics
 // extraction for built-in fallback fonts until a lookup misses the
 // configured primary font faces.
 pub struct PendingEmbeddedFace {
 pub:
+	kind       PendingEmbeddedKind = .text_style
 	data       []u8
 	variations []Variation
 	opts       AddOptions
@@ -921,12 +929,91 @@ pub fn (mut self Collection) ensure_embedded_fallbacks() ! {
 	pending := self.pending_embedded.clone()
 	self.pending_embedded.clear()
 	for item in pending {
-		face := Face.init_mem(lo.library, item.data, lo.face_options())!
-		idx := self.add(face, item.opts)!
-		if item.variations.len > 0 {
-			mut loaded := self.get_face(idx)!
-			loaded.set_variations(item.variations, lo.face_options())!
+		self.materialize_pending_embedded(item, lo)!
+	}
+}
+
+fn (mut self Collection) materialize_pending_embedded(item PendingEmbeddedFace, lo LoadOptions) ! {
+	face := Face.init_mem(lo.library, item.data, lo.face_options())!
+	idx := self.add(face, item.opts)!
+	if item.variations.len > 0 {
+		mut loaded := self.get_face(idx)!
+		loaded.set_variations(item.variations, lo.face_options())!
+	}
+}
+
+fn (mut self Collection) materialize_pending_kind(kind PendingEmbeddedKind, style ?Style) !bool {
+	if self.pending_embedded.len == 0 {
+		return false
+	}
+	lo := self.load_options or {
+		return error('deferred loading unavailable')
+	}
+	mut remaining := []PendingEmbeddedFace{cap: self.pending_embedded.len}
+	mut loaded_any := false
+	for item in self.pending_embedded {
+		style_match := if s := style { item.opts.style == s } else { true }
+		if item.kind == kind && style_match {
+			self.materialize_pending_embedded(item, lo)!
+			loaded_any = true
+		} else {
+			remaining << item
 		}
+	}
+	self.pending_embedded = remaining
+	return loaded_any
+}
+
+fn is_low_emoji_candidate(cp u32) bool {
+	return cp == 0x00a9 || cp == 0x00ae || cp == 0x0023 || cp == 0x002a
+		|| (cp >= 0x0030 && cp <= 0x0039)
+}
+
+// ensure_embedded_fallbacks_for lazily materializes only the embedded fallback
+// faces relevant to the missed (cp, style, p_mode) lookup so normal ASCII,
+// bold, and italic terminal text never pays to parse multi-megabyte emoji or
+// symbol fonts.
+pub fn (mut self Collection) ensure_embedded_fallbacks_for(cp u32, style Style, p_mode PresentationMode) ! {
+	if self.pending_embedded.len == 0 {
+		return
+	}
+	if self.materialize_pending_kind(.text_style, style)! {
+		if self.get_index(cp, style, p_mode) != none {
+			return
+		}
+	}
+	if style != .regular {
+		return
+	}
+	wants_text := match p_mode {
+		PresentationModeAny { true }
+		PresentationModeDefault { p_mode.presentation == .text }
+		PresentationModeExplicit { p_mode.presentation == .text }
+	}
+	wants_emoji := match p_mode {
+		PresentationModeAny { true }
+		PresentationModeDefault { p_mode.presentation == .emoji }
+		PresentationModeExplicit { p_mode.presentation == .emoji }
+	}
+	if cp < 0x2000 && !is_low_emoji_candidate(cp) {
+		return
+	}
+	if wants_text && cp >= 0x2000 {
+		if self.materialize_pending_kind(.symbols, none)! {
+			if self.get_index(cp, style, p_mode) != none {
+				return
+			}
+		}
+	}
+	if wants_emoji {
+		if self.materialize_pending_kind(.emoji_color, none)! {
+			if self.get_index(cp, style, p_mode) != none {
+				return
+			}
+		}
+	}
+	if wants_text {
+		_ = self.materialize_pending_kind(.emoji_text, none)!
 	}
 }
 

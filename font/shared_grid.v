@@ -29,8 +29,8 @@ import tripwire
 // SharedGrid
 // ============================================================
 
-const codepoint_l1_size = 1024
-const glyph_l1_size = 2048
+const codepoint_l1_size = 512
+const glyph_l1_size = 512
 
 struct CodepointL1Entry {
 	valid bool
@@ -40,10 +40,9 @@ struct CodepointL1Entry {
 }
 
 struct GlyphL1Entry {
-	valid bool
-	hash  u64
-	key   GlyphKey
-	value RenderResult
+	valid      bool
+	packed_key u64
+	value      RenderResult
 }
 
 // SharedGrid is a font grid shared across surfaces. It contains
@@ -52,8 +51,8 @@ struct GlyphL1Entry {
 pub struct SharedGrid {
 pub mut:
 	// Direct-mapped L1 caches avoid V map hashing on repeated ASCII/glyph hits.
-	cp_l1    [1024]CodepointL1Entry
-	glyph_l1 [2048]GlyphL1Entry
+	cp_l1    [512]CodepointL1Entry
+	glyph_l1 [512]GlyphL1Entry
 
 	// Cache for codepoints to font indexes in a group. V maps cannot use this
 	// struct key directly, so each source hash points to a collision-safe bucket.
@@ -352,6 +351,7 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 		glyph: glyph_index
 		opts:  opts
 	}
+	packed := key.packed_key()
 	h := key.hash_key()
 
 	// Fast path: the L1 or L2 cache has the value. This is almost always true
@@ -359,7 +359,7 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 	l1_idx := int(h & u64(glyph_l1_size - 1))
 	self.lock.rlock()
 	l1 := self.glyph_l1[l1_idx]
-	if l1.valid && l1.hash == h && glyph_key_equal(l1.key, key) {
+	if l1.valid && l1.packed_key == packed {
 		self.lock.runlock()
 		return l1.value
 	}
@@ -376,10 +376,9 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 	// Check again in case another thread beat us to it.
 	if value := glyph_cache_get(self.glyphs, h, key) {
 		self.glyph_l1[l1_idx] = GlyphL1Entry{
-			valid: true
-			hash:  h
-			key:   key
-			value: value
+			valid:      true
+			packed_key: packed
+			value:      value
 		}
 		return value
 	}
@@ -433,10 +432,9 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 	}
 	glyph_cache_put(mut self.glyphs, h, key, result)
 	self.glyph_l1[l1_idx] = GlyphL1Entry{
-		valid: true
-		hash:  h
-		key:   key
-		value: result
+		valid:      true
+		packed_key: packed
+		value:      result
 	}
 
 	return result
