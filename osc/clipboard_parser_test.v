@@ -1,6 +1,5 @@
 module osc
 
-import lib_allocator
 import security
 
 fn test_osc52_get_set_clipboard() {
@@ -80,21 +79,21 @@ fn test_osc52_rejects_payload_exceeding_security_limit() {
 	for ch in '52;c;'.bytes() {
 		p.next(ch)
 	}
-	// Feed right up to max_osc_clipboard_bytes; feeding one more byte must invalidate.
-	// Jump buffer length near the cap via write_to_allocating boundary simulation.
 	assert p.writer == .allocating
-	// Allocate a buffer at max_osc_clipboard_bytes - 1 to avoid 2M byte-by-byte loop overhead.
-	cap := security.max_osc_clipboard_bytes
-	raw := p.allocator.remap_bytes(p.allocated_buffer, p.allocated_capacity, 0, cap, 0)
-	assert !isnil(raw)
-	p.allocated_buffer = raw
-	p.allocated_capacity = cap
-	unsafe {
-		(&u8(p.allocated_buffer))[0] = `c`
-		(&u8(p.allocated_buffer))[1] = `;`
+	// Buffer currently holds "c;" (2 bytes); fill up to max_osc_clipboard_bytes - 1
+	// so finish_zero_terminated() fits at the exact cap, then verify overflow fails.
+	limit := int(security.max_osc_clipboard_bytes)
+	for _ in 0 .. limit - 3 {
+		p.next(`a`)
 	}
-	p.buf = lib_allocator.borrowed_array[u8](p.allocated_buffer, int(cap), int(cap))
-	// Next byte exceeds security.max_osc_clipboard_bytes (length + 1 > cap).
+	assert p.state == .s_52
+	assert p.buf.len == limit - 1
+
+	// Next byte brings buffer to exact limit, leaving no room for the NUL sentinel
+	// in finish_zero_terminated(), and any byte past limit fails immediately in write_byte.
+	p.next(`a`)
+	assert p.state == .s_52
+	assert p.buf.len == limit
 	p.next(`a`)
 	assert p.state == .invalid
 	assert p.end(none) == none
