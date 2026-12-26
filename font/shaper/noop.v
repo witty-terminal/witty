@@ -39,8 +39,10 @@ fn (mut self NoopRunState) reset() {
 pub fn NoopShaper.init(opts font.ShaperOptions) !NoopShaper {
 	_ = opts
 	return NoopShaper{
-		cell_buf: []font.ShapeCell{}
-		run_state: NoopRunState{}
+		cell_buf:  []font.ShapeCell{cap: 256}
+		run_state: NoopRunState{
+			codepoints: []NoopCodepoint{cap: 256}
+		}
 	}
 }
 

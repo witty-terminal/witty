@@ -29,11 +29,32 @@ import tripwire
 // SharedGrid
 // ============================================================
 
+const codepoint_l1_size = 1024
+const glyph_l1_size = 2048
+
+struct CodepointL1Entry {
+	valid bool
+	hash  u64
+	key   CodepointKey
+	value CodepointValue
+}
+
+struct GlyphL1Entry {
+	valid bool
+	hash  u64
+	key   GlyphKey
+	value RenderResult
+}
+
 // SharedGrid is a font grid shared across surfaces. It contains
 // the font atlas textures, glyph caches, and metrics, protected by a lock.
 @[heap]
 pub struct SharedGrid {
 pub mut:
+	// Direct-mapped L1 caches avoid V map hashing on repeated ASCII/glyph hits.
+	cp_l1    [1024]CodepointL1Entry
+	glyph_l1 [2048]GlyphL1Entry
+
 	// Cache for codepoints to font indexes in a group. V maps cannot use this
 	// struct key directly, so each source hash points to a collision-safe bucket.
 	codepoints map[u64][]CodepointCacheEntry
@@ -199,9 +220,15 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 	}
 	h := key.hash_key()
 
-	// Fast path: the cache has the value. This is almost always true and
-	// only requires a read lock.
+	// Fast path: the L1 or L2 cache has the value. This is almost always true
+	// and only requires a read lock.
+	l1_idx := int(h & u64(codepoint_l1_size - 1))
 	self.lock.rlock()
+	l1 := self.cp_l1[l1_idx]
+	if l1.valid && l1.hash == h && codepoint_key_equal(l1.key, key) {
+		self.lock.runlock()
+		return l1.value
+	}
 	if value := codepoint_cache_get(self.codepoints, h, key) {
 		self.lock.runlock()
 		return value
@@ -215,6 +242,12 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 	// Another thread may have filled the cache while we waited for the write
 	// lock, so check again before performing discovery or loading a face.
 	if value := codepoint_cache_get(self.codepoints, h, key) {
+		self.cp_l1[l1_idx] = CodepointL1Entry{
+			valid: true
+			hash:  h
+			key:   key
+			value: value
+		}
 		return value
 	}
 
@@ -227,6 +260,12 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 			index:     idx
 		}
 		codepoint_cache_put(mut self.codepoints, h, key, result)
+		self.cp_l1[l1_idx] = CodepointL1Entry{
+			valid: true
+			hash:  h
+			key:   key
+			value: result
+		}
 
 		// If the font is a sprite font then we don't need to preload
 		// because getFace doesn't work with special fonts.
@@ -236,6 +275,7 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 			// the caching we did.
 			self.resolver.collection.get_face(idx) or {
 				codepoint_cache_delete(mut self.codepoints, h, key)
+				self.cp_l1[l1_idx] = CodepointL1Entry{}
 				return err
 			}
 		}
@@ -248,6 +288,12 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 		has_value: false
 	}
 	codepoint_cache_put(mut self.codepoints, h, key, result)
+	self.cp_l1[l1_idx] = CodepointL1Entry{
+		valid: true
+		hash:  h
+		key:   key
+		value: result
+	}
 	return result
 }
 
@@ -308,9 +354,15 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 	}
 	h := key.hash_key()
 
-	// Fast path: the cache has the value. This is almost always true and
-	// only requires a read lock.
+	// Fast path: the L1 or L2 cache has the value. This is almost always true
+	// and only requires a read lock.
+	l1_idx := int(h & u64(glyph_l1_size - 1))
 	self.lock.rlock()
+	l1 := self.glyph_l1[l1_idx]
+	if l1.valid && l1.hash == h && glyph_key_equal(l1.key, key) {
+		self.lock.runlock()
+		return l1.value
+	}
 	if value := glyph_cache_get(self.glyphs, h, key) {
 		self.lock.runlock()
 		return value
@@ -323,6 +375,12 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 
 	// Check again in case another thread beat us to it.
 	if value := glyph_cache_get(self.glyphs, h, key) {
+		self.glyph_l1[l1_idx] = GlyphL1Entry{
+			valid: true
+			hash:  h
+			key:   key
+			value: value
+		}
 		return value
 	}
 
@@ -374,6 +432,12 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 		presentation: p
 	}
 	glyph_cache_put(mut self.glyphs, h, key, result)
+	self.glyph_l1[l1_idx] = GlyphL1Entry{
+		valid: true
+		hash:  h
+		key:   key
+		value: result
+	}
 
 	return result
 }
@@ -411,10 +475,8 @@ fn codepoint_key_equal(a CodepointKey, b CodepointKey) bool {
 }
 
 fn codepoint_cache_get(cache map[u64][]CodepointCacheEntry, hash u64, key CodepointKey) ?CodepointValue {
-	if hash !in cache {
-		return none
-	}
-	for entry in cache[hash] {
+	bucket := cache[hash] or { return none }
+	for entry in bucket {
 		if codepoint_key_equal(entry.key, key) {
 			return entry.value
 		}
@@ -521,10 +583,8 @@ fn glyph_key_equal(a GlyphKey, b GlyphKey) bool {
 }
 
 fn glyph_cache_get(cache map[u64][]GlyphCacheEntry, hash u64, key GlyphKey) ?RenderResult {
-	if hash !in cache {
-		return none
-	}
-	for entry in cache[hash] {
+	bucket := cache[hash] or { return none }
+	for entry in bucket {
 		if glyph_key_equal(entry.key, key) {
 			return entry.value
 		}

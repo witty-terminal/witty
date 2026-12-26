@@ -217,60 +217,82 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 	// the configured styles.
 	c.complete_styles(config.font_synthetic_style)!
 
-	// Our built-in font will be used as a backup
-	_ = c.add(Face.init_mem(self.font_lib, embedded_variable, load_options.face_options())!, AddOptions{
-		style:           .regular
-		fallback:        true
-		size_adjustment: default_fallback_adjustment
-	})!
+	// Our built-in font will be used as a backup. If no configured regular
+	// face exists yet, load the embedded regular face eagerly so grid metrics
+	// can be computed; defer the remaining fallback faces until first miss.
+	if c.regular_faces.len == 0 {
+		_ = c.add(Face.init_mem(self.font_lib, embedded_variable, load_options.face_options())!, AddOptions{
+			style:           .regular
+			fallback:        true
+			size_adjustment: default_fallback_adjustment
+		})!
+	} else {
+		c.add_pending_embedded(PendingEmbeddedFace{
+			data: embedded_variable
+			opts: AddOptions{
+				style:           .regular
+				fallback:        true
+				size_adjustment: default_fallback_adjustment
+			}
+		})
+	}
 
 	// Bold variant with weight=700
-	bold_idx := c.add(Face.init_mem(self.font_lib, embedded_variable, load_options.face_options())!, AddOptions{
-		style:           .bold
-		fallback:        true
-		size_adjustment: default_fallback_adjustment
-	})!
-	mut bold_face := c.get_face(bold_idx)!
-	bold_face.set_variations([
-		Variation{
-			id:    VariationId{
-				value: u32(`w`) << 24 | u32(`g`) << 16 | u32(`h`) << 8 | u32(`t`)
-			}
-			value: 700
-		},
-	], load_options.face_options())!
+	c.add_pending_embedded(PendingEmbeddedFace{
+		data:       embedded_variable
+		variations: [
+			Variation{
+				id:    VariationId{
+					value: u32(`w`) << 24 | u32(`g`) << 16 | u32(`h`) << 8 | u32(`t`)
+				}
+				value: 700
+			},
+		]
+		opts: AddOptions{
+			style:           .bold
+			fallback:        true
+			size_adjustment: default_fallback_adjustment
+		}
+	})
 
 	// Italic variant
-	_ = c.add(Face.init_mem(self.font_lib, embedded_variable_italic, load_options.face_options())!, AddOptions{
-		style:           .italic
-		fallback:        true
-		size_adjustment: default_fallback_adjustment
-	})!
+	c.add_pending_embedded(PendingEmbeddedFace{
+		data: embedded_variable_italic
+		opts: AddOptions{
+			style:           .italic
+			fallback:        true
+			size_adjustment: default_fallback_adjustment
+		}
+	})
 
 	// Bold-italic variant with weight=700
-	bold_italic_idx := c.add(Face.init_mem(self.font_lib, embedded_variable_italic,
-		load_options.face_options())!, AddOptions{
-		style:           .bold_italic
-		fallback:        true
-		size_adjustment: default_fallback_adjustment
-	})!
-	mut bold_italic_face := c.get_face(bold_italic_idx)!
-	bold_italic_face.set_variations([
-		Variation{
-			id:    VariationId{
-				value: u32(`w`) << 24 | u32(`g`) << 16 | u32(`h`) << 8 | u32(`t`)
-			}
-			value: 700
-		},
-	], load_options.face_options())!
+	c.add_pending_embedded(PendingEmbeddedFace{
+		data:       embedded_variable_italic
+		variations: [
+			Variation{
+				id:    VariationId{
+					value: u32(`w`) << 24 | u32(`g`) << 16 | u32(`h`) << 8 | u32(`t`)
+				}
+				value: 700
+			},
+		]
+		opts: AddOptions{
+			style:           .bold_italic
+			fallback:        true
+			size_adjustment: default_fallback_adjustment
+		}
+	})
 
 	// Nerd-font symbols fallback.
-	_ = c.add(Face.init_mem(self.font_lib, embedded_symbols_nerd_font, load_options.face_options())!, AddOptions{
-		style:    .regular
-		fallback: true
-		// No size adjustment for the symbols font.
-		size_adjustment: .none_
-	})!
+	c.add_pending_embedded(PendingEmbeddedFace{
+		data: embedded_symbols_nerd_font
+		opts: AddOptions{
+			style:    .regular
+			fallback: true
+			// No size adjustment for the symbols font.
+			size_adjustment: .none_
+		}
+	})
 
 	// Prefer the platform emoji face on macOS. Other targets use the
 	// bundled color and text emoji faces.
@@ -279,12 +301,10 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 		if self.font_lib.backend.has_coretext() || self.font_lib.backend.has_fontconfig() {
 			add_embedded_emoji = false
 			mut disco := self.discover()!
-			mut emoji_it := disco.discover(Descriptor{
+			emoji_value := disco.discover_first(Descriptor{
 				family: 'Apple Color Emoji'
 				size:   size.points
 			})!
-			defer { emoji_it.deinit() }
-			emoji_value := emoji_it.next()!
 			if emoji_value.has_value {
 				mut deferred := emoji_value.face
 				c.add_deferred(deferred, AddOptions{
@@ -299,16 +319,22 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 		}
 	}
 	if add_embedded_emoji {
-		_ = c.add(Face.init_mem(self.font_lib, embedded_emoji, load_options.face_options())!, AddOptions{
-			style:           .regular
-			fallback:        true
-			size_adjustment: .none_
-		})!
-		_ = c.add(Face.init_mem(self.font_lib, embedded_emoji_text, load_options.face_options())!, AddOptions{
-			style:           .regular
-			fallback:        true
-			size_adjustment: .none_
-		})!
+		c.add_pending_embedded(PendingEmbeddedFace{
+			data: embedded_emoji
+			opts: AddOptions{
+				style:           .regular
+				fallback:        true
+				size_adjustment: .none_
+			}
+		})
+		c.add_pending_embedded(PendingEmbeddedFace{
+			data: embedded_emoji_text
+			opts: AddOptions{
+				style:           .regular
+				fallback:        true
+				size_adjustment: .none_
+			}
+		})
 	}
 	complete = true
 	return c
@@ -327,9 +353,7 @@ fn (mut self SharedGridSet) discover() !&Discover {
 // Add the first discovery result as a deferred face. Ownership transfers to
 // the collection on success and remains local on error.
 fn add_discovered_face(mut collection Collection, disco &Discover, desc Descriptor, opts AddOptions) !bool {
-	mut it := disco.discover(desc)!
-	defer { it.deinit() }
-	value := it.next()!
+	value := disco.discover_first(desc)!
 	if !value.has_value {
 		return false
 	}
@@ -340,6 +364,33 @@ fn add_discovered_face(mut collection Collection, disco &Discover, desc Descript
 		return err
 	}
 	log.info('font ${opts.style}: ${name}')
+	if isnil(deferred.fontconfig_pattern) && isnil(deferred.coretext.ct_font) && deferred.path.len > 0 {
+		if lo := collection.load_options {
+			if face := deferred.load(lo.library, lo.face_options()) {
+				collection.add(face, opts) or {
+					mut f := face
+					f.deinit()
+					deferred.deinit()
+					return err
+				}
+				deferred.deinit()
+				return true
+			}
+		}
+		deferred.deinit()
+		mut it := disco.discover(desc)!
+		defer { it.deinit() }
+		fallback_value := it.next()!
+		if !fallback_value.has_value {
+			return false
+		}
+		mut fb_deferred := fallback_value.face
+		collection.add_deferred(fb_deferred, opts) or {
+			fb_deferred.deinit()
+			return err
+		}
+		return true
+	}
 	collection.add_deferred(deferred, opts) or {
 		deferred.deinit()
 		return err

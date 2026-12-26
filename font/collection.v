@@ -760,6 +760,16 @@ pub fn (s FontSyntheticStyle) format_entry() string {
 // Collection
 // ============================================================
 
+// PendingEmbeddedFace defers memory-face initialization and metrics
+// extraction for built-in fallback fonts until a lookup misses the
+// configured primary font faces.
+pub struct PendingEmbeddedFace {
+pub:
+	data       []u8
+	variations []Variation
+	opts       AddOptions
+}
+
 // Collection is a list of faces of different styles, ordered by priority.
 pub struct Collection {
 pub mut:
@@ -768,6 +778,8 @@ pub mut:
 	bold_faces        []&EntryOrAlias
 	italic_faces      []&EntryOrAlias
 	bold_italic_faces []&EntryOrAlias
+	// Deferred embedded fallback faces materialized on first fallback lookup.
+	pending_embedded []PendingEmbeddedFace
 	// The metric modifiers to use for this collection.
 	// Call update_metrics() to recompute after making changes.
 	metric_modifiers MetricsModifierSet
@@ -807,6 +819,7 @@ pub fn (mut self Collection) deinit() {
 	self.bold_faces = []
 	self.italic_faces = []
 	self.bold_italic_faces = []
+	self.pending_embedded = []
 
 	if mut lo := self.load_options {
 		lo.deinit()
@@ -856,8 +869,13 @@ pub fn (mut self Collection) add(face Face, opts AddOptions) !Index {
 
 	mut owned_face := face
 
-	// Scale factor to adjust the size of the added face.
-	scale_factor := self.scale_factor(owned_face.get_metrics(), opts.size_adjustment)
+	// Scale factor to adjust the size of the added face. Skip expensive
+	// glyph-by-glyph metrics measurement when no size adjustment is requested.
+	scale_factor := if opts.size_adjustment == .none_ {
+		1.0
+	} else {
+		self.scale_factor(owned_face.get_metrics(), opts.size_adjustment)
+	}
 
 	// If we have load options, we update the size to ensure
 	// it matches and is normalized to the primary if possible.
@@ -878,6 +896,38 @@ pub fn (mut self Collection) add(face Face, opts AddOptions) !Index {
 	}))
 
 	return Index.init(opts.style, u16(count))
+}
+
+// add_pending_embedded queues an embedded fallback face to be materialized
+// lazily on the first glyph lookup that misses configured faces.
+pub fn (mut self Collection) add_pending_embedded(pending PendingEmbeddedFace) {
+	self.pending_embedded << pending
+}
+
+// has_pending_embedded returns true if any embedded fallback faces have not
+// yet been materialized.
+pub fn (self &Collection) has_pending_embedded() bool {
+	return self.pending_embedded.len > 0
+}
+
+// ensure_embedded_fallbacks materializes any queued embedded fallback faces.
+pub fn (mut self Collection) ensure_embedded_fallbacks() ! {
+	if self.pending_embedded.len == 0 {
+		return
+	}
+	lo := self.load_options or {
+		return error('deferred loading unavailable')
+	}
+	pending := self.pending_embedded.clone()
+	self.pending_embedded.clear()
+	for item in pending {
+		face := Face.init_mem(lo.library, item.data, lo.face_options())!
+		idx := self.add(face, item.opts)!
+		if item.variations.len > 0 {
+			mut loaded := self.get_face(idx)!
+			loaded.set_variations(item.variations, lo.face_options())!
+		}
+	}
 }
 
 // add_deferred adds a deferred face to the collection.

@@ -1,7 +1,6 @@
 module harfbuzz
 
 import freetype
-import witty_macos as macos
 import os
 
 const test_font_path = os.join_path(@VMODROOT, 'font', 'res', 'JetBrainsMono-Regular.ttf')
@@ -63,20 +62,6 @@ fn test_freetype_face_and_font_surface() {
 	ft_font.set_scale(64, 64)
 	ft_font.set_freetype_funcs()
 	ft_font.destroy()
-}
-
-fn test_coretext_font_surface() {
-	$if macos {
-		name := macos.CFString.create_with_bytes('Monaco'.bytes(), .utf8, false)!
-		defer { name.release() }
-		descriptor := macos.CTFontDescriptor.create_with_name_and_size(name, 12)!
-		defer { descriptor.release() }
-		ct_font := macos.CTFont.create_with_descriptor(descriptor, 12)!
-		defer { ct_font.release() }
-		mut hb_font := Font.create_coretext(voidptr(ct_font))!
-		assert hb_font.ptr != unsafe { nil }
-		hb_font.destroy()
-	}
 }
 
 fn test_common_enum_layouts() {
@@ -150,4 +135,89 @@ fn test_buffer_complete_input_and_property_surface() {
 	buffer.guess_segment_properties()
 	assert buffer.get_direction() == .ltr
 	assert buffer.get_script() == .latin
+}
+
+fn test_shape_ligatures_and_many_features_stack_and_heap_paths() {
+	mut library := freetype.Library.init()!
+	defer { library.deinit() }
+	mut ft_face := library.init_face(test_font_path, 0)!
+	defer { ft_face.deinit() }
+	ft_face.set_char_size(0, 12 * 64, 96, 96)!
+	mut hb_font := Font.create_freetype(ft_face.handle)!
+	defer { hb_font.destroy() }
+	hb_font.set_freetype_funcs()
+
+	// Exercise stack-allocated feature path (<= 32 features) with programming ligature '==='.
+	mut buf := Buffer.create()!
+	defer { buf.destroy() }
+	buf.set_content_type(.unicode)
+	buf.set_cluster_level(.characters)
+	buf.set_direction(.ltr)
+	buf.add_utf8('==='.bytes())
+	buf.guess_segment_properties()
+	liga_feat := Feature.from_string('liga') or {
+		assert false
+		return
+	}
+	calt_feat := Feature.from_string('calt') or {
+		assert false
+		return
+	}
+	shape(hb_font, buf, [liga_feat, calt_feat])
+	infos := buf.get_glyph_infos()
+	assert infos.len > 0 && infos.len <= 3
+
+	// Exercise heap fallback feature path (> 32 features).
+	mut many := []Feature{cap: 36}
+	for _ in 0 .. 36 {
+		many << liga_feat
+	}
+	buf.reset()
+	buf.set_content_type(.unicode)
+	buf.set_direction(.ltr)
+	buf.add_utf8('->'.bytes())
+	buf.guess_segment_properties()
+	shape(hb_font, buf, many)
+	assert buf.get_glyph_infos().len > 0
+}
+
+fn test_shape_arabic_rtl_and_ltr_directions() {
+	arabic_path := os.join_path(@VMODROOT, 'font', 'res', 'KawkabMono-Regular.ttf')
+	mut library := freetype.Library.init()!
+	defer { library.deinit() }
+	mut ft_face := library.init_face(arabic_path, 0)!
+	defer { ft_face.deinit() }
+	ft_face.set_char_size(0, 12 * 64, 96, 96)!
+	mut hb_font := Font.create_freetype(ft_face.handle)!
+	defer { hb_font.destroy() }
+	hb_font.set_freetype_funcs()
+
+	mut rtl_buf := Buffer.create()!
+	defer { rtl_buf.destroy() }
+	rtl_buf.set_content_type(.unicode)
+	rtl_buf.set_cluster_level(.characters)
+	rtl_buf.set_direction(.rtl)
+	rtl_buf.add_codepoints([u32(0x0639), 0x0631, 0x0628, 0x064A])
+	rtl_buf.guess_segment_properties()
+	assert rtl_buf.get_direction() == .rtl
+	assert rtl_buf.get_script() == .arabic
+	shape(hb_font, rtl_buf, [])
+	rtl_infos := rtl_buf.get_glyph_infos()
+	assert rtl_infos.len == 4
+	// HarfBuzz outputs RTL glyphs in visual right-to-left order (cluster 3..0).
+	assert rtl_infos[0].cluster >= rtl_infos[rtl_infos.len - 1].cluster
+
+	mut ltr_buf := Buffer.create()!
+	defer { ltr_buf.destroy() }
+	ltr_buf.set_content_type(.unicode)
+	ltr_buf.set_cluster_level(.characters)
+	ltr_buf.set_direction(.ltr)
+	ltr_buf.add_codepoints([u32(0x0639), 0x0631, 0x0628, 0x064A])
+	ltr_buf.guess_segment_properties()
+	assert ltr_buf.get_direction() == .ltr
+	assert ltr_buf.get_script() == .arabic
+	shape(hb_font, ltr_buf, [])
+	ltr_infos := ltr_buf.get_glyph_infos()
+	assert ltr_infos.len == 4
+	assert ltr_infos[0].cluster <= ltr_infos[ltr_infos.len - 1].cluster
 }

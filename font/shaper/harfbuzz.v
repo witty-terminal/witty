@@ -25,6 +25,8 @@ pub mut:
 	codepoints []HbCodepoint
 	// Reference to the font grid, set during run_iterator().
 	grid &font.SharedGrid = unsafe { nil }
+	// Direction configured for the active run_iterator().
+	run_direction harfbuzz.Direction = .ltr
 }
 
 // HbCodepoint associates a Unicode codepoint with a cluster (cell) index.
@@ -80,9 +82,9 @@ pub fn HbShaper.init(opts font.ShaperOptions) !HbShaper {
 
 	return HbShaper{
 		hb_buf:     harfbuzz.Buffer.create()!
-		cell_buf:   []font.ShapeCell{}
+		cell_buf:   []font.ShapeCell{cap: 256}
 		hb_feats:   feat_list
-		codepoints: []HbCodepoint{}
+		codepoints: []HbCodepoint{cap: 256}
 	}
 }
 
@@ -109,6 +111,7 @@ pub fn (self &HbShaper) end_frame() {
 // and assume the y value matches.
 pub fn (mut self HbShaper) run_iterator(opts font.RunOptions) font.RunIterator {
 	self.grid = opts.grid
+	self.run_direction = opts.direction or { harfbuzz.Direction.ltr }
 	return font.RunIterator.new_with_hooks(unsafe { &self }, opts, font.RunIteratorHooks{
 		prepare:  harfbuzz_run_prepare
 		add:      harfbuzz_run_add
@@ -122,7 +125,7 @@ fn harfbuzz_run_prepare(shaper_ptr voidptr) {
 	shaper.hb_buf.set_content_type(.unicode)
 	shaper.hb_buf.set_cluster_level(.characters)
 	shaper.codepoints.clear()
-	shaper.hb_buf.set_direction(.ltr)
+	shaper.hb_buf.set_direction(shaper.run_direction)
 }
 
 fn harfbuzz_run_add(shaper_ptr voidptr, cp u32, cluster u32) ! {
@@ -184,6 +187,7 @@ pub fn (mut self HbShaper) shape(run font.TextRun) ![]font.ShapeCell {
 
 	// This keeps track of the cell starting x and cluster.
 	mut cell_offset := HbCellOffset{}
+	is_rtl := self.hb_buf.get_direction() == .rtl
 
 	// Convert all our info/pos to cells and set it.
 	self.cell_buf.clear()
@@ -198,8 +202,18 @@ pub fn (mut self HbShaper) shape(run font.TextRun) ![]font.ShapeCell {
 		// Our cluster is also our cell X position. If the cluster changes
 		// then we need to reset our current cell offsets.
 		cluster := self.codepoints[index].cluster
-		if cell_offset.cluster != cluster {
-			is_after_glyph_from_current_or_next_clusters := cluster <= run_offset.cluster
+		if idx == 0 {
+			cell_offset = HbCellOffset{
+				cluster: cluster
+				x:       run_offset.x
+			}
+			run_offset.cluster = cluster
+		} else if cell_offset.cluster != cluster {
+			is_after_glyph_from_current_or_next_clusters := if is_rtl {
+				cluster >= run_offset.cluster
+			} else {
+				cluster <= run_offset.cluster
+			}
 
 			is_first_codepoint_in_cluster := if index > 0 {
 				// Check if the previous codepoint belongs to a different cluster.
@@ -267,12 +281,19 @@ pub fn (mut self HbShaper) shape(run font.TextRun) ![]font.ShapeCell {
 		// whole value here.
 		run_offset.x += (pos_v.x_advance + 32) >> 6
 		run_offset.y += (pos_v.y_advance + 32) >> 6
-		if cluster > run_offset.cluster {
+		if is_rtl {
+			if cluster < run_offset.cluster {
+				run_offset.cluster = cluster
+			}
+		} else if cluster > run_offset.cluster {
 			run_offset.cluster = cluster
 		}
 
 		// const i = self.cell_buf.items.len - 1;
 		// log.warn("i={} info={} pos={} cell={}", .{ i, info_v, pos_v, self.cell_buf.items[i] });
+	}
+	if is_rtl && self.cell_buf.len > 1 {
+		font.normalize_rtl_shape_cells(mut self.cell_buf)
 	}
 
 	// log.warn("----------------", .{});
