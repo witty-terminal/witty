@@ -17,6 +17,7 @@ enum PaletteSpecialAction {
 	switch_theme
 	save_session
 	restore_session
+	toggle_agent_panel
 }
 
 struct PaletteEntry {
@@ -64,6 +65,12 @@ fn (app &App) filtered_palette_entries() []PaletteEntry {
 			title:       'Restore Session'
 			description: 'Restore saved tabs and splits with trust checks'
 			special:     .restore_session
+		},
+		PaletteEntry{
+			id:          'palette-builtin-agent-panel'
+			title:       'Toggle Command Blocks'
+			description: 'Inspect redacted OSC 133 command blocks for the active pane'
+			special:     .toggle_agent_panel
 		},
 	]
 	for b in builtins {
@@ -188,6 +195,12 @@ fn (mut app App) execute_palette_entry(entry PaletteEntry) {
 			app.restore_session_from_state(state, &store, default_session_trusted_roots()) or {
 				app.toast = 'Session restore failed: ${err}'
 			}
+			return
+		}
+		.toggle_agent_panel {
+			app.palette = false
+			ui.focus('')
+			app.toggle_agent_panel()
 			return
 		}
 		.none {}
