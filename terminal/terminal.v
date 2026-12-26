@@ -1715,10 +1715,11 @@ pub mut:
 
 pub struct Options {
 pub:
-	cols           u16
-	rows           u16
-	max_scrollback uint  = 10_000
-	colors         Colors = terminal.colors_default
+	cols                 u16
+	rows                 u16
+	max_scrollback       uint  = 10_000
+	max_scrollback_lines uint
+	colors               Colors = terminal.colors_default
 
 	// The default mode state. When the terminal gets a reset, it
 	// will revert back to this state.
@@ -1914,6 +1915,9 @@ pub fn Terminal.init(opts Options) !Terminal {
 		rows:           u32(rows)
 		max_scrollback: opts.max_scrollback
 	})!
+	if opts.max_scrollback_lines > 0 {
+		screen_set.active.set_max_scrollback_lines(opts.max_scrollback_lines)
+	}
 
 	tabstops := Tabstops.init(uint(cols), terminal.tabstop_interval) or {
 		screen_set.deinit()

@@ -73,6 +73,12 @@ pub mut:
 	// The cached selection so we can avoid expensive selection calculations
 	// if possible.
 	selection_cache ?RenderSelectionCache
+
+	// Incremental dirty-row bounds for fast partial GPU uploads.
+	dirty_row_min   u16
+	dirty_row_max   u16
+	has_dirty_rows  bool
+	structure_epoch u64
 }
 
 // The color state for the terminal.
@@ -253,6 +259,40 @@ pub fn RenderState.empty() RenderState {
 // Clean up render state resources.
 pub fn (mut self RenderState) deinit() {
 	self.row_data = []
+	self.dirty_row_min = 0
+	self.dirty_row_max = 0
+	self.has_dirty_rows = false
+	self.structure_epoch = 0
+}
+
+// Returns the inclusive [min_y, max_y] viewport row range touched since the
+// caller last cleared dirty state, or none when clean.
+pub fn (self &RenderState) dirty_row_range() ?[2]u16 {
+	if self.dirty == .false_ || self.rows == 0 {
+		return none
+	}
+	if self.dirty == .full {
+		return [u16(0), self.rows - 1]!
+	}
+	if !self.has_dirty_rows {
+		return none
+	}
+	return [self.dirty_row_min, self.dirty_row_max]!
+}
+
+fn (mut self RenderState) mark_dirty_row_bound(y u16) {
+	if !self.has_dirty_rows {
+		self.dirty_row_min = y
+		self.dirty_row_max = y
+		self.has_dirty_rows = true
+		return
+	}
+	if y < self.dirty_row_min {
+		self.dirty_row_min = y
+	}
+	if y > self.dirty_row_max {
+		self.dirty_row_max = y
+	}
 }
 
 // Update the render state to the latest terminal state.
@@ -265,6 +305,7 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	redraw := self.update_redraw(t, viewport_pin)
 
 	// Always set our cheap fields, its more expensive to compare
+	prev_rows := self.rows
 	self.rows = s.pages.rows
 	self.cols = s.pages.cols
 	self.viewport_pin = viewport_pin
@@ -279,14 +320,14 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	self.cursor.visible = t.modes.get(.cursor_visible)
 	self.cursor.blinking = t.modes.get(.cursor_blinking)
 
-	// Always reset the cursor viewport position. In the future we can
-	// probably cache this by comparing the cursor pin and viewport pin
-	// but may not be worth it.
+	// Always reset the cursor viewport position.
 	self.cursor.viewport = none
 
 	// Colors.
 	self.colors.cursor = t.colors.cursor.get()
-	self.colors.palette = t.colors.palette.current
+	if prev_rows == 0 || t.flags.dirty().palette() {
+		self.colors.palette = t.colors.palette.current
+	}
 	// Background/foreground can be unset initially which would
 	// depend on "default" background/foreground. The expected use
 	// case of Terminal is that the caller set their own configured
@@ -301,6 +342,12 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 				self.colors.foreground = fg
 			}
 		}
+	}
+
+	if self.dirty == .false_ {
+		self.has_dirty_rows = false
+		self.dirty_row_min = 0
+		self.dirty_row_max = 0
 	}
 
 	// Ensure our row length is exactly our height, freeing or allocating
@@ -323,11 +370,53 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	// Track the last page that we know was dirty. This lets us
 	// more quickly do the full-page dirty check.
 	mut last_dirty_page := &Page(unsafe { nil })
+	mut any_dirty := false
+
+	// Fast clean-frame path: when dimensions, viewport, and page structure are
+	// unchanged, scan existing row pins directly without allocating iterators.
+	if !redraw && self.structure_epoch == s.pages.structure_epoch && self.row_data.len == int(self.rows)
+		&& self.rows > 0 && !isnil(self.row_data[0].pin.node) {
+		mut fast_clean := true
+		for y in 0 .. int(self.rows) {
+			row_pin := self.row_data[y].pin
+			if voidptr(row_pin.node) == voidptr(s.cursor.page_pin.node)
+				&& row_pin.y == s.cursor.page_pin.y {
+				self.cursor.viewport = ViewportPoint{
+					y:         u16(y)
+					x:         u16(s.cursor.x)
+					wide_tail: if s.cursor.x > 0 {
+						s.cursor_cell_left(1).wide == .wide
+					} else {
+						false
+					}
+				}
+			}
+			p := &row_pin.node.data
+			if p.dirty || (!isnil(row_pin.node.cold) && p.rows.len == 0)
+				|| (int(row_pin.y) < p.rows.len && p.rows[int(row_pin.y)].header.dirty) {
+				fast_clean = false
+				break
+			}
+		}
+		if fast_clean {
+			if sel := s.selection {
+				any_dirty = self.update_selection(s, sel, redraw, false)
+			} else {
+				self.selection_cache = none
+			}
+			if any_dirty && self.dirty == .false_ {
+				self.dirty = .partial
+			}
+			t.flags.set_dirty(Dirty{})
+			s.dirty = ScreenDirty{}
+			return
+		}
+		self.cursor.viewport = none
+	}
 
 	// Go through and setup our rows.
 	mut row_it := s.pages.row_iterator(.right_down, Point.new(.viewport, Coordinate{}), none)
 	mut next_y := 0
-	mut any_dirty := false
 	for {
 		row_pin := row_it.next() or { break }
 		// Zig's `defer y += 1` is block scoped; V's defer is function
@@ -386,6 +475,7 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 
 		// Set that at least one row was dirty.
 		any_dirty = true
+		self.mark_dirty_row_bound(u16(y))
 
 		// Clear our row dirty, we'll clear our page dirty later.
 		// We can't clear it now because we have more rows to go through.
@@ -395,24 +485,41 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 		// Reset our cells if we're rebuilding this row.
 		mut rendered := &self.row_data[y]
 		rendered.selection = none
-		rendered.highlights = []
+		if rendered.highlights.len > 0 {
+			rendered.highlights.clear()
+		}
 		rendered.dirty = true
 
 		// Get all our cells in the page.
 		page_cells := p.get_cells(row)
 		assert page_cells.len == int(self.cols)
 
-		// Copy our raw row data
-		rendered.raw = row.snapshot()
+		// Reuse existing PageRowHeader storage instead of heap-allocating per dirty row.
+		if isnil(rendered.raw.header) || voidptr(rendered.raw.header) == voidptr(row.header) {
+			rendered.raw.header = &PageRowHeader{ ...*row.header }
+		} else {
+			unsafe { *rendered.raw.header = *row.header }
+		}
+		rendered.raw.cells = page_cells
 
-		// Keep the row's storage across updates at the same width. Replacing
-		// each cell also clears the old grapheme and style data.
+		// Keep the row's storage across updates at the same width. Clearing
+		// each cell preserves per-cell grapheme slice capacity.
 		if rendered.cells.len != page_cells.len {
-			rendered.cells = []RenderCell{len: page_cells.len, init: default_render_cell}
+			if rendered.cells.len > page_cells.len {
+				rendered.cells = rendered.cells[..page_cells.len]
+			} else {
+				for _ in rendered.cells.len .. page_cells.len {
+					rendered.cells << RenderCell{}
+				}
+			}
 		}
 		for x, page_cell in page_cells {
-			rendered.cells[x] = default_render_cell
-			rendered.cells[x].raw = page_cell
+			mut rcell := &rendered.cells[x]
+			rcell.raw = page_cell
+			rcell.style = CellStyle{}
+			if rcell.grapheme.len > 0 {
+				rcell.grapheme.clear()
+			}
 		}
 		if !row.managed_memory() {
 			continue
@@ -431,10 +538,12 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 				.codepoint {
 					// Primary codepoint goes into `raw` field.
 				}
-				// If we have a multi-codepoint grapheme, look it up and
-				// set our content type.
+				// If we have a multi-codepoint grapheme, copy into the
+				// preallocated cell slice without cloning on every update.
 				.codepoint_grapheme {
-					rendered.cells[x].grapheme = (p.lookup_grapheme(page_cell) or { []u32{} }).clone()
+					if cps := p.lookup_grapheme(page_cell) {
+						rendered.cells[x].grapheme << cps
+					}
 				}
 				.bg_color_rgb {
 					rendered.cells[x].style = CellStyle{
@@ -456,6 +565,7 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 		}
 	}
 	assert next_y == int(self.rows)
+	self.structure_epoch = s.pages.structure_epoch
 
 	// If our screen has a selection, then mark the rows with the
 	// selection. We do this outside of the loop above because its unlikely
@@ -470,6 +580,8 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	// we can cache.
 	if sel := s.selection {
 		any_dirty = self.update_selection(s, sel, redraw, any_dirty)
+	} else {
+		self.selection_cache = none
 	}
 
 	// Handle dirty state.
@@ -477,6 +589,11 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 		// Fully redraw resets some other state.
 		self.screen = t.screens.active_key
 		self.dirty = .full
+		if self.rows > 0 {
+			self.dirty_row_min = 0
+			self.dirty_row_max = self.rows - 1
+			self.has_dirty_rows = true
+		}
 
 		// Note: we don't clear any row_data here because our rebuild
 		// above did this.
@@ -582,7 +699,7 @@ fn (mut self RenderState) update_selection(s &Screen, sel Selection, redraw bool
 	// do this is to traverse the viewport pages and check for the
 	// matching selection pages.
 	mut selection_dirty := false
-	for mut row in self.row_data {
+	for y, mut row in self.row_data {
 		pin := row.pin
 		p := (s.pages.point_from_pin(.screen, pin) or { panic('render row pin is off screen') }).coord()
 		mut bounds := ?[2]u16(none)
@@ -603,6 +720,7 @@ fn (mut self RenderState) update_selection(s &Screen, sel Selection, redraw bool
 		if bounds != row.selection {
 			row.selection = bounds
 			row.dirty = true
+			self.mark_dirty_row_bound(u16(y))
 			selection_dirty = true
 		}
 	}
@@ -632,7 +750,7 @@ pub fn (mut self RenderState) update_highlights_flattened(tag u8, hls []RenderFl
 	// the dirty state.
 	mut any_dirty := false
 
-	for mut row in self.row_data {
+	for y, mut row in self.row_data {
 		row_pin := row.pin
 		for hl in hls {
 			for i, chunk in hl.chunks {
@@ -657,6 +775,7 @@ pub fn (mut self RenderState) update_highlights_flattened(tag u8, hls []RenderFl
 				}
 
 				row.dirty = true
+				self.mark_dirty_row_bound(u16(y))
 				any_dirty = true
 			}
 		}
