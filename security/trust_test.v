@@ -40,15 +40,28 @@ fn test_canonicalize_path_blocks_traversal_and_symlinks() {
 	sub := os.join_path(trusted_dir, 'subdir')
 	assert is_path_within_trusted_roots(sub, [trusted_dir])
 
-	// Trailing slashes and Windows drive roots / mixed slashes normalize cleanly.
+	// Trailing slashes, drive roots, UNC prefixes, and native separators normalize cleanly.
 	assert trim_trailing_slash('/a/b/') == '/a/b'
-	assert trim_trailing_slash('D:\\') == 'D:/'
+	assert trim_trailing_slash('/') == '/'
+	assert trim_trailing_slash('//') == '//'
+	assert trim_trailing_slash('\\\\') == '\\\\'
+	assert trim_trailing_slash('C:\\Users\\alice\\') == 'C:\\Users\\alice'
+	assert trim_trailing_slash('C:\\Users\\alice') == 'C:\\Users\\alice'
+	assert trim_trailing_slash('C:\\') == 'C:\\'
 	assert trim_trailing_slash('D:/') == 'D:/'
-	assert trim_trailing_slash('D:\\a\\b\\') == 'D:/a/b'
+	assert trim_trailing_slash('D:\\a\\b\\') == 'D:\\a\\b'
+	assert trim_trailing_slash('//server/share/') == '//server/share'
+	$if !windows {
+		literal_bs := '${trusted_dir}/file\\with\\backslash'
+		canon_bs := canonicalize_path(literal_bs)!
+		assert canon_bs.ends_with('/file\\with\\backslash')
+	}
 	$if windows {
 		assert is_path_within_trusted_roots('d:\\foo\\bar', ['D:/foo'])
 		assert is_path_within_trusted_roots('D:\\foo\\bar', ['d:/'])
 		assert !is_path_within_trusted_roots('d:\\foo2\\bar', ['D:/foo'])
+		assert is_path_within_trusted_roots('\\\\server\\share\\sub', ['//server/share'])
+		assert !is_path_within_trusted_roots('\\\\server\\share2\\sub', ['//server/share'])
 	}
 
 	// NUL, newline, CR, and tab control bytes in paths must fail to prevent TrustStore injection.

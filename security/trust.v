@@ -84,29 +84,41 @@ fn reject_path_control_bytes(path string) ! {
 
 // canonicalize_path resolves symlinks on the longest existing ancestor and
 // normalizes '.' and '..' components without allowing NUL or record-delimiter
-// control bytes. Returned paths use forward slashes with trailing slashes
-// trimmed (preserving '/' and Windows drive roots like 'C:/').
+// control bytes. On Windows, separators normalize to forward slashes with
+// trailing slashes trimmed while preserving drive roots ('C:/') and UNC ('//').
+// On POSIX platforms, literal backslashes in filenames are preserved.
 pub fn canonicalize_path(raw_path string) !string {
 	if raw_path.len == 0 {
 		return error('empty path')
 	}
 	reject_path_control_bytes(raw_path)!
-	abs := os.abs_path(raw_path)
+	abs := $if windows {
+		os.abs_path(raw_path)
+	} $else {
+		if raw_path.starts_with('/') {
+			raw_path
+		} else {
+			base_wd := os.getwd()
+			if base_wd == '/' { '/' + raw_path } else { base_wd + '/' + raw_path }
+		}
+	}
 	if os.exists(abs) {
 		resolved := os.real_path(abs)
 		if resolved.len == 0 {
 			return error('failed to canonicalize path')
 		}
 		reject_path_control_bytes(resolved)!
-		return trim_trailing_slash(resolved)
+		return trim_trailing_slash(normalize_windows_separators(resolved))
 	}
 	mut cur := abs
 	mut tail := []string{}
-	for cur.len > 1 && !is_windows_drive_root(cur.replace('\\', '/')) && !os.exists(cur) {
+	for cur.len > 1 && !is_windows_drive_root(cur) && !is_unc_root(cur) && !os.exists(cur) {
 		base := os.base(cur)
 		mut parent := os.dir(cur)
-		if parent.len == 2 && is_ascii_alpha(parent[0]) && parent[1] == `:` {
-			parent = parent + os.path_separator
+		$if windows {
+			if parent.len == 2 && is_ascii_alpha(parent[0]) && parent[1] == `:` {
+				parent = parent + os.path_separator
+			}
 		}
 		if base.len > 0 && base != '.' {
 			if base == '..' {
@@ -117,10 +129,15 @@ pub fn canonicalize_path(raw_path string) !string {
 		if parent == cur || parent == '.' {
 			break
 		}
+		if (cur.starts_with('\\\\') || cur.starts_with('//'))
+			&& (parent == '\\' || parent == '/') {
+			cur = cur[..2]
+			break
+		}
 		cur = parent
 	}
 	mut base_real := if os.exists(cur) { os.real_path(cur) } else { cur }
-	base_real = trim_trailing_slash(base_real)
+	base_real = trim_trailing_slash(normalize_windows_separators(base_real))
 	for i := tail.len - 1; i >= 0; i-- {
 		seg := tail[i]
 		if base_real.ends_with('/') {
@@ -130,7 +147,7 @@ pub fn canonicalize_path(raw_path string) !string {
 		}
 	}
 	reject_path_control_bytes(base_real)!
-	return trim_trailing_slash(base_real)
+	return trim_trailing_slash(normalize_windows_separators(base_real))
 }
 
 fn is_ascii_alpha(ch u8) bool {
@@ -138,24 +155,49 @@ fn is_ascii_alpha(ch u8) bool {
 }
 
 fn is_windows_drive_root(path string) bool {
-	return path.len == 3 && is_ascii_alpha(path[0]) && path[1] == `:` && path[2] == `/`
+	return path.len == 3 && is_ascii_alpha(path[0]) && path[1] == `:` && path[2] in [`/`, `\\`]
 }
 
-fn normalize_path_key(path string) string {
+fn is_unc_root(path string) bool {
+	return path == '//' || path == '\\\\'
+}
+
+fn is_windows_style_path(path string) bool {
+	return (path.len >= 3 && is_ascii_alpha(path[0]) && path[1] == `:` && path[2] in [`/`, `\\`])
+		|| path.starts_with('\\\\')
+}
+
+fn normalize_windows_separators(path string) string {
 	$if windows {
-		return path.to_lower()
+		return path.replace('\\', '/')
 	} $else {
 		return path
 	}
 }
 
-fn trim_trailing_slash(path string) string {
-	mut out := path.replace('\\', '/')
-	if out.len <= 1 {
-		return out
+fn normalize_path_key(path string) string {
+	$if windows {
+		return path.replace('\\', '/').to_lower()
+	} $else {
+		return path
 	}
-	for out.len > 1 && out.ends_with('/') && !is_windows_drive_root(out) {
-		out = out[..out.len - 1]
+}
+
+// trim_trailing_slash removes redundant trailing path separators while
+// preserving native internal separators, '/', UNC prefixes ('//' / '\\'),
+// and Windows drive roots ('C:/' / 'C:\').
+fn trim_trailing_slash(path string) string {
+	if path.len <= 1 {
+		return path
+	}
+	mut out := path
+	strip_backslash := $if windows { true } $else { is_windows_style_path(out) }
+	for out.len > 1 && !is_windows_drive_root(out) && !is_unc_root(out) {
+		if out.ends_with('/') || (strip_backslash && out.ends_with('\\')) {
+			out = out[..out.len - 1]
+		} else {
+			break
+		}
 	}
 	return out
 }
@@ -166,7 +208,7 @@ pub fn is_path_within_trusted_roots(path string, trusted_roots []string) bool {
 	canon_path := normalize_path_key(canonicalize_path(path) or { return false })
 	for root in trusted_roots {
 		canon_root := normalize_path_key(canonicalize_path(root) or { continue })
-		if canon_root == '/' || is_windows_drive_root(canon_root) {
+		if canon_root == '/' || is_windows_drive_root(canon_root) || is_unc_root(canon_root) {
 			if canon_path.starts_with(canon_root) {
 				return true
 			}
