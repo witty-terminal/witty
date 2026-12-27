@@ -565,12 +565,42 @@ fn (d Driver) link_library(object string, output string, deps NativeDeps, vt boo
 	mut command := [d.cfg.target_tool('CC', 'clang')]
 	command << d.cfg.sdk_arguments()!
 	command << [if d.cfg.target.darwin() { '-dynamiclib' } else { '-shared' }, '-o', output, object]
+	mut vt_symbols := []string{}
+	mut inputs := [object]
+	if vt {
+		vt_symbols = vt_exported_symbols(d.cfg.root, ['lib_vt.v', 'lib_vt_c.v'])!
+	}
 	if d.cfg.target.darwin() {
 		command << ['-install_name', '@rpath/' +
 			if vt { 'libwitty-vt.0.dylib' } else { os.base(output) }]
-		if vt { command << ['-current_version', '0.1.0', '-compatibility_version', '0.1.0'] }
+		if vt {
+			command << ['-current_version', '0.1.0', '-compatibility_version', '0.1.0']
+			exp_path := os.join_path(d.cache_path('staging', 'vt'), 'libwitty-vt.exp')
+			os.mkdir_all(os.dir(exp_path))!
+			mut exp_lines := []string{cap: vt_symbols.len}
+			for sym in vt_symbols {
+				exp_lines << '_' + sym
+			}
+			write_if_changed(exp_path, exp_lines.join('\n') + '\n')!
+			command << ['-Wl,-exported_symbols_list,' + exp_path]
+			inputs << exp_path
+		}
 	} else if vt && d.cfg.target.os != 'windows' {
-		command << ['-Wl,-soname,libwitty-vt.so.0', '-Wl,--no-undefined']
+		map_path := os.join_path(d.cache_path('staging', 'vt'), 'libwitty-vt.map')
+		os.mkdir_all(os.dir(map_path))!
+		mut map_lines := ['WITTY_VT_1.0 {', '\tglobal:']
+		for sym in vt_symbols {
+			map_lines << '\t\t' + sym + ';'
+		}
+		map_lines << ['\tlocal:', '\t\t*;', '};', '']
+		write_if_changed(map_path, map_lines.join('\n'))!
+		command << [
+			'-Wl,-soname,libwitty-vt.so.0',
+			'-Wl,--version-script=' + map_path,
+			'-Wl,--exclude-libs,ALL',
+			'-Wl,--no-undefined',
+		]
+		inputs << map_path
 		if d.cfg.mode in [.release_fast, .release_small] {
 			command << '-Wl,--gc-sections'
 		}
@@ -584,7 +614,7 @@ fn (d Driver) link_library(object string, output string, deps NativeDeps, vt boo
 	command << deps.archives
 	command << deps.link_flags
 	runtime := d.runtime_archive()!
-	mut inputs := [object, runtime]
+	inputs << runtime
 	command << runtime
 	if vt && d.cfg.target.os == 'linux' {
 		// The manual shared link bypasses V's sync module C dependencies.
@@ -600,12 +630,69 @@ fn (d Driver) link_library(object string, output string, deps NativeDeps, vt boo
 	if !d.cfg.target.darwin() && d.cfg.target.os != 'windows' {
 		command << ['-lpthread', '-ldl', '-lm']
 	}
-	if is_current(output, command.join('\n')) { return false }
+	if is_current(output, command.join('\n')) {
+		if vt {
+			d.verify_vt_exported_symbols(output, vt_symbols)!
+		}
+		return false
+	}
 	forget_record(output)
 	checked_process(d.cfg.root, command)!
+	if vt {
+		d.verify_vt_exported_symbols(output, vt_symbols)!
+	}
 	inputs << deps.archives
 	save_record(output, command.join('\n'), inputs)!
 	return true
+}
+
+fn (d Driver) verify_vt_exported_symbols(output string, expected []string) ! {
+	host := host_target()
+	if d.cfg.target.os != host.os || d.cfg.target.arch != host.arch {
+		return
+	}
+	if d.cfg.target.os != 'linux' {
+		return
+	}
+	nm := resolve_executable(d.cfg.target_tool('NM', 'nm')) or { return }
+	res := run_process(d.cfg.root, [nm, '-D', '--defined-only', output]) or { return }
+	if res.exit_code != 0 {
+		return
+	}
+	mut expected_set := map[string]bool{}
+	for sym in expected {
+		expected_set[sym] = true
+	}
+	mut found_set := map[string]bool{}
+	mut unexpected := []string{}
+	for raw_line in res.output.split_into_lines() {
+		fields := raw_line.fields()
+		if fields.len < 2 {
+			continue
+		}
+		sym_type := fields[fields.len - 2]
+		sym_name := fields[fields.len - 1].all_before('@')
+		if sym_type == 'A' && sym_name == 'WITTY_VT_1.0' {
+			continue
+		}
+		if sym_name !in expected_set {
+			unexpected << '${sym_type} ${sym_name}'
+		} else {
+			found_set[sym_name] = true
+		}
+	}
+	if unexpected.len > 0 {
+		return error('libwitty-vt exported non-ABI symbols: ${unexpected.join(', ')}')
+	}
+	mut missing := []string{}
+	for sym in expected {
+		if sym !in found_set {
+			missing << sym
+		}
+	}
+	if missing.len > 0 {
+		return error('libwitty-vt is missing expected ABI exports: ${missing.join(', ')}')
+	}
 }
 
 // Compiler runtime adaptation: use the selected V compiler's unchanged GC
@@ -645,16 +732,33 @@ pub fn wasm_vt_link_flags(root string, files []string) ![]string {
 	]
 }
 
+fn vt_exported_symbols(root string, files []string) ![]string {
+	mut seen := map[string]bool{}
+	mut symbols := []string{}
+	for filename in files {
+		for line in os.read_file(os.join_path(root, filename))!.split_into_lines() {
+			if !line.starts_with("@[export: '") {
+				continue
+			}
+			sym := line.all_after("@[export: '").all_before("'")
+			if sym.len > 0 && sym !in seen {
+				seen[sym] = true
+				symbols << sym
+			}
+		}
+	}
+	symbols.sort()
+	return symbols
+}
+
 // Zig @export has a named export list; Emscripten needs that same list at link
 // time. Read the existing V export annotations rather than exporting private
 // compiler or module symbols.
 fn wasm_export_argument(root string, files []string) !string {
-	mut symbols := []string{}
-	for filename in files {
-		for line in os.read_file(os.join_path(root, filename))!.split_into_lines() {
-			if !line.starts_with("@[export: '") { continue }
-			symbols << "'_" + line.all_after("@[export: '").all_before("'") + "'"
-		}
+	raw := vt_exported_symbols(root, files)!
+	mut symbols := []string{cap: raw.len}
+	for sym in raw {
+		symbols << "'_" + sym + "'"
 	}
 	return compiler_argument('-sEXPORTED_FUNCTIONS=[' + symbols.join(',') + ']')
 }

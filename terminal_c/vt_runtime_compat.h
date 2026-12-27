@@ -2,7 +2,6 @@
 #define WITTY_VT_RUNTIME_COMPAT_H
 
 #if defined(CUSTOM_DEFINE_ghostty_lib) && !defined(__wasm__) && !defined(_WIN32)
-#include <dlfcn.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
@@ -48,52 +47,36 @@ WITTY_VT_WEAK_HIDDEN void *v_sync_tls_get(const void *storage) {
 }
 
 #if defined(_VGCBOEHM) || defined(CUSTOM_DEFINE_gcboehm)
-typedef struct {
+#if !defined(GC_H)
+struct GC_stack_base {
 	void *mem_base;
+#if defined(__e2k__) || defined(__ia64) || defined(__ia64__) || defined(_M_IA64)
 	void *reg_base;
-	void *reserved[2];
-} WittyVtGcStackBase;
-
-typedef void (*WittyVtGcAllowFn)(void);
-typedef int (*WittyVtGcIsRegFn)(void);
-typedef int (*WittyVtGcGetBaseFn)(WittyVtGcStackBase *);
-typedef int (*WittyVtGcRegFn)(const WittyVtGcStackBase *);
-typedef int (*WittyVtGcUnregFn)(void);
+#endif
+};
+extern int GC_get_stack_base(struct GC_stack_base *);
+#endif
+#if !defined(GC_H) || !defined(GC_THREADS)
+extern void GC_allow_register_threads(void);
+extern int GC_register_my_thread(const struct GC_stack_base *);
+extern int GC_thread_is_registered(void);
+extern int GC_unregister_my_thread(void);
+#endif
 
 static pthread_once_t witty_vt_gc_key_once = PTHREAD_ONCE_INIT;
 static pthread_key_t witty_vt_gc_cleanup_key;
 static __thread int witty_vt_gc_thread_checked = 0;
-static WittyVtGcIsRegFn witty_vt_gc_is_registered = NULL;
-static WittyVtGcGetBaseFn witty_vt_gc_get_stack_base = NULL;
-static WittyVtGcRegFn witty_vt_gc_register = NULL;
-static WittyVtGcUnregFn witty_vt_gc_unregister = NULL;
 
 static void witty_vt_gc_thread_cleanup(void *arg) {
 	(void)arg;
-	if (witty_vt_gc_is_registered && witty_vt_gc_unregister && witty_vt_gc_is_registered()) {
-		witty_vt_gc_unregister();
+	if (GC_thread_is_registered()) {
+		GC_unregister_my_thread();
 	}
 }
 
 static void witty_vt_gc_key_init(void) {
 	pthread_key_create(&witty_vt_gc_cleanup_key, witty_vt_gc_thread_cleanup);
-	Dl_info info;
-	void *handle = NULL;
-	if (dladdr((const void *)&witty_vt_gc_key_init, &info) && info.dli_fname) {
-		handle = dlopen(info.dli_fname, RTLD_LAZY | RTLD_NOLOAD);
-	}
-	void *lookup = handle ? handle : RTLD_DEFAULT;
-	WittyVtGcAllowFn allow_fn = (WittyVtGcAllowFn)dlsym(lookup, "GC_allow_register_threads");
-	witty_vt_gc_is_registered = (WittyVtGcIsRegFn)dlsym(lookup, "GC_thread_is_registered");
-	witty_vt_gc_get_stack_base = (WittyVtGcGetBaseFn)dlsym(lookup, "GC_get_stack_base");
-	witty_vt_gc_register = (WittyVtGcRegFn)dlsym(lookup, "GC_register_my_thread");
-	witty_vt_gc_unregister = (WittyVtGcUnregFn)dlsym(lookup, "GC_unregister_my_thread");
-	if (handle) {
-		dlclose(handle);
-	}
-	if (allow_fn) {
-		allow_fn();
-	}
+	GC_allow_register_threads();
 }
 
 static inline void witty_vt_ensure_gc_thread(void) {
@@ -102,14 +85,15 @@ static inline void witty_vt_ensure_gc_thread(void) {
 	}
 	witty_vt_gc_thread_checked = 1;
 	pthread_once(&witty_vt_gc_key_once, witty_vt_gc_key_init);
-	if (witty_vt_gc_is_registered && witty_vt_gc_get_stack_base && witty_vt_gc_register) {
-		if (!witty_vt_gc_is_registered()) {
-			WittyVtGcStackBase sb;
-			memset(&sb, 0, sizeof(sb));
-			if (witty_vt_gc_get_stack_base(&sb) == 0) {
-				if (witty_vt_gc_register(&sb) == 0) {
-					pthread_setspecific(witty_vt_gc_cleanup_key, (void *)(uintptr_t)1);
-				}
+	if (!GC_thread_is_registered()) {
+		struct {
+			struct GC_stack_base sb;
+			void *pad[4];
+		} storage;
+		memset(&storage, 0, sizeof(storage));
+		if (GC_get_stack_base(&storage.sb) == 0) {
+			if (GC_register_my_thread(&storage.sb) == 0) {
+				pthread_setspecific(witty_vt_gc_cleanup_key, (void *)(uintptr_t)1);
 			}
 		}
 	}

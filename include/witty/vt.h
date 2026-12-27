@@ -85,6 +85,7 @@ extern "C" {
 #include <witty/vt/paste.h>
 #include <witty/vt/terminal.h>
 #include <witty/vt/render.h>
+#include <witty/vt/snapshot.h>
 #include <witty/vt/formatter.h>
 #include <witty/vt/wasm.h>
 

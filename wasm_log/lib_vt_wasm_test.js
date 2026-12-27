@@ -23,6 +23,12 @@ async function main() {
   const exports = WebAssembly.Module.exports(new WebAssembly.Module(wasmBytes));
   assert.ok(exports.some((e) => e.name === 'witty_vt_abi_version'));
   assert.ok(exports.some((e) => e.name === 'witty_vt_terminal_new'));
+  assert.ok(exports.some((e) => e.name === 'witty_vt_terminal_write_until'));
+  assert.ok(exports.some((e) => e.name === 'witty_vt_memory_usage'));
+  assert.ok(exports.some((e) => e.name === 'witty_vt_render_state_next_dirty_row'));
+  assert.ok(exports.some((e) => e.name === 'witty_vt_terminal_snapshot_stream'));
+  assert.ok(exports.some((e) => e.name === 'witty_vt_terminal_snapshot_alloc'));
+  assert.ok(exports.some((e) => e.name === 'witty_vt_snapshot_free'));
 
   assert.equal(mod._witty_vt_abi_version(), (1 << 16) | (0 << 8) | 0);
   const verPtr = mod._witty_vt_version_string();
