@@ -31,6 +31,44 @@ pub fn (mut app App) update_preedit(text ?string) {
 		}
 		pane.has_preedit = text != none
 		pane.surface.preedit_callback(text) or { log.warn(err.msg()) }
+		if pane.has_preedit {
+			app.sync_ime_cursor_rect()
+		}
+	}
+}
+
+fn (app &App) sync_ime_cursor_rect() {
+	if !app.focused {
+		ui.clear_ime_cursor_rect()
+		return
+	}
+	pane := app.active_pane() or { return }
+	if !pane.has_preedit {
+		return
+	}
+	pos := pane.surface.ime_point()
+	ui.set_ime_cursor_rect(pane.frame.x + pos.x, pane.frame.y + pos.y,
+		math.max(2.0, pos.width), math.max(1.0, pos.height))
+}
+
+fn on_ime_event(ev ui.ImeEvent) {
+	mut app := g_app
+	if app == unsafe { nil } || !app.ready {
+		return
+	}
+	match ev.kind {
+		.preedit {
+			app.update_preedit(if ev.text.len > 0 { ?string(ev.text) } else { none })
+		}
+		.commit {
+			app.update_preedit(none)
+			if ev.text.len > 0 {
+				app.dispatch_key(input.KeyEvent{ utf8: ev.text })
+			}
+		}
+		.clear {
+			app.update_preedit(none)
+		}
 	}
 }
 

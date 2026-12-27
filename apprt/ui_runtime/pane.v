@@ -1,6 +1,7 @@
 module ui_runtime
 
 import apprt
+import configpkg
 import core
 import datastruct
 import math
@@ -45,6 +46,10 @@ fn (mut pane Pane) unref() {}
 fn (pane &Pane) eql(other &Pane) bool { return pane.id == other.id }
 
 fn (mut app App) create_pane(parent ?&Pane) !&Pane {
+	return app.create_pane_with_options(parent, none, none, none)
+}
+
+fn (mut app App) create_pane_with_options(parent ?&Pane, working_directory ?string, command ?configpkg.Command, title ?string) !&Pane {
 	defer { restore_ui_state() }
 	app.next_id++
 	scale := f32(initial_window_scale())
@@ -78,12 +83,22 @@ fn (mut app App) create_pane(parent ?&Pane) !&Pane {
 	if use_layout_size {
 		pane.host.size = size_in_pixels(frame, f64(scale))
 	}
-	if old := parent {
+	if wd := working_directory {
+		config.working_directory = wd
+	} else if old := parent {
 		if pwd := old.surface.pwd() {
 			config.working_directory = pwd
 		}
 	}
-	pane.surface.init(&config, mut app.core, app.runtime, pane.host)!
+	if title_override := title {
+		if title_override.len > 0 {
+			pane.title = title_override
+		}
+	}
+	pane.surface.init_with_options(&config, mut app.core, app.runtime, pane.host, core.SurfaceInitOptions{
+		command: command
+		title:   title
+	})!
 	pane.enable_presentation()
 	app.core.add_surface(pane.surface_ref)
 	return pane

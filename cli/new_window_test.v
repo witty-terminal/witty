@@ -1,9 +1,11 @@
 module cli
 
 fn test_new_window_options_parse_class_and_command() {
-	opts := parse_new_window_options(['--font-size=14', '--class=com.example.Witty', '-e', 'bash',
-		'-c', 'echo hello'])!
+	opts := parse_new_window_options(['--font-size=14', '--class=com.example.Witty',
+		'--working-directory=/tmp', '--title=Omarchy', '-e', 'bash', '-c', 'echo hello'])!
 	assert opts.class or { '' } == 'com.example.Witty'
+	assert opts.working_directory or { '' } == '/tmp'
+	assert opts.title or { '' } == 'Omarchy'
 	assert opts.arguments or { []string{} } == ['bash', '-c', 'echo hello']
 }
 

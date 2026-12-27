@@ -5,26 +5,31 @@ import os
 
 fn perform_new_window_ipc(opts NewWindowOptions) !bool {
 	class_name := opts.class or { apprt.default_ipc_class() }
-	valid_class := apprt.validate_ipc_class(class_name)!
-	action := apprt.IpcAction{
-		new_window: apprt.IpcNewWindow{ arguments: opts.arguments }
+	launch := apprt.ClientLaunchArgs{
+		class:             opts.class
+		working_directory: opts.working_directory
+		title:             opts.title
+		command_args:      opts.arguments
 	}
-	apprt.validate_ipc_action(action)!
-	socket_path := apprt.ipc_socket_path(valid_class)!
-	if os.exists(socket_path) {
-		if fd := apprt.connect_secure_ipc_socket(socket_path) {
-			defer {
-				os.fd_close(fd)
-			}
-			apprt.send_ipc_action(fd, action)!
-			return true
-		}
+	ipc_args := launch.to_ipc_arguments()
+	if apprt.try_client_new_window(class_name, ipc_args)! {
+		return true
 	}
 
 	executable := os.executable()
 	mut args := []string{}
 	if class := opts.class {
 		args << '--class=${class}'
+	}
+	if wd := opts.working_directory {
+		if wd.len > 0 {
+			args << '--working-directory=${wd}'
+		}
+	}
+	if title := opts.title {
+		if title.len > 0 {
+			args << '--title=${title}'
+		}
 	}
 	if command := opts.arguments {
 		args << '-e'

@@ -94,6 +94,18 @@ fn window_event(event &gg.Event) bool {
 			}
 			return false
 		}
+		.iconified, .suspended {
+			if app.active_tab >= 0 && app.active_tab < app.tabs.len {
+				app.tabs[app.active_tab].set_panes_visible(false)
+			}
+			return false
+		}
+		.restored, .resumed {
+			if app.active_tab >= 0 && app.active_tab < app.tabs.len {
+				app.tabs[app.active_tab].set_panes_visible(true)
+			}
+			return false
+		}
 		.quit_requested {
 			if app.core.needs_confirm_quit() {
 				sapp.cancel_quit()
