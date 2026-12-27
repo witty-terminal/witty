@@ -3,6 +3,8 @@ module renderer
 import configpkg
 import datastruct
 import internal_os
+import sync
+import terminal
 import time
 import xev
 
@@ -367,4 +369,39 @@ fn test_adaptive_burst_coalesce_interval_60_to_240_hz() ! {
 		render_thread.deinit()
 	}
 	assert render_thread.burst_coalesce_interval_ns() == i64(time.second) / 240
+	render_thread.set_refresh_rate(144)
+	assert render_thread.burst_coalesce_interval_ns() == i64(time.second) / 144
+}
+
+fn test_renderer_thread_skips_update_when_hidden_and_rebuilds_on_visible() ! {
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
+	defer { term.deinit() }
+	mut state := RenderState{
+		mutex:     sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+	mut render := Renderer{
+		images: ImageRenderState.empty()
+	}
+	render.enable_software_fallback()
+	mut render_thread := renderer_test_thread(&render, ThreadDerivedConfig{}, ThreadFlags{})!
+	render_thread.state = &state
+	defer { render_thread.deinit() }
+
+	render_thread.flags.set_visible(false)
+	action := renderer_thread_render_callback(&render_thread, unsafe { nil }, unsafe { nil }, none)
+	assert action == .disarm
+	assert render.terminal_state_frame_count == 0
+
+	// Sending VisibleMessage(true) marks renderer visible and queues wakeup rebuild.
+	render.set_surface_visible(false)
+	assert !render.surface_visible
+	assert render_thread.mailbox.push(RendererMessage(VisibleMessage{
+		visible: true
+	}), datastruct.blocking_queue_instant) == 1
+	render_thread.drain_mailbox()!
+	assert render_thread.flags.visible()
+	assert render.surface_visible
+	assert render.cells_rebuilt
 }

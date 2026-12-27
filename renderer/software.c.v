@@ -109,17 +109,51 @@ $if !wasm32 && !renderer_webgl ? {
 			}
 		}
 		row_count := int(u.grid_size[1])
+		cols := int(u.grid_size[0])
 		can_partial := !force && !r.software_full_dirty && pixels == r.software_last_pixels
 			&& row_count > 0 && r.size.cell.height > 0
 			&& r.software_dirty_rows.len == row_count
+			&& r.software_dirty_spans.len == row_count
 		mut has_dirty_row := !can_partial
+		mut has_dirty_spans := false
 		if can_partial {
-			for dirty in r.software_dirty_rows {
-				if dirty != 0 {
-					has_dirty_row = true
-					break
+			if r.software_dirty_px_spans.len != row_count {
+				r.software_dirty_px_spans = []u32{len: row_count}
+			}
+			cell_w := int(r.size.cell.width)
+			bg_x := int(u.grid_padding[3])
+			for y, dirty in r.software_dirty_rows {
+				if dirty == 0 {
+					r.software_dirty_px_spans[y] = 0
+					continue
+				}
+				has_dirty_row = true
+				raw_span := r.software_dirty_spans[y]
+				if raw_span == 0x0000_ffff || cols <= 0 || cell_w <= 0 {
+					r.software_dirty_px_spans[y] = u32(width)
+				} else {
+					col_l := int(raw_span >> 16)
+					col_r := int(raw_span & 0xffff)
+					mut px_l := if col_l <= 0 { 0 } else { bg_x + col_l * cell_w }
+					if px_l < 0 {
+						px_l = 0
+					} else if px_l > int(width) {
+						px_l = int(width)
+					}
+					mut px_r := if col_r >= cols - 1 {
+						int(width)
+					} else {
+						bg_x + (col_r + 1) * cell_w
+					}
+					if px_r < px_l {
+						px_r = px_l
+					} else if px_r > int(width) {
+						px_r = int(width)
+					}
+					r.software_dirty_px_spans[y] = (u32(px_l) << 16) | u32(px_r)
 				}
 			}
+			has_dirty_spans = true
 			if !has_dirty_row {
 				r.cells_rebuilt = false
 				return false
@@ -149,6 +183,11 @@ $if !wasm32 && !renderer_webgl ? {
 			bg_cells:         r.cells.bg_cells.data
 			bg_count:         uint(r.cells.bg_cells.len)
 			dirty_rows:       if can_partial { r.software_dirty_rows.data } else { unsafe { nil } }
+			dirty_spans:      if can_partial && has_dirty_spans {
+				r.software_dirty_px_spans.data
+			} else {
+				unsafe { nil }
+			}
 			dirty_rows_count: if can_partial { uint(r.software_dirty_rows.len) } else { uint(0) }
 			grayscale:        grid.atlas_grayscale.data.data
 			color:            grid.atlas_color.data.data
@@ -178,6 +217,9 @@ $if !wasm32 && !renderer_webgl ? {
 		r.software_full_dirty = false
 		for mut dirty in r.software_dirty_rows {
 			dirty = 0
+		}
+		for mut span in r.software_dirty_spans {
+			span = 0
 		}
 		r.cells_rebuilt = false
 		return true
@@ -271,6 +313,53 @@ $if !wasm32 && !renderer_webgl ? {
 	// software_framebuffer_rgba returns the latest rendered RGBA8 pixels and size.
 	pub fn (r &Renderer) software_framebuffer_rgba() ([]u8, u32, u32) {
 		return r.software_fb.rgba, r.software_fb.width, r.software_fb.height
+	}
+
+	// init_software_headless creates a CPU software Renderer that never touches
+	// OpenGL, Metal, X11, or Xvfb. Safe for headless --screenshot and --renderer=software.
+	pub fn Renderer.init_software_headless(opts RendererOpts) !Renderer {
+		shaper := fontshaper.NativeShaper.init_backend(opts.font_grid.backend(), font.ShaperOptions{
+			features: opts.config.font_features
+		})!
+		bg_alpha := background_opacity_alpha(opts.config.background_opacity)
+		api := $if vinix ? || renderer_software ? {
+			SoftwareAPI{
+				blending: opts.config.blending
+			}
+		} $else $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
+			MetalAPI{}
+		} $else {
+			OpenGLAPI{
+				blending: opts.config.blending
+			}
+		}
+		mut result := Renderer{
+			draw_mutex:        sync.new_mutex()
+			surface_mailbox:   opts.surface_mailbox
+			api:               api
+			images:            ImageRenderState.empty()
+			config:            opts.config
+			grid_metrics:      opts.font_grid.metrics
+			size:              opts.size
+			font_grid:         opts.font_grid
+			font_shaper:       shaper
+			font_shaper_cache: font.ShaperCache.init()
+			software_fallback: true
+			uniforms:          Uniforms{
+				min_contrast: opts.config.min_contrast
+				cursor_pos:   [u16(0xffff), u16(0xffff)]!
+				bg_color:     [opts.config.background.r, opts.config.background.g,
+					opts.config.background.b, bg_alpha]!
+				bools:        UniformBools{
+					use_display_p3:        opts.config.colorspace == .display_p3
+					use_linear_blending:   opts.config.blending.is_linear()
+					use_linear_correction: opts.config.blending == .linear_corrected
+				}
+			}
+		}
+		result.update_font_grid_uniforms()
+		result.update_screen_size_uniforms()
+		return result
 	}
 }
 
