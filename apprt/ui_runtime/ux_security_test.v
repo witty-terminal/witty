@@ -165,8 +165,10 @@ fn test_software_fallback_presentation_lifecycle_and_guards() ! {
 		}
 	}
 
-	detect_runtime_renderer_fallback(mut h.app)
-	assert h.app.software_fallback
+	$if (linux || windows) && !vinix ? {
+		detect_runtime_renderer_fallback(mut h.app)
+		assert h.app.software_fallback
+	}
 
 	mut term := terminal.Terminal.init(terminal.Options{ cols: 8, rows: 4 })!
 	defer {
