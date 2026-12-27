@@ -82,10 +82,10 @@ fn test_source_url_editor_selection_and_real_native_workspace_selectors() {
 		for kind in [i32(0), i32(1), i32(2)] {
 			before := g_url_probe_calls
 			opened := source_open_url_with_workspace(value, kind, workspace)
-			if _ := validate_darwin_open_target(value, kind) {
+			if safe_value := validate_darwin_open_target(value, kind) {
 				assert opened
 				assert g_url_probe_calls == before + 1
-				url := source_url(value)
+				url := source_url(safe_value)
 				assert g_url_probe_target == objc_utf8_string(msg_id(url, 'absoluteString'))
 				editor := if kind == 1 { source_text_editor(url) } else { nil_obj() }
 				assert g_url_probe_application == objc_utf8_string(msg_id(editor, 'absoluteString'))

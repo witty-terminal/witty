@@ -6,6 +6,7 @@ import font
 import input
 import witty_macos as macos
 import os
+import time
 
 // Zig's start code ignores SIGPIPE in every program, tests included, and
 // Ghostty's global init does the same for the app. These surfaces run the real
@@ -74,21 +75,39 @@ fn test_embedded_bridge_does_not_retarget_stale_surface_actions_to_app() {
 	})) == none
 }
 
+fn wait_for_embedded_surface_ready(mut surface apprt.Surface) {
+	mut backend := unsafe { &EmbeddedSurfaceCore(surface.core_surface.backend) }
+	deadline := time.now().add(5 * time.second)
+	for time.now() < deadline {
+		backend.surface.renderer_state.mutex.lock()
+		ready := (backend.surface.renderer_state.terminal_.plain_string() or { '' }).contains('__WITTY_TEST_READY__')
+		backend.surface.renderer_state.mutex.unlock()
+		if ready {
+			return
+		}
+		time.sleep(2 * time.millisecond)
+	}
+	panic('timed out waiting for embedded surface silent child command')
+}
+
 fn test_embedded_bridge_uses_canonical_core_surface() {
 	install_embedded_bridge()
 	mut capture := EmbeddedBridgeCapture{}
 	mut config := configpkg.Config.default_config()
 	config.title = 'Embedded bridge title'
+	config.command = configpkg.Command(configpkg.DirectCmd{
+		direct: ['/bin/sh', '-c', 'printf __WITTY_TEST_READY__; exec /bin/sleep 10']
+	})
 	mut app := apprt.ghostty_app_new(&apprt.AppOptions{
-		userdata: voidptr(&capture)
-		action_cb: embedded_bridge_action
+		userdata:         voidptr(&capture)
+		action_cb:        embedded_bridge_action
 		close_surface_cb: embedded_bridge_close
 	}, &config) or { panic('embedded app initialization failed') }
 	view := embedded_bridge_test_view()
 	mut surface := apprt.ghostty_surface_new(mut app, &apprt.SurfaceOptions{
 		platform_tag: int(apprt.PlatformTag.macos)
-		platform: apprt.PlatformC{ nsview: view }
-		userdata: voidptr(&capture)
+		platform:     apprt.PlatformC{ nsview: view }
+		userdata:     voidptr(&capture)
 		scale_factor: 1
 	}) or { panic('embedded surface initialization failed') }
 	defer {
@@ -131,11 +150,15 @@ fn test_embedded_bridge_uses_canonical_core_surface() {
 	assert capture.actions.last() == .new_window
 	assert capture.surface_targets.last()
 
+	// Wait for the child command handshake so login(1) has already finished
+	// any banner output before we reset the viewport and feed test text.
+	wait_for_embedded_surface_ready(mut surface)
+
 	// The renderer thread is live, so write under the renderer state mutex
 	// as the IO thread does.
 	backend.surface.renderer_state.mutex.lock()
 	mut stream := backend.surface.renderer_state.terminal_.vt_stream()
-	stream.next_slice('hello'.bytes()) or { panic(err) }
+	stream.next_slice('\x1b[2J\x1b[1;1Hhello'.bytes()) or { panic(err) }
 	backend.surface.renderer_state.mutex.unlock()
 	apprt.ghostty_surface_mouse_pos(mut surface, 1, 1, 0)
 	mut word := apprt.CAPIText{}
@@ -154,16 +177,16 @@ fn test_embedded_bridge_uses_canonical_core_surface() {
 	mut text := apprt.CAPIText{}
 	assert apprt.ghostty_surface_read_text(mut surface, apprt.CAPISelection{
 		tl: apprt.CAPIPoint{
-			tag: .active
+			tag:       .active
 			coord_tag: .exact
-			x: 0
-			y: 0
+			x:         0
+			y:         0
 		}
 		br: apprt.CAPIPoint{
-			tag: .active
+			tag:       .active
 			coord_tag: .exact
-			x: 4
-			y: 0
+			x:         4
+			y:         0
 		}
 	}, mut text)
 	assert (text.text or { '' }) == 'hello'
@@ -200,13 +223,16 @@ fn test_embedded_bridge_inherits_focused_surface_working_directory() {
 	install_embedded_bridge()
 	mut config := configpkg.Config.default_config()
 	config.tab_inherit_working_directory = true
+	config.command = configpkg.Command(configpkg.DirectCmd{
+		direct: ['/bin/sh', '-c', 'printf __WITTY_TEST_READY__; exec /bin/sleep 10']
+	})
 	mut app := apprt.ghostty_app_new(&apprt.AppOptions{}, &config) or {
 		panic('embedded app initialization failed')
 	}
 	view := embedded_bridge_test_view()
 	mut surface := apprt.ghostty_surface_new(mut app, &apprt.SurfaceOptions{
 		platform_tag: int(apprt.PlatformTag.macos)
-		platform: apprt.PlatformC{ nsview: view }
+		platform:     apprt.PlatformC{ nsview: view }
 		scale_factor: 1
 	}) or { panic('embedded surface initialization failed') }
 	defer {
@@ -215,6 +241,7 @@ fn test_embedded_bridge_inherits_focused_surface_working_directory() {
 		release_embedded_bridge_test_view(view)
 	}
 
+	wait_for_embedded_surface_ready(mut surface)
 	mut backend := unsafe { &EmbeddedSurfaceCore(surface.core_surface.backend) }
 	backend.surface.renderer_state.mutex.lock()
 	backend.surface.renderer_state.terminal_.set_pwd('/focused/project') or { panic(err) }
@@ -236,13 +263,16 @@ fn test_embedded_bridge_inherits_focused_surface_working_directory() {
 fn test_embedded_bridge_app_destroy_deinitializes_live_surfaces() {
 	install_embedded_bridge()
 	mut config := configpkg.Config.default_config()
+	config.command = configpkg.Command(configpkg.DirectCmd{
+		direct: ['/bin/sleep', '10']
+	})
 	mut app := apprt.ghostty_app_new(&apprt.AppOptions{}, &config) or {
 		panic('embedded app initialization failed')
 	}
 	view := embedded_bridge_test_view()
 	mut surface := apprt.ghostty_surface_new(mut app, &apprt.SurfaceOptions{
 		platform_tag: int(apprt.PlatformTag.macos)
-		platform: apprt.PlatformC{ nsview: view }
+		platform:     apprt.PlatformC{ nsview: view }
 	}) or { panic('embedded surface initialization failed') }
 	backend := unsafe { &EmbeddedSurfaceCore(surface.core_surface.backend) }
 	assert backend.surface.renderer_os_thread != none
@@ -266,7 +296,7 @@ fn test_embedded_bridge_surface_init_applies_app_conditional_state() ! {
 	os.write_file(light_theme, 'font-size = 17\n')!
 	os.write_file(dark_theme, 'font-size = 19\n')!
 	mut config := configpkg.Config.default_config()
-	config.load_string('theme = light:${light_theme},dark:${dark_theme}\n')
+	config.load_string('command = direct:/bin/sleep 10\ntheme = light:${light_theme},dark:${dark_theme}\n')
 	config.finalize()!
 	mut app := apprt.ghostty_app_new(&apprt.AppOptions{}, &config) or {
 		panic('embedded app initialization failed')
@@ -275,7 +305,7 @@ fn test_embedded_bridge_surface_init_applies_app_conditional_state() ! {
 	view := embedded_bridge_test_view()
 	mut surface := apprt.ghostty_surface_new(mut app, &apprt.SurfaceOptions{
 		platform_tag: int(apprt.PlatformTag.macos)
-		platform: apprt.PlatformC{ nsview: view }
+		platform:     apprt.PlatformC{ nsview: view }
 	}) or { panic('embedded surface initialization failed') }
 	defer {
 		apprt.ghostty_surface_free(mut surface)

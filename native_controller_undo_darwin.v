@@ -51,7 +51,8 @@ fn release_controller_undo(context voidptr) {
 }
 fn collect_detached_surfaces() {
 	mut runtime := standalone_runtime()
-	for mut state in runtime.states {
+	for i in 0 .. runtime.states.len {
+		mut state := runtime.states[i]
 		if state.closed { continue }
 		mut retained := false
 		for controller in runtime.controllers { if !controller.closed && (controller.host.tree.root.find(state.view) != none || controller.focused == state) { retained = true; break } }

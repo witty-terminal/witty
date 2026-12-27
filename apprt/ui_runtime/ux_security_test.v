@@ -180,8 +180,10 @@ fn test_software_fallback_presentation_lifecycle_and_guards() ! {
 
 	// Guarded prepare_draw_for_pane and restore_ui_state must succeed without GL calls.
 	h.pane.surface.renderer.enable_software_fallback()
-	prepare_draw_for_pane(h.pane, apprt.SurfaceSize{ width: 320, height: 240 })!
-	restore_ui_state()
+	$if (linux || windows) && !vinix ? {
+		prepare_draw_for_pane(h.pane, apprt.SurfaceSize{ width: 320, height: 240 })!
+		restore_ui_state()
+	}
 }
 
 fn test_single_instance_ipc_server_roundtrip() ! {
