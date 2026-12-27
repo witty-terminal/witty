@@ -142,11 +142,13 @@ mut:
 	bits u32
 }
 
+// is_set reports whether parameter idx is followed by a colon separator.
 pub fn (self SepList) is_set(idx uint) bool {
 	assert idx < uint(max_params), 'CSI separator index exceeds MAX_PARAMS'
 	return (self.bits & (u32(1) << u32(idx))) != 0
 }
 
+// set records that parameter idx is followed by a colon separator.
 pub fn (mut self SepList) set(idx uint) {
 	assert idx < uint(max_params), 'CSI separator index exceeds MAX_PARAMS'
 	self.bits |= u32(1) << u32(idx)
@@ -158,6 +160,7 @@ pub enum Sep as u8 {
 	colon     = 1
 }
 
+// SepList.init_empty returns an empty SepList with all separator bits cleared.
 pub fn SepList.init_empty() SepList {
 	return SepList{}
 }
@@ -165,6 +168,7 @@ pub fn SepList.init_empty() SepList {
 // count returns the number of set bits, i.e. how many colon (:) separators
 // were used. A non-zero count means at least one colon/mixed separator was
 // present in the CSI parameters.
+@[noalloc]
 pub fn (self SepList) count() uint {
 	mut c := uint(0)
 	mut v := self.bits
@@ -267,7 +271,8 @@ pub type ParserAction = CSIAction
 	| ParserPrint
 	| osc.Command
 
-// The tag of the active action variant.
+// tag returns the tag of the active action variant.
+@[noalloc]
 pub fn (self ParserAction) tag() ParserActionType {
 	return match self {
 		ParserPrint { .print_action }
@@ -319,7 +324,7 @@ pub mut:
 	osc_parser osc.Parser
 }
 
-// init initializes a parser and its OSC sub-parser.
+// Parser.init initializes a parser and its OSC sub-parser.
 pub fn Parser.init() Parser {
 	return Parser{
 		osc_parser: osc.Parser.init(unsafe { nil })
@@ -327,7 +332,7 @@ pub fn Parser.init() Parser {
 }
 
 // clear resets the parser's parameter accumulation state.
-@[inline]
+@[inline; noalloc]
 fn (mut self Parser) clear() {
 	self.intermediates_idx = 0
 	self.params_idx = 0
@@ -482,18 +487,19 @@ fn (mut self Parser) do_action(action TransitionAction, c u8) ?ParserAction {
 // Helper methods
 // ============================================================
 
-@[direct_array_access; inline]
+// collect appends a CSI/ESC intermediate byte to the parser intermediate buffer.
+@[direct_array_access; inline; noalloc]
 fn (mut self Parser) collect(c u8) {
 	if self.intermediates_idx >= max_intermediate {
 		return
 	}
 
 	self.intermediates[self.intermediates_idx] = c
-	self.intermediates_idx += 1
+	self.intermediates_idx = self.intermediates_idx + 1
 }
 
 // process_csi_param_byte handles a digit, semicolon, or colon in CSI param state.
-@[direct_array_access; inline]
+@[direct_array_access; inline; noalloc]
 fn (mut self Parser) process_csi_param_byte(c u8) {
 	if c >= 0x30 && c <= 0x39 {
 		// Digit
@@ -503,16 +509,16 @@ fn (mut self Parser) process_csi_param_byte(c u8) {
 
 		// Saturate digit counter so >=256 digits still finalize the parameter.
 		if self.param_acc_idx < 255 {
-			self.param_acc_idx++
+			self.param_acc_idx = self.param_acc_idx + 1
 		}
 	} else if c == 0x3A || c == 0x3B {
 		// Colon or semicolon separator
 		if self.params_idx < max_params {
 			self.params[self.params_idx] = self.param_acc
 			if c == 0x3A {
-				self.params_sep.set(uint(self.params_idx))
+				self.params_sep.bits = self.params_sep.bits | (u32(1) << u32(self.params_idx))
 			}
-			self.params_idx += 1
+			self.params_idx = self.params_idx + 1
 			self.param_acc = 0
 			self.param_acc_idx = 0
 		}

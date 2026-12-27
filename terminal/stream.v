@@ -591,12 +591,13 @@ pub mut:
 	parser      Parser
 	utf8decoder UTF8Decoder
 mut:
-	cp_scratch []u32
+	cp_scratch  []u32
+	sgr_scratch []SgrAttribute
 }
 
-// Initialize an allocation-free stream. This will preallocate various
+// Stream.init initializes an allocation-free stream. This will preallocate various
 // sizes as necessary and anything over that will be dropped. If you
-// want to support more dynamic behavior use init_alloc instead.
+// want to support more dynamic behavior use Stream.init_alloc instead.
 //
 // As a concrete example of something that requires heap allocation,
 // consider OSC 52 (clipboard operations) which can be arbitrarily
@@ -606,14 +607,13 @@ mut:
 // when the stream is deinitialized.
 pub fn Stream.init[H](h H) Stream[H] {
 	return Stream[H]{
-		handler:    h
-		parser:     Parser.init()
-		cp_scratch: []u32{len: stream_cp_scratch_len}
+		handler: h
+		parser:  Parser.init()
 	}
 }
 
-// Initialize the stream that supports heap allocation as necessary. V
-// manages the payload storage itself, while the non-null token preserves
+// Stream.init_alloc initializes a stream that supports heap allocation as necessary.
+// V manages the payload storage itself, while the non-null token preserves
 // OSC capability selection in the translated parser.
 pub fn Stream.init_alloc[H](allocator voidptr, h H) Stream[H] {
 	// The source is `var self: Self = .init(h)` followed by the allocator
@@ -622,38 +622,44 @@ pub fn Stream.init_alloc[H](allocator voidptr, h H) Stream[H] {
 	mut parser := Parser.init()
 	parser.osc_parser = osc.Parser.init(allocator)
 	return Stream[H]{
-		handler:    h
-		parser:     parser
-		cp_scratch: []u32{len: stream_cp_scratch_len}
+		handler: h
+		parser:  parser
 	}
 }
 
+// deinit releases scratch buffers, parser state, and handler resources.
 pub fn (mut self Stream[H]) deinit() {
 	self.cp_scratch = []
+	self.sgr_scratch = []
 	self.parser.deinit()
 	self.handler.deinit()
 }
 
-// Process a string of characters.
+// ensure_cp_scratch lazily allocates the 64 KiB codepoint scratch buffer when
+// non-ASCII UTF-8 decoding or u32 print_run widening is actually required.
+@[inline]
+fn (mut self Stream[H]) ensure_cp_scratch() {
+	if self.cp_scratch.len < stream_cp_scratch_len {
+		self.cp_scratch = []u32{len: stream_cp_scratch_len}
+	}
+}
+
+// next_slice processes a slice of input bytes through the VT parser and handler.
 pub fn (mut self Stream[H]) next_slice(input []u8) ! {
 	if input.len == 0 {
 		return
 	}
-	// Reuse a per-stream 64 KiB codepoint scratch buffer so a 64 KiB PTY read
-	// executes in a single pass without stack zero-fill.
-	if self.cp_scratch.len < stream_cp_scratch_len {
-		self.cp_scratch = []u32{len: stream_cp_scratch_len}
-	}
 
-	// Split the input into chunks that fit into cp_scratch.
+	// Split input into chunks bounded by stream_cp_scratch_len so any
+	// deferred UTF-8 decoding stays bounded without upfront allocation.
 	mut i := uint(0)
 	for {
-		len := if uint(self.cp_scratch.len) < uint(input.len) - i {
-			uint(self.cp_scratch.len)
+		len := if uint(stream_cp_scratch_len) < uint(input.len) - i {
+			uint(stream_cp_scratch_len)
 		} else {
 			uint(input.len) - i
 		}
-		self.next_slice_capped(input[i..i + len], mut self.cp_scratch)!
+		self.next_slice_capped(input[i..i + len])!
 		i += len
 		if i >= uint(input.len) {
 			break
@@ -662,9 +668,7 @@ pub fn (mut self Stream[H]) next_slice(input []u8) ! {
 }
 
 @[direct_array_access]
-fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
-	assert input.len <= cp_buf.len
-
+fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 	mut offset := uint(0)
 
 	// If the scalar UTF-8 decoder was in the middle of processing
@@ -697,34 +701,38 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 	for self.parser.state == .ground && offset < uint(input.len) {
 		// Direct ASCII byte-to-cell fast path: process pure-ASCII (< 0x80) text,
 		// C0 controls, and ESC sequences directly from []u8 without widening
-		// into u32 cp_buf or invoking SIMD UTF-8 decoding until a byte >= 0x80.
+		// into u32 cp_scratch or invoking SIMD UTF-8 decoding until a byte >= 0x80.
 		for self.parser.state == .ground && offset < uint(input.len) && input[offset] < 0x80 {
 			b0 := input[offset]
 			if b0 >= 0x20 && b0 <= 0x7e {
 				mut p := offset + 1
-				for p < uint(input.len) && input[p] >= 0x20 && input[p] <= 0x7e {
+				limit := if offset + 8 < uint(input.len) {
+					offset + 8
+				} else {
+					uint(input.len)
+				}
+				for p < limit && input[p] >= 0x20 && input[p] <= 0x7e {
 					p += 1
 				}
-				run_len := int(p - offset)
+				mut end := p
+				if p == offset + 8 && p < uint(input.len) {
+					end += uint(simd.scan_ascii_printable_len(input[p..]))
+				}
+				run_len := int(end - offset)
 				if has_print_ascii_bytes && run_len >= 8 {
-					self.dispatch_print_ascii_bytes(input[offset..p])!
+					self.dispatch_print_ascii_bytes(input[offset..end])!
 				} else if has_print_run && run_len >= 8 {
-					mut run_off := int(offset)
-					for run_off < int(p) {
-						rem := int(p) - run_off
-						chunk := if rem < cp_buf.len { rem } else { cp_buf.len }
-						for k in 0 .. chunk {
-							cp_buf[k] = u32(input[run_off + k])
-						}
-						self.dispatch_print_run(cp_buf[..chunk])!
-						run_off += chunk
+					self.ensure_cp_scratch()
+					for k in 0 .. run_len {
+						self.cp_scratch[k] = u32(input[int(offset) + k])
 					}
+					self.dispatch_print_run(self.cp_scratch[..run_len])!
 				} else {
-					for k in int(offset) .. int(p) {
+					for k in int(offset) .. int(end) {
 						self.print(u32(input[k]))!
 					}
 				}
-				offset = p
+				offset = end
 				continue
 			}
 			if b0 == 0x1b {
@@ -743,8 +751,9 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 			return
 		}
 
-		res := simd.utf8_decode_until_control_seq(input[offset..], mut cp_buf)
-		decoded := cp_buf[..res.decoded]
+		self.ensure_cp_scratch()
+		res := simd.utf8_decode_until_control_seq(input[offset..], mut self.cp_scratch)
+		decoded := self.cp_scratch[..res.decoded]
 		if has_print_run && decoded.len >= 4 {
 			mut idx := 0
 			for idx < decoded.len {
@@ -754,7 +763,7 @@ fn (mut self Stream[H]) next_slice_capped(input []u8, mut cp_buf []u32) ! {
 					for run_end < decoded.len && decoded[run_end] >= 0x20 && decoded[run_end] <= 0x7e {
 						run_end++
 					}
-					if run_end - idx >= 4 {
+					if run_end - idx >= 2 {
 						self.dispatch_print_run(decoded[idx..run_end])!
 						idx = run_end
 						continue
@@ -967,6 +976,36 @@ fn (mut self Stream[H]) emit_cursor_right(value u16) ! {
 }
 
 @[inline]
+fn stream_has_set_attributes[H]() bool {
+	$for method in H.methods {
+		$if method.name == 'vt_set_attributes' {
+			return true
+		}
+	}
+	return false
+}
+
+@[inline]
+fn stream_has_set_attribute[H]() bool {
+	$for method in H.methods {
+		$if method.name == 'vt_set_attribute' {
+			return true
+		}
+	}
+	return false
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_sgr_batch(attrs []SgrAttribute) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_set_attributes' {
+			self.handler.vt_set_attributes(attrs)!
+			return
+		}
+	}
+}
+
+@[inline]
 fn (mut self Stream[H]) emit_sgr_attr(attr SgrAttribute) ! {
 	$for method in H.methods {
 		$if method.name == 'vt_set_attribute' {
@@ -977,15 +1016,345 @@ fn (mut self Stream[H]) emit_sgr_attr(attr SgrAttribute) ! {
 	self.handler.vt(.set_attribute, attr)!
 }
 
+@[inline]
+fn (mut self Stream[H]) ensure_sgr_scratch(needed int) {
+	cap := if needed > max_params { needed } else { max_params }
+	if self.sgr_scratch.len < cap {
+		self.sgr_scratch = []SgrAttribute{len: cap, init: SgrUnset{}}
+	}
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_or_batch_sgr(has_batch bool, batch_count int, attr SgrAttribute) !int {
+	if has_batch {
+		self.sgr_scratch[batch_count] = attr
+		return batch_count + 1
+	}
+	self.emit_sgr_attr(attr)!
+	return batch_count
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_erase_line(mode EraseLine, protected bool) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_erase_line' {
+			self.handler.vt_erase_line(mode, protected)
+			return
+		}
+	}
+	match mode {
+		.right { self.handler.vt(.erase_line_right, protected)! }
+		.left { self.handler.vt(.erase_line_left, protected)! }
+		.complete { self.handler.vt(.erase_line_complete, protected)! }
+		.right_unless_pending_wrap { self.handler.vt(.erase_line_right_unless_pending_wrap, protected)! }
+	}
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_erase_display(mode EraseDisplay, protected bool) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_erase_display' {
+			self.handler.vt_erase_display(mode, protected)!
+			return
+		}
+	}
+	match mode {
+		.below { self.handler.vt(.erase_display_below, protected)! }
+		.above { self.handler.vt(.erase_display_above, protected)! }
+		.complete { self.handler.vt(.erase_display_complete, protected)! }
+		.scrollback { self.handler.vt(.erase_display_scrollback, protected)! }
+		.scroll_complete { self.handler.vt(.erase_display_scroll_complete, protected)! }
+	}
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_cursor_col(col u16) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_cursor_col' {
+			self.handler.vt_cursor_col(col)
+			return
+		}
+	}
+	self.handler.vt(.cursor_col, ActionCursorMovement{ value: col })!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_cursor_row(row u16) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_cursor_row' {
+			self.handler.vt_cursor_row(row)
+			return
+		}
+	}
+	self.handler.vt(.cursor_row, ActionCursorMovement{ value: row })!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_scroll_up(count uint) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_scroll_up' {
+			self.handler.vt_scroll_up(count)!
+			return
+		}
+	}
+	self.handler.vt(.scroll_up, count)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_scroll_down(count uint) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_scroll_down' {
+			self.handler.vt_scroll_down(count)!
+			return
+		}
+	}
+	self.handler.vt(.scroll_down, count)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_erase_chars(count uint) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_erase_chars' {
+			self.handler.vt_erase_chars(count)
+			return
+		}
+	}
+	self.handler.vt(.erase_chars, count)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_delete_chars(count uint) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_delete_chars' {
+			self.handler.vt_delete_chars(count)
+			return
+		}
+	}
+	self.handler.vt(.delete_chars, count)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_insert_lines(count uint) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_insert_lines' {
+			self.handler.vt_insert_lines(count)
+			return
+		}
+	}
+	self.handler.vt(.insert_lines, count)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_delete_lines(count uint) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_delete_lines' {
+			self.handler.vt_delete_lines(count)
+			return
+		}
+	}
+	self.handler.vt(.delete_lines, count)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_insert_blanks(count uint) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_insert_blanks' {
+			self.handler.vt_insert_blanks(count)
+			return
+		}
+	}
+	self.handler.vt(.insert_blanks, count)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_index() ! {
+	$for method in H.methods {
+		$if method.name == 'vt_index' {
+			self.handler.vt_index()!
+			return
+		}
+	}
+	self.handler.vt(.index, ActionVoid{})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_reverse_index() ! {
+	$for method in H.methods {
+		$if method.name == 'vt_reverse_index' {
+			self.handler.vt_reverse_index()!
+			return
+		}
+	}
+	self.handler.vt(.reverse_index, ActionVoid{})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_next_line() ! {
+	$for method in H.methods {
+		$if method.name == 'vt_next_line' {
+			self.handler.vt_next_line()!
+			return
+		}
+	}
+	self.handler.vt(.next_line, ActionVoid{})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_apc_start() ! {
+	$for method in H.methods {
+		$if method.name == 'vt_apc_start' {
+			self.handler.vt_apc_start()
+			return
+		}
+	}
+	self.handler.vt(.apc_start, ActionVoid{})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_apc_put(byte_val u8) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_apc_put' {
+			self.handler.vt_apc_put(byte_val)
+			return
+		}
+	}
+	self.handler.vt(.apc_put, byte_val)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_apc_put_slice(bytes []u8) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_apc_put_slice' {
+			self.handler.vt_apc_put_slice(bytes)
+			return
+		}
+	}
+	$for method in H.methods {
+		$if method.name == 'vt_apc_put' {
+			for b in bytes {
+				self.handler.vt_apc_put(b)
+			}
+			return
+		}
+	}
+	for b in bytes {
+		self.handler.vt(.apc_put, b)!
+	}
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_apc_end() ! {
+	$for method in H.methods {
+		$if method.name == 'vt_apc_end' {
+			self.handler.vt_apc_end()!
+			return
+		}
+	}
+	self.handler.vt(.apc_end, ActionVoid{})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_dcs_put(byte_val u8) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_dcs_put' {
+			self.handler.vt_dcs_put(byte_val)!
+			return
+		}
+	}
+	self.handler.vt(.dcs_put, byte_val)!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_dcs_put_slice(bytes []u8) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_dcs_put_slice' {
+			self.handler.vt_dcs_put_slice(bytes)!
+			return
+		}
+	}
+	$for method in H.methods {
+		$if method.name == 'vt_dcs_put' {
+			for b in bytes {
+				self.handler.vt_dcs_put(b)!
+			}
+			return
+		}
+	}
+	for b in bytes {
+		self.handler.vt(.dcs_put, b)!
+	}
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_start_hyperlink(uri string, id ?string) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_start_hyperlink' {
+			self.handler.vt_start_hyperlink(uri, id or { '' })!
+			return
+		}
+	}
+	self.handler.vt(.start_hyperlink, ActionStartHyperlink{
+		uri: uri
+		id:  id
+	})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_end_hyperlink() ! {
+	$for method in H.methods {
+		$if method.name == 'vt_end_hyperlink' {
+			self.handler.vt_end_hyperlink()!
+			return
+		}
+	}
+	self.handler.vt(.end_hyperlink, ActionVoid{})!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_window_title(title string) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_window_title' {
+			self.handler.vt_window_title(title)!
+			return
+		}
+	}
+	self.handler.vt(.window_title, ActionWindowTitle{ title: title })!
+}
+
+@[inline]
+fn (mut self Stream[H]) emit_report_pwd(url string) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_report_pwd' {
+			self.handler.vt_report_pwd(url)!
+			return
+		}
+	}
+	self.handler.vt(.report_pwd, ActionReportPwd{ url: url })!
+}
+
 // dispatch_sgr_params parses SGR parameters directly without per-attribute
 // slice clones, matching SgrParser.next() bit-for-bit.
 @[direct_array_access]
 fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, params_sep SepList) ! {
+	has_single := stream_has_set_attribute[H]()
+	has_batch_hook := stream_has_set_attributes[H]()
 	if param_count == 0 {
+		if has_batch_hook && !has_single {
+			self.ensure_sgr_scratch(1)
+			self.sgr_scratch[0] = SgrUnset{}
+			self.emit_sgr_batch(self.sgr_scratch[..1])!
+			return
+		}
 		self.emit_sgr_attr(SgrUnset{})!
 		return
 	}
 
+	has_batch := has_batch_hook && (!has_single || param_count > 1)
+	if has_batch {
+		self.ensure_sgr_scratch(param_count)
+	}
+
+	mut batch_count := 0
 	mut idx := 0
 	for idx < param_count {
 		start_idx := idx
@@ -1004,7 +1373,7 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 					end_idx = param_count
 				}
 				idx = end_idx
-				self.emit_sgr_attr(SgrUnknown{
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrUnknown{
 					full:    params[..param_count].clone()
 					partial: params[start_idx..end_idx].clone()
 				})!
@@ -1014,19 +1383,19 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 
 		match p0 {
 			0 {
-				self.emit_sgr_attr(SgrUnset{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrUnset{})!
 				continue
 			}
 			1 {
-				self.emit_sgr_attr(SgrBold{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrBold{})!
 				continue
 			}
 			2 {
-				self.emit_sgr_attr(SgrFaint{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrFaint{})!
 				continue
 			}
 			3 {
-				self.emit_sgr_attr(SgrItalic{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrItalic{})!
 				continue
 			}
 			4 {
@@ -1050,73 +1419,73 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 								5 { UnderlineStyle.dashed }
 								else { UnderlineStyle.single }
 							}
-							self.emit_sgr_attr(SgrUnderline{
+							batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrUnderline{
 								style: style
 							})!
 							continue
 						}
 					}
 				} else {
-					self.emit_sgr_attr(SgrUnderline{
+					batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrUnderline{
 						style: .single
 					})!
 					continue
 				}
 			}
 			5, 6 {
-				self.emit_sgr_attr(SgrBlink{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrBlink{})!
 				continue
 			}
 			7 {
-				self.emit_sgr_attr(SgrInverse{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrInverse{})!
 				continue
 			}
 			8 {
-				self.emit_sgr_attr(SgrInvisible{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrInvisible{})!
 				continue
 			}
 			9 {
-				self.emit_sgr_attr(SgrStrikethrough{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrStrikethrough{})!
 				continue
 			}
 			21 {
-				self.emit_sgr_attr(SgrUnderline{
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrUnderline{
 					style: .double
 				})!
 				continue
 			}
 			22 {
-				self.emit_sgr_attr(SgrResetBold{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrResetBold{})!
 				continue
 			}
 			23 {
-				self.emit_sgr_attr(SgrResetItalic{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrResetItalic{})!
 				continue
 			}
 			24 {
-				self.emit_sgr_attr(SgrUnderline{
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrUnderline{
 					style: .none
 				})!
 				continue
 			}
 			25 {
-				self.emit_sgr_attr(SgrResetBlink{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrResetBlink{})!
 				continue
 			}
 			27 {
-				self.emit_sgr_attr(SgrResetInverse{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrResetInverse{})!
 				continue
 			}
 			28 {
-				self.emit_sgr_attr(SgrResetInvisible{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrResetInvisible{})!
 				continue
 			}
 			29 {
-				self.emit_sgr_attr(SgrResetStrikethrough{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrResetStrikethrough{})!
 				continue
 			}
 			30...37 {
-				self.emit_sgr_attr(SgrFg8{
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrFg8{
 					name: unsafe { Name(u8(p0 - 30)) }
 				})!
 				continue
@@ -1135,9 +1504,18 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 								}
 								idx += 4
 								match p0 {
-									38 { self.emit_sgr_attr(SgrDirectColorFg{ rgb: rgb })! }
-									48 { self.emit_sgr_attr(SgrDirectColorBg{ rgb: rgb })! }
-									else { self.emit_sgr_attr(SgrUnderlineColor{ rgb: rgb })! }
+									38 {
+										batch_count = self.emit_or_batch_sgr(has_batch,
+											batch_count, SgrDirectColorFg{ rgb: rgb })!
+									}
+									48 {
+										batch_count = self.emit_or_batch_sgr(has_batch,
+											batch_count, SgrDirectColorBg{ rgb: rgb })!
+									}
+									else {
+										batch_count = self.emit_or_batch_sgr(has_batch,
+											batch_count, SgrUnderlineColor{ rgb: rgb })!
+									}
 								}
 								continue
 							}
@@ -1155,9 +1533,18 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 								}
 								idx += 4
 								match p0 {
-									38 { self.emit_sgr_attr(SgrDirectColorFg{ rgb: rgb })! }
-									48 { self.emit_sgr_attr(SgrDirectColorBg{ rgb: rgb })! }
-									else { self.emit_sgr_attr(SgrUnderlineColor{ rgb: rgb })! }
+									38 {
+										batch_count = self.emit_or_batch_sgr(has_batch,
+											batch_count, SgrDirectColorFg{ rgb: rgb })!
+									}
+									48 {
+										batch_count = self.emit_or_batch_sgr(has_batch,
+											batch_count, SgrDirectColorBg{ rgb: rgb })!
+									}
+									else {
+										batch_count = self.emit_or_batch_sgr(has_batch,
+											batch_count, SgrUnderlineColor{ rgb: rgb })!
+									}
 								}
 								continue
 							} else if ccount == 4 {
@@ -1168,9 +1555,18 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 								}
 								idx += 5
 								match p0 {
-									38 { self.emit_sgr_attr(SgrDirectColorFg{ rgb: rgb })! }
-									48 { self.emit_sgr_attr(SgrDirectColorBg{ rgb: rgb })! }
-									else { self.emit_sgr_attr(SgrUnderlineColor{ rgb: rgb })! }
+									38 {
+										batch_count = self.emit_or_batch_sgr(has_batch,
+											batch_count, SgrDirectColorFg{ rgb: rgb })!
+									}
+									48 {
+										batch_count = self.emit_or_batch_sgr(has_batch,
+											batch_count, SgrDirectColorBg{ rgb: rgb })!
+									}
+									else {
+										batch_count = self.emit_or_batch_sgr(has_batch,
+											batch_count, SgrUnderlineColor{ rgb: rgb })!
+									}
 								}
 								continue
 							} else {
@@ -1181,48 +1577,58 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 						cidx := u8(params[start_idx + 2])
 						idx += 2
 						match p0 {
-							38 { self.emit_sgr_attr(SgrFg256{ idx: cidx })! }
-							48 { self.emit_sgr_attr(SgrBg256{ idx: cidx })! }
-							else { self.emit_sgr_attr(SgrUnderlineColor256{ idx: cidx })! }
+							38 {
+								batch_count = self.emit_or_batch_sgr(has_batch, batch_count,
+									SgrFg256{ idx: cidx })!
+							}
+							48 {
+								batch_count = self.emit_or_batch_sgr(has_batch, batch_count,
+									SgrBg256{ idx: cidx })!
+							}
+							else {
+								batch_count = self.emit_or_batch_sgr(has_batch, batch_count,
+									SgrUnderlineColor256{ idx: cidx })!
+							}
 						}
 						continue
 					}
 				}
 			}
 			39 {
-				self.emit_sgr_attr(SgrResetFg{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrResetFg{})!
 				continue
 			}
 			40...47 {
-				self.emit_sgr_attr(SgrBg8{
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrBg8{
 					name: unsafe { Name(u8(p0 - 40)) }
 				})!
 				continue
 			}
 			49 {
-				self.emit_sgr_attr(SgrResetBg{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrResetBg{})!
 				continue
 			}
 			53 {
-				self.emit_sgr_attr(SgrOverline{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrOverline{})!
 				continue
 			}
 			55 {
-				self.emit_sgr_attr(SgrResetOverline{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrResetOverline{})!
 				continue
 			}
 			59 {
-				self.emit_sgr_attr(SgrResetUnderlineColor{})!
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count,
+					SgrResetUnderlineColor{})!
 				continue
 			}
 			90...97 {
-				self.emit_sgr_attr(SgrBrightFg8{
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrBrightFg8{
 					name: unsafe { Name(u8(p0 - 82)) }
 				})!
 				continue
 			}
 			100...107 {
-				self.emit_sgr_attr(SgrBrightBg8{
+				batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrBrightBg8{
 					name: unsafe { Name(u8(p0 - 92)) }
 				})!
 				continue
@@ -1230,10 +1636,107 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 			else {}
 		}
 
-		self.emit_sgr_attr(SgrUnknown{
+		batch_count = self.emit_or_batch_sgr(has_batch, batch_count, SgrUnknown{
 			full:    params[..param_count].clone()
 			partial: params[start_idx..param_count].clone()
 		})!
+	}
+
+	if has_batch && batch_count > 0 {
+		if batch_count == 1 && has_single {
+			self.emit_sgr_attr(self.sgr_scratch[0])!
+		} else {
+			self.emit_sgr_batch(self.sgr_scratch[..batch_count])!
+		}
+	}
+}
+
+// dispatch_fast_csi_no_inter handles the most frequent intermediate-free CSI
+// commands without allocating or populating borrowed_array/CSIAction structs.
+@[direct_array_access; inline]
+fn (mut self Stream[H]) dispatch_fast_csi_no_inter(final_byte u8, p_idx int) !bool {
+	match final_byte {
+		`H`, `f` {
+			match p_idx {
+				0 { self.emit_cursor_pos(1, 1)! }
+				1 { self.emit_cursor_pos(self.parser.params[0], 1)! }
+				2 { self.emit_cursor_pos(self.parser.params[0], self.parser.params[1])! }
+				else {}
+			}
+			return true
+		}
+		`K` {
+			if p_idx == 0 {
+				self.emit_erase_line(.right, false)!
+			} else if p_idx == 1 && self.parser.params[0] < 3 {
+				if mode := erase_line_from_int(self.parser.params[0]) {
+					self.emit_erase_line(mode, false)!
+				}
+			}
+			return true
+		}
+		`J` {
+			if p_idx == 0 {
+				self.emit_erase_display(.below, false)!
+			} else if p_idx == 1 {
+				if mode := erase_display_from_int(self.parser.params[0]) {
+					self.emit_erase_display(mode, false)!
+				}
+			}
+			return true
+		}
+		`A`, `k` {
+			if p_idx <= 1 {
+				val := if p_idx == 0 { u16(1) } else { self.parser.params[0] }
+				self.emit_cursor_up(val)!
+			}
+			return true
+		}
+		`B` {
+			if p_idx <= 1 {
+				val := if p_idx == 0 { u16(1) } else { self.parser.params[0] }
+				self.emit_cursor_down(val)!
+			}
+			return true
+		}
+		`C` {
+			if p_idx <= 1 {
+				val := if p_idx == 0 { u16(1) } else { self.parser.params[0] }
+				self.emit_cursor_right(val)!
+			}
+			return true
+		}
+		`D`, `j` {
+			if p_idx <= 1 {
+				val := if p_idx == 0 { u16(1) } else { self.parser.params[0] }
+				self.emit_cursor_left(val)!
+			}
+			return true
+		}
+		`G`, `\`` {
+			if p_idx <= 1 {
+				val := if p_idx == 0 { u16(1) } else { self.parser.params[0] }
+				self.emit_cursor_col(val)!
+			}
+			return true
+		}
+		`d` {
+			if p_idx <= 1 {
+				val := if p_idx == 0 { u16(1) } else { self.parser.params[0] }
+				self.emit_cursor_row(val)!
+			}
+			return true
+		}
+		`X` {
+			if p_idx <= 1 {
+				val := if p_idx == 0 { uint(1) } else { uint(self.parser.params[0]) }
+				self.emit_erase_chars(val)!
+			}
+			return true
+		}
+		else {
+			return false
+		}
 	}
 }
 
@@ -1315,6 +1818,9 @@ fn (mut self Stream[H]) consume_all_escapes(input []u8) !uint {
 					self.parser.param_acc_idx = 0
 					if b == u8(`m`) && inter_len == 0 {
 						self.dispatch_sgr_params(self.parser.params, p_idx, sep_list)!
+					} else if inter_len == 0 && sep_bits == 0 && self.dispatch_fast_csi_no_inter(b,
+						p_idx) or { false } {
+						// Handled directly without constructing CSIAction.
 					} else if b == u8(`m`) || sep_bits == 0 {
 						intermediates := if inter_len == 0 {
 							[]u8{}
@@ -1359,11 +1865,49 @@ fn (mut self Stream[H]) consume_all_escapes(input []u8) !uint {
 
 // Parses escape sequences until the parser reaches the ground state.
 // Returns the number of bytes consumed from the provided input.
+@[direct_array_access]
 fn (mut self Stream[H]) consume_until_ground(input []u8) !uint {
 	mut offset := uint(0)
+	has_vt_raw := stream_has_vt_raw[H]()
 	for self.parser.state != .ground {
 		if offset >= uint(input.len) {
 			return uint(input.len)
+		}
+		match self.parser.state {
+			.osc_string {
+				safe_len := simd.scan_ascii_0x20_0x7f_len(input[offset..])
+				if safe_len > 0 {
+					end := offset + uint(safe_len)
+					for b in input[offset..end] {
+						self.parser.osc_parser.next(b)
+					}
+					offset = end
+					continue
+				}
+			}
+			.sos_pm_apc_string {
+				if !has_vt_raw {
+					safe_len := simd.scan_ascii_0x20_0x7f_len(input[offset..])
+					if safe_len > 0 {
+						end := offset + uint(safe_len)
+						self.emit_apc_put_slice(input[offset..end])!
+						offset = end
+						continue
+					}
+				}
+			}
+			.dcs_passthrough {
+				if !has_vt_raw {
+					safe_len := simd.scan_ascii_printable_len(input[offset..])
+					if safe_len > 0 {
+						end := offset + uint(safe_len)
+						self.emit_dcs_put_slice(input[offset..end])!
+						offset = end
+						continue
+					}
+				}
+			}
+			else {}
 		}
 		self.next_non_utf8(input[offset])!
 		offset += 1
@@ -1371,9 +1915,7 @@ fn (mut self Stream[H]) consume_until_ground(input []u8) !uint {
 	return offset
 }
 
-// Like next_slice but takes one byte and is necessarily a scalar
-// operation that can't use SIMD. Prefer next_slice if you can and
-// try to get multiple bytes at once.
+// next processes a single input byte through the scalar VT parser path.
 pub fn (mut self Stream[H]) next(c u8) ! {
 	// The scalar path can be responsible for decoding UTF-8.
 	if self.parser.state == .ground {
@@ -1624,19 +2166,19 @@ fn (mut self Stream[H]) handle_action(action ParserAction) ! {
 			self.handler.vt(.dcs_hook, action)!
 		}
 		ParserDcsPut {
-			self.handler.vt(.dcs_put, action.code)!
+			self.emit_dcs_put(action.code)!
 		}
 		ParserDcsUnhook {
 			self.handler.vt(.dcs_unhook, ActionVoid{})!
 		}
 		ParserApcStart {
-			self.handler.vt(.apc_start, ActionVoid{})!
+			self.emit_apc_start()!
 		}
 		ParserApcPut {
-			self.handler.vt(.apc_put, action.code)!
+			self.emit_apc_put(action.code)!
 		}
 		ParserApcEnd {
-			self.handler.vt(.apc_end, ActionVoid{})!
+			self.emit_apc_end()!
 		}
 	}
 }
@@ -1649,6 +2191,7 @@ pub fn (mut self Stream[H]) print(c u32) ! {
 	self.handler.vt_print(ActionPrint{ cp: c })!
 }
 
+// execute processes a C0 or C1 control byte.
 pub fn (mut self Stream[H]) execute(c u8) ! {
 	// If the character is > 0x7F, it's a C1 (8-bit) control,
 	// which is strictly equivalent to `ESC` plus `c - 0x40`.
@@ -1845,20 +2388,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`G`, `\`` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.cursor_col, ActionCursorMovement{
-						value: match input.params.len {
-							0 {
-								u16(1)
-							}
-							1 {
-								input.params[0]
-							}
-							else {
-								// invalid HPA command
-								return
-							}
-						}
-					})!
+					val := match input.params.len {
+						0 { u16(1) }
+						1 { input.params[0] }
+						else { return }
+					}
+					self.emit_cursor_col(val)!
 				}
 				else {
 					// ignoring unimplemented CSI G with intermediates
@@ -1933,13 +2468,7 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 				return
 			}
 
-			match mode {
-				.below { self.handler.vt(.erase_display_below, protected)! }
-				.above { self.handler.vt(.erase_display_above, protected)! }
-				.complete { self.handler.vt(.erase_display_complete, protected)! }
-				.scrollback { self.handler.vt(.erase_display_scrollback, protected)! }
-				.scroll_complete { self.handler.vt(.erase_display_scroll_complete, protected)! }
-			}
+			self.emit_erase_display(mode, protected)!
 		}
 
 		// Erase Line
@@ -1980,12 +2509,7 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 				return
 			}
 
-			match mode {
-				.right { self.handler.vt(.erase_line_right, protected)! }
-				.left { self.handler.vt(.erase_line_left, protected)! }
-				.complete { self.handler.vt(.erase_line_complete, protected)! }
-				.right_unless_pending_wrap { self.handler.vt(.erase_line_right_unless_pending_wrap, protected)! }
-			}
+			self.emit_erase_line(mode, protected)!
 		}
 
 		// IL - Insert Lines
@@ -1993,18 +2517,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`L` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.insert_lines, match input.params.len {
-						0 {
-							uint(1)
-						}
-						1 {
-							uint(input.params[0])
-						}
-						else {
-							// invalid IL command
-							return
-						}
-					})!
+					val := match input.params.len {
+						0 { uint(1) }
+						1 { uint(input.params[0]) }
+						else { return }
+					}
+					self.emit_insert_lines(val)!
 				}
 				else {
 					// ignoring unimplemented CSI L with intermediates
@@ -2017,18 +2535,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`M` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.delete_lines, match input.params.len {
-						0 {
-							uint(1)
-						}
-						1 {
-							uint(input.params[0])
-						}
-						else {
-							// invalid DL command
-							return
-						}
-					})!
+					val := match input.params.len {
+						0 { uint(1) }
+						1 { uint(input.params[0]) }
+						else { return }
+					}
+					self.emit_delete_lines(val)!
 				}
 				else {
 					// ignoring unimplemented CSI M with intermediates
@@ -2040,18 +2552,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`P` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.delete_chars, match input.params.len {
-						0 {
-							uint(1)
-						}
-						1 {
-							uint(input.params[0])
-						}
-						else {
-							// invalid delete characters command
-							return
-						}
-					})!
+					val := match input.params.len {
+						0 { uint(1) }
+						1 { uint(input.params[0]) }
+						else { return }
+					}
+					self.emit_delete_chars(val)!
 				}
 				else {
 					// ignoring unimplemented CSI P with intermediates
@@ -2063,18 +2569,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`S` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.scroll_up, match input.params.len {
-						0 {
-							uint(1)
-						}
-						1 {
-							uint(input.params[0])
-						}
-						else {
-							// invalid scroll up command
-							return
-						}
-					})!
+					val := match input.params.len {
+						0 { uint(1) }
+						1 { uint(input.params[0]) }
+						else { return }
+					}
+					self.emit_scroll_up(val)!
 				}
 				else {
 					// ignoring unimplemented CSI S with intermediates
@@ -2086,18 +2586,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`T` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.scroll_down, match input.params.len {
-						0 {
-							uint(1)
-						}
-						1 {
-							uint(input.params[0])
-						}
-						else {
-							// invalid scroll down command
-							return
-						}
-					})!
+					val := match input.params.len {
+						0 { uint(1) }
+						1 { uint(input.params[0]) }
+						else { return }
+					}
+					self.emit_scroll_down(val)!
 				}
 				else {
 					// ignoring unimplemented CSI T with intermediates
@@ -2149,18 +2643,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`X` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.erase_chars, match input.params.len {
-						0 {
-							uint(1)
-						}
-						1 {
-							uint(input.params[0])
-						}
-						else {
-							// invalid erase characters command
-							return
-						}
-					})!
+					val := match input.params.len {
+						0 { uint(1) }
+						1 { uint(input.params[0]) }
+						else { return }
+					}
+					self.emit_erase_chars(val)!
 				}
 				else {
 					// ignoring unimplemented CSI X with intermediates
@@ -2259,20 +2747,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`d` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.cursor_row, ActionCursorMovement{
-						value: match input.params.len {
-							0 {
-								u16(1)
-							}
-							1 {
-								input.params[0]
-							}
-							else {
-								// invalid VPA command
-								return
-							}
-						}
-					})!
+					val := match input.params.len {
+						0 { u16(1) }
+						1 { input.params[0] }
+						else { return }
+					}
+					self.emit_cursor_row(val)!
 				}
 				else {
 					// ignoring unimplemented CSI d with intermediates
@@ -2826,18 +3306,12 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 		`@` {
 			match input.intermediates.len {
 				0 {
-					self.handler.vt(.insert_blanks, match input.params.len {
-						0 {
-							uint(1)
-						}
-						1 {
-							uint(input.params[0])
-						}
-						else {
-							// invalid ICH command
-							return
-						}
-					})!
+					val := match input.params.len {
+						0 { uint(1) }
+						1 { uint(input.params[0]) }
+						else { return }
+					}
+					self.emit_insert_blanks(val)!
 				}
 				else {
 					// ignoring unimplemented CSI @
@@ -3014,7 +3488,7 @@ fn (mut self Stream[H]) osc_dispatch(cmd osc.Command) ! {
 				return
 			}
 
-			self.handler.vt(.window_title, ActionWindowTitle{ title: cmd.value })!
+			self.emit_window_title(cmd.value)!
 		}
 		osc.ChangeWindowIcon {
 			// OSC 1 (change icon) received and ignored
@@ -3026,7 +3500,7 @@ fn (mut self Stream[H]) osc_dispatch(cmd osc.Command) ! {
 			})!
 		}
 		osc.ReportPwd {
-			self.handler.vt(.report_pwd, ActionReportPwd{ url: cmd.value })!
+			self.emit_report_pwd(cmd.value)!
 		}
 		osc.MouseShape {
 			shape := MouseShape.from_string(cmd.value) or {
@@ -3053,13 +3527,10 @@ fn (mut self Stream[H]) osc_dispatch(cmd osc.Command) ! {
 			})!
 		}
 		osc.HyperlinkStart {
-			self.handler.vt(.start_hyperlink, ActionStartHyperlink{
-				uri: cmd.uri
-				id:  cmd.id
-			})!
+			self.emit_start_hyperlink(cmd.uri, cmd.id)!
 		}
 		osc.HyperlinkEnd {
-			self.handler.vt(.end_hyperlink, ActionVoid{})!
+			self.emit_end_hyperlink()!
 		}
 		osc.ProgressReport {
 			self.handler.vt(.progress_report, cmd)!
@@ -3184,7 +3655,7 @@ fn (mut self Stream[H]) esc_dispatch(action ESCAction) ! {
 		`D` {
 			match action.intermediates.len {
 				0 {
-					self.handler.vt(.index, ActionVoid{})!
+					self.emit_index()!
 				}
 				else {
 					// invalid index command
@@ -3197,7 +3668,7 @@ fn (mut self Stream[H]) esc_dispatch(action ESCAction) ! {
 		`E` {
 			match action.intermediates.len {
 				0 {
-					self.handler.vt(.next_line, ActionVoid{})!
+					self.emit_next_line()!
 				}
 				else {
 					// invalid next line command
@@ -3223,7 +3694,7 @@ fn (mut self Stream[H]) esc_dispatch(action ESCAction) ! {
 		`M` {
 			match action.intermediates.len {
 				0 {
-					self.handler.vt(.reverse_index, ActionVoid{})!
+					self.emit_reverse_index()!
 				}
 				else {
 					// invalid reverse index command

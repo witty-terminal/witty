@@ -8,9 +8,51 @@ pub:
 	decoded  uint
 }
 
-@[inline]
+@[inline; noalloc]
 fn utf8_continuation(value u8) bool {
 	return value & 0xc0 == 0x80
+}
+
+// scan_ascii_printable_len returns the count of leading printable ASCII bytes
+// (0x20..0x7E) using inline SIMD bitmask scanning when available.
+@[direct_array_access; inline; noalloc]
+pub fn scan_ascii_printable_len(input []u8) int {
+	if input.len == 0 {
+		return 0
+	}
+	$if !js && !wasm32 && !no_simd ? {
+		return int(C.witty_simd_scan_ascii_printable(input.data, uint(input.len)))
+	}
+	mut i := 0
+	for i < input.len {
+		b := input[i]
+		if b < 0x20 || b > 0x7e {
+			return i
+		}
+		i++
+	}
+	return input.len
+}
+
+// scan_ascii_0x20_0x7f_len returns the count of leading 7-bit non-C0 bytes
+// (0x20..0x7F), safe for bulk OSC/APC payload scanning without C0/C1/UTF-8 bytes.
+@[direct_array_access; inline; noalloc]
+pub fn scan_ascii_0x20_0x7f_len(input []u8) int {
+	if input.len == 0 {
+		return 0
+	}
+	$if !js && !wasm32 && !no_simd ? {
+		return int(C.witty_simd_scan_ascii_0x20_0x7f(input.data, uint(input.len)))
+	}
+	mut i := 0
+	for i < input.len {
+		b := input[i]
+		if b < 0x20 || b >= 0x80 {
+			return i
+		}
+		i++
+	}
+	return input.len
 }
 
 // utf8_decode_until_control_seq decodes UTF-8 until the first ESC byte. It
