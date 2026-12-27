@@ -1,6 +1,5 @@
 module lib_allocator
 
-import internal_hash
 import buildcfg
 
 // Zig 0.15.2 std.AutoHashMap pointer-key specialization used by
@@ -28,21 +27,28 @@ pub fn PointerHashMap.init[K, V](allocator Allocator) PointerHashMap[K, V] {
 	}
 }
 
+@[inline]
 fn (table &PointerHashMap[K, V]) header() &PointerMapHeader {
 	return unsafe { &PointerMapHeader(uint(table.metadata) - sizeof(PointerMapHeader)) }
 }
 
+@[inline]
 pub fn (table &PointerHashMap[K, V]) capacity() u32 {
 	if isnil(table.metadata) { return 0 }
 	return table.header().capacity
 }
 
+@[inline]
 pub fn (table &PointerHashMap[K, V]) count() u32 {
 	return table.size
 }
 
+@[inline]
 fn pointer_map_hash[K](key K) u64 {
-	return internal_hash.wyhash_ptr(unsafe { &u8(&key) }, int(sizeof(K)), 0)
+	mut x := u64(voidptr(key)) ^ u64(0x9e3779b97f4a7c15)
+	x = (x ^ (x >> 30)) * u64(0xbf58476d1ce4e5b9)
+	x = (x ^ (x >> 27)) * u64(0x94d049bb133111eb)
+	return x ^ (x >> 31)
 }
 
 fn pointer_map_align(n uint, alignment uint) uint {
@@ -90,6 +96,7 @@ pub fn (mut table PointerHashMap[K, V]) deinit() {
 	table.deallocate()
 }
 
+@[inline]
 fn (table &PointerHashMap[K, V]) get_index(key K) ?uint {
 	if table.size == 0 { return none }
 	hash := pointer_map_hash(key)
@@ -109,11 +116,13 @@ fn (table &PointerHashMap[K, V]) get_index(key K) ?uint {
 	return none
 }
 
+@[inline]
 pub fn (table &PointerHashMap[K, V]) get(key K) ?V {
 	index := table.get_index(key) or { return none }
 	return unsafe { (&V(table.header().values))[index] }
 }
 
+@[inline]
 fn (mut table PointerHashMap[K, V]) put_assume_capacity_no_clobber(key K, value V) {
 	if buildcfg.runtime_safety { assert table.get_index(key) == none
 	 }
@@ -140,7 +149,7 @@ fn (mut table PointerHashMap[K, V]) grow(capacity u32) ! {
 	 }
 	mut next := PointerHashMap[K, V]{allocator: table.allocator}
 	next.allocate(new_capacity)!
-	unsafe { vmemset(next.metadata, 0, int(new_capacity)) }
+	unsafe { C.witty_memfill(next.metadata, 0, uint(new_capacity)) }
 	next.available = u32(u64(new_capacity) * 80 / 100)
 	if table.size != 0 {
 		keys := unsafe { &K(table.header().keys) }
@@ -161,13 +170,17 @@ fn (mut table PointerHashMap[K, V]) grow(capacity u32) ! {
 
 pub fn (mut table PointerHashMap[K, V]) put_no_clobber(key K, value V) ! {
 	if table.available == 0 {
-		load := u32(u64(table.capacity()) * 80 / 100) - table.available
-		minimum := u32((u64(load + 1) * 100) / 80 + 1)
-		mut capacity := u32(1)
-		for capacity < minimum {
-			capacity *= 2
+		if isnil(table.metadata) {
+			table.grow(8)!
+		} else {
+			load := u32(u64(table.capacity()) * 80 / 100) - table.available
+			minimum := u32((u64(load + 1) * 100) / 80 + 1)
+			mut capacity := u32(1)
+			for capacity < minimum {
+				capacity *= 2
+			}
+			table.grow(capacity)!
 		}
-		table.grow(capacity)!
 	}
 	table.put_assume_capacity_no_clobber(key, value)
 }

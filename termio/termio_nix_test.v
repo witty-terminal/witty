@@ -145,3 +145,38 @@ fn test_exec_termios_timer_backs_off_when_idle() {
 	assert interval >= 1000
 	assert interval == u64(termios_poll_idle_ms)
 }
+
+fn test_exec_termios_timer_quiesces_to_zero_wakeups_and_rearms_on_activity() ! {
+	mut tio := Termio{}
+	tio.init(make_nix_termio_opts())!
+	defer { tio.deinit() }
+	mut writer := Thread.init()!
+	defer { writer.deinit() }
+	mut p := pty.Pty.open(pty.Winsize{ ws_row: 24, ws_col: 80 })!
+	defer { p.deinit() }
+	mut td := termio_test_exec_thread_data(mut writer, &tio, p)!
+	td.backend.exec.termios_quiesced_ptr = &tio.termios_quiesced
+	td.backend.exec.termios_timer_running = true
+
+	// Arm a 1 ms tick outside the activity window with idle ticks >= 3 and no
+	// password input; the timer must stop re-arming (0 wakeups/s) and set quiesced = 1.
+	td.backend.exec.termios_idle_ticks = 3
+	td.backend.exec.termios_last_activity_ns = 1
+	td.backend.exec.termios_timer.run(mut writer.loop, &td.backend.exec.termios_timer_c,
+		1, &td, exec_termios_timer)
+	writer.loop.run(.until_done)!
+	assert td.backend.exec.termios_timer_c.state() == .dead
+	assert C.witty_atomic_load_i32(&tio.termios_quiesced) == 1
+
+	// Clearing termios_quiesced on new PTY activity re-arms the timer cleanly.
+	C.witty_atomic_store_i32(&tio.termios_quiesced, 0)
+	tio.backend.exec.rearm_termios_if_quiesced(mut td)
+	assert td.backend.exec.termios_timer_c.state() == .active
+
+	// Cancel timer before teardown so timerfd cleans up cleanly.
+	td.backend.exec.termios_timer_running = false
+	td.backend.exec.termios_timer.run(mut writer.loop, &td.backend.exec.termios_timer_c,
+		1, &td, exec_termios_timer)
+	writer.loop.run(.until_done)!
+	assert td.backend.exec.termios_timer_c.state() == .dead
+}

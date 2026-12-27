@@ -34,3 +34,22 @@ fn test_rotate_in() {
 	assert rotate_in_r(mut items, 0) == 4
 	assert items == [0, 1, 2, 3]
 }
+
+fn test_zero_and_fill_raw() {
+	mut items := [Item{ value: 42 }, Item{ value: 99 }]
+	zero(mut items)
+	assert items == [Item{ value: 0 }, Item{ value: 0 }]
+
+	mut buf := []u8{len: 8}
+	fill_raw(buf.data, 0xa5, 8)
+	for b in buf {
+		assert b == 0xa5
+	}
+	zero_raw(buf.data, 4)
+	assert buf[0..4] == [u8(0), 0, 0, 0]
+	assert buf[4..8] == [u8(0xa5), 0xa5, 0xa5, 0xa5]
+
+	mut dst := []u8{len: 4}
+	copy_raw(dst.data, unsafe { &u8(buf.data) + 4 }, 4)
+	assert dst == [u8(0xa5), 0xa5, 0xa5, 0xa5]
+}

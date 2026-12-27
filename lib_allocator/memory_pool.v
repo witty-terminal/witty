@@ -97,6 +97,7 @@ pub fn (mut pool RawMemoryPool) reset(mode ArenaResetMode) bool {
 	return ok
 }
 
+@[inline]
 pub fn (mut pool RawMemoryPool) create() !voidptr {
 	mut ptr := pool.free_list
 	if !isnil(ptr) {
@@ -113,7 +114,7 @@ pub fn (mut pool RawMemoryPool) create() !voidptr {
 	if pool.live_items > pool.peak_live_items {
 		pool.peak_live_items = pool.live_items
 	}
-	if buildcfg.runtime_safety { unsafe { vmemset(ptr, 0xaa, int(pool.item_size)) } }
+	if buildcfg.runtime_safety { unsafe { C.witty_memfill(ptr, 0xaa, pool.item_size) } }
 	return ptr
 }
 
@@ -123,7 +124,7 @@ fn (pool &RawMemoryPool) can_decommit_free_items() bool {
 		&& pool.item_alignment >= 12
 }
 
-@[noalloc]
+@[inline; noalloc]
 pub fn (mut pool RawMemoryPool) destroy(ptr voidptr) {
 	if buildcfg.runtime_safety { unsafe { C.witty_memfill(ptr, 0xaa, pool.item_size) } }
 	if pool.live_items > 0 {
@@ -226,10 +227,12 @@ pub fn MemoryPool.init_preheated_noscan[T](allocator Allocator, initial_size uin
 	}
 }
 
+@[inline]
 pub fn (mut pool MemoryPool[T]) create() !&T {
 	return unsafe { &T(pool.raw.create()!) }
 }
 
+@[inline]
 pub fn (mut pool MemoryPool[T]) destroy(ptr &T) {
 	pool.raw.destroy(ptr)
 }
