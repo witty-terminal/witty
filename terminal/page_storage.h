@@ -25,7 +25,7 @@ static inline void witty_cell_set_content(WittyPageCell *cell,uint32_t value) {c
 typedef struct WittyPageRow {
     uint64_t cells_offset:32, wrap:1, wrap_continuation:1, grapheme:1;
     uint64_t styled:1, hyperlink:1, semantic_prompt:2;
-    uint64_t kitty_virtual_placeholder:1, dirty:1, padding:23;
+    uint64_t kitty_virtual_placeholder:1, dirty:1, blank:1, padding:22;
 } WittyPageRow;
 _Static_assert(sizeof(WittyPageCell)==8,"Cell must be packed u64");
 _Static_assert(sizeof(WittyPageRow)==8,"Row must be packed u64");

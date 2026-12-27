@@ -101,7 +101,7 @@ static size_t witty_page_pool_decommit(void *memory,size_t length) {
     if (end <= start) return 0;
     void *decommit=(void *)start;
     SIZE_T size=end-start;
-    if (NtAllocateVirtualMemory(GetCurrentProcess(),&decommit,0,&size,MEM_RESET,PAGE_NOACCESS)==0) {
+    if (VirtualAlloc(decommit,size,MEM_RESET,PAGE_READWRITE)!=NULL) {
         atomic_fetch_add_explicit(&witty_pp_decommitted_bytes,(uint64_t)(end-start),memory_order_relaxed);
         atomic_fetch_add_explicit(&witty_pp_decommit_calls,1,memory_order_relaxed);
         return end-start;

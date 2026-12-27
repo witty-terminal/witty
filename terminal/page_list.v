@@ -3491,7 +3491,12 @@ pub fn (mut self PromptIterator) next_left_up() ?Pin {
 pub struct PageList {
 pub mut:
 	// Source-owned arena pools for nodes, standard page blocks, and pins.
-	pool MemoryPool
+	pool           MemoryPool
+	pool_page_size uint
+	compact_pages  bool
+	// Carried page capacity for grow() to avoid repeated increase_capacity() clones.
+	carried_capacity    PageCapacity
+	low_util_page_count u8
 	// The linked list of pages.
 	pages PageNodeList
 
@@ -3591,7 +3596,9 @@ fn cleanup_initial_pages(pool &MemoryPool, pages PageNodeList) {
 	for {
 		node := current or { break }
 		current = node.next
-		if uint(node.data.memory.len) > standard_page_size() {
+		mut n := unsafe { node }
+		free_unmanaged_rows(mut n.data.rows)
+		if uint(node.data.memory.len) != pool.pages.item_size && !isnil(node.data.memory.data) {
 			pool.pages.arena.child_allocator.free_bytes(node.data.memory.data,
 				uint(node.data.memory.len), page_pool_alignment_log(), 0)
 		}
@@ -3604,12 +3611,12 @@ fn page_pool_alignment_log() u8 {
 	return alignment
 }
 
-fn init_pages(mut pool MemoryPool, serial &u64, cols u16, rows u16) !PageListInitialPages {
+fn init_pages_with_cap(mut pool MemoryPool, serial &u64, cap PageCapacity, cols u16, rows u16) !PageListInitialPages {
+	_ = cols
 	mut tw := page_list_init_pages_tripwire()
-	cap := initial_capacity(cols)
 	layout := Page.layout(cap)
 	assert layout.total_size <= uint(max_page_size)
-	pooled := layout.total_size <= standard_page_size()
+	pooled := layout.total_size <= pool.pages.item_size
 	mut page_list := PageNodeList{}
 	mut page_size := uint(0)
 	mut rem := rows
@@ -3628,7 +3635,7 @@ fn init_pages(mut pool MemoryPool, serial &u64, cols u16, rows u16) !PageListIni
 			buffer = pool.pages.arena.child_allocator.alloc_bytes(layout.total_size, page_pool_alignment_log(), 0)
 			if isnil(buffer) { return error('OutOfMemory') }
 		}
-		length := if pooled { standard_page_size() } else { layout.total_size }
+		length := if pooled { pool.pages.item_size } else { layout.total_size }
 		if buildcfg.runtime_safety { unsafe { vmemset(buffer, 0, int(length)) } }
 		serial_value := unsafe { *serial }
 		unsafe { *node = PageNode{data: Page.init_buf(OffsetBuf.init(&u8(buffer)), layout), serial: serial_value} }
@@ -3645,21 +3652,35 @@ fn init_pages(mut pool MemoryPool, serial &u64, cols u16, rows u16) !PageListIni
 	return PageListInitialPages{pages: page_list, page_serial: unsafe { *serial }, page_size: page_size, total_rows: uint(rows)}
 }
 
+fn init_pages(mut pool MemoryPool, serial &u64, cols u16, rows u16) !PageListInitialPages {
+	return init_pages_with_cap(mut pool, serial, initial_capacity(cols), cols, rows)
+}
+
 pub fn PageList.init(cols u16, rows u16, max_size ?uint) !PageList {
 	return PageList.init_alloc(lib_allocator.c_allocator_value(), page_list_page_allocator(), cols, rows, max_size)
 }
 
+pub fn PageList.init_compact(cols u16, rows u16, max_size ?uint) !PageList {
+	return PageList.init_alloc_opts(lib_allocator.c_allocator_value(), page_list_page_allocator(), cols, rows, max_size, true)
+}
+
+pub fn PageList.init_alloc(allocator lib_allocator.Allocator, page_allocator lib_allocator.Allocator, cols u16, rows u16, max_size ?uint) !PageList {
+	return PageList.init_alloc_opts(allocator, page_allocator, cols, rows, max_size, false)
+}
+
 // Exposes the original general/page allocator injection for failure tests and
 // embedders. The default entry selects the source's platform page allocator.
-pub fn PageList.init_alloc(allocator lib_allocator.Allocator, page_allocator lib_allocator.Allocator, cols u16, rows u16, max_size ?uint) !PageList {
+pub fn PageList.init_alloc_opts(allocator lib_allocator.Allocator, page_allocator lib_allocator.Allocator, cols u16, rows u16, max_size ?uint, compact_pages bool) !PageList {
 	mut tw := page_list_init_tripwire()
 	tw.check(.init_memory_pool)!
-	mut pool := MemoryPool.init(allocator, page_allocator, page_preheat)!
+	init_cap := if compact_pages { compact_capacity(cols, rows) } else { initial_capacity(cols) }
+	pool_page_bytes := if compact_pages { Page.layout(init_cap).total_size } else { standard_page_size() }
+	mut pool := MemoryPool.init_sized(allocator, page_allocator, pool_page_bytes, page_preheat)!
 	mut pool_ready := false
 	defer { if !pool_ready { pool.deinit() } }
 	tw.check(.init_pages)!
 	mut serial := u64(0)
-	initial := init_pages(mut pool, &serial, cols, rows)!
+	initial := init_pages_with_cap(mut pool, &serial, init_cap, cols, rows)!
 	// The original outer pool errdefer owns pooled buffers through later errors.
 	tw.check(.viewport_pin)!
 	mut viewport_pin := pool.pins.create()!
@@ -3691,11 +3712,22 @@ pub fn PageList.init_alloc(allocator lib_allocator.Allocator, page_allocator lib
 		cur = n.next
 	}
 
+	min_max := if compact_pages {
+		pages_for_active := if init_cap.rows >= rows {
+			uint(1)
+		} else {
+			(uint(rows) + uint(init_cap.rows) - 1) / uint(init_cap.rows)
+		}
+		(pages_for_active + 1) * pool_page_bytes
+	} else {
+		min_max_size_calc(cols, rows)
+	}
 	mut result := PageList{
-		pool: pool, cols: cols, rows: rows, pages: initial.pages,
+		pool: pool, pool_page_size: pool_page_bytes, compact_pages: compact_pages,
+		cols: cols, rows: rows, pages: initial.pages,
 		page_serial: serial, page_serial_min: 0, page_size: initial.page_size,
 		hot_bytes: initial.page_size, cold_bytes: 0,
-		explicit_max_size: max_size or { max_usize }, min_max_size: min_max_size_calc(cols, rows),
+		explicit_max_size: max_size or { max_usize }, min_max_size: min_max,
 		total_rows: uint(rows), tracked_pins_set: tracked, tracked_pins_storage: tracked.keys,
 		viewport: .active, viewport_pin: viewport_pin, viewport_pin_row_offset: none,
 		list_id: list_id, next_node_gen: next_gen, row_base: 0, row_end: cur_row, page_count: pcount,
@@ -3752,7 +3784,11 @@ pub fn (mut self PageList) deinit() {
 pub fn (mut self PageList) reset() {
 	self.bind_cold_cache()
 	defer { self.assert_integrity() }
-	cap := initial_capacity(self.cols)
+	cap := if self.compact_pages {
+		compact_capacity(self.cols, self.rows)
+	} else {
+		initial_capacity(self.cols)
+	}
 	assert cap.rows > 0
 	page_count := (uint(self.rows) + uint(cap.rows) - 1) / uint(cap.rows)
 	if !isnil(self.cold_cache) {
@@ -3776,7 +3812,10 @@ pub fn (mut self PageList) reset() {
 	self.pool.pages.reset(lib_allocator.ArenaResetMode{kind: .retain_with_limit, limit: page_count * self.pool.pages.item_size})
 	self.pool.nodes.reset(lib_allocator.ArenaResetMode{kind: .retain_with_limit, limit: page_count * self.pool.nodes.raw.item_size})
 	self.pool.pages.arena.zero_payloads()
-	initial := init_pages(mut self.pool, &self.page_serial, self.cols, self.rows) or { panic('initPages failed') }
+	_ = self.pool.pages.trim(1)
+	self.carried_capacity = PageCapacity{}
+	self.low_util_page_count = 0
+	initial := init_pages_with_cap(mut self.pool, &self.page_serial, cap, self.cols, self.rows) or { panic('initPages failed') }
 	self.pages = initial.pages
 	self.page_size = initial.page_size
 	self.hot_bytes = initial.page_size
@@ -4031,7 +4070,7 @@ fn (mut self PageList) create_page(cap PageCapacity) !&PageNode {
 	mut ready := false
 	defer { if !ready { self.pool.nodes.destroy(page) } }
 	layout := Page.layout(cap)
-	pooled := layout.total_size <= standard_page_size()
+	pooled := layout.total_size <= self.pool_page_size
 	assert layout.total_size <= uint(max_page_size)
 	mut buffer := unsafe { nil }
 	if pooled {
@@ -4056,7 +4095,7 @@ fn (mut self PageList) create_page(cap PageCapacity) !&PageNode {
 			if isnil(buffer) { return error('OutOfMemory') }
 		}
 	}
-	length := if pooled { standard_page_size() } else { layout.total_size }
+	length := if pooled { self.pool_page_size } else { layout.total_size }
 	if buildcfg.runtime_safety { unsafe { vmemset(buffer, 0, int(length)) } }
 	unsafe {
 		*page = PageNode{
@@ -4104,6 +4143,20 @@ fn (mut self PageList) create_page_from_buffer_with_rows(cap PageCapacity, buffe
 	return page
 }
 
+fn (mut self PageList) recycle_pooled_page(buf &u8, mem_len uint) {
+	// RawMemoryPool decommits free blocks once free_items >= 2 (raw_pool_hot_free_cap).
+	// On Linux, MADV_DONTNEED guarantees zero-fill on next fault, so skipping
+	// vmemset avoids faulting 585 KiB right before madvise discards it.
+	$if linux {
+		if self.pool.pages.stats().free_items < 2 {
+			unsafe { vmemset(buf, 0, int(mem_len)) }
+		}
+	} $else {
+		unsafe { vmemset(buf, 0, int(mem_len)) }
+	}
+	self.pool.pages.destroy(buf)
+}
+
 fn (mut self PageList) destroy_node(node &PageNode) {
 	self.sync_cold_bytes()
 	if !isnil(self.cold_cache) {
@@ -4115,19 +4168,19 @@ fn (mut self PageList) destroy_node(node &PageNode) {
 		self.cold_bytes -= freed
 		self.page_size -= freed
 	}
+	mut n := unsafe { node }
+	free_unmanaged_rows(mut n.data.rows)
 	if !isnil(node.data.memory.data) {
 		mem_len := uint(node.data.memory.len)
 		self.hot_bytes -= mem_len
 		self.page_size -= mem_len
-		if mem_len <= standard_page_size() {
-			unsafe { vmemset(node.data.memory.data, 0, int(mem_len)) }
-			self.pool.pages.destroy(node.data.memory.data)
+		if mem_len == self.pool_page_size {
+			self.recycle_pooled_page(node.data.memory.data, mem_len)
 		} else {
 			self.pool.pages.arena.child_allocator.free_bytes(node.data.memory.data,
 				mem_len, page_pool_alignment_log(), 0)
 		}
 	}
-	mut n := unsafe { node }
 	n.list_id = 0
 	n.gen = 0
 	n.offset_stale = true
@@ -4173,13 +4226,13 @@ fn (mut self PageList) try_archive_old_hot_page(needed_len uint) ?ArchiveHotResu
 				self.sync_cold_bytes()
 				self.structure_epoch++
 				if buf := res.recycled {
-					if needed_len <= standard_page_size() {
+					if needed_len == self.pool_page_size && old_mem_len == self.pool_page_size {
 						return res
 					}
-					unsafe { vmemset(buf, 0, int(old_mem_len)) }
-					self.pool.pages.destroy(buf)
+					self.recycle_pooled_page(buf, old_mem_len)
 					res.recycled = none
 				}
+				free_unmanaged_rows(mut res.rows)
 				return none
 			}
 			if !isnil(n.cold) {
@@ -4357,6 +4410,50 @@ pub:
 // Grow
 // ============================================================
 
+fn (mut self PageList) next_grow_capacity(last_page &PageNode) PageCapacity {
+	base := if self.compact_pages {
+		compact_capacity(self.cols, self.rows)
+	} else {
+		initial_capacity(self.cols)
+	}
+	if isnil(last_page) || last_page.is_cold() || last_page.data.rows.len == 0 {
+		return base
+	}
+	last_cap := last_page.data.capacity
+	expanded := last_cap.styles > base.styles || last_cap.grapheme_bytes > base.grapheme_bytes
+		|| last_cap.hyperlink_bytes > base.hyperlink_bytes || last_cap.string_bytes > base.string_bytes
+	if !expanded {
+		self.carried_capacity = PageCapacity{}
+		self.low_util_page_count = 0
+		return base
+	}
+	p := &last_page.data
+	high_util := p.styles.count() * 4 > uint(last_cap.styles)
+		|| p.grapheme_alloc.used_bytes() * 4 > uint(last_cap.grapheme_bytes)
+		|| p.hyperlink_count() * 4 > uint(last_cap.hyperlink_bytes) / hyperlink_set_item_size
+		|| p.hyperlink_set.string_used() * 4 > uint(last_cap.string_bytes)
+	if high_util {
+		self.low_util_page_count = 0
+	} else {
+		if self.low_util_page_count < 2 {
+			self.low_util_page_count++
+		}
+		if self.low_util_page_count >= 2 {
+			self.carried_capacity = PageCapacity{}
+			self.low_util_page_count = 0
+			return base
+		}
+	}
+	mut carried := last_cap.adjust(PageCapacityAdjustment{ cols: self.cols }) or {
+		mut c2 := last_cap
+		c2.cols = self.cols
+		c2.rows = if base.rows < c2.rows { base.rows } else { c2.rows }
+		c2
+	}
+	self.carried_capacity = carried
+	return carried
+}
+
 // Grow the active area by one row. Returns the new node if one was allocated.
 pub fn (mut self PageList) grow() !PageNodeOption {
 	self.bind_cold_cache()
@@ -4375,7 +4472,26 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 	// Fast path: last page has capacity
 	mut last_page := self.pages.last or { panic('page list has no last page') }
 	if last_page.data.capacity.rows > last_page.data.size.rows {
+		new_row_idx := last_page.data.size.rows
 		last_page.data.size.rows += 1
+		if int(new_row_idx) < last_page.data.rows.len
+			&& !last_page.data.rows[int(new_row_idx)].header.blank {
+			// Ensure a previously shrunk non-blank row slot starts zeroed.
+			if !last_page.data.rows[int(new_row_idx)].managed_memory() {
+				mut dirty_tail := false
+				for cell in last_page.data.rows[int(new_row_idx)].cells[..int(last_page.data.size.cols)] {
+					if !cell.is_zero() {
+						dirty_tail = true
+						break
+					}
+				}
+				if dirty_tail {
+					last_page.data.clear_cells(new_row_idx, 0, last_page.data.size.cols)
+				}
+			} else {
+				last_page.data.clear_cells(new_row_idx, 0, last_page.data.size.cols)
+			}
+		}
 		if self.pause_integrity_checks == 0 && (self.page_count <= 4
 			|| last_page.data.size.rows == last_page.data.capacity.rows) {
 			last_page.data.assert_integrity()
@@ -4386,9 +4502,14 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 		return PageNodeOption{}
 	}
 
-	// Need a new page
-	cap := initial_capacity(self.cols)
-	needed_len := page_backing_size(cap)
+	// Need a new page (carrying capacity across consecutive rich pages).
+	cap := self.next_grow_capacity(last_page)
+	layout := Page.layout(cap)
+	needed_len := if layout.total_size <= self.pool_page_size {
+		self.pool_page_size
+	} else {
+		layout.total_size
+	}
 
 	// Tiered archiving: compress oldest hot page past hot window and reuse its buffer + rows view.
 	mut archived := self.try_archive_old_hot_page(needed_len)
@@ -4401,9 +4522,9 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 	mut recycled_used := false
 	defer {
 		if !recycled_used {
+			free_unmanaged_rows(mut recycled_rows)
 			if buf := recycled_buf {
-				unsafe { vmemset(buf, 0, int(standard_page_size())) }
-				self.pool.pages.destroy(buf)
+				self.recycle_pooled_page(buf, self.pool_page_size)
 			}
 		}
 	}
@@ -4424,7 +4545,7 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 		first := self.pages.first or { panic('page list has no first page') }
 		last := self.pages.last or { panic('page list has no last page') }
 		if voidptr(first) != voidptr(last)
-			&& self.page_size + standard_page_size() > self.max_size() {
+			&& self.page_size + needed_len > self.max_size() {
 			// Prune the first page
 			mut pruned := self.pages.pop_first() or { panic('page list has no first page') }
 			pruned_rows := uint(pruned.data.size.rows)
@@ -4467,10 +4588,10 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 				}
 				self.viewport_pin.garbage = false
 
-				old_backing_size := page_backing_size(pruned.data.capacity)
 				if isnil(pruned.cold) && !isnil(pruned.data.memory.data)
-					&& old_backing_size <= standard_page_size() {
-					// Standard pages reuse the fixed-size pooled allocation.
+					&& uint(pruned.data.memory.len) == self.pool_page_size
+					&& needed_len == self.pool_page_size {
+					// Reuse the fixed-size pooled allocation directly.
 					pruned.data.capacity = cap
 					pruned.data.reinit()
 					pruned.data.size.rows = 1
@@ -4498,7 +4619,7 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 	// Allocate new page (reusing recycled buffer + rows view when available)
 	mut new_node := &PageNode(unsafe { nil })
 	if buf := recycled_buf {
-		new_node = self.create_page_from_buffer_with_rows(cap, buf, standard_page_size(),
+		new_node = self.create_page_from_buffer_with_rows(cap, buf, self.pool_page_size,
 			mut recycled_rows)!
 		recycled_used = true
 	} else {
@@ -5643,6 +5764,9 @@ pub fn (mut self PageList) erase_rows(tl Point, bl ?Point) {
 
 	// If we have a pinned viewport, we need to adjust for active area.
 	self.fixup_viewport(erased)
+	if had_full_page_erase {
+		_ = self.pool.pages.trim(if tl.tag() == .history { uint(0) } else { uint(1) })
+	}
 }
 
 // ============================================================
@@ -5724,7 +5848,7 @@ pub fn (self &PageList) clone_alloc(allocator lib_allocator.Allocator, opts Page
 	mut count_it := it
 	mut page_count := uint(0)
 	for { _ := count_it.next_raw() or { break }; page_count++ }
-	mut pool := MemoryPool.init(allocator, page_list_page_allocator(), if page_count > 16 { uint(16) } else { page_count })!
+	mut pool := MemoryPool.init_sized(allocator, page_list_page_allocator(), self.pool_page_size, if page_count > 16 { uint(16) } else { page_count })!
 	mut pool_ready := false
 	defer { if !pool_ready { pool.deinit() } }
 	mut viewport_pin := pool.pins.create()!
@@ -5735,7 +5859,7 @@ pub fn (self &PageList) clone_alloc(allocator lib_allocator.Allocator, opts Page
 	cold_cache := ColdWarmCache.init(pool.pages.arena.child_allocator)
 	list_id := u64(voidptr(cold_cache))
 	mut result := PageList{
-		pool: pool
+		pool: pool, pool_page_size: self.pool_page_size, compact_pages: self.compact_pages
 		tracked_pins_set: tracked
 		cols:                    self.cols
 		rows:                    self.rows
@@ -5776,12 +5900,12 @@ pub fn (self &PageList) clone_alloc(allocator lib_allocator.Allocator, opts Page
 		if mut a := archived {
 			if buf := a.recycled {
 				new_node = result.create_page_from_buffer_with_rows(chunk.node.data.capacity,
-					buf, standard_page_size(), mut a.rows) or {
-					unsafe { vmemset(buf, 0, int(standard_page_size())) }
-					result.pool.pages.destroy(buf)
+					buf, result.pool_page_size, mut a.rows) or {
+					result.recycle_pooled_page(buf, result.pool_page_size)
 					return err
 				}
 			} else {
+				free_unmanaged_rows(mut a.rows)
 				new_node = result.create_page(chunk.node.data.capacity)!
 			}
 		} else {
@@ -5863,6 +5987,11 @@ mut:
 	new_rows     uint
 	// This is the final row count of the reflowed pages.
 	total_rows uint
+	// Style-ID memoization across adjacent runs/rows during reflow.
+	last_src_page     &Page = unsafe { nil }
+	last_dst_page     &Page = unsafe { nil }
+	last_src_style_id u32
+	last_dst_style_id u32
 }
 
 fn ReflowCursor.init(node &PageNode) ReflowCursor {
@@ -5928,9 +6057,10 @@ fn (mut self ReflowCursor) cursor_new_page(mut list PageList, cap PageCapacity) 
 	mut node := &PageNode(unsafe { nil })
 	if mut a := archived {
 		if buf := a.recycled {
-			node = list.create_page_from_buffer_with_rows(cap, buf, standard_page_size(),
+			node = list.create_page_from_buffer_with_rows(cap, buf, list.pool_page_size,
 				mut a.rows)!
 		} else {
+			free_unmanaged_rows(mut a.rows)
 			node = list.create_page(cap)!
 		}
 	} else {
@@ -5996,6 +6126,7 @@ fn (mut self ReflowCursor) increase_capacity(mut list PageList, adjustment ?Incr
 	self.node = reloaded.node
 	self.new_rows = reloaded.new_rows
 	self.total_rows = reloaded.total_rows
+	self.last_dst_page = unsafe { nil }
 }
 
 fn (self &ReflowCursor) count_trailing_empty_cells() uint {
@@ -6027,16 +6158,52 @@ fn (mut self ReflowCursor) copy_row_metadata(other &RowData) {
 }
 
 // Reflow the provided row into this cursor.
+@[direct_array_access]
 fn (mut self ReflowCursor) reflow_row(mut list PageList, row Pin, cursor_pin &Pin) ! {
 	mut src_page := &row.node.data
 	src_row := src_page.rows[int(row.y)]
 	src_y := row.y
 	cells := src_row.cells[..int(src_page.size.cols)]
 
+	// Handle tracked pin adjustments once per row and note whether this row has pins.
+	mut row_has_pins := false
+	dst_x := if self.new_rows > 0 || self.pending_wrap { u16(0) } else { self.x }
+	mut min_pin_cols := u16(0)
+	for mut p in list.tracked_pins_storage {
+		if voidptr(p.node) != voidptr(row.node) || p.y != src_y {
+			continue
+		}
+		row_has_pins = true
+		if voidptr(p) == voidptr(cursor_pin) {
+			if p.x >= min_pin_cols {
+				min_pin_cols = p.x + 1
+			}
+		} else if p.x + 1 > min_pin_cols {
+			min_pin_cols = p.x + 1
+		}
+	}
+
+	// O(1) skip for blank pinless non-wrapped non-prompt rows.
+	if !src_row.header.wrap && src_row.header.blank && !row_has_pins
+		&& src_row.header.semantic_prompt == .unknown {
+		if !src_row.header.wrap_continuation {
+			self.new_rows += 1
+		}
+		return
+	}
+
 	// Calculate the columns in this row. First up we trim non-semantic
-	// rightmost blanks.
+	// rightmost blanks using 4x u64 zero checks before scalar empty checks.
 	mut cols_len := src_page.size.cols
 	if !src_row.header.wrap {
+		u64_ptr := unsafe { &u64(cells.data) }
+		for cols_len >= 4 {
+			i := int(cols_len)
+			if unsafe { u64_ptr[i - 1] | u64_ptr[i - 2] | u64_ptr[i - 3] | u64_ptr[i - 4] } != 0 {
+				break
+			}
+			cols_len -= 4
+		}
 		for cols_len > 0 {
 			if !cells[int(cols_len) - 1].is_empty() {
 				break
@@ -6051,28 +6218,27 @@ fn (mut self ReflowCursor) reflow_row(mut list PageList, row Pin, cursor_pin &Pi
 		}
 	}
 
-	// Handle tracked pin adjustments.
-	dst_x := if self.new_rows > 0 || self.pending_wrap { u16(0) } else { self.x }
-	for mut p in list.tracked_pins_storage {
-		if voidptr(p.node) != voidptr(row.node) || p.y != src_y || voidptr(p) == voidptr(cursor_pin) {
-			continue
+	if row_has_pins {
+		for mut p in list.tracked_pins_storage {
+			if voidptr(p.node) != voidptr(row.node) || p.y != src_y || voidptr(p) == voidptr(cursor_pin) {
+				continue
+			}
+			// If this pin is in the blanks on the right and past the end of the
+			// dst col width then we move it to the end of the dst col width.
+			if p.x >= cols_len {
+				limit := self.node.data.size.cols - 1 - dst_x
+				p.x = if p.x < limit { p.x } else { limit }
+			}
+			// We increase our col len to at least include this pin. This
+			// ensures blank rows with pins are processed so pins are remapped.
+			if p.x + 1 > cols_len {
+				cols_len = p.x + 1
+			}
 		}
-		// If this pin is in the blanks on the right and past the end of the
-		// dst col width then we move it to the end of the dst col width.
-		if p.x >= cols_len {
-			limit := self.node.data.size.cols - 1 - dst_x
-			p.x = if p.x < limit { p.x } else { limit }
-		}
-		// We increase our col len to at least include this pin. This
-		// ensures blank rows with pins are processed so pins are remapped.
-		if p.x + 1 > cols_len {
-			cols_len = p.x + 1
-		}
-	}
-	// The blanks before the live cursor determine where the next write goes.
-	if !isnil(cursor_pin) && voidptr(cursor_pin.node) == voidptr(row.node) && cursor_pin.y == src_y {
-		if cursor_pin.x >= cols_len {
-			cols_len = cursor_pin.x + 1
+		if !isnil(cursor_pin) && voidptr(cursor_pin.node) == voidptr(row.node) && cursor_pin.y == src_y {
+			if cursor_pin.x >= cols_len {
+				cols_len = cursor_pin.x + 1
+			}
 		}
 	}
 
@@ -6122,15 +6288,93 @@ fn (mut self ReflowCursor) reflow_row(mut list PageList, row Pin, cursor_pin &Pi
 		}
 
 		// Move any tracked pins from the source.
-		for mut p in list.tracked_pins_storage {
-			if voidptr(p.node) != voidptr(row.node) || p.y != src_y || int(p.x) != x {
-				continue
+		if row_has_pins {
+			for mut p in list.tracked_pins_storage {
+				if voidptr(p.node) != voidptr(row.node) || p.y != src_y || int(p.x) != x {
+					continue
+				}
+				p.node = self.node
+				p.x = self.x
+				p.y = self.y
+				if voidptr(p) != voidptr(list.viewport_pin) {
+					p.node_gen = self.node.gen
+				}
 			}
-			p.node = self.node
-			p.x = self.x
-			p.y = self.y
-			if voidptr(p) != voidptr(list.viewport_pin) {
-				p.node_gen = self.node.gen
+		} else {
+			// Bulk narrow run copy with style-ID memoization when no pins need remapping.
+			c0 := unsafe { &cells[x] }
+			if c0.content_tag == .codepoint && !c0.has_hyperlink && c0.wide == .narrow
+				&& c0.codepoint != kitty_unicode_placeholder {
+				mut dst_page := &self.node.data
+				dst_cols := int(dst_page.size.cols)
+				avail := dst_cols - int(self.x)
+				if avail > 0 {
+					src_sid := c0.style_id
+					mut max_run := int(cols_len) - x
+					if avail < max_run {
+						max_run = avail
+					}
+					mut run := 1
+					for run < max_run {
+						ci := unsafe { &cells[x + run] }
+						if ci.content_tag != .codepoint || ci.has_hyperlink || ci.wide != .narrow
+							|| ci.style_id != src_sid || ci.codepoint == kitty_unicode_placeholder {
+							break
+						}
+						run++
+					}
+					if run >= 4 {
+						mut dst_sid := default_style_id
+						mut style_ok := true
+						if src_sid != default_style_id {
+							if voidptr(self.last_src_page) == voidptr(src_page)
+								&& voidptr(self.last_dst_page) == voidptr(dst_page)
+								&& self.last_src_style_id == src_sid {
+								dst_sid = self.last_dst_style_id
+								dst_page.styles.use_multiple(dst_sid, u16(run))
+							} else {
+								src_style := src_page.styles.get(src_sid)
+								if add_res := dst_page.styles.add_with_id(src_style, src_sid) {
+									dst_sid = add_res
+									if run > 1 {
+										dst_page.styles.use_multiple(dst_sid, u16(run - 1))
+									}
+									self.last_src_page = unsafe { src_page }
+									self.last_dst_page = dst_page
+									self.last_src_style_id = src_sid
+									self.last_dst_style_id = dst_sid
+								} else {
+									style_ok = false
+								}
+							}
+						}
+						if style_ok {
+							mut dst_row := &dst_page.rows[int(self.y)]
+							unsafe {
+								vmemcpy(&dst_row.cells[int(self.x)], &cells[x],
+									run * int(sizeof(CellData)))
+							}
+							if src_sid != default_style_id {
+								if dst_sid != src_sid {
+									for k in 0 .. run {
+										dst_row.cells[int(self.x) + k].style_id = dst_sid
+									}
+								}
+								dst_row.header.styled = true
+							}
+							dst_row.header.blank = false
+							x += run
+							new_x := int(self.x) + run
+							if new_x >= dst_cols {
+								self.x = u16(dst_cols - 1)
+								self.pending_wrap = true
+							} else {
+								self.x = u16(new_x)
+							}
+							continue
+						}
+					}
+				}
 			}
 		}
 
@@ -6252,6 +6496,7 @@ fn (mut self ReflowCursor) write_cell(mut list PageList, cell &CellData, src_pag
 			// These are guaranteed to have no style or grapheme data
 			// associated with them so we can fast path them.
 			page.rows[int(self.y)].cells[int(self.x)] = *cell
+			page.rows[int(self.y)].header.blank = false
 			self.cursor_forward()
 			return .success
 		}
@@ -6260,6 +6505,9 @@ fn (mut self ReflowCursor) write_cell(mut list PageList, cell &CellData, src_pag
 	// Reset any managed-memory markers set by the base copy; they'll be
 	// re-applied below if the copy of managed memory succeeds.
 	mut dst := &page.rows[int(self.y)].cells[int(self.x)]
+	if !dst.is_zero() {
+		page.rows[int(self.y)].header.blank = false
+	}
 	dst.content_tag = .codepoint
 	dst.has_hyperlink = false
 	dst.style_id = default_style_id
