@@ -1,7 +1,8 @@
 module main
 
-$if (linux || macos || windows) && app_runtime_ui ? && !app_runtime_none ? {
+$if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 	import apprt.ui_runtime
+	import cli
 	import core
 	import global_state
 	import internal_os
@@ -28,16 +29,38 @@ $if (linux || macos || windows) && app_runtime_ui ? && !app_runtime_none ? {
 		source_startup.prepare_app()
 		mut screenshot := ScreenshotLaunch{}
 		mut args := if os.args.len > 1 { os.args[1..] } else { []string{} }
+		is_terminal_exec := internal_os.parse_terminal_exec(os.args) != none
 		// xdg-terminal-exec supplies a command in argv, including its own flags.
-		if internal_os.parse_terminal_exec(os.args) == none {
+		if !is_terminal_exec {
 			screenshot, args = parse_screenshot_launch(args) or {
 				eprintln('Witty: ${err.msg()}')
 				exit(1)
+			}
+			// Headless, agent, session, screen, mcp, and offscreen software screenshot
+			// modes bypass X11/Wayland/OpenGL/Fontconfig and keep stdout pure.
+			if cli.is_headless_or_agent_invocation(args, screenshot.path, screenshot.renderer_mode) {
+				code := cli.run_headless_or_subcommand(args, screenshot.path, screenshot.delay,
+					screenshot.exit_on_eof, screenshot.renderer_mode) or {
+					eprintln('Witty: ${err.msg()}')
+					exit(1)
+				}
+				exit(code)
 			}
 			if screenshot.path != '' {
 				mut argv := [os.args[0]]
 				argv << args
 				internal_os.set_process_args(argv)
+			}
+		}
+		// Integration hook for Agent 11 (work/w32-wayland):
+		//   1. Client fast-path before global_state.init_args: apprt.try_client_new_window_argv(args)
+		//   2. Server daemon path after core.App.create: ui_runtime.run_server(mut app, '')
+		detected := global_state.detect_action(args) or {
+			desktop_startup_error(startup_error_message(err))
+		}
+		if detected.action == none {
+			if display_err := cli.gui_display_error() {
+				desktop_startup_error('Witty: ${display_err}')
 			}
 		}
 		mut state := global_state.get_state_mut()
@@ -59,6 +82,6 @@ $if (linux || macos || windows) && app_runtime_ui ? && !app_runtime_none ? {
 			desktop_startup_error('Witty: ${err}')
 		}
 	}
-} $else $if (linux || macos || windows) && !app_runtime_none ? && !test {
+} $else $if (linux || macos || windows) && !app_runtime_none ?&& !test {
 	$compile_error('Build Witty with make (Windows: Git Bash and MinGW). See README.md for the patched V compiler and native dependencies.')
 }

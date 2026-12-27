@@ -1,0 +1,105 @@
+module cli
+
+import agent
+import json2
+import os
+
+fn test_is_headless_or_agent_invocation() {
+	assert is_headless_or_agent_invocation(['--headless'], '', 'auto')
+	assert is_headless_or_agent_invocation(['--agent', '-e', '/bin/sh'], '', 'auto')
+	assert is_headless_or_agent_invocation(['session', 'list'], '', 'auto')
+	assert is_headless_or_agent_invocation(['screen', '--json'], '', 'auto')
+	assert is_headless_or_agent_invocation(['mcp'], '', 'auto')
+
+	// Flags after `-e` belong to the guest command, not Witty itself.
+	assert !is_headless_or_agent_invocation(['-e', 'tool', '--agent'], '', 'auto')
+	assert !is_headless_or_agent_invocation(['-e', 'echo', 'session'], '', 'auto')
+}
+
+fn test_parse_cli_flags_and_subcommands() {
+	parsed := parse_cli_flags(['--session', 's1', '--region=1:4', '--diff', '--since=5', '-e',
+		'/bin/sh', '-c', 'echo hi'])
+	assert parsed.flags['session'] == 's1'
+	assert parsed.flags['region'] == '1:4'
+	assert parsed.bool_flags['diff']
+	assert parsed.flags['since'] == '5'
+	assert parsed.command == ['/bin/sh', '-c', 'echo hi']
+
+	assert detect_subcommand(['session', 'list']) == 'session'
+	assert detect_subcommand(['screen', '--json']) == 'screen'
+	assert detect_subcommand(['mcp']) == 'mcp'
+	assert detect_subcommand(['--font-size=12', 'session', 'create']) == 'session'
+}
+
+fn test_missing_display_fails_cleanly_on_linux() {
+	$if linux && !vinix ? {
+		old_disp := os.getenv('DISPLAY')
+		old_wl := os.getenv('WAYLAND_DISPLAY')
+		defer {
+			if old_disp.len > 0 {
+				os.setenv('DISPLAY', old_disp, true)
+			} else {
+				os.unsetenv('DISPLAY')
+			}
+			if old_wl.len > 0 {
+				os.setenv('WAYLAND_DISPLAY', old_wl, true)
+			} else {
+				os.unsetenv('WAYLAND_DISPLAY')
+			}
+		}
+		os.unsetenv('DISPLAY')
+		os.unsetenv('WAYLAND_DISPLAY')
+		assert !has_gui_display_env()
+		msg := gui_display_error() or { panic('expected actionable display error') }
+		assert msg.contains('DISPLAY')
+		assert msg.contains('--headless')
+		assert is_headless_or_agent_invocation(['--screenshot=/tmp/x.png'], '/tmp/x.png',
+			'software')
+	}
+}
+
+fn test_cli_session_ipc_roundtrip_and_screenshot() {
+	configure_agent_logging()
+	sid := 'cli-w33-${os.getpid()}'
+	mut sess := agent.HeadlessSession.start(agent.HeadlessConfig{
+		session_id: sid
+		command:    ['/bin/sh']
+		cols:       70
+		rows:       14
+		agent_mode: true
+	}) or { panic(err) }
+	mut srv := agent.start_session_ipc_server(mut sess) or {
+		sess.close()
+		panic(err)
+	}
+	defer {
+		srv.stop()
+		sess.close()
+	}
+
+	assert (run_session_command(['list', '--json']) or { panic(err) }) == 0
+	assert (run_session_command(['send', '--session=${sid}', '--linefeed',
+		'--text=printf "%s%s\\n" "CLI_W33_" "OK"']) or { panic(err) }) == 0
+	assert (run_session_command(['wait', '--session=${sid}', '--contains=CLI_W33_OK',
+		'--timeout-ms=4000']) or { panic(err) }) == 0
+	assert (run_screen_command(['--session=${sid}', '--json']) or { panic(err) }) == 0
+
+	shot_path := os.join_path(os.temp_dir(), 'cli_w33_shot_${os.getpid()}.png')
+	defer {
+		os.rm(shot_path) or {}
+	}
+	assert (run_session_command(['screenshot', '--session=${sid}', '--output=${shot_path}']) or {
+		panic(err)
+	}) == 0
+	bytes := os.read_bytes(shot_path) or { panic(err) }
+	assert bytes.len > 100
+	assert bytes[0] == 0x89 && bytes[1] == `P` && bytes[2] == `N` && bytes[3] == `G`
+
+	// Verify serialized JSON contract fields via direct snapshot encode.
+	snap := sess.snapshot(agent.SnapshotOptions{}) or { panic(err) }
+	raw := agent.format_observation_json(&snap)
+	doc := json2.decode[json2.Any](raw) or { panic(err) }
+	m := doc.as_map()
+	assert m['schema_version'] or { json2.Any('') }.str() == agent.observation_schema_version
+	assert !raw.contains('[INFO ')
+}
