@@ -7,7 +7,7 @@ pub type NativeCloseConfirmation = fn (voidptr, bool)
 struct NativeCloseAlert {
 	alert ObjId
 	context voidptr
-	callback NativeCloseConfirmation
+	callback NativeCloseConfirmation @[required]
 }
 __global ( g_controller_close_alerts []&NativeCloseAlert )
 fn native_close_alert_completed(context voidptr, response i64) {

@@ -11,8 +11,8 @@ mut:
 	timer ObjId
 	real_target voidptr
 	context voidptr
-	handler NativeUndoCallback
-	release NativeUndoCallback
+	handler NativeUndoCallback @[required]
+	release NativeUndoCallback @[required]
 	active bool = true
 }
 __global (

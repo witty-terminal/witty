@@ -271,7 +271,12 @@ fn main() {
 		szip.extract_zip_to_dir(vt_archive, vt_extract) or {
 			fail('failed to extract ${vt_archive}: ${err}')
 		}
-		verify_vt_package(vt_extract) or { fail(err.msg()) }
+		vt_root := if is_dir(join_path(vt_extract, 'witty-vt')) {
+			join_path(vt_extract, 'witty-vt')
+		} else {
+			vt_extract
+		}
+		verify_vt_package(vt_root) or { fail(err.msg()) }
 	} else {
 		cp_all(install, join_path(root, 'witty'), true) or {
 			fail('failed to copy ${install}: ${err}')
