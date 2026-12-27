@@ -293,11 +293,11 @@ fn test_command_palette_filtering_navigation_and_session_save_restore() ! {
 	plan := build_restore_session_plan(loaded, &store, [os.join_path(base, 'xdg')])
 	assert plan.panes.len == 2
 	assert plan.panes[0].cwd_trusted
-	assert plan.panes[0].cwd == os.real_path(trusted_dir)
+	assert plan.panes[0].cwd == security.canonicalize_path(trusted_dir)!
 	assert plan.panes[0].title == 'trusted]0;'
 	assert !plan.panes[1].cwd_trusted
 	assert plan.panes[1].cwd == ''
-	assert plan.untrusted_cwds == [os.real_path(untrusted_dir)]
+	assert plan.untrusted_cwds == [security.canonicalize_path(untrusted_dir)!]
 }
 
 fn test_benchmark_live_config_reload_and_tab_split_latency() ! {
