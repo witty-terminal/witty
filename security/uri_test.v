@@ -74,3 +74,25 @@ fn test_oversized_uri_rejected_and_display_sanitized() {
 	assert !cleaned.contains('\x07')
 	assert !cleaned.contains('\x1b')
 }
+
+fn test_html_and_osc8_uri_allowlist_and_escaping() {
+	policy := HtmlUriPolicy{}
+	ok := validate_html_or_osc8_uri('https://example.com/q?a=1&b=2', policy)!
+	assert ok.scheme == 'https'
+	assert sanitize_html_href('https://example.com/q?a=1&b="2"', policy) == 'https://example.com/q?a=1&amp;b=&quot;2&quot;'
+
+	for bad in ['javascript:alert(1)', 'data:text/html,hi', '//evil.example/a',
+		'&#106;avascript:alert(1)', 'java&colon;script:alert(1)', 'file:///etc/passwd'] {
+		if _ := validate_html_or_osc8_uri(bad, policy) {
+			assert false, 'expected HTML/OSC-8 URI rejection for ${bad}'
+		}
+		assert sanitize_html_href(bad, policy) == ''
+	}
+
+	// Local file:// allowed only when policy.allow_file is explicitly true.
+	file_ok := validate_html_or_osc8_uri('file:///tmp/report.html', HtmlUriPolicy{
+		allow_file: true
+	})!
+	assert file_ok.scheme == 'file'
+	assert file_ok.requires_confirmation
+}
