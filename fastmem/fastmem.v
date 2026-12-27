@@ -8,8 +8,14 @@ fn C.witty_fastmem_move(dest voidptr, source voidptr, length uint)
 @[noalloc]
 fn C.witty_fastmem_copy(dest voidptr, source voidptr, length uint)
 
-// copy_raw copies length bytes without slice overhead.
 @[noalloc]
+fn C.witty_fastmem_zero(dest voidptr, length uint)
+
+@[noalloc]
+fn C.witty_fastmem_set(dest voidptr, value int, length uint)
+
+// copy_raw copies length bytes without slice overhead.
+@[inline; noalloc]
 pub fn copy_raw(dest voidptr, source voidptr, length uint) {
 	if length == 0 {
 		return
@@ -17,8 +23,37 @@ pub fn copy_raw(dest voidptr, source voidptr, length uint) {
 	C.witty_fastmem_copy(dest, source, length)
 }
 
+// zero_raw zero-initializes length bytes without slice overhead.
+@[inline; noalloc]
+pub fn zero_raw(dest voidptr, length uint) {
+	if length == 0 {
+		return
+	}
+	C.witty_fastmem_zero(dest, length)
+}
+
+// fill_raw fills length bytes with value without slice overhead.
+@[inline; noalloc]
+pub fn fill_raw(dest voidptr, value u8, length uint) {
+	if length == 0 {
+		return
+	}
+	C.witty_fastmem_set(dest, int(value), length)
+}
+
+// zero zero-initializes every element in dest using libc memset.
+@[inline; noalloc]
+pub fn zero[T](mut dest []T) {
+	if dest.len <= 0 {
+		return
+	}
+	unsafe {
+		C.witty_fastmem_zero(dest.data, uint(dest.len) * uint(sizeof(T)))
+	}
+}
+
 // move is the same as memmove and prefers the linked libc implementation.
-@[noalloc]
+@[inline; noalloc]
 pub fn move[T](mut dest []T, source []T) {
 	if source.len <= 0 {
 		return
@@ -29,7 +64,7 @@ pub fn move[T](mut dest []T, source []T) {
 }
 
 // copy is the same as memcpy and prefers the linked libc implementation.
-@[noalloc]
+@[inline; noalloc]
 pub fn copy[T](mut dest []T, source []T) {
 	if source.len <= 0 {
 		return
@@ -40,6 +75,7 @@ pub fn copy[T](mut dest []T, source []T) {
 }
 
 // rotate_once moves the first item to the end.
+@[inline]
 pub fn rotate_once[T](mut items []T) {
 	if items.len <= 1 {
 		return

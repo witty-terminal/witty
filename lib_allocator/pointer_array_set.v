@@ -1,6 +1,6 @@
 module lib_allocator
 
-import internal_hash
+import buildcfg
 
 // Source std.AutoArrayHashMapUnmanaged(*Pin, void) specialization. Pointer
 // keys have cheap equality and no stored hash/value column. The dense key
@@ -28,14 +28,20 @@ fn array_set_cache_line() uint {
 	}
 }
 
+@[inline]
 fn array_set_hash[T](key T) u32 {
-	return u32(internal_hash.wyhash_ptr(unsafe { &u8(&key) }, int(sizeof(T)), 0))
+	mut x := u64(voidptr(key)) ^ u64(0x9e3779b97f4a7c15)
+	x = (x ^ (x >> 30)) * u64(0xbf58476d1ce4e5b9)
+	x = (x ^ (x >> 27)) * u64(0x94d049bb133111eb)
+	return u32(x ^ (x >> 31))
 }
 
+@[inline]
 fn (set &PointerArraySet[T]) index_len() uint {
 	return uint(1) << set.bit_index
 }
 
+@[inline]
 fn (set &PointerArraySet[T]) width() uint {
 	return if set.bit_index <= 8 {
 		uint(1)
@@ -46,6 +52,7 @@ fn (set &PointerArraySet[T]) width() uint {
 	}
 }
 
+@[inline]
 fn (set &PointerArraySet[T]) sentinel() uint {
 	return if set.bit_index <= 8 {
 		uint(0xff)
@@ -56,10 +63,12 @@ fn (set &PointerArraySet[T]) sentinel() uint {
 	}
 }
 
+@[inline]
 fn (set &PointerArraySet[T]) index_capacity() uint {
 	return if set.bit_index == 32 { uint(0xffffffff) } else { set.index_len() * 3 / 5 }
 }
 
+@[inline]
 fn (set &PointerArraySet[T]) slot(index uint) ArraySetSlot {
 	ptr := unsafe { &u8(uint(set.header) + 4 + (index & (set.index_len() - 1)) * set.width() * 2) }
 	return if set.bit_index <= 8 {
@@ -82,6 +91,7 @@ fn (set &PointerArraySet[T]) slot(index uint) ArraySetSlot {
 	}
 }
 
+@[inline]
 fn (mut set PointerArraySet[T]) set_slot(index uint, slot ArraySetSlot) {
 	ptr := unsafe { &u8(uint(set.header) + 4 + (index & (set.index_len() - 1)) * set.width() * 2) }
 	unsafe {
@@ -138,7 +148,7 @@ fn (mut set PointerArraySet[T]) ensure_capacity(allocator Allocator, minimum uin
 		raw := allocator.alloc_bytes(bytes, alignment_log[T](), 0)
 		if isnil(raw) { return error('OutOfMemory') }
 		register_value_storage(raw, bytes)
-		if set.keys.len > 0 { unsafe { vmemcpy(raw, set.keys.data, set.keys.len * int(sizeof(T))) } }
+		if set.keys.len > 0 { unsafe { C.witty_memcpy(raw, set.keys.data, uint(set.keys.len) * uint(sizeof(T))) } }
 		if set.capacity > 0 {
 			unregister_value_storage(set.keys.data, set.capacity * sizeof(T))
 			allocator.free_bytes(set.keys.data, set.capacity * sizeof(T), alignment_log[T](), 0)
@@ -167,7 +177,7 @@ fn (mut set PointerArraySet[T]) ensure_capacity(allocator Allocator, minimum uin
 	header := allocator.alloc_bytes(bytes, 2, 0)
 	if isnil(header) { return error('OutOfMemory') }
 	unsafe {
-		vmemset(voidptr(uint(header) + 4), 0xff, int(bytes - 4))
+		C.witty_memfill(voidptr(uint(header) + 4), 0xff, bytes - 4)
 		*(&u8(header)) = bit
 	}
 	if !isnil(set.header) {
@@ -195,6 +205,7 @@ fn (set &PointerArraySet[T]) find_slot(key T) ?uint {
 	panic('unreachable array hash map lookup')
 }
 
+@[inline]
 pub fn (set &PointerArraySet[T]) get_index(key T) ?uint {
 	if isnil(set.header) {
 		for i, existing in set.keys {
@@ -205,6 +216,7 @@ pub fn (set &PointerArraySet[T]) get_index(key T) ?uint {
 	return set.slot(set.find_slot(key) or { return none }).entry
 }
 
+@[inline]
 pub fn (mut set PointerArraySet[T]) put_no_clobber(allocator Allocator, key T) ! {
 	set.ensure_capacity(allocator, uint(set.keys.len) + 1) or {
 		// getOrPut may not fail for an existing key, even if growth fails.
@@ -214,7 +226,7 @@ pub fn (mut set PointerArraySet[T]) put_no_clobber(allocator Allocator, key T) !
 		}
 		return err
 	}
-	assert set.get_index(key) == none, 'putNoClobber existing key'
+	if buildcfg.runtime_safety { assert set.get_index(key) == none, 'putNoClobber existing key' }
 	entry := set.keys.len
 	set.keys = borrowed_array[T](set.keys.data, entry + 1, int(set.capacity))
 	set.keys[entry] = key
