@@ -128,77 +128,234 @@ pub mut:
 	terminal &Terminal = unsafe { nil }
 }
 
+// ReadonlyHandler.init creates a ReadonlyHandler bound to the target Terminal.
 pub fn ReadonlyHandler.init(mut term Terminal) ReadonlyHandler {
 	return ReadonlyHandler{
 		terminal: unsafe { &term }
 	}
 }
 
+// deinit finalizes the ReadonlyHandler.
 pub fn (mut self ReadonlyHandler) deinit() {
 	// Currently does nothing but may in the future so callers should
 	// call this.
 }
 
+// vt_print prints a single Unicode codepoint to the terminal.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_print(value ActionPrint) ! {
 	self.terminal.print(value.cp)!
 }
 
+// vt_print_run prints a contiguous slice of ASCII u32 codepoints.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_print_run(run []u32) ! {
 	self.terminal.print_ascii_run(run)!
 }
 
+// vt_print_ascii_bytes prints a contiguous slice of printable ASCII bytes.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_print_ascii_bytes(run []u8) ! {
 	self.terminal.print_ascii_bytes(run)!
 }
 
+// vt_linefeed advances the cursor down one line.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_linefeed() ! {
 	self.terminal.linefeed()!
 }
 
+// vt_carriage_return moves the cursor to column 0 of the active line.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_carriage_return() {
 	self.terminal.carriage_return()
 }
 
+// vt_backspace moves the cursor one column left.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_backspace() {
 	self.terminal.backspace()
 }
 
+// vt_horizontal_tab advances the cursor across count tab stops.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_horizontal_tab(count u16) {
 	self.horizontal_tab(count)
 }
 
+// vt_cursor_up moves the cursor up by value rows.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_cursor_up(value u16) {
 	self.terminal.cursor_up(value)
 }
 
+// vt_cursor_down moves the cursor down by value rows.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_cursor_down(value u16) {
 	self.terminal.cursor_down(value)
 }
 
+// vt_cursor_left moves the cursor left by value columns.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_cursor_left(value u16) {
 	self.terminal.cursor_left(value)
 }
 
+// vt_cursor_right moves the cursor right by value columns.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_cursor_right(value u16) {
 	self.terminal.cursor_right(value)
 }
 
+// vt_cursor_pos sets the 1-based cursor row and column.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_cursor_pos(row u16, col u16) {
 	self.terminal.set_cursor_pos(row, col)
 }
 
+// vt_cursor_col sets the 1-based cursor column on the current row.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_cursor_col(col u16) {
+	self.terminal.set_cursor_pos(uint(self.terminal.screens.active.cursor.y) + 1, col)
+}
+
+// vt_cursor_row sets the 1-based cursor row on the current column.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_cursor_row(row u16) {
+	self.terminal.set_cursor_pos(row, uint(self.terminal.screens.active.cursor.x) + 1)
+}
+
+// vt_erase_line erases part or all of the active line.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_erase_line(mode EraseLine, protected bool) {
+	self.terminal.erase_line(mode, protected)
+}
+
+// vt_erase_display erases part or all of the active display.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_erase_display(mode EraseDisplay, protected bool) ! {
+	self.terminal.erase_display(mode, protected)
+}
+
+// vt_scroll_up scrolls the scrolling region up by count lines.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_scroll_up(count uint) ! {
+	self.terminal.scroll_up(count)!
+}
+
+// vt_scroll_down scrolls the scrolling region down by count lines.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_scroll_down(count uint) ! {
+	self.terminal.scroll_down(count)
+}
+
+// vt_erase_chars erases count characters at the cursor.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_erase_chars(count uint) {
+	self.terminal.erase_chars(count)
+}
+
+// vt_delete_chars deletes count characters at the cursor.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_delete_chars(count uint) {
+	self.terminal.delete_chars(count)
+}
+
+// vt_insert_lines inserts count blank lines at the cursor row.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_insert_lines(count uint) {
+	self.terminal.insert_lines(count)
+}
+
+// vt_delete_lines deletes count lines at the cursor row.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_delete_lines(count uint) {
+	self.terminal.delete_lines(count)
+}
+
+// vt_insert_blanks inserts count blank cells at the cursor.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_insert_blanks(count uint) {
+	self.terminal.insert_blanks(count)
+}
+
+// vt_index executes IND (index / move down or scroll).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_index() ! {
+	self.terminal.index()!
+}
+
+// vt_reverse_index executes RI (reverse index / move up or scroll).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_reverse_index() ! {
+	self.terminal.reverse_index()
+}
+
+// vt_next_line executes NEL (index + carriage return).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_next_line() ! {
+	self.terminal.index()!
+	self.terminal.carriage_return()
+}
+
+// vt_apc_start begins an APC sequence (ignored in ReadonlyHandler).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_apc_start() {}
+
+// vt_apc_put receives a single APC payload byte (ignored in ReadonlyHandler).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_apc_put(byte_val u8) {
+	_ = byte_val
+}
+
+// vt_apc_put_slice receives a bulk APC payload slice (ignored in ReadonlyHandler).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_apc_put_slice(bytes []u8) {
+	_ = bytes
+}
+
+// vt_apc_end finalizes an APC sequence (ignored in ReadonlyHandler).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_apc_end() ! {}
+
+// vt_dcs_put receives a single DCS passthrough byte (ignored in ReadonlyHandler).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_dcs_put(byte_val u8) ! {
+	_ = byte_val
+}
+
+// vt_dcs_put_slice receives a bulk DCS passthrough slice (ignored in ReadonlyHandler).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_dcs_put_slice(bytes []u8) ! {
+	_ = bytes
+}
+
+// vt_start_hyperlink starts an OSC 8 hyperlink span.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_start_hyperlink(uri string, id string) ! {
+	id_opt := if id == '' { ?string(none) } else { ?string(id) }
+	self.terminal.screens.active.start_hyperlink(uri, id_opt)!
+}
+
+// vt_end_hyperlink ends the active OSC 8 hyperlink span.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_end_hyperlink() ! {
+	self.terminal.screens.active.end_hyperlink()
+}
+
+// vt_window_title handles OSC window title updates (ignored in ReadonlyHandler).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_window_title(title string) ! {
+	_ = title
+}
+
+// vt_report_pwd handles OSC 7 current working directory reports (ignored in ReadonlyHandler).
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_report_pwd(url string) ! {
+	_ = url
+}
+
+// vt_set_attribute applies a single SGR attribute to the active cursor style.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_set_attribute(attr SgrAttribute) ! {
 	match attr {
@@ -209,6 +366,173 @@ pub fn (mut self ReadonlyHandler) vt_set_attribute(attr SgrAttribute) ! {
 	}
 }
 
+// vt_set_attributes applies a batch of SGR attributes and updates the page style map once.
+@[direct_array_access]
+pub fn (mut self ReadonlyHandler) vt_set_attributes(attrs []SgrAttribute) ! {
+	mut screen := self.terminal.screens.active
+	old_style := screen.cursor.style
+	mut applied := false
+	for attr in attrs {
+		match attr {
+			SgrUnknown {
+				continue
+			}
+			SgrUnset {
+				screen.cursor.style = CellStyle{}
+				applied = true
+			}
+			SgrBold {
+				screen.cursor.style.flags.set_bold(true)
+				applied = true
+			}
+			SgrResetBold {
+				screen.cursor.style.flags.set_bold(false)
+				screen.cursor.style.flags.set_faint(false)
+				applied = true
+			}
+			SgrItalic {
+				screen.cursor.style.flags.set_italic(true)
+				applied = true
+			}
+			SgrResetItalic {
+				screen.cursor.style.flags.set_italic(false)
+				applied = true
+			}
+			SgrFaint {
+				screen.cursor.style.flags.set_faint(true)
+				applied = true
+			}
+			SgrUnderline {
+				screen.cursor.style.flags.set_underline(attr.style)
+				applied = true
+			}
+			SgrUnderlineColor {
+				screen.cursor.style.underline_color = StyleColorRgb{
+					rgb: attr.rgb
+				}
+				applied = true
+			}
+			SgrUnderlineColor256 {
+				screen.cursor.style.underline_color = StyleColorPalette{
+					index: attr.idx
+				}
+				applied = true
+			}
+			SgrResetUnderlineColor {
+				screen.cursor.style.underline_color = StyleColorNone{}
+				applied = true
+			}
+			SgrOverline {
+				screen.cursor.style.flags.set_overline(true)
+				applied = true
+			}
+			SgrResetOverline {
+				screen.cursor.style.flags.set_overline(false)
+				applied = true
+			}
+			SgrBlink {
+				screen.cursor.style.flags.set_blink(true)
+				applied = true
+			}
+			SgrResetBlink {
+				screen.cursor.style.flags.set_blink(false)
+				applied = true
+			}
+			SgrInverse {
+				screen.cursor.style.flags.set_inverse(true)
+				applied = true
+			}
+			SgrResetInverse {
+				screen.cursor.style.flags.set_inverse(false)
+				applied = true
+			}
+			SgrInvisible {
+				screen.cursor.style.flags.set_invisible(true)
+				applied = true
+			}
+			SgrResetInvisible {
+				screen.cursor.style.flags.set_invisible(false)
+				applied = true
+			}
+			SgrStrikethrough {
+				screen.cursor.style.flags.set_strikethrough(true)
+				applied = true
+			}
+			SgrResetStrikethrough {
+				screen.cursor.style.flags.set_strikethrough(false)
+				applied = true
+			}
+			SgrDirectColorFg {
+				screen.cursor.style.fg_color = StyleColorRgb{
+					rgb: attr.rgb
+				}
+				applied = true
+			}
+			SgrDirectColorBg {
+				screen.cursor.style.bg_color = StyleColorRgb{
+					rgb: attr.rgb
+				}
+				applied = true
+			}
+			SgrFg8 {
+				screen.cursor.style.fg_color = StyleColorPalette{
+					index: u8(attr.name)
+				}
+				applied = true
+			}
+			SgrBg8 {
+				screen.cursor.style.bg_color = StyleColorPalette{
+					index: u8(attr.name)
+				}
+				applied = true
+			}
+			SgrResetFg {
+				screen.cursor.style.fg_color = StyleColorNone{}
+				applied = true
+			}
+			SgrResetBg {
+				screen.cursor.style.bg_color = StyleColorNone{}
+				applied = true
+			}
+			SgrBrightFg8 {
+				screen.cursor.style.fg_color = StyleColorPalette{
+					index: u8(attr.name)
+				}
+				applied = true
+			}
+			SgrBrightBg8 {
+				screen.cursor.style.bg_color = StyleColorPalette{
+					index: u8(attr.name)
+				}
+				applied = true
+			}
+			SgrFg256 {
+				screen.cursor.style.fg_color = StyleColorPalette{
+					index: attr.idx
+				}
+				applied = true
+			}
+			SgrBg256 {
+				screen.cursor.style.bg_color = StyleColorPalette{
+					index: attr.idx
+				}
+				applied = true
+			}
+		}
+	}
+	if !applied {
+		return
+	}
+	screen.manual_style_update() or {
+		screen.cursor.style = old_style
+		screen.manual_style_update() or {
+			screen.cursor.style = CellStyle{}
+			screen.manual_style_update() or { panic('the default style cannot fail') }
+		}
+	}
+}
+
+// vt handles boxed stream actions that do not use an unboxed fast-path hook.
 pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 	match action {
 		.print {

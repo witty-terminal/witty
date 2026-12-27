@@ -304,7 +304,8 @@ pub enum SgrAttributeTag as i32 {
 	fg_256
 }
 
-// The tag of the active attribute variant.
+// tag returns the tag of the active attribute variant.
+@[noalloc]
 pub fn (self SgrAttribute) tag() SgrAttributeTag {
 	return match self {
 		SgrUnset { .unset }
