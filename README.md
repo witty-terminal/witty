@@ -2,7 +2,7 @@
 
 An independent, fast, GPU-accelerated cross-platform terminal emulator written in [V](https://vlang.io/), featuring Metal (macOS) and OpenGL 4.3 (Linux and Windows) rendering, FastC incremental builds, SIMD-accelerated VT parsing, optional Ghostty config compatibility, and signed multi-platform releases.
 
-Website and documentation: [https://witty-terminal.github.io/](https://witty-terminal.github.io/) | [Install](https://witty-terminal.github.io/install/) | [Benchmarks](https://witty-terminal.github.io/benchmarks/) | [Docs](https://witty-terminal.github.io/docs/)
+Website and documentation: [https://witty-terminal.github.io/](https://witty-terminal.github.io/) | [Install](https://witty-terminal.github.io/install/) | [Benchmarks](https://witty-terminal.github.io/benchmarks/) | [Docs](https://witty-terminal.github.io/docs/) | [Roadmap](https://github.com/orgs/witty-terminal/projects/1)
 
 <img width="749" height="491" alt="Witty showing its build configuration and recent commits" src="https://witty-terminal.github.io/images/witty.png" />
 
