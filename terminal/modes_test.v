@@ -190,3 +190,44 @@ fn test_mode_roundtrip() {
 	assert m == .mouse_format_sgr
 	assert mode_value(m) == u16(1006)
 }
+
+fn test_win32_input_mode_9001_and_packed_capacity() {
+	assert mode_entries.len <= 64
+
+	m := mode_from_int(9001, false) or {
+		assert false, 'expected win32_input_mode'
+		return
+	}
+	assert m == .win32_input_mode
+	assert mode_from_int(9001, true) == none
+	assert mode_value(.win32_input_mode) == u16(9001)
+	assert !mode_is_ansi(.win32_input_mode)
+
+	tag := Mode.win32_input_mode.tag()
+	assert tag.value() == u16(9001)
+	assert !tag.ansi()
+	assert tag.int() == u16(9001)
+
+	entry := mode_entry_for(.win32_input_mode) or {
+		assert false, 'expected mode_entry_for(.win32_input_mode)'
+		return
+	}
+	assert entry.value == u16(9001)
+	assert !entry.ansi
+	assert !entry.default_val
+	assert !entry.disabled
+
+	mut state := ModeState{
+		default: build_default_modes()
+	}
+	assert !state.get(.win32_input_mode)
+	state.set(.win32_input_mode, true)
+	assert state.get(.win32_input_mode)
+	state.save(.win32_input_mode)
+	state.set(.win32_input_mode, false)
+	assert !state.get(.win32_input_mode)
+	assert state.restore(.win32_input_mode)
+	assert state.get(.win32_input_mode)
+	state.reset()
+	assert !state.get(.win32_input_mode)
+}

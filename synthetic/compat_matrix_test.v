@@ -7,6 +7,36 @@ import security
 import terminal
 import terminfo
 import tmux
+import unicode
+
+struct CompatActionRecorder {
+mut:
+	actions []terminal.Action
+}
+
+pub fn (mut self CompatActionRecorder) vt(action terminal.ActionKey, value terminal.ActionValue) ! {
+	self.actions << terminal.Action{
+		key:   action
+		value: value
+	}
+}
+
+pub fn (mut self CompatActionRecorder) vt_print(value terminal.ActionPrint) ! {
+	self.vt(.print, value)!
+}
+
+pub fn (mut self CompatActionRecorder) deinit() {}
+
+fn (self CompatActionRecorder) has_request_mode(expected terminal.Mode) bool {
+	for a in self.actions {
+		if a.key == .request_mode && a.value is terminal.ActionMode {
+			if a.value.mode == expected {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 fn test_compat_ansi_vt100_vt220_and_dec_private_modes() ! {
 	mut t := terminal.Terminal.init(terminal.Options{
@@ -23,8 +53,9 @@ fn test_compat_ansi_vt100_vt220_and_dec_private_modes() ! {
 	}
 
 	// ANSI/ECMA-48 cursor addressing, SGR 24-bit color + curly underline, DECSTBM,
-	// DECSC/DECRC, and DEC private modes (?1, ?7, ?25, ?69, ?1000, ?1006, ?1049, ?2004, ?2026).
-	s.next_slice('\x1b[?1h\x1b[?25l\x1b[?69h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?2026h'.bytes())!
+	// DECSC/DECRC, ICH/DCH/IL/DL, DECALN, G0/G1 charsets, and DEC private modes
+	// (?1, ?7, ?25, ?69, ?1000, ?1006, ?1049, ?2004, ?2026, ?2027, ?9001).
+	s.next_slice('\x1b[?1h\x1b[?25l\x1b[?69h\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b[?2026h\x1b[?2027h\x1b[?9001h'.bytes())!
 	assert t.modes.get(.cursor_keys)
 	assert !t.modes.get(.cursor_visible)
 	assert t.modes.get(.enable_left_and_right_margin)
@@ -32,21 +63,43 @@ fn test_compat_ansi_vt100_vt220_and_dec_private_modes() ! {
 	assert t.modes.get(.mouse_format_sgr)
 	assert t.modes.get(.bracketed_paste)
 	assert t.modes.get(.synchronized_output)
+	assert t.modes.get(.grapheme_cluster)
+	assert t.modes.get(.win32_input_mode)
+
+	// XTSAVE (?9001s) and XTRESTORE (?9001r) preserve win32_input_mode state.
+	s.next_slice('\x1b[?9001s\x1b[?9001l'.bytes())!
+	assert !t.modes.get(.win32_input_mode)
+	s.next_slice('\x1b[?9001r'.bytes())!
+	assert t.modes.get(.win32_input_mode)
 
 	// Write styled text on primary screen, save cursor, switch to alt screen (?1049h),
-	// write on alt screen, restore primary (?1049l).
+	// exercise VT100 DEC line-drawing charset + editing primitives, then restore (?1049l).
 	s.next_slice('\x1b[2;5H\x1b[38;2;12;34;56;4:3mPRIMARY\x1b[0m'.bytes())!
-	s.next_slice('\x1b[?1049h\x1b[1;1HALT_SCREEN\x1b[?1049l'.bytes())!
+	s.next_slice('\x1b[?1049h\x1b[1;1H\x1b(0q\x1b(BALT\x1b[1@_\x1b[1P\x1b[?1049l'.bytes())!
 	assert t.screens.active_key == .primary
 	assert t.screens.active.cursor.x == 11
 	assert t.screens.active.cursor.y == 1
 
 	// Reset tested DEC private modes.
-	s.next_slice('\x1b[?1l\x1b[?25h\x1b[?69l\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[?2026l'.bytes())!
+	s.next_slice('\x1b[?1l\x1b[?25h\x1b[?69l\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[?2026l\x1b[?2027l\x1b[?9001l'.bytes())!
 	assert !t.modes.get(.cursor_keys)
 	assert t.modes.get(.cursor_visible)
 	assert !t.modes.get(.bracketed_paste)
 	assert !t.modes.get(.synchronized_output)
+	assert !t.modes.get(.grapheme_cluster)
+	assert !t.modes.get(.win32_input_mode)
+}
+
+fn test_compat_decrqm_win32_input_mode_and_stream_modes() ! {
+	mut s := terminal.Stream.init[CompatActionRecorder](CompatActionRecorder{})
+	defer {
+		s.deinit()
+	}
+
+	s.next_slice('\x1b[?9001$p\x1b[?2026$p\x1b[?2004$p'.bytes())!
+	assert s.handler.has_request_mode(.win32_input_mode)
+	assert s.handler.has_request_mode(.synchronized_output)
+	assert s.handler.has_request_mode(.bracketed_paste)
 }
 
 fn test_compat_kitty_keyboard_protocol_flags_and_stack() ! {
@@ -180,6 +233,42 @@ fn test_compat_osc_protocols_and_payload_limits() ! {
 		cmd := p.end(0x07) or { return error('failed to parse OSC: ${seq}') }
 		assert cmd.key() != .invalid
 	}
+}
+
+fn test_compat_unicode_grapheme_wide_and_bidi_sequences() ! {
+	mut state := unicode.BreakState.default
+	// ZWJ emoji family cluster must not break across U+200D.
+	assert !unicode.grapheme_break(0x1f468, 0x200d, &state)
+	assert !unicode.grapheme_break(0x200d, 0x1f469, &state)
+	// Regional indicator US flag pair.
+	mut flag_state := unicode.BreakState.default
+	assert !unicode.grapheme_break(0x1f1fa, 0x1f1f8, &flag_state)
+
+	mut t := terminal.Terminal.init(terminal.Options{
+		rows: 6
+		cols: 40
+	})!
+	defer {
+		t.deinit()
+	}
+	mut s := t.vt_stream()
+	defer {
+		s.deinit()
+	}
+
+	// Enable mode 2027 (grapheme clustering) and feed wide CJK, ZWJ emoji, and
+	// RTL Arabic/Hebrew text wrapped with Unicode bidi isolates.
+	s.next_slice('\x1b[?2027h'.bytes())!
+	s.next_slice('\u4e2d\u6587 '.bytes())!
+	assert t.screens.active.cursor.x == 5
+
+	s.next_slice('\U0001f468\u200d\U0001f469\u200d\U0001f467 '.bytes())!
+	assert t.screens.active.cursor.x == 8
+
+	// Bidi isolates (RLI U+2067 ... PDI U+2069) + Arabic + Hebrew through UTF-8 stream.
+	s.next_slice('\r\n\u2067\u0645\u0631\u062d\u0628\u0627\u2069 \u05e9\u05dc\u05d5\u05dd'.bytes())!
+	assert t.screens.active.cursor.y == 1
+	assert t.screens.active.cursor.x > 0
 }
 
 fn test_compat_terminfo_and_tmux_control_mode() ! {

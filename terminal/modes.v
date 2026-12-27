@@ -63,6 +63,7 @@ pub enum Mode as u16 {
 	grapheme_cluster                   = 2027
 	report_color_scheme                = 2031
 	in_band_size_reports               = 2048
+	win32_input_mode                   = 9001
 }
 
 // The packed protocol tag underlying Mode. Bits 0-14 retain the numeric mode
@@ -170,6 +171,7 @@ const mode_entries = [
 	ModeEntry{ mode: .grapheme_cluster, value: 2027, ansi: false, default_val: false },
 	ModeEntry{ mode: .report_color_scheme, value: 2031, ansi: false, default_val: false },
 	ModeEntry{ mode: .in_band_size_reports, value: 2048, ansi: false, default_val: false },
+	ModeEntry{ mode: .win32_input_mode, value: 9001, ansi: false, default_val: false },
 ]
 
 // Build the default ModePacked from the mode table's default flags. This
