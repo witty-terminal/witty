@@ -517,13 +517,17 @@ fn codepoint_cache_delete(mut cache map[u64][]CodepointCacheEntry, hash u64, key
 // the u3 enum in one byte, the u32 in little-endian order, and an optional
 // enum's payload only when it is present.
 fn (k CodepointKey) hash_key() u64 {
-	mut h := SourceHash{}
-	h.put_u8(u8(k.style))
-	h.put_u32(k.codepoint)
+	// This lookup runs even on cache hits, once per cell. Keep the entire
+	// key on the stack instead of growing a byte array for each lookup.
+	cp := k.codepoint
+	mut key := [u8(k.style), u8(cp), u8(cp >> 8), u8(cp >> 16), u8(cp >> 24), u8(0)]!
+	mut size := 5
 	if p := k.presentation {
-		h.put_u8(u8(p))
+		key[5] = u8(p)
+		size++
 	}
-	return h.final()
+	// Slicing a fixed array copies it. Wyhash only reads the bytes during this call.
+	return internal_hash.wyhash(unsafe { (&key[0]).vbytes(size) }, 0)
 }
 
 // ============================================================

@@ -1,5 +1,7 @@
 module font
 
+import terminal
+
 fn test_font_style_and_presentation_storage() {
 	assert $sizeof(Style) == 1
 	assert u8(Style.regular) == 0
@@ -53,6 +55,33 @@ fn test_shared_grid_get_index() {
 		value := grid.get_index(cp, .regular, none) or { panic(err) }
 		assert value.has_value && value.index.idx() == 0
 	}
+}
+
+fn test_graph_runs_reuse_hash_storage_without_mixing_styles() ! {
+	mut grid := make_grid('normal')!
+	defer { grid.deinit() }
+	mut shaper := Shaper.init(ShaperOptions{})!
+	defer { shaper.deinit() }
+
+	// Repeated edges with a different foreground in between. A background
+	// change inside the first edge must not split the shaping run.
+	mut cells := []terminal.RenderCell{len: 7}
+	for i, cp in '--mov--'.bytes() {
+		cells[i].raw = terminal.CellData.init(cp)
+		cells[i].raw.style_id = 1
+		cells[i].style.fg_color = terminal.StyleColorPalette{ index: if cp == `-` { u8(4) } else { u8(2) } }
+	}
+	cells[1].style.bg_color = terminal.StyleColorPalette{ index: 3 }
+	mut it := shaper.run_iterator(RunOptions{ grid: &grid, render_cells: cells })
+	first := (it.next()!).get() or { return error('missing first edge') }
+	label := (it.next()!).get() or { return error('missing label') }
+	last := (it.next()!).get() or { return error('missing last edge') }
+	assert first.offset == 0 && first.cells == 2
+	assert label.offset == 2 && label.cells == 3
+	assert last.offset == 5 && last.cells == 2
+	assert first.hash == last.hash
+	assert first.hash != label.hash
+	assert (it.next()!).get() == none
 }
 
 fn test_shared_grid_render_glyph_cache() {

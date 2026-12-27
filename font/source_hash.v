@@ -5,8 +5,8 @@ import math
 
 // SourceHash mirrors the ordered scalar writes made by Zig's
 // std.hash.autoHash before the bytes are finalized with Zig 0.15.2's Wyhash.
-// We retain the ordered bytes until final(). Font configuration keys are
-// small and are only built when a grid is acquired.
+// We retain the ordered bytes until final(). Text runs write two u32s per
+// codepoint, so use fixed arrays for the shifts to avoid heap allocations.
 struct SourceHash {
 mut:
 	data []u8
@@ -21,20 +21,20 @@ fn (mut h SourceHash) put_bool(value bool) {
 }
 
 fn (mut h SourceHash) put_u16(value u16) {
-	for shift in [u32(0), 8] {
+	for shift in [u32(0), 8]! {
 		h.data << u8(value >> shift)
 	}
 }
 
 fn (mut h SourceHash) put_u32(value u32) {
-	for shift in [u32(0), 8, 16, 24] {
+	for shift in [u32(0), 8, 16, 24]! {
 		h.data << u8(value >> shift)
 	}
 }
 
 fn (mut h SourceHash) put_u21(value u32) {
 	assert value <= 0x1fffff
-	for shift in [u32(0), 8, 16] {
+	for shift in [u32(0), 8, 16]! {
 		h.data << u8(value >> shift)
 	}
 }
@@ -44,7 +44,7 @@ fn (mut h SourceHash) put_i32(value i32) {
 }
 
 fn (mut h SourceHash) put_u64(value u64) {
-	for shift in [u32(0), 8, 16, 24, 32, 40, 48, 56] {
+	for shift in [u32(0), 8, 16, 24, 32, 40, 48, 56]! {
 		h.data << u8(value >> shift)
 	}
 }
