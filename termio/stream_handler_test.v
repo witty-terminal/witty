@@ -831,3 +831,56 @@ fn test_stream_handler_device_status_cursor_position_report() ! {
 	assert msg.kind() == .write_small
 	assert (msg as WriteSmall).slice().bytestr() == '\x1b[3;5R'
 }
+
+fn test_stream_handler_direct_unboxed_vt_hooks() ! {
+	mut handler, mut ctx := make_test_handler()
+	defer { ctx.t.deinit() }
+	defer { handler.deinit() }
+
+	handler.vt_print_ascii_bytes('abcdef'.bytes())!
+	handler.vt_cursor_col(3)
+	handler.vt_erase_line(.right, false)
+	assert ctx.t.plain_string()! == 'ab'
+
+	handler.vt_cursor_pos(2, 1)
+	handler.vt_print_ascii_bytes('12345'.bytes())!
+	handler.vt_cursor_row(1)
+	handler.vt_cursor_col(2)
+	handler.vt_delete_chars(1)
+	handler.vt_insert_blanks(1)
+	handler.vt_erase_chars(0)
+	handler.vt_index()!
+	handler.vt_reverse_index()!
+	handler.vt_next_line()!
+	handler.vt_scroll_up(1)!
+	handler.vt_scroll_down(1)!
+	handler.vt_insert_lines(1)
+	handler.vt_delete_lines(1)
+	handler.vt_erase_display(.below, false)!
+
+	handler.vt_set_attributes([
+		terminal.SgrAttribute(terminal.SgrBold{}),
+		terminal.SgrAttribute(terminal.SgrDirectColorFg{
+			rgb: terminal.RGB{ r: 10, g: 20, b: 30 }
+		}),
+		terminal.SgrAttribute(terminal.SgrBg256{ idx: 42 }),
+	])!
+	assert ctx.t.screens.active.cursor.style.flags.bold()
+	assert ctx.t.screens.active.cursor.style.fg_color == terminal.StyleColor(terminal.StyleColorRgb{
+		rgb: terminal.RGB{ r: 10, g: 20, b: 30 }
+	})
+	assert ctx.t.screens.active.cursor.style.bg_color == terminal.StyleColor(terminal.StyleColorPalette{
+		index: 42
+	})
+	handler.vt_set_attributes([terminal.SgrAttribute(terminal.SgrUnset{})])!
+	assert ctx.t.screens.active.cursor.style == terminal.CellStyle{}
+
+	handler.vt_apc_start()
+	handler.vt_apc_put_slice('ignored-apc'.bytes())
+	handler.vt_apc_end()!
+
+	handler.vt_window_title('Unboxed Title')!
+	assert handler.seen_title
+	handler.vt_start_hyperlink('https://example.com/', '')!
+	handler.vt_end_hyperlink()!
+}

@@ -220,6 +220,133 @@ pub fn (mut self StreamHandler) vt_cursor_pos(row u16, col u16) {
 	self.terminal.set_cursor_pos(row, col)
 }
 
+@[inline]
+pub fn (mut self StreamHandler) vt_cursor_col(col u16) {
+	self.terminal.set_cursor_pos(uint(self.terminal.screens.active.cursor.y) + 1, col)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_cursor_row(row u16) {
+	self.terminal.set_cursor_pos(row, uint(self.terminal.screens.active.cursor.x) + 1)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_erase_line(mode terminal.EraseLine, protected bool) {
+	self.terminal.erase_line(mode, protected)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_erase_display(mode terminal.EraseDisplay, protected bool) ! {
+	if mode == .complete {
+		self.terminal.scroll_viewport(terminal.scroll_viewport_bottom)!
+	}
+	self.terminal.erase_display(mode, protected)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_scroll_up(count uint) ! {
+	self.terminal.scroll_up(count)!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_scroll_down(count uint) ! {
+	self.terminal.scroll_down(count)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_erase_chars(count uint) {
+	self.terminal.erase_chars(count)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_delete_chars(count uint) {
+	self.terminal.delete_chars(count)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_insert_lines(count uint) {
+	self.terminal.insert_lines(count)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_delete_lines(count uint) {
+	self.terminal.delete_lines(count)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_insert_blanks(count uint) {
+	self.terminal.insert_blanks(count)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_index() ! {
+	self.index()!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_reverse_index() ! {
+	self.reverse_index()!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_next_line() ! {
+	self.next_line()!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_apc_start() {
+	self.apc.start()
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_apc_put(byte_val u8) {
+	self.apc.feed(byte_val)
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_apc_put_slice(bytes []u8) {
+	for b in bytes {
+		self.apc.feed(b)
+	}
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_apc_end() ! {
+	self.apc_end()!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_dcs_put(byte_val u8) ! {
+	self.dcs_put(byte_val)!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_dcs_put_slice(bytes []u8) ! {
+	for b in bytes {
+		self.dcs_put(b)!
+	}
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_start_hyperlink(uri string, id string) ! {
+	self.start_hyperlink(uri, if id == '' { ?string(none) } else { ?string(id) })!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_end_hyperlink() ! {
+	self.end_hyperlink()!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_window_title(title string) ! {
+	self.window_title(title)!
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_report_pwd(url string) ! {
+	self.report_pwd(url)!
+}
+
 @[noinline]
 fn log_sgr_unknown(attr terminal.SgrAttribute) {
 	log.warn('unimplemented or unknown SGR attribute: ${attr}')
@@ -241,6 +368,175 @@ pub fn (mut self StreamHandler) vt_set_attribute(attr terminal.SgrAttribute) ! {
 		else {
 			self.terminal.set_attribute(attr) or { log_sgr_error(attr, err) }
 		}
+	}
+}
+
+@[inline]
+pub fn (mut self StreamHandler) vt_set_attributes(attrs []terminal.SgrAttribute) ! {
+	if attrs.len == 0 {
+		return
+	}
+	mut screen := self.terminal.screens.active
+	old_style := screen.cursor.style
+	mut changed := false
+	for attr in attrs {
+		match attr {
+			terminal.SgrUnset {
+				screen.cursor.style = terminal.CellStyle{}
+				changed = true
+			}
+			terminal.SgrBold {
+				screen.cursor.style.flags.set_bold(true)
+				changed = true
+			}
+			terminal.SgrResetBold {
+				screen.cursor.style.flags.set_bold(false)
+				screen.cursor.style.flags.set_faint(false)
+				changed = true
+			}
+			terminal.SgrItalic {
+				screen.cursor.style.flags.set_italic(true)
+				changed = true
+			}
+			terminal.SgrResetItalic {
+				screen.cursor.style.flags.set_italic(false)
+				changed = true
+			}
+			terminal.SgrFaint {
+				screen.cursor.style.flags.set_faint(true)
+				changed = true
+			}
+			terminal.SgrUnderline {
+				screen.cursor.style.flags.set_underline(attr.style)
+				changed = true
+			}
+			terminal.SgrUnderlineColor {
+				screen.cursor.style.underline_color = terminal.StyleColorRgb{
+					rgb: attr.rgb
+				}
+				changed = true
+			}
+			terminal.SgrUnderlineColor256 {
+				screen.cursor.style.underline_color = terminal.StyleColorPalette{
+					index: attr.idx
+				}
+				changed = true
+			}
+			terminal.SgrResetUnderlineColor {
+				screen.cursor.style.underline_color = terminal.StyleColorNone{}
+				changed = true
+			}
+			terminal.SgrOverline {
+				screen.cursor.style.flags.set_overline(true)
+				changed = true
+			}
+			terminal.SgrResetOverline {
+				screen.cursor.style.flags.set_overline(false)
+				changed = true
+			}
+			terminal.SgrBlink {
+				screen.cursor.style.flags.set_blink(true)
+				changed = true
+			}
+			terminal.SgrResetBlink {
+				screen.cursor.style.flags.set_blink(false)
+				changed = true
+			}
+			terminal.SgrInverse {
+				screen.cursor.style.flags.set_inverse(true)
+				changed = true
+			}
+			terminal.SgrResetInverse {
+				screen.cursor.style.flags.set_inverse(false)
+				changed = true
+			}
+			terminal.SgrInvisible {
+				screen.cursor.style.flags.set_invisible(true)
+				changed = true
+			}
+			terminal.SgrResetInvisible {
+				screen.cursor.style.flags.set_invisible(false)
+				changed = true
+			}
+			terminal.SgrStrikethrough {
+				screen.cursor.style.flags.set_strikethrough(true)
+				changed = true
+			}
+			terminal.SgrResetStrikethrough {
+				screen.cursor.style.flags.set_strikethrough(false)
+				changed = true
+			}
+			terminal.SgrDirectColorFg {
+				screen.cursor.style.fg_color = terminal.StyleColorRgb{
+					rgb: attr.rgb
+				}
+				changed = true
+			}
+			terminal.SgrDirectColorBg {
+				screen.cursor.style.bg_color = terminal.StyleColorRgb{
+					rgb: attr.rgb
+				}
+				changed = true
+			}
+			terminal.SgrFg8 {
+				screen.cursor.style.fg_color = terminal.StyleColorPalette{
+					index: u8(attr.name)
+				}
+				changed = true
+			}
+			terminal.SgrBg8 {
+				screen.cursor.style.bg_color = terminal.StyleColorPalette{
+					index: u8(attr.name)
+				}
+				changed = true
+			}
+			terminal.SgrResetFg {
+				screen.cursor.style.fg_color = terminal.StyleColorNone{}
+				changed = true
+			}
+			terminal.SgrResetBg {
+				screen.cursor.style.bg_color = terminal.StyleColorNone{}
+				changed = true
+			}
+			terminal.SgrBrightFg8 {
+				screen.cursor.style.fg_color = terminal.StyleColorPalette{
+					index: u8(attr.name)
+				}
+				changed = true
+			}
+			terminal.SgrBrightBg8 {
+				screen.cursor.style.bg_color = terminal.StyleColorPalette{
+					index: u8(attr.name)
+				}
+				changed = true
+			}
+			terminal.SgrFg256 {
+				screen.cursor.style.fg_color = terminal.StyleColorPalette{
+					index: attr.idx
+				}
+				changed = true
+			}
+			terminal.SgrBg256 {
+				screen.cursor.style.bg_color = terminal.StyleColorPalette{
+					index: attr.idx
+				}
+				changed = true
+			}
+			terminal.SgrUnknown {
+				log_sgr_unknown(attr)
+			}
+		}
+	}
+	if !changed || screen.cursor.style == old_style {
+		return
+	}
+	screen.manual_style_update() or {
+		screen.cursor.style = old_style
+		screen.manual_style_update() or {
+			screen.cursor.style = terminal.CellStyle{}
+			screen.manual_style_update() or { panic('the default style cannot fail') }
+		}
+		log_sgr_error(attrs[0], err)
 	}
 }
 
@@ -321,20 +617,17 @@ pub fn (mut self StreamHandler) vt(action terminal.ActionKey, value terminal.Act
 		}
 		.cursor_pos {
 			if value is terminal.ActionCursorPos {
-				self.terminal.set_cursor_pos(value.row, value.col)
+				self.vt_cursor_pos(value.row, value.col)
 			}
 		}
 		.cursor_col {
 			if value is terminal.ActionCursorMovement {
-				self.terminal.set_cursor_pos(uint(self.terminal.screens.active.cursor.y) + 1,
-					value.value)
+				self.vt_cursor_col(value.value)
 			}
 		}
 		.cursor_row {
 			if value is terminal.ActionCursorMovement {
-				self.terminal.set_cursor_pos(value.value,
-
-					uint(self.terminal.screens.active.cursor.x) + 1)
+				self.vt_cursor_row(value.value)
 			}
 		}
 		.cursor_col_relative {
@@ -366,83 +659,82 @@ pub fn (mut self StreamHandler) vt(action terminal.ActionKey, value terminal.Act
 		}
 		.erase_display_below {
 			if value is bool {
-				self.terminal.erase_display(.below, value)
+				self.vt_erase_display(.below, value)!
 			}
 		}
 		.erase_display_above {
 			if value is bool {
-				self.terminal.erase_display(.above, value)
+				self.vt_erase_display(.above, value)!
 			}
 		}
 		.erase_display_complete {
 			if value is bool {
-				self.terminal.scroll_viewport(terminal.scroll_viewport_bottom)!
-				self.terminal.erase_display(.complete, value)
+				self.vt_erase_display(.complete, value)!
 			}
 		}
 		.erase_display_scrollback {
 			if value is bool {
-				self.terminal.erase_display(.scrollback, value)
+				self.vt_erase_display(.scrollback, value)!
 			}
 		}
 		.erase_display_scroll_complete {
 			if value is bool {
-				self.terminal.erase_display(.scroll_complete, value)
+				self.vt_erase_display(.scroll_complete, value)!
 			}
 		}
 		.erase_line_right {
 			if value is bool {
-				self.terminal.erase_line(.right, value)
+				self.vt_erase_line(.right, value)
 			}
 		}
 		.erase_line_left {
 			if value is bool {
-				self.terminal.erase_line(.left, value)
+				self.vt_erase_line(.left, value)
 			}
 		}
 		.erase_line_complete {
 			if value is bool {
-				self.terminal.erase_line(.complete, value)
+				self.vt_erase_line(.complete, value)
 			}
 		}
 		.erase_line_right_unless_pending_wrap {
 			if value is bool {
-				self.terminal.erase_line(.right_unless_pending_wrap, value)
+				self.vt_erase_line(.right_unless_pending_wrap, value)
 			}
 		}
 		.delete_chars {
 			if value is uint {
-				self.terminal.delete_chars(value)
+				self.vt_delete_chars(value)
 			}
 		}
 		.erase_chars {
 			if value is uint {
-				self.terminal.erase_chars(value)
+				self.vt_erase_chars(value)
 			}
 		}
 		.insert_lines {
 			if value is uint {
-				self.terminal.insert_lines(value)
+				self.vt_insert_lines(value)
 			}
 		}
 		.insert_blanks {
 			if value is uint {
-				self.terminal.insert_blanks(value)
+				self.vt_insert_blanks(value)
 			}
 		}
 		.delete_lines {
 			if value is uint {
-				self.terminal.delete_lines(value)
+				self.vt_delete_lines(value)
 			}
 		}
 		.scroll_up {
 			if value is uint {
-				self.terminal.scroll_up(value)!
+				self.vt_scroll_up(value)!
 			}
 		}
 		.scroll_down {
 			if value is uint {
-				self.terminal.scroll_down(value)
+				self.vt_scroll_down(value)!
 			}
 		}
 		.tab_clear_current {

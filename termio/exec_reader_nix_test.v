@@ -495,3 +495,67 @@ fn test_thread_main_posix_pty_throughput_coalescing_and_latency() ! {
 		C.close(quit_pipe[1])
 	}
 }
+
+fn test_thread_main_posix_idle_wake_pipe_delivers_csi_6n_promptly() ! {
+	$if !windows ? {
+		mut probe := BatchWakeupProbe{}
+		mut loop := xev.Loop.init(xev.Options{})!
+		defer {
+			loop.deinit()
+		}
+		mut wakeup := xev.Async.init()!
+		defer {
+			wakeup.deinit()
+		}
+		c := &xev.Completion{}
+		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
+
+		mut tio := Termio{}
+		tio.init(make_batch_nix_termio_opts(wakeup))!
+		defer {
+			tio.deinit()
+		}
+
+		mut p := pty.Pty.open(pty.Winsize{
+			ws_row: 24
+			ws_col: 80
+		})!
+		defer {
+			p.deinit()
+			p.close_slave()
+		}
+		p.set_raw()!
+
+		mut quit_pipe := internal_os.pipe()!
+		reader := spawn thread_main_posix(p.master, quit_pipe[0], &tio)
+
+		// Alternating small write + CSI 6n cursor position query roundtrips
+		// verify the idle-parser wake pipe delivers immediately without 1 ms stalls.
+		start := time.sys_mono_now()
+		for i in 0 .. 10 {
+			seq := '\x1b[2;${i + 1}H\x1b[6n'
+			pipe_write_all(p.slave, seq.bytes())
+
+			mut got_reply := false
+			deadline := time.now().add(2 * time.second)
+			for time.now() < deadline {
+				if msg := tio.mailbox.spsc.queue.pop() {
+					if msg.kind() == .write_small {
+						assert (msg as WriteSmall).slice().bytestr() == '\x1b[2;${i + 1}R'
+						got_reply = true
+						break
+					}
+				}
+				time.sleep(100 * time.microsecond)
+			}
+			assert got_reply, 'expected prompt CSI 6n reply at iter ${i}'
+		}
+		elapsed_ms := f64(time.sys_mono_now() - start) / 1e6
+		assert elapsed_ms < 500.0, '10 CSI 6n roundtrips took too long: ${elapsed_ms:.2f} ms'
+
+		quit_byte := u8(1)
+		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
+		reader.wait()
+		C.close(quit_pipe[1])
+	}
+}
