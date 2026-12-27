@@ -4,21 +4,24 @@ import os
 
 fn test_dylib_path_avoids_static_archive() {
 	path := dylib_path('/tmp/witty-root')
-	assert path.ends_with('/.witty-build/native/libintl.dylib')
+	assert path.ends_with(os.join_path('.witty-build', 'native', 'libintl.dylib'))
 	assert !path.ends_with('.a')
 }
 
 fn test_shared_library_path_per_platform() {
-	assert shared_library_path('/tmp/witty-root', '', 'macos') == '/tmp/witty-root/.witty-build/native/libintl.dylib'
-	assert shared_library_path('/tmp/witty-root', '/tmp/custom', 'ios') == '/tmp/custom/libintl.dylib'
-	assert shared_library_path('/tmp/witty-root', '/tmp/custom', 'linux') == '/tmp/custom/libintl.so'
+	assert shared_library_path('/tmp/witty-root', '', 'macos') == os.join_path('/tmp/witty-root',
+		'.witty-build', 'native', 'libintl.dylib')
+	assert shared_library_path('/tmp/witty-root', '/tmp/custom', 'ios') == os.join_path('/tmp/custom',
+		'libintl.dylib')
+	assert shared_library_path('/tmp/witty-root', '/tmp/custom', 'linux') == os.join_path('/tmp/custom',
+		'libintl.so')
 }
 
 fn test_flags_enable_pic_for_shared_library() {
 	f := flags('/tmp/witty-root')
 	assert '-fPIC' in f
 	assert '-DHAVE_CONFIG_H' in f
-	assert '-I/tmp/witty-root/thirdparty/libintl' in f
+	assert '-I' + os.join_path('/tmp/witty-root', 'thirdparty', 'libintl') in f
 }
 
 fn test_link_flags_use_dynamic_linkage_and_rpath() {

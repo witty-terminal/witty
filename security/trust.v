@@ -84,7 +84,8 @@ fn reject_path_control_bytes(path string) ! {
 
 // canonicalize_path resolves symlinks on the longest existing ancestor and
 // normalizes '.' and '..' components without allowing NUL or record-delimiter
-// control bytes.
+// control bytes. Returned paths use forward slashes with trailing slashes
+// trimmed (preserving '/' and Windows drive roots like 'C:/').
 pub fn canonicalize_path(raw_path string) !string {
 	if raw_path.len == 0 {
 		return error('empty path')
@@ -101,16 +102,19 @@ pub fn canonicalize_path(raw_path string) !string {
 	}
 	mut cur := abs
 	mut tail := []string{}
-	for cur.len > 1 && !os.exists(cur) {
+	for cur.len > 1 && !is_windows_drive_root(cur.replace('\\', '/')) && !os.exists(cur) {
 		base := os.base(cur)
-		parent := os.dir(cur)
+		mut parent := os.dir(cur)
+		if parent.len == 2 && is_ascii_alpha(parent[0]) && parent[1] == `:` {
+			parent = parent + os.path_separator
+		}
 		if base.len > 0 && base != '.' {
 			if base == '..' {
 				return error('unresolvable parent traversal in path')
 			}
 			tail << base
 		}
-		if parent == cur {
+		if parent == cur || parent == '.' {
 			break
 		}
 		cur = parent
@@ -119,22 +123,38 @@ pub fn canonicalize_path(raw_path string) !string {
 	base_real = trim_trailing_slash(base_real)
 	for i := tail.len - 1; i >= 0; i-- {
 		seg := tail[i]
-		if base_real == '/' {
-			base_real = '/' + seg
+		if base_real.ends_with('/') {
+			base_real += seg
 		} else {
-			base_real = os.join_path(base_real, seg)
+			base_real += '/' + seg
 		}
 	}
 	reject_path_control_bytes(base_real)!
 	return trim_trailing_slash(base_real)
 }
 
-fn trim_trailing_slash(path string) string {
-	if path.len <= 1 {
+fn is_ascii_alpha(ch u8) bool {
+	return (ch >= `a` && ch <= `z`) || (ch >= `A` && ch <= `Z`)
+}
+
+fn is_windows_drive_root(path string) bool {
+	return path.len == 3 && is_ascii_alpha(path[0]) && path[1] == `:` && path[2] == `/`
+}
+
+fn normalize_path_key(path string) string {
+	$if windows {
+		return path.to_lower()
+	} $else {
 		return path
 	}
-	mut out := path
-	for out.len > 1 && out.ends_with('/') {
+}
+
+fn trim_trailing_slash(path string) string {
+	mut out := path.replace('\\', '/')
+	if out.len <= 1 {
+		return out
+	}
+	for out.len > 1 && out.ends_with('/') && !is_windows_drive_root(out) {
 		out = out[..out.len - 1]
 	}
 	return out
@@ -143,11 +163,11 @@ fn trim_trailing_slash(path string) string {
 // is_path_within_trusted_roots verifies that path canonicalizes inside at least
 // one canonicalized root directory on an exact path-segment boundary.
 pub fn is_path_within_trusted_roots(path string, trusted_roots []string) bool {
-	canon_path := canonicalize_path(path) or { return false }
+	canon_path := normalize_path_key(canonicalize_path(path) or { return false })
 	for root in trusted_roots {
-		canon_root := canonicalize_path(root) or { continue }
-		if canon_root == '/' {
-			if canon_path.starts_with('/') {
+		canon_root := normalize_path_key(canonicalize_path(root) or { continue })
+		if canon_root == '/' || is_windows_drive_root(canon_root) {
+			if canon_path.starts_with(canon_root) {
 				return true
 			}
 			continue
@@ -189,10 +209,10 @@ pub fn TrustStore.load(store_path string) !TrustStore {
 		}
 		parts := line.split('\t')
 		if parts.len == 2 && parts[0] == 'PATH' {
-			canon := canonicalize_path(parts[1]) or { continue }
+			canon := normalize_path_key(canonicalize_path(parts[1]) or { continue })
 			store.trusted_paths[canon] = true
 		} else if parts.len == 3 && parts[0] == 'FILE' && parts[1].len == 64 {
-			canon := canonicalize_path(parts[2]) or { continue }
+			canon := normalize_path_key(canonicalize_path(parts[2]) or { continue })
 			store.trusted_configs[canon] = parts[1]
 		}
 	}
@@ -236,23 +256,23 @@ pub fn (store &TrustStore) save() ! {
 }
 
 pub fn (mut store TrustStore) trust_path(path string) ! {
-	canon := canonicalize_path(path)!
+	canon := normalize_path_key(canonicalize_path(path)!)
 	store.trusted_paths[canon] = true
 }
 
 pub fn (mut store TrustStore) trust_config_file(path string, content []u8) ! {
-	canon := canonicalize_path(path)!
+	canon := normalize_path_key(canonicalize_path(path)!)
 	store.trusted_configs[canon] = sha256.sum(content).hex()
 }
 
 pub fn (mut store TrustStore) revoke_path(path string) ! {
-	canon := canonicalize_path(path)!
+	canon := normalize_path_key(canonicalize_path(path)!)
 	store.trusted_paths.delete(canon)
 	store.trusted_configs.delete(canon)
 }
 
 pub fn (store &TrustStore) is_path_trusted(path string) bool {
-	canon := canonicalize_path(path) or { return false }
+	canon := normalize_path_key(canonicalize_path(path) or { return false })
 	if canon in store.trusted_paths && store.trusted_paths[canon] {
 		return true
 	}
@@ -261,7 +281,7 @@ pub fn (store &TrustStore) is_path_trusted(path string) bool {
 }
 
 pub fn (store &TrustStore) is_config_trusted(path string, content []u8) bool {
-	canon := canonicalize_path(path) or { return false }
+	canon := normalize_path_key(canonicalize_path(path) or { return false })
 	expected := store.trusted_configs[canon] or { return false }
 	return expected == sha256.sum(content).hex()
 }

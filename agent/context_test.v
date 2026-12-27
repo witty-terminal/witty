@@ -115,7 +115,7 @@ fn test_export_json_markdown_text_and_local_file_with_git_build_context() {
 	assert decoded.local_only
 	assert decoded.provider_hint == 'veasel'
 	assert decoded.redacted
-	assert decoded.cwd == '~/project'
+	assert decoded.cwd == os.join_path('~', 'project')
 	assert decoded.total_tracked_blocks == 2
 	assert decoded.failed_block_count == 1
 	assert decoded.blocks.len == 2

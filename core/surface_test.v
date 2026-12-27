@@ -17,6 +17,8 @@ import oniguruma
 import renderer as rendererpkg
 import xev
 import font
+import os
+import security
 
 fn clipboard_set_failure_probe(_ voidptr, _ apprt.Clipboard, _ []apprt.ClipboardContent, _ bool) ! {
 	return error('clipboard unavailable')
@@ -2001,15 +2003,16 @@ fn test_open_url_preserves_content_kind_for_runtime() ! {
 	mut runtime := apprt.RuntimeApp{ actions_handled: true }
 	mut surface := make_test_surface()
 	surface.rt_app = &runtime
+	test_path := os.join_path(os.temp_dir(), 'export.html')
 	surface.open_url(apprt.OpenUrl{
 		kind: .html
-		url:  '/tmp/export.html'
+		url:  test_path
 	})!
 
 	assert runtime.actions.len == 1
 	assert runtime.actions[0].action == .open_url
 	assert action_value[apprt.OpenUrl](runtime.actions[0].data).kind == .html
-	assert action_value[apprt.OpenUrl](runtime.actions[0].data).url == '/tmp/export.html'
+	assert action_value[apprt.OpenUrl](runtime.actions[0].data).url == security.canonicalize_path(test_path)!
 }
 
 fn test_command_finished_preserves_duration_and_exit_code() ! {

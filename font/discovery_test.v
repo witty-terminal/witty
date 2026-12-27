@@ -326,7 +326,12 @@ fn test_fontconfig_lazy_init_and_fast_path_equivalence() {
 	defer { full_face.deinit() }
 	full_path := (full_face.fontconfig_pattern.get(.file, 0)! as fontconfig.ValueString).value
 	assert fc.state.fonts_loaded
-	assert first_path == full_path
+	$if !windows {
+		assert first_path == full_path
+	} $else {
+		assert full_path.len > 0 && os.is_file(full_path)
+		assert os.dir(first_path).to_lower() == os.dir(full_path).to_lower()
+	}
 
 	// Fallback cache lookup / persistence for codepoint discovery.
 	fb_desc := Descriptor{

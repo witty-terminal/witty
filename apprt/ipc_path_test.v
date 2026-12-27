@@ -20,28 +20,36 @@ fn test_ipc_socket_path_validates_class_and_bounds_length() ! {
 		}
 	}
 
-	sock_dir := os.join_path(os.temp_dir(), 'witty-ipc-path-test-${os.getpid()}')
-	os.rmdir_all(sock_dir) or {}
-	defer {
+	$if !windows {
+		sock_dir := os.join_path(os.temp_dir(), 'witty-ipc-path-test-${os.getpid()}')
 		os.rmdir_all(sock_dir) or {}
+		defer {
+			os.rmdir_all(sock_dir) or {}
+		}
+		sock_path := os.join_path(sock_dir, 'test.sock')
+		server_fd := listen_secure_ipc_socket(sock_path)!
+		defer {
+			os.fd_close(server_fd)
+		}
+		client_fd := connect_secure_ipc_socket(sock_path)!
+		defer {
+			os.fd_close(client_fd)
+		}
+		accepted_fd := accept_secure_ipc_client(server_fd)!
+		defer {
+			os.fd_close(accepted_fd)
+		}
+		action := IpcAction{
+			new_window: IpcNewWindow{
+				arguments: ['--working-directory=/tmp']
+			}
+		}
+		send_ipc_action(client_fd, action)!
+		received := recv_ipc_action(accepted_fd)!
+		assert received.new_window.arguments or { []string{} } == ['--working-directory=/tmp']
+	} $else {
+		if _ := listen_secure_ipc_socket(os.join_path(os.temp_dir(), 'win-ipc.sock')) {
+			assert false, 'expected Windows unsupported error'
+		}
 	}
-	sock_path := os.join_path(sock_dir, 'test.sock')
-	server_fd := listen_secure_ipc_socket(sock_path)!
-	defer {
-		os.fd_close(server_fd)
-	}
-	client_fd := connect_secure_ipc_socket(sock_path)!
-	defer {
-		os.fd_close(client_fd)
-	}
-	accepted_fd := accept_secure_ipc_client(server_fd)!
-	defer {
-		os.fd_close(accepted_fd)
-	}
-	action := IpcAction{
-		new_window: IpcNewWindow{ arguments: ['--working-directory=/tmp'] }
-	}
-	send_ipc_action(client_fd, action)!
-	received := recv_ipc_action(accepted_fd)!
-	assert received.new_window.arguments or { []string{} } == ['--working-directory=/tmp']
 }

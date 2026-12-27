@@ -464,8 +464,10 @@ fn test_wayland_alpha_and_fractional_scale_readiness() {
 	}
 	os.unsetenv('WAYLAND_DISPLAY')
 	assert !effective_window_alpha(&cfg)
-	os.setenv('WAYLAND_DISPLAY', 'wayland-1', true)
-	assert effective_window_alpha(&cfg)
+	$if linux {
+		os.setenv('WAYLAND_DISPLAY', 'wayland-1', true)
+		assert effective_window_alpha(&cfg)
+	}
 
 	os.unsetenv('WAYLAND_DISPLAY')
 	cfg.background_opacity = 0.85

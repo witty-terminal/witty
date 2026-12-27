@@ -183,3 +183,15 @@ fn test_wasm_vt_link_flags() ! {
 	assert '-sEXPORT_NAME=GhosttyVT' in flags
 	assert '--no-entry' in flags
 }
+
+fn test_partition_test_files_isolates_scale_tests() {
+	files := [
+		'ascii/ascii_test.v',
+		'terminal/page_list_scale_test.v',
+		'terminal/page_list_test.v',
+	]
+	normal, serial := partition_test_files(files)
+	assert normal == ['ascii/ascii_test.v', 'terminal/page_list_test.v']
+	assert serial == ['terminal/page_list_scale_test.v']
+	assert normal.len + serial.len == files.len
+}

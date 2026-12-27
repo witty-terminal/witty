@@ -64,6 +64,19 @@ fn valgrind_arguments(executable string) []string {
 		executable]
 }
 
+pub fn partition_test_files(files []string) ([]string, []string) {
+	mut normal := []string{}
+	mut serial_scale := []string{}
+	for file in files {
+		if file.ends_with('_scale_test.v') {
+			serial_scale << file
+		} else {
+			normal << file
+		}
+	}
+	return normal, serial_scale
+}
+
 // build.zig's test artifact uses baseline CPU, Debug, frame pointers and
 // unwind tables independently of the production optimization/strip settings.
 // V has one executable per _test.v compilation unit; each is compiled first,
@@ -97,45 +110,37 @@ pub fn (d Driver) run_tests(vt_only bool, valgrind bool, install_only bool) ! {
 	if files.contains('witty_macos/updater_darwin_test.v') {
 		os.setenv('WITTY_SPARKLE_TEST_FRAMEWORK', tests.build_sparkle()!, true)
 	}
-	jobs := test_jobs(files.len)
-	work := chan string{cap: files.len}
-	for file in files {
-		work <- file
-	}
-	work.close()
-	outcomes := chan TestOutcome{cap: files.len}
-	mut workers := []thread{}
-	for _ in 0 .. jobs {
-		workers << spawn d.test_worker(tests, deps, vt_only, valgrind, install_only, work, outcomes)
-	}
+	normal, serial_scale := partition_test_files(files)
 	known := d.known_test_failures()!
 	// Every file is compiled and run; failures are reported together at the end.
 	mut failed := []string{}
 	mut xfailed := []string{}
 	mut xpassed := []string{}
-	for index in 0 .. files.len {
-		outcome := <-outcomes
-		expected := outcome.file in known
-		status := if outcome.skipped {
-			'skip'
-		} else if outcome.error == '' {
-			if expected { 'xpass' } else { 'ok' }
-		} else {
-			if expected { 'xfail' } else { 'FAIL' }
+	mut completed := 0
+	if normal.len > 0 {
+		jobs := test_jobs(normal.len)
+		work := chan string{cap: normal.len}
+		for file in normal {
+			work <- file
 		}
-		println('[${index + 1}/${files.len}] ${status} ${outcome.file} (${outcome.seconds:.1f}s)')
-		if outcome.error != '' {
-			println(outcome.error)
-			if expected {
-				xfailed << outcome.file
-			} else {
-				failed << outcome.file
-			}
-		} else if expected && !outcome.skipped {
-			xpassed << outcome.file
+		work.close()
+		outcomes := chan TestOutcome{cap: normal.len}
+		mut workers := []thread{}
+		for _ in 0 .. jobs {
+			workers << spawn d.test_worker(tests, deps, vt_only, valgrind, install_only, work, outcomes)
 		}
+		for _ in 0 .. normal.len {
+			outcome := <-outcomes
+			completed++
+			record_test_outcome(outcome, completed, files.len, known, mut failed, mut xfailed, mut xpassed)
+		}
+		workers.wait()
 	}
-	workers.wait()
+	for file in serial_scale {
+		outcome := d.execute_single_test(tests, deps, file, vt_only, valgrind, install_only)
+		completed++
+		record_test_outcome(outcome, completed, files.len, known, mut failed, mut xfailed, mut xpassed)
+	}
 	if xfailed.len > 0 {
 		xfailed.sort()
 		println('${xfailed.len} known failures (build_support/known_test_failures.txt):\n  ${xfailed.join('\n  ')}')
@@ -185,23 +190,49 @@ fn test_jobs(files int) int {
 	return if jobs > files { if files > 0 { files } else { 1 } } else { jobs }
 }
 
+fn record_test_outcome(outcome TestOutcome, index int, total int, known map[string]bool, mut failed []string, mut xfailed []string, mut xpassed []string) {
+	expected := outcome.file in known
+	status := if outcome.skipped {
+		'skip'
+	} else if outcome.error == '' {
+		if expected { 'xpass' } else { 'ok' }
+	} else {
+		if expected { 'xfail' } else { 'FAIL' }
+	}
+	println('[${index}/${total}] ${status} ${outcome.file} (${outcome.seconds:.1f}s)')
+	if outcome.error != '' {
+		println(outcome.error)
+		if expected {
+			xfailed << outcome.file
+		} else {
+			failed << outcome.file
+		}
+	} else if expected && !outcome.skipped {
+		xpassed << outcome.file
+	}
+}
+
+fn (d Driver) execute_single_test(tests Driver, deps NativeDeps, file string, vt_only bool, valgrind bool, install_only bool) TestOutcome {
+	started := time.now()
+	mut message := ''
+	mut skipped := false
+	d.run_test_file(tests, deps, file, vt_only, valgrind, install_only) or {
+		message = err.msg()
+		// Every test_ function in the file is gated to another platform.
+		skipped = message.contains('should have *at least* one `test_` function')
+	}
+	return TestOutcome{
+		file:    file
+		error:   if skipped { '' } else { message }
+		skipped: skipped
+		seconds: time.since(started).seconds()
+	}
+}
+
 fn (d Driver) test_worker(tests Driver, deps NativeDeps, vt_only bool, valgrind bool, install_only bool, work chan string, outcomes chan TestOutcome) {
 	for {
 		file := <-work or { break }
-		started := time.now()
-		mut message := ''
-		mut skipped := false
-		d.run_test_file(tests, deps, file, vt_only, valgrind, install_only) or {
-			message = err.msg()
-			// Every test_ function in the file is gated to another platform.
-			skipped = message.contains('should have *at least* one `test_` function')
-		}
-		outcomes <- TestOutcome{
-			file:    file
-			error:   if skipped { '' } else { message }
-			skipped: skipped
-			seconds: time.since(started).seconds()
-		}
+		outcomes <- d.execute_single_test(tests, deps, file, vt_only, valgrind, install_only)
 	}
 }
 

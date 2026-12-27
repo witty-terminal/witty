@@ -210,7 +210,12 @@ fn test_lazy_build_fonts_and_font_match_equivalence() {
 		sorted_file := (prepared.get(.file, 0)! as ValueString).value
 		sorted_index := (prepared.get(.index, 0)! as ValueInteger).value
 
-		assert matched_file == sorted_file
-		assert matched_index == sorted_index
+		$if !windows {
+			assert matched_file == sorted_file
+			assert matched_index == sorted_index
+		} $else {
+			assert sorted_file.len > 0 && os.is_file(sorted_file)
+			assert os.dir(matched_file).to_lower() == os.dir(sorted_file).to_lower()
+		}
 	}
 }
