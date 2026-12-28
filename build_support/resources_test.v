@@ -22,6 +22,12 @@ fn test_desktop_executable_value_handles_staging_and_target_prefixes() {
 		prefix: '/build/witty/stage'
 	}) == 'witty'
 	assert desktop_executable_value(Config{
+		prefix: 'C:\\Users\\runner\\AppData\\Local\\Temp\\witty-test'
+	}) == 'witty'
+	assert desktop_executable_value(Config{
+		prefix: 'C:\\Users\\runner\\AppData\\Local\\Temp'
+	}) == 'witty'
+	assert desktop_executable_value(Config{
 		prefix:  '/app'
 		flatpak: true
 	}) == 'witty'
@@ -30,7 +36,7 @@ fn test_desktop_executable_value_handles_staging_and_target_prefixes() {
 		prefix: '/usr'
 	}) == '/usr/bin/witty'
 	assert desktop_executable_value(Config{
-		prefix: '/usr/local'
+		prefix: '/usr/local/'
 	}) == '/usr/local/bin/witty'
 	assert desktop_executable_value(Config{
 		prefix: '/home/user/.local'
@@ -57,6 +63,7 @@ fn test_install_linux_resources_uses_relative_exec_for_tmp_prefix() ! {
 	}
 	driver.install_linux_resources()!
 	desktop := os.read_file(os.join_path(prefix, 'share', 'applications', 'com.witty_terminal.witty.desktop'))!
-	assert desktop.contains('TryExec=witty\n')
-	assert desktop.contains('Exec=witty\n')
+	desktop_norm := desktop.replace('\r\n', '\n')
+	assert desktop_norm.contains('TryExec=witty\n')
+	assert desktop_norm.contains('Exec=witty\n')
 }

@@ -58,6 +58,18 @@ pub enum Entrypoint {
 	webgen_commands
 }
 
+pub enum LtoMode {
+	none
+	thin
+	full
+}
+
+pub enum PgoMode {
+	none
+	generate
+	use
+}
+
 pub struct Config {
 pub mut:
 	root string
@@ -79,6 +91,9 @@ pub mut:
 	version string
 	pie bool
 	strip bool
+	lto LtoMode
+	pgo PgoMode
+	pgo_profile string
 	patch_rpath ?string
 	flatpak bool
 	snap bool
@@ -146,9 +161,10 @@ pub fn init_config(root string, args []string) !Config {
 	for key, _ in options {
 		if key !in ['optimize', 'target', 'xcframework-target', 'font-backend', 'app-runtime', 'renderer',
 			'flatpak', 'snap', 'sentry', 'simd', 'i18n', 'wayland', 'version-string',
-			'patch-rpath', 'pie', 'strip', 'emit-exe', 'emit-test-exe', 'emit-unicode-table-gen',
-			'emit-bench', 'emit-helpgen', 'emit-docs', 'emit-terminfo', 'emit-termcap', 'emit-themes',
-			'emit-webdata', 'emit-xcframework', 'emit-macos-app', 'wasm-shared'] {
+			'patch-rpath', 'pie', 'strip', 'lto', 'pgo', 'pgo-profile', 'emit-exe', 'emit-test-exe',
+			'emit-unicode-table-gen', 'emit-bench', 'emit-helpgen', 'emit-docs', 'emit-terminfo',
+			'emit-termcap', 'emit-themes', 'emit-webdata', 'emit-xcframework', 'emit-macos-app',
+			'wasm-shared'] {
 			return error('unknown build option: ${key}')
 		}
 	}
@@ -239,6 +255,36 @@ pub fn init_config(root string, args []string) !Config {
 		'false', '0' { false }
 		else { target.os == 'linux' && runtime == 'ui' && renderer != 'software' && sokol_wayland_x11_fallback_supported(compiler) }
 	}
+	lto_opt := options['lto'] or { 'false' }
+	lto := match lto_opt {
+		'false', 'off', '0', 'none' { LtoMode.none }
+		'thin' { LtoMode.thin }
+		'full', 'true', '1' { LtoMode.full }
+		else { return error('invalid lto=${lto_opt} (expected false, thin, or full)') }
+	}
+	pgo_opt := options['pgo'] or { 'false' }
+	pgo := match pgo_opt {
+		'false', 'off', '0', 'none' { PgoMode.none }
+		'generate' { PgoMode.generate }
+		'use' { PgoMode.use }
+		else { return error('invalid pgo=${pgo_opt} (expected false, generate, or use)') }
+	}
+	if 'pgo-profile' in options && options['pgo-profile'].len == 0 && pgo != .none {
+		return error('pgo-profile must not be empty when -Dpgo=${pgo_opt}')
+	}
+	raw_pgo_profile := options['pgo-profile'] or { '' }
+	pgo_profile := if raw_pgo_profile.len > 0 {
+		os.abs_path(raw_pgo_profile)
+	} else if pgo == .generate {
+		os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'raw')
+	} else if pgo == .use {
+		os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'witty.profdata')
+	} else {
+		''
+	}
+	if (target.wasm() || target.os == 'vinix') && (lto != .none || pgo != .none) {
+		return error('LTO and PGO options are not supported for ${target.os}')
+	}
 	return Config{
 		root: os.abs_path(root), prefix: prefix, compiler: compiler, target: target, mode: mode,
 		xcframework_target: xc_target, app_runtime: runtime, renderer: renderer, font_backend: font_backend,
@@ -247,6 +293,7 @@ pub fn init_config(root string, args []string) !Config {
 		wayland: wayland,
 		wasm_shared: option_bool(options, 'wasm-shared', true)!, version: version,
 		pie: option_bool(options, 'pie', system_package)!, strip: option_bool(options, 'strip', mode in [.release_fast, .release_small])!,
+		lto: lto, pgo: pgo, pgo_profile: pgo_profile,
 		patch_rpath: patch_rpath, flatpak: flatpak, snap: option_bool(options, 'snap', false)!,
 		emit_bench: emit_bench, emit_test_exe: emit_test, emit_helpgen: emit_help,
 		emit_docs: option_bool(options, 'emit-docs', !other && (system_package || pandoc != ''))!,
@@ -331,4 +378,76 @@ pub fn (cfg Config) options(artifact Artifact) ![]string {
 	if cfg.strip { args << ['-cflags', '-fomit-frame-pointer', '-cflags', '-fno-unwind-tables'] }
 	else { args << ['-cflags', '-fno-omit-frame-pointer', '-cflags', '-funwind-tables'] }
 	return args
+}
+
+pub fn compiler_family(cc string) string {
+	mut name := os.file_name(cc).to_lower().all_before('.exe')
+	if name in ['cc', 'c++'] {
+		if resolved := resolve_executable(cc) {
+			name = os.file_name(os.real_path(resolved)).to_lower().all_before('.exe')
+		}
+	}
+	if name.contains('clang-cl') || name in ['cl', 'msvc'] {
+		return 'msvc'
+	}
+	if name.contains('clang') || name == 'emcc' {
+		return 'clang'
+	}
+	if name.contains('gcc') || name.contains('g++') {
+		return 'gcc'
+	}
+	if name in ['tcc', 'tinycc'] {
+		return 'tcc'
+	}
+	return 'unknown'
+}
+
+pub fn lto_compile_and_link_flags(lto LtoMode, cc string, os_tag string) !([]string, []string) {
+	if lto == .none {
+		return []string{}, []string{}
+	}
+	if os_tag in ['vinix', 'freestanding', 'wasi'] {
+		return error('LTO is unsupported for target OS: ${os_tag}')
+	}
+	family := compiler_family(cc)
+	match family {
+		'clang' {
+			flag := if lto == .thin { '-flto=thin' } else { '-flto' }
+			return [flag], [flag]
+		}
+		'gcc' {
+			if lto == .thin {
+				return error('ThinLTO (-Dlto=thin) requires Clang; ${cc} only supports -Dlto=full')
+			}
+			return ['-flto=auto'], ['-flto=auto']
+		}
+		else {
+			return error('LTO (-Dlto=${lto}) is unsupported for compiler ${cc}')
+		}
+	}
+}
+
+pub fn pgo_compile_and_link_flags(pgo PgoMode, profile_path string, cc string, os_tag string) !([]string, []string) {
+	if pgo == .none {
+		return []string{}, []string{}
+	}
+	if profile_path.len == 0 {
+		return error('PGO requires a non-empty -Dpgo-profile path')
+	}
+	if os_tag in ['vinix', 'freestanding', 'wasi'] {
+		return error('PGO is unsupported for target OS: ${os_tag}')
+	}
+	if compiler_family(cc) != 'clang' {
+		return error('Clang PGO (-Dpgo=${pgo}) requires Clang (got ${cc})')
+	}
+	return match pgo {
+		.none { []string{}, []string{} }
+		.generate {
+			['-fprofile-generate=' + profile_path], ['-fprofile-generate=' + profile_path]
+		}
+		.use {
+			['-fprofile-use=' + profile_path, '-Wno-profile-instr-unprofiled',
+				'-Wno-profile-instr-out-of-date'], ['-fprofile-use=' + profile_path]
+		}
+	}
 }

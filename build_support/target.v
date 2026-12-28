@@ -40,7 +40,14 @@ pub fn (cfg Config) native_arguments() []string {
 	}
 	args << match cfg.mode {
 		.debug { ['-O0', '-g'] }
-		.release_safe, .release_fast { ['-O2'] }
+		.release_safe { ['-O2'] }
+		.release_fast {
+			if cfg.lto != .none || cfg.pgo != .none {
+				['-O3']
+			} else {
+				['-O2']
+			}
+		}
 		.release_small { ['-Os'] }
 	}
 	return args

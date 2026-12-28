@@ -195,6 +195,19 @@ fn (d Driver) thin_archiver() string {
 	return if os.is_executable(llvm_ar) { llvm_ar } else { 'ar' }
 }
 
+fn (d Driver) lto_archiver() string {
+	if tool := os.getenv_opt('AR') { return tool }
+	cc := d.cfg.target_tool('CC', 'clang')
+	if compiler_family(cc) == 'gcc' {
+		if resolved := resolve_executable(cc) {
+			gcc_ar := os.join_path(os.dir(os.real_path(resolved)), 'gcc-ar')
+			if os.is_executable(gcc_ar) { return gcc_ar }
+		}
+		return resolve_executable('gcc-ar') or { 'ar' }
+	}
+	return d.thin_archiver()
+}
+
 fn native_source_size(command []string) i64 {
 	for index, arg in command {
 		if arg == '-c' && index + 1 < command.len {
@@ -223,8 +236,14 @@ fn (d Driver) finish_native_library(plan NativeLibraryPlan) !string {
 	// them: the debug information of the SIMD objects took ar 8 s to copy. Release builds,
 	// whose archives can leave the build directory, keep regular ones.
 	thin := d.cfg.target.os == 'linux' && d.cfg.mode == .debug && host_target().os == 'linux'
-	mut args := [if thin { d.thin_archiver() } else { d.cfg.target_tool('AR', 'ar') },
-		if thin { 'rcsT' } else { 'rcs' }, archive]
+	archiver := if thin {
+		d.thin_archiver()
+	} else if d.cfg.lto != .none {
+		d.lto_archiver()
+	} else {
+		d.cfg.target_tool('AR', 'ar')
+	}
+	mut args := [archiver, if thin { 'rcsT' } else { 'rcs' }, archive]
 	args << objects
 	if !is_current(archive, args.join('\n')) {
 		forget_record(archive)
