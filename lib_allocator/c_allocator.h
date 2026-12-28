@@ -3,6 +3,7 @@
 #define WITTY_LIB_C_ALLOCATOR_H
 #include <stdlib.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <string.h>
 #if defined(__APPLE__)
 /* V's generated C can suppress the SDK's typed malloc declarations. */
@@ -84,9 +85,184 @@ static inline void witty_memcpy(void * WITTY_ALLOC_RESTRICT dst, const void * WI
     if (dst && src && n) memcpy(dst, src, n);
 }
 
-/* Decommits OS pages strictly inside [ptr + page, align_down(ptr + len, page))
- * so an intrusive free-list header at ptr[0..8) remains intact while physical
- * memory for large pooled pages is returned to the OS kernel. */
+typedef struct {
+    void *ptr;
+    uint8_t untouched;
+} WittyPoolFreeSlot;
+
+typedef struct {
+    size_t len;
+    size_t cap;
+    size_t untouched_count;
+    uint64_t decommitted_bytes_total;
+    uint64_t decommit_count;
+    WittyPoolFreeSlot *slots;
+    _Atomic(uint32_t) lock;
+} WittyPoolMeta;
+
+/* Decommits OS pages in [align_up(ptr, page), align_down(ptr + len, page)) so
+ * physical memory for large pooled pages is returned immediately to the OS
+ * without reserving a head page for an intrusive free-list node. */
+static size_t witty_decommit_full_pages(void *ptr, size_t len) {
+#if (defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)) && !defined(__EMSCRIPTEN__)
+    if (!ptr || len == 0) return 0;
+    long raw_page = sysconf(_SC_PAGESIZE);
+    if (raw_page <= 0) return 0;
+    size_t page = (size_t)raw_page;
+    uintptr_t start = ((uintptr_t)ptr + page - 1) & ~(page - 1);
+    uintptr_t end = ((uintptr_t)ptr + len) & ~(page - 1);
+    if (end <= start) return 0;
+    size_t decommit_len = end - start;
+#ifdef __linux__
+    if (madvise((void *)start, decommit_len, MADV_DONTNEED) == 0) {
+        return decommit_len;
+    }
+#elif defined(__APPLE__) && defined(MADV_FREE_REUSABLE)
+    if (madvise((void *)start, decommit_len, MADV_FREE_REUSABLE) == 0) {
+        return decommit_len;
+    }
+#elif defined(__APPLE__) && defined(MADV_FREE)
+    if (madvise((void *)start, decommit_len, MADV_FREE) == 0) {
+        return decommit_len;
+    }
+#else
+    if (madvise((void *)start, decommit_len, MADV_DONTNEED) == 0) {
+        return decommit_len;
+    }
+#endif
+    return 0;
+#else
+    (void)ptr; (void)len;
+    return 0;
+#endif
+}
+
+static inline void *witty_pool_meta_create(void) {
+    return calloc(1, sizeof(WittyPoolMeta));
+}
+
+static inline void witty_pool_meta_destroy(void *meta_ptr) {
+    WittyPoolMeta *m = (WittyPoolMeta *)meta_ptr;
+    if (!m) return;
+    free(m->slots);
+    free(m);
+}
+
+static inline void witty_pool_lock(void *meta_ptr) {
+    WittyPoolMeta *m = (WittyPoolMeta *)meta_ptr;
+    if (!m) return;
+    while (atomic_exchange_explicit(&m->lock, 1u, memory_order_acquire) != 0u) {
+        while (atomic_load_explicit(&m->lock, memory_order_relaxed) != 0u) {}
+    }
+}
+
+static inline void witty_pool_unlock(void *meta_ptr) {
+    WittyPoolMeta *m = (WittyPoolMeta *)meta_ptr;
+    if (!m) return;
+    atomic_store_explicit(&m->lock, 0u, memory_order_release);
+}
+
+static inline int witty_pool_reserve(void *meta_ptr, size_t needed) {
+    WittyPoolMeta *m = (WittyPoolMeta *)meta_ptr;
+    if (!m) return 0;
+    if (needed <= m->cap) return 1;
+    size_t new_cap = m->cap == 0 ? 8u : m->cap * 2u;
+    while (new_cap < needed) {
+        if (new_cap > SIZE_MAX / 2u) {
+            new_cap = needed;
+            break;
+        }
+        new_cap *= 2u;
+    }
+    if (new_cap > SIZE_MAX / sizeof(WittyPoolFreeSlot)) return 0;
+    void *new_slots = realloc(m->slots, new_cap * sizeof(WittyPoolFreeSlot));
+    if (!new_slots) return 0;
+    m->slots = (WittyPoolFreeSlot *)new_slots;
+    m->cap = new_cap;
+    return 1;
+}
+
+static inline void witty_pool_push(void *meta_ptr, void *ptr, uint8_t untouched) {
+    WittyPoolMeta *m = (WittyPoolMeta *)meta_ptr;
+    if (!m || m->len >= m->cap) return;
+    m->slots[m->len].ptr = ptr;
+    m->slots[m->len].untouched = untouched;
+    m->len++;
+    if (untouched) m->untouched_count++;
+}
+
+static inline void *witty_pool_pop(void *meta_ptr) {
+    WittyPoolMeta *m = (WittyPoolMeta *)meta_ptr;
+    if (!m || m->len == 0) return NULL;
+    m->len--;
+    WittyPoolFreeSlot slot = m->slots[m->len];
+    if (slot.untouched && m->untouched_count > 0) m->untouched_count--;
+    return slot.ptr;
+}
+
+static inline size_t witty_pool_destroy_slot(void *meta_ptr, void *ptr, size_t item_size,
+    int can_decommit, size_t hot_free_cap) {
+    WittyPoolMeta *m = (WittyPoolMeta *)meta_ptr;
+    if (!m) return 0;
+    size_t dec = 0;
+    if (can_decommit && m->len >= hot_free_cap) {
+        dec = witty_decommit_full_pages(ptr, item_size);
+        if (dec > 0) {
+            m->decommitted_bytes_total += (uint64_t)dec;
+            m->decommit_count++;
+        }
+    }
+    witty_pool_push(m, ptr, dec > 0 ? 1u : 0u);
+    return dec;
+}
+
+static inline size_t witty_pool_trim(void *meta_ptr, size_t max_hot_free, size_t item_size) {
+    WittyPoolMeta *m = (WittyPoolMeta *)meta_ptr;
+    if (!m || m->len <= max_hot_free) return 0;
+    size_t newly = 0;
+    size_t cold_end = m->len - max_hot_free;
+    for (size_t i = 0; i < cold_end; ++i) {
+        if (m->slots[i].untouched) continue;
+        size_t dec = witty_decommit_full_pages(m->slots[i].ptr, item_size);
+        if (dec > 0) {
+            m->slots[i].untouched = 1;
+            m->untouched_count++;
+            m->decommitted_bytes_total += (uint64_t)dec;
+            m->decommit_count++;
+            newly += dec;
+        }
+    }
+    return newly;
+}
+
+static inline void witty_pool_reset(void *meta_ptr, int free_slots_buf) {
+    WittyPoolMeta *m = (WittyPoolMeta *)meta_ptr;
+    if (!m) return;
+    m->len = 0;
+    m->untouched_count = 0;
+    if (free_slots_buf) {
+        free(m->slots);
+        m->slots = NULL;
+        m->cap = 0;
+    }
+}
+
+static inline size_t witty_pool_get_untouched_count(const void *meta_ptr) {
+    const WittyPoolMeta *m = (const WittyPoolMeta *)meta_ptr;
+    return m ? m->untouched_count : 0;
+}
+
+static inline uint64_t witty_pool_get_decommitted_bytes(const void *meta_ptr) {
+    const WittyPoolMeta *m = (const WittyPoolMeta *)meta_ptr;
+    return m ? m->decommitted_bytes_total : 0;
+}
+
+static inline uint64_t witty_pool_get_decommit_count(const void *meta_ptr) {
+    const WittyPoolMeta *m = (const WittyPoolMeta *)meta_ptr;
+    return m ? m->decommit_count : 0;
+}
+
+/* Decommits OS pages strictly inside [ptr + page, align_down(ptr + len, page)). */
 static size_t witty_decommit_interior_pages(void *ptr, size_t len) {
 #if (defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__)) && !defined(__EMSCRIPTEN__)
     if (!ptr || len == 0) return 0;
