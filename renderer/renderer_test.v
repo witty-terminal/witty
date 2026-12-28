@@ -1712,6 +1712,12 @@ fn test_set_surface_visible_and_offscreen_software_png_and_dirty_col_spans() ! {
 		assert revealed.rgba[0..4] == [u8(40), 44, 52, 255]
 	}
 
+	// Ensure Frame 1 is rendered cleanly on all OSes (including macOS where
+	// the PNG/EGL-independent offscreen block above is skipped) before toggling
+	// cursor blink off on row 1.
+	render.update_frame(&state, true)!
+	_ = render.draw_software_framebuffer(sw, sh, false)
+
 	// Verify cursor blink updates tight column span cleanly when toggling on/off.
 	render.update_frame(&state, false)!
 	assert render.software_dirty_rows == [u8(0), u8(1), u8(0)]
