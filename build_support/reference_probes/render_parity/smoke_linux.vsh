@@ -159,14 +159,18 @@ fn output_directory(requested string) !string {
 	return output
 }
 
-fn capture_witty(binary string, extra_args []string, prefix string, settle int) ! {
+fn capture_witty(binary string, extra_args []string, env_overrides map[string]string, prefix string, settle int) ! {
 	png := '${prefix}.png'
 	log_path := '${prefix}.log'
 	mut argv := [binary, '--screenshot=${png}']
 	argv << extra_args
-	code, output := run_merged_timeout(argv, {
+	mut env := {
 		'SCREENSHOT_SETTLE_SECONDS': '${settle}'
-	}, (15 + settle) * time.second)!
+	}
+	for k, v in env_overrides {
+		env[k] = v
+	}
+	code, output := run_merged_timeout(argv, env, (15 + settle) * time.second)!
 	write_file(log_path, output)!
 	if code != 0 || !is_file(png) {
 		return error('Witty capture failed with status ${code}. See ${log_path}')
@@ -174,18 +178,23 @@ fn capture_witty(binary string, extra_args []string, prefix string, settle int) 
 }
 
 fn capture_grid(binary string, name string, cols int, row_count int, options []string) !(int, int) {
+	return capture_grid_with_env(binary, name, cols, row_count, options, map[string]string{})
+}
+
+fn capture_grid_with_env(binary string, name string, cols int, row_count int, options []string, env_overrides map[string]string) !(int, int) {
 	pty_size := '${name}.pty-size'
 	mut capture_args := [
 		'--config-default-files=false',
 		'--window-padding-x=${padding}',
 		'--window-padding-y=${padding}',
+		'--window-padding-balance=false',
 		'--window-width=${cols}',
 		'--window-height=${row_count}',
 		'--shell-integration=none',
 	]
 	capture_args << options
 	capture_args << ['-e', '/bin/sh', '-c', grid_command, 'grid-probe', pty_size]
-	capture_witty(binary, capture_args, name, 1)!
+	capture_witty(binary, capture_args, env_overrides, name, 1)!
 
 	size_fields := (read_file(pty_size) or { '' }).fields()
 	if size_fields != ['${row_count}', '${cols}'] {
@@ -451,8 +460,35 @@ fn run_checks(witty_path string, output_opt string) !string {
 	output := output_directory(output_opt)!
 	binary := real_path(witty_path)
 
-	width, height := capture_grid(binary, join_path(output, 'grid-60x12'), columns, rows,
-		[]string{})!
+	grid_name := join_path(output, 'grid-60x12')
+	width, height := capture_grid(binary, grid_name, columns, rows, []string{})!
+	grid_log := read_file('${grid_name}.log') or { '' }
+	if grid_log.contains('OpenGL 3.3+ unavailable')
+		|| grid_log.contains('falling back to CPU software renderer')
+		|| grid_log.contains('GLInitFailed') {
+		return error('Default Xvfb GL startup unexpectedly fell back to software/failed GL init. See ${grid_name}.log')
+	}
+
+	sw_prefix := join_path(output, 'software-60x12')
+	sw_w, sw_h := capture_grid_with_env(binary, sw_prefix, columns, rows, []string{}, {
+		'WITTY_RENDERER': 'software'
+	})!
+	if sw_w != width || sw_h != height {
+		return error('Software fallback changed the capture size to (${sw_w}, ${sw_h}). See ${output}')
+	}
+	sw_rgba := stbi.load('${sw_prefix}.png', desired_channels: 4)!
+	defer {
+		sw_rgba.free()
+	}
+	for y in [0, padding, sw_rgba.height / 2, sw_rgba.height - 1] {
+		for x in [0, padding, sw_rgba.width / 2, sw_rgba.width - 1] {
+			a := unsafe { sw_rgba.data[(y * sw_rgba.width + x) * 4 + 3] }
+			if a != 255 {
+				return error('${sw_prefix}.png has non-opaque alpha ${a} at (${x}, ${y})')
+			}
+		}
+	}
+
 	wider, taller := capture_grid(binary, join_path(output, 'grid-61x13'), columns + 1, rows + 1,
 		[]string{})!
 	expected_width := columns * (wider - width) + 2 * padding

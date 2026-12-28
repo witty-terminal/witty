@@ -1729,3 +1729,100 @@ fn test_set_surface_visible_and_offscreen_software_png_and_dirty_col_spans() ! {
 	full, _, _ := render.software_framebuffer_rgba()
 	assert full == partial_copy
 }
+
+fn test_software_framebuffer_state_resets_has_frame_on_resize_and_clears_without_ghosting() ! {
+	$if !vinix ? && !wasm32 {
+		mut library := font.Library.init()!
+		defer {
+			library.deinit()
+		}
+		mut collection := font.Collection.init()
+		collection.load_options = font.LoadOptions{
+			library: library
+			size:    font.DesiredSize{
+				points: 12
+				xdpi:   96
+				ydpi:   96
+			}
+		}
+		load_opts := collection.load_options or { return error('missing font load options') }
+		collection.add(font.Face.init_mem(library, font.embedded_regular, load_opts.face_options())!,
+			font.AddOptions{
+			style:           .regular
+			fallback:        false
+			size_adjustment: .none_
+		})!
+		mut grid := font.SharedGrid.init(font.CodepointResolver{
+			collection: collection
+		})!
+		defer {
+			grid.deinit()
+		}
+
+		mut term := terminal.Terminal.init(terminal.Options{ cols: 16, rows: 4 })!
+		defer {
+			term.deinit()
+		}
+		term.colors.background = terminal.DynamicRGB.init(terminal.RGB{ r: 40, g: 44, b: 52 })
+		term.colors.foreground = terminal.DynamicRGB.init(terminal.RGB{ r: 220, g: 224, b: 232 })
+		state := RenderState{
+			mutex:     sync.new_mutex()
+			terminal_: &term
+		}
+		defer {
+			state.mutex.destroy()
+		}
+		mut stream := term.vt_stream()
+		defer {
+			stream.deinit()
+		}
+		stream.next_slice('\x1b[?25l\x1b[1;1H\x1b[38;2;255;100;50m████▓▓▒▒░░\x1b[2;1HFASTFETCH'.bytes())!
+
+		mut cfg := configpkg.Config.default_config()
+		w := grid.metrics.cell_width * 16
+		h := grid.metrics.cell_height * 4
+		mut render := Renderer.init_software_headless(RendererOpts{
+			config:    DerivedConfig.init(&cfg)!
+			size:      Size{
+				screen: ScreenSize{ width: w, height: h }
+				cell:   CellSize{
+					width:  grid.metrics.cell_width
+					height: grid.metrics.cell_height
+				}
+			}
+			font_grid: &grid
+		})!
+		defer {
+			render.deinit()
+		}
+
+		// Before first draw, software framebuffer must NOT claim a valid frame.
+		_, _, _, init_has_frame, init_gen := render.software_framebuffer_state()
+		assert !init_has_frame
+		assert init_gen == 0
+
+		// Frame 1: draw dense ASCII/block characters.
+		render.update_frame(&state, false)!
+		assert render.draw_software_framebuffer(w, h, false)
+		_, fw, fh, has1, gen1 := render.software_framebuffer_state()
+		assert has1 && fw == w && fh == h && gen1 == 1
+
+		// Frame 2: full clear (simulating `clear` after fastfetch) -> opaque bg, zero ghosting.
+		stream.next_slice('\x1b[2J\x1b[H'.bytes())!
+		render.update_frame(&state, false)!
+		assert render.draw_software_framebuffer(w, h, false)
+		cleared_rgba, _, _, has2, gen2 := render.software_framebuffer_state()
+		assert has2 && gen2 == 2
+		for i := 0; i < cleared_rgba.len; i += 4 {
+			assert cleared_rgba[i + 0] == 40
+			assert cleared_rgba[i + 1] == 44
+			assert cleared_rgba[i + 2] == 52
+			assert cleared_rgba[i + 3] == 255
+		}
+
+		// Resize invalidates has_frame until freshly drawn.
+		render.software_fb.reserve(w + 4, h + 4)!
+		_, rw, rh, has_after_reserve, _ := render.software_framebuffer_state()
+		assert !has_after_reserve && rw == w + 4 && rh == h + 4
+	}
+}
