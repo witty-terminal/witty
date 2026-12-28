@@ -349,6 +349,18 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	}
 	assert !create_raw.contains('"isError":true')
 
+	list_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"session_list","arguments":{}}}') or {
+		panic('missing session_list response')
+	}
+	assert !list_raw.contains('"isError":true')
+	assert list_raw.contains(sid)
+
+	inspect_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"session_inspect","arguments":{"session_id":"${sid}"}}}') or {
+		panic('missing session_inspect response')
+	}
+	assert !inspect_raw.contains('"isError":true')
+	assert inspect_raw.contains(sid)
+
 	send_input_cmd := $if windows {
 		'echo MCP_OK_W33'
 	} $else {

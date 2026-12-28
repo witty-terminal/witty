@@ -366,12 +366,14 @@ fn (mut m McpServer) call_tool_inner(name string, args map[string]json2.Any) !st
 				rows:              u16(if rows_i > 0 { rows_i } else { 24 })
 				agent_mode:        true
 			})!
-			srv := start_session_ipc_server(mut sess) or {
-				sess.close()
-				return err
+			$if !windows {
+				srv := start_session_ipc_server(mut sess) or {
+					sess.close()
+					return err
+				}
+				m.owned_servers[sess.session_id] = srv
 			}
 			m.owned_sessions[sess.session_id] = sess
-			m.owned_servers[sess.session_id] = srv
 			return json2.encode(sess.inspect(), escape_unicode: true, time_as_unix: true)
 		}
 		'session_inspect' {
