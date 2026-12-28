@@ -46,6 +46,7 @@ $if linux && !vinix ? {
 	}
 
 	fn C.witty_wl_sync_shm_dirty(src &u32, dst &u32, width u32, height u32, full_sync bool, out_rects &C.WittyWlRect, max_rects i32) i32
+	fn C.witty_wl_sync_shm_double_buffered(src &u32, dst &u32, front &u32, width u32, height u32, dst_full_sync bool, out_rects &C.WittyWlRect, max_rects i32) i32
 	fn C.witty_wl_bgra_to_rgba(bgra &u32, rgba &u8, pixel_count u64)
 	fn C.witty_wl_create_shm_fd(size_bytes u64) i32
 	fn C.witty_wl_shm_mmap(fd i32, size_bytes u64) voidptr

@@ -107,6 +107,80 @@ fn test_shm_dirty_band_double_buffer_sync() ! {
 	}
 }
 
+fn test_shm_double_buffered_a_b_a_and_a_b_c_damage() ! {
+	$if linux && !vinix ? {
+		w := u32(16)
+		h := u32(8)
+		slot_bytes := u64(w) * u64(h) * 4
+		fd := C.witty_wl_create_shm_fd(slot_bytes * 2)
+		assert fd >= 0
+		defer {
+			C.witty_wl_close_fd(fd)
+		}
+
+		map_ptr := C.witty_wl_shm_mmap(fd, slot_bytes * 2)
+		assert map_ptr != unsafe { nil }
+		defer {
+			C.witty_wl_shm_munmap(map_ptr, slot_bytes * 2)
+		}
+
+		slot0 := unsafe { &u32(map_ptr) }
+		slot1 := unsafe { &u32(&u8(map_ptr) + slot_bytes) }
+		bg := u32(0xff282c34)
+		mut frame_a := []u32{len: int(w * h), init: bg}
+		mut frame_b := frame_a.clone()
+		frame_b[3 * int(w) + 5] = u32(0xffeeddcc)
+		frame_b[4 * int(w) + 7] = u32(0xffeeddcc)
+		mut frame_c := frame_a.clone()
+		frame_c[6 * int(w) + 2] = u32(0xff112233)
+
+		mut rects := [8]C.WittyWlRect{}
+
+		// Frame 1 (A -> slot0, no front buffer yet): full damage + full copy.
+		n1 := C.witty_wl_sync_shm_double_buffered(frame_a.data, slot0, unsafe { &u32(nil) },
+			w, h, true, &rects[0], 8)
+		assert n1 == 1
+		assert rects[0].x == 0 && rects[0].y == 0
+		assert rects[0].width == i32(w) && rects[0].height == i32(h)
+
+		// Frame 2 (B -> slot1, front = slot0(A), slot1 needs_full_sync=true):
+		// must emit ONLY B-vs-A damage while fully syncing slot1.
+		n2 := C.witty_wl_sync_shm_double_buffered(frame_b.data, slot1, slot0, w, h, true,
+			&rects[0], 8)
+		assert n2 == 1
+		assert rects[0].x == 5 && rects[0].y == 3
+		assert rects[0].width == 3 && rects[0].height == 2
+
+		// Frame 3 (A -> slot0, front = slot1(B), slot0 already holds A!):
+		// A->B->A MUST NOT return 0; must emit B->A damage so compositor swaps & repaints.
+		n3 := C.witty_wl_sync_shm_double_buffered(frame_a.data, slot0, slot1, w, h, false,
+			&rects[0], 8)
+		assert n3 == 1
+		assert rects[0].x == 5 && rects[0].y == 3
+		assert rects[0].width == 3 && rects[0].height == 2
+
+		// Frame 4 (A -> slot1 again, identical to front = slot0(A)): must return 0.
+		n4 := C.witty_wl_sync_shm_double_buffered(frame_a.data, slot1, slot0, w, h, false,
+			&rects[0], 8)
+		assert n4 == 0
+
+		// Frame 5: present B into slot1 (front = slot0(A)), then C into slot0 (front = slot1(B)).
+		// slot0 still had A, and C reverts rows 3..4 from B back to A while changing row 6 col 2.
+		// Damage against front(B) MUST include BOTH (5,3,3,2) AND (2,6,1,1).
+		_ = C.witty_wl_sync_shm_double_buffered(frame_b.data, slot1, slot0, w, h, false,
+			&rects[0], 8)
+		n5 := C.witty_wl_sync_shm_double_buffered(frame_c.data, slot0, slot1, w, h, false,
+			&rects[0], 8)
+		assert n5 == 2
+		assert rects[0].x == 5 && rects[0].y == 3 && rects[0].width == 3 && rects[0].height == 2
+		assert rects[1].x == 2 && rects[1].y == 6 && rects[1].width == 1 && rects[1].height == 1
+		// Verify slot0 backing memory now matches frame_c completely.
+		unsafe {
+			assert C.memcmp(slot0, frame_c.data, slot_bytes) == 0
+		}
+	}
+}
+
 fn test_software_canvas_renders_and_links_without_gl() ! {
 	$if linux && !vinix ? {
 		mut library := font.Library.init()!

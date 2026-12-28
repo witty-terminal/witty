@@ -124,6 +124,12 @@ typedef struct WittyWlShmSlot {
 	bool needs_full_sync;
 } WittyWlShmSlot;
 
+typedef struct WittyWlOutputEntry {
+	struct wl_output *output;
+	uint32_t name;
+	uint32_t version;
+} WittyWlOutputEntry;
+
 typedef struct WittyWlWindow {
 	struct wl_display *display;
 	struct wl_registry *registry;
@@ -171,6 +177,11 @@ typedef struct WittyWlWindow {
 	bool shm_opaque;
 	WittyWlShmSlot slots[2];
 	int next_slot;
+	int front_slot;
+
+	WittyWlOutputEntry *outputs;
+	size_t output_count;
+	size_t output_cap;
 
 	bool configured;
 	bool activated;
@@ -337,6 +348,105 @@ int witty_wl_sync_shm_dirty(const uint32_t *src, uint32_t *dst, uint32_t width, 
 	return rect_count;
 }
 
+static int witty_scan_dirty_rects(const uint32_t *src, const uint32_t *ref, uint32_t width, uint32_t height, WittyWlRect *out_rects, int max_rects) {
+	const size_t row_bytes = (size_t)width * sizeof(uint32_t);
+	int rect_count = 0;
+	bool in_band = false;
+	int32_t band_y0 = 0;
+	int32_t band_y1 = 0;
+	int32_t band_x0 = 0;
+	int32_t band_x1 = 0;
+
+	for (uint32_t y = 0; y < height; ++y) {
+		const uint32_t *srow = src + (size_t)y * (size_t)width;
+		const uint32_t *rrow = ref + (size_t)y * (size_t)width;
+		if (memcmp(srow, rrow, row_bytes) == 0) {
+			if (in_band && (!out_rects || max_rects <= 0 || rect_count < max_rects - 1)) {
+				if (out_rects && max_rects > 0) {
+					out_rects[rect_count] = (WittyWlRect){band_x0, band_y0, band_x1 - band_x0, band_y1 - band_y0};
+				}
+				++rect_count;
+				in_band = false;
+			}
+			continue;
+		}
+
+		uint32_t x0 = 0;
+		while (x0 < width && srow[x0] == rrow[x0]) {
+			++x0;
+		}
+		uint32_t x1 = width;
+		while (x1 > x0 && srow[x1 - 1] == rrow[x1 - 1]) {
+			--x1;
+		}
+		if (x1 > x0) {
+			if (!in_band) {
+				in_band = true;
+				band_x0 = (int32_t)x0;
+				band_x1 = (int32_t)x1;
+				band_y0 = (int32_t)y;
+				band_y1 = (int32_t)(y + 1);
+			} else {
+				if ((int32_t)x0 < band_x0) band_x0 = (int32_t)x0;
+				if ((int32_t)x1 > band_x1) band_x1 = (int32_t)x1;
+				band_y1 = (int32_t)(y + 1);
+			}
+		}
+	}
+
+	if (in_band) {
+		if (out_rects && max_rects > 0) {
+			if (rect_count >= max_rects) {
+				rect_count = max_rects - 1;
+			}
+			out_rects[rect_count++] = (WittyWlRect){band_x0, band_y0, band_x1 - band_x0, band_y1 - band_y0};
+		} else {
+			rect_count = 1;
+		}
+	}
+	return rect_count;
+}
+
+int witty_wl_sync_shm_double_buffered(const uint32_t *src, uint32_t *dst, const uint32_t *front, uint32_t width, uint32_t height, bool dst_full_sync, WittyWlRect *out_rects, int max_rects) {
+	if (!src || !dst || width == 0 || height == 0) {
+		return 0;
+	}
+	if (!front || front == dst) {
+		return witty_wl_sync_shm_dirty(src, dst, width, height, dst_full_sync, out_rects, max_rects);
+	}
+
+	int rect_count = witty_scan_dirty_rects(src, front, width, height, out_rects, max_rects);
+	if (rect_count <= 0) {
+		return 0;
+	}
+
+	if (dst_full_sync) {
+		memcpy(dst, src, (size_t)width * (size_t)height * sizeof(uint32_t));
+		return rect_count;
+	}
+
+	const size_t row_bytes = (size_t)width * sizeof(uint32_t);
+	for (uint32_t y = 0; y < height; ++y) {
+		const uint32_t *srow = src + (size_t)y * (size_t)width;
+		uint32_t *drow = dst + (size_t)y * (size_t)width;
+		if (memcmp(srow, drow, row_bytes) == 0) {
+			continue;
+		}
+		uint32_t x0 = 0;
+		while (x0 < width && srow[x0] == drow[x0]) {
+			++x0;
+		}
+		uint32_t x1 = width;
+		while (x1 > x0 && srow[x1 - 1] == drow[x1 - 1]) {
+			--x1;
+		}
+		if (x1 > x0) {
+			memcpy(drow + x0, srow + x0, (size_t)(x1 - x0) * sizeof(uint32_t));
+		}
+	}
+	return rect_count;
+}
+
 static uint16_t witty_xkb_mods_mask(const WittyWlWindow *win) {
 	if (!win->xkb_state || !g_xkb.ready) {
 		return 0;
@@ -474,6 +584,8 @@ static void witty_destroy_shm(WittyWlWindow *win) {
 	}
 	win->shm_width = 0;
 	win->shm_height = 0;
+	win->next_slot = 0;
+	win->front_slot = -1;
 }
 
 static bool witty_ensure_shm(WittyWlWindow *win, uint32_t width, uint32_t height, bool opaque) {
@@ -523,6 +635,7 @@ static bool witty_ensure_shm(WittyWlWindow *win, uint32_t width, uint32_t height
 	win->shm_height = height;
 	win->shm_opaque = opaque;
 	win->next_slot = 0;
+	win->front_slot = -1;
 	return true;
 }
 
@@ -1061,6 +1174,59 @@ static const struct wl_seat_listener witty_wl_seat_listener = {
 };
 
 /* --- wl_registry --- */
+static void witty_destroy_output_entry(WittyWlOutputEntry *entry) {
+	if (!entry || !entry->output) {
+		return;
+	}
+#ifdef WL_OUTPUT_RELEASE_SINCE_VERSION
+	if (entry->version >= WL_OUTPUT_RELEASE_SINCE_VERSION) {
+		wl_output_release(entry->output);
+	} else {
+		wl_output_destroy(entry->output);
+	}
+#else
+	wl_output_destroy(entry->output);
+#endif
+	entry->output = NULL;
+}
+
+static bool witty_track_output(WittyWlWindow *win, struct wl_output *output, uint32_t name, uint32_t version) {
+	if (!win || !output) {
+		return false;
+	}
+	if (win->output_count == win->output_cap) {
+		size_t new_cap = win->output_cap > 0 ? win->output_cap * 2 : 4;
+		WittyWlOutputEntry *next = (WittyWlOutputEntry *)realloc(win->outputs, new_cap * sizeof(WittyWlOutputEntry));
+		if (!next) {
+			return false;
+		}
+		win->outputs = next;
+		win->output_cap = new_cap;
+	}
+	win->outputs[win->output_count++] = (WittyWlOutputEntry){
+		.output = output,
+		.name = name,
+		.version = version,
+	};
+	return true;
+}
+
+static void witty_remove_output(WittyWlWindow *win, uint32_t name) {
+	if (!win || !win->outputs) {
+		return;
+	}
+	for (size_t i = 0; i < win->output_count; ++i) {
+		if (win->outputs[i].name == name) {
+			witty_destroy_output_entry(&win->outputs[i]);
+			if (i + 1 < win->output_count) {
+				memmove(&win->outputs[i], &win->outputs[i + 1], (win->output_count - (i + 1)) * sizeof(WittyWlOutputEntry));
+			}
+			--win->output_count;
+			return;
+		}
+	}
+}
+
 static void wl_registry_handle_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version) {
 	WittyWlWindow *win = (WittyWlWindow *)data;
 	if (strcmp(iface, wl_compositor_interface.name) == 0) {
@@ -1079,7 +1245,13 @@ static void wl_registry_handle_global(void *data, struct wl_registry *reg, uint3
 	} else if (strcmp(iface, wl_output_interface.name) == 0) {
 		uint32_t v = version < 4 ? version : 4;
 		struct wl_output *out = (struct wl_output *)wl_registry_bind(reg, name, &wl_output_interface, v);
-		if (out) wl_output_add_listener(out, &witty_wl_output_listener, win);
+		if (out) {
+			wl_output_add_listener(out, &witty_wl_output_listener, win);
+			if (!witty_track_output(win, out, name, v)) {
+				WittyWlOutputEntry tmp = { .output = out, .name = name, .version = v };
+				witty_destroy_output_entry(&tmp);
+			}
+		}
 	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
 		win->decoration_mgr = (struct zxdg_decoration_manager_v1 *)wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
 	} else if (strcmp(iface, wp_viewporter_interface.name) == 0) {
@@ -1097,7 +1269,8 @@ static void wl_registry_handle_global(void *data, struct wl_registry *reg, uint3
 }
 
 static void wl_registry_handle_global_remove(void *data, struct wl_registry *reg, uint32_t name) {
-	(void)data; (void)reg; (void)name;
+	(void)reg;
+	witty_remove_output((WittyWlWindow *)data, name);
 }
 
 static const struct wl_registry_listener witty_wl_registry_listener = {
@@ -1118,6 +1291,7 @@ void *witty_wl_init(const char *app_id, const char *title, int32_t width, int32_
 		return NULL;
 	}
 	win->shm_fd = -1;
+	win->front_slot = -1;
 	win->repeat_timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
 	win->wakeup_efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 	win->logical_w = width > 0 ? width : 800;
@@ -1236,6 +1410,13 @@ void witty_wl_deinit(void *win_ptr) {
 	if (win->decoration_mgr) zxdg_decoration_manager_v1_destroy(win->decoration_mgr);
 	if (win->text_input_mgr) zwp_text_input_manager_v3_destroy(win->text_input_mgr);
 	if (win->data_device_mgr) wl_data_device_manager_destroy(win->data_device_mgr);
+	for (size_t i = 0; i < win->output_count; ++i) {
+		witty_destroy_output_entry(&win->outputs[i]);
+	}
+	free(win->outputs);
+	win->outputs = NULL;
+	win->output_count = 0;
+	win->output_cap = 0;
 	if (win->seat) wl_seat_destroy(win->seat);
 	if (win->xdg_wm_base) xdg_wm_base_destroy(win->xdg_wm_base);
 	if (win->shm) wl_shm_destroy(win->shm);
@@ -1385,13 +1566,16 @@ int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, u
 	}
 
 	WittyWlShmSlot *slot = &win->slots[slot_idx];
+	const uint32_t *front = (win->front_slot >= 0 && win->front_slot != slot_idx)
+		? win->slots[win->front_slot].pixels
+		: NULL;
 	WittyWlRect damage_rects[32];
-	int n_rects = witty_wl_sync_shm_dirty(bgra, slot->pixels, width, height, slot->needs_full_sync, damage_rects, 32);
-	slot->needs_full_sync = false;
+	int n_rects = witty_wl_sync_shm_double_buffered(bgra, slot->pixels, front, width, height, slot->needs_full_sync, damage_rects, 32);
 
 	if (n_rects <= 0) {
 		return 0;
 	}
+	slot->needs_full_sync = false;
 
 	witty_wl_set_opaque(win, opaque);
 
@@ -1413,6 +1597,7 @@ int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, u
 		}
 	}
 	slot->busy = true;
+	win->front_slot = slot_idx;
 	win->next_slot = (slot_idx + 1) & 1;
 	wl_surface_commit(win->surface);
 	wl_display_flush(win->display);

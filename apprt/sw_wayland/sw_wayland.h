@@ -71,6 +71,7 @@ enum {
 
 /* Pure C helpers (usable directly in unit tests without a Wayland compositor). */
 int witty_wl_sync_shm_dirty(const uint32_t *src, uint32_t *dst, uint32_t width, uint32_t height, bool full_sync, WittyWlRect *out_rects, int max_rects);
+int witty_wl_sync_shm_double_buffered(const uint32_t *src, uint32_t *dst, const uint32_t *front, uint32_t width, uint32_t height, bool dst_full_sync, WittyWlRect *out_rects, int max_rects);
 void witty_wl_bgra_to_rgba(const uint32_t *bgra, uint8_t *rgba, uint64_t pixel_count);
 int witty_wl_create_shm_fd(uint64_t size_bytes);
 void *witty_wl_shm_mmap(int fd, uint64_t size_bytes);
