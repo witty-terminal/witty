@@ -215,6 +215,10 @@ fn C.witty_glIsSync(sync voidptr) u8
 
 fn C.witty_gl_version_packed() int
 
+fn C.witty_gl_get_string(name u32) &char
+
+fn C.witty_gl_mark_info_logged() int
+
 fn C.witty_gl_has_extension(name &u8) int
 
 fn C.witty_gl_has_khr_debug() int
@@ -328,6 +332,22 @@ pub fn has_extension(name string) bool {
 		return false
 	}
 	return C.witty_gl_has_extension(name.str) != 0
+}
+
+pub const gl_vendor = u32(0x1f00)
+pub const gl_renderer = u32(0x1f01)
+pub const gl_version = u32(0x1f02)
+
+pub fn get_string(name u32) string {
+	ptr := C.witty_gl_get_string(name)
+	if ptr == unsafe { nil } {
+		return ''
+	}
+	return unsafe { cstring_to_vstring(ptr) }
+}
+
+pub fn mark_info_logged() bool {
+	return C.witty_gl_mark_info_logged() != 0
 }
 
 pub fn has_khr_debug() bool {

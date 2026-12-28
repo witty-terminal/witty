@@ -2163,9 +2163,6 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 		}
 	}
 
-	// Initialize our renderer with our initialized surface.
-	rendererpkg.surface_init()!
-
 	// Determine our DPI configurations so we can properly configure
 	// font points to pixels and handle other high-DPI scaling factors.
 	content_scale := rt_surface.get_content_scale()!
@@ -2385,6 +2382,9 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 pub fn (mut self Surface) finish_renderer_init() ! {
 	mut pre := self.preinit or { return error('surface IO was not initialized') }
 	mut finish_ok := false
+
+	// Initialize OpenGL/renderer bindings now that the runtime window/context is current.
+	rendererpkg.surface_init()!
 
 	// Re-sync live content scale and window bounds in case the display/compositor
 	// chose a different scale or geometry while opening the window.

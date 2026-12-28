@@ -95,6 +95,14 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			opengl.unload()
 			return err
 		}
+		if opengl.mark_info_logged() {
+			vendor := opengl.get_string(opengl.gl_vendor)
+			gl_renderer := opengl.get_string(opengl.gl_renderer)
+			gl_ver := opengl.get_string(opengl.gl_version)
+			if vendor.len > 0 || gl_renderer.len > 0 || gl_ver.len > 0 {
+				log.info('OpenGL context active: vendor="${vendor}" renderer="${gl_renderer}" version="${gl_ver}"')
+			}
+		}
 		return caps
 	}
 
