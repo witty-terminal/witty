@@ -30,6 +30,47 @@ typedef struct WittyTerminal* WittyTerminal;
 #define WITTY_TERMINAL_MAX_ROWS 4096u
 #define WITTY_TERMINAL_MAX_CELLS 1000000u
 
+#ifndef WITTY_INIT_SIZED
+#define WITTY_INIT_SIZED(T) { .size = sizeof(T) }
+#endif
+
+typedef enum {
+  WITTY_WRITE_BOUNDARY_NONE = 0u,
+  WITTY_WRITE_BOUNDARY_GROUND = (1u << 0),
+  WITTY_WRITE_BOUNDARY_OSC_START = (1u << 1),
+  WITTY_WRITE_BOUNDARY_OSC_END = (1u << 2),
+  WITTY_WRITE_BOUNDARY_APC_START = (1u << 3),
+  WITTY_WRITE_BOUNDARY_APC_END = (1u << 4),
+  WITTY_WRITE_BOUNDARY_DCS_START = (1u << 5),
+  WITTY_WRITE_BOUNDARY_DCS_END = (1u << 6),
+  WITTY_WRITE_BOUNDARY_BEL = (1u << 7),
+  WITTY_WRITE_BOUNDARY_LF = (1u << 8),
+} WittyWriteBoundary;
+
+typedef struct {
+  size_t size;
+  size_t bytes_consumed;
+  uint32_t boundary;
+  bool stopped;
+  uint8_t reserved[3];
+} WittyWriteResult;
+
+typedef struct {
+  size_t size;
+  uint64_t total_bytes;
+  uint64_t primary_bytes;
+  uint64_t primary_grid_bytes;
+  uint64_t primary_scrollback_bytes;
+  uint64_t primary_cold_bytes;
+  uint64_t alternate_bytes;
+  uint64_t placement_bytes;
+  uint64_t page_count;
+  uint64_t cold_page_count;
+  uint64_t scrollback_rows;
+  uint32_t kitty_image_count;
+  uint32_t kitty_placement_count;
+} WittyMemoryUsage;
+
 typedef enum {
   WITTY_SCREEN_PRIMARY = 0,
   WITTY_SCREEN_ALTERNATE = 1,
@@ -165,6 +206,25 @@ void witty_vt_terminal_reset(WittyTerminal term);
 GhosttyResult witty_vt_terminal_feed(WittyTerminal term,
                                      const uint8_t* bytes,
                                      size_t len);
+
+/**
+ * Feed VT bytes into `term`, stopping immediately at the first requested
+ * boundary in `boundary_mask` (or after consuming all `len` bytes).
+ *
+ * Initialize `out` with WITTY_INIT_SIZED(WittyWriteResult) or zero-initialize.
+ */
+GhosttyResult witty_vt_terminal_write_until(WittyTerminal term,
+                                            const uint8_t* bytes,
+                                            size_t len,
+                                            uint32_t boundary_mask,
+                                            WittyWriteResult* out);
+
+/**
+ * Query honest resident/cold/placement memory usage accounting for `term`.
+ *
+ * Initialize `out` with WITTY_INIT_SIZED(WittyMemoryUsage) or zero-initialize.
+ */
+GhosttyResult witty_vt_memory_usage(WittyTerminal term, WittyMemoryUsage* out);
 
 /**
  * Resize the terminal viewport.

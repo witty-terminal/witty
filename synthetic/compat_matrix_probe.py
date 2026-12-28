@@ -508,6 +508,86 @@ def probe_tui_apps(ti_dir: Optional[Path]) -> List[ProbeResult]:
             )
         )
 
+    # btop PTY alt-screen check
+    t4 = time.monotonic()
+    btop_bin = shutil.which("btop")
+    if not btop_bin:
+        results.append(ProbeResult("tui", "btop (TERM=xterm-witty)", "SKIPPED", "btop not installed", 0.0))
+    else:
+        btop_env = dict(base_env)
+        btop_env.setdefault("LC_ALL", "C.UTF-8")
+        rc, out = run_pty(
+            [btop_bin],
+            env=btop_env,
+            input_events=[(0.6, b"q")],
+            timeout=5.0,
+        )
+        has_smcup = b"\x1b[?1049h" in out
+        has_rmcup = b"\x1b[?1049l" in out
+        ok = rc == 0 and has_smcup and has_rmcup
+        results.append(
+            ProbeResult(
+                category="tui",
+                name="btop (TERM=xterm-witty)",
+                status="PASS" if ok else "FAIL",
+                detail=f"rc={rc} smcup={has_smcup} rmcup={has_rmcup}",
+                duration_ms=(time.monotonic() - t4) * 1000.0,
+            )
+        )
+
+    # git paged output PTY check (uses less pager + ANSI color under TERM=xterm-witty)
+    t5 = time.monotonic()
+    git_bin = shutil.which("git")
+    if not git_bin:
+        results.append(ProbeResult("cli", "git pager PTY", "SKIPPED", "git not installed", 0.0))
+    else:
+        git_env = dict(base_env)
+        git_env["GIT_PAGER"] = "less -FRX"
+        rc, out = run_pty(
+            [git_bin, "-c", "color.ui=always", "log", "-n", "1", "--oneline"],
+            env=git_env,
+            input_events=[(0.25, b"q")],
+            timeout=4.0,
+        )
+        has_ansi = b"\x1b[" in out and len(out.strip()) > 0
+        ok = rc == 0 and has_ansi
+        results.append(
+            ProbeResult(
+                category="cli",
+                name="git pager PTY",
+                status="PASS" if ok else "FAIL",
+                detail=f"rc={rc} ansi={has_ansi} bytes={len(out)}",
+                duration_ms=(time.monotonic() - t5) * 1000.0,
+            )
+        )
+
+    # python3 interactive REPL PTY check
+    t6 = time.monotonic()
+    py_bin = shutil.which("python3")
+    if not py_bin:
+        results.append(ProbeResult("cli", "python3 REPL PTY", "SKIPPED", "python3 not installed", 0.0))
+    else:
+        rc, out = run_pty(
+            [py_bin, "-q", "-i"],
+            env=base_env,
+            input_events=[
+                (0.25, b"print('WITTY_PY_REPL_OK')\n"),
+                (0.55, b"exit(0)\n"),
+            ],
+            timeout=4.0,
+        )
+        has_marker = b"WITTY_PY_REPL_OK" in out
+        ok = rc == 0 and has_marker
+        results.append(
+            ProbeResult(
+                category="cli",
+                name="python3 REPL PTY",
+                status="PASS" if ok else "FAIL",
+                detail=f"rc={rc} marker={has_marker}",
+                duration_ms=(time.monotonic() - t6) * 1000.0,
+            )
+        )
+
     return results
 
 

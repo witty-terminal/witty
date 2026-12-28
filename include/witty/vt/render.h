@@ -70,6 +70,16 @@ GhosttyResult witty_vt_render_state_get_dirty_rows(WittyRenderState state,
                                                    bool* out_dirty_flags,
                                                    size_t len);
 
+/**
+ * Iterate dirty rows incrementally starting from `*cursor` (initialize to 0).
+ * Sets `*out_y` (if non-NULL) and `*out_info` (if non-NULL) for the next dirty
+ * row, advances `*cursor`, and returns true; returns false when exhausted.
+ */
+bool witty_vt_render_state_next_dirty_row(WittyRenderState state,
+                                          size_t* cursor,
+                                          uint16_t* out_y,
+                                          WittyRenderRowInfo* out_info);
+
 void witty_vt_render_state_clear_dirty(WittyRenderState state);
 
 GhosttyResult witty_vt_render_state_get_row(WittyRenderState state,

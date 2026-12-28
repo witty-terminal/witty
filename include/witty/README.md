@@ -46,8 +46,11 @@ Call `witty_vt_abi_version()` (and compare against `WITTY_VT_ABI_VERSION` at com
      `witty_vt_render_state_get_cell_grapheme()`, and `witty_key_encoder_encode()` write directly
      into caller-provided buffers (returning `WITTY_OUT_OF_MEMORY` with `*out_len` set to the
      required count when the buffer is `NULL` or too small).
-   - `witty_vt_formatter_format_alloc()` returns a NUL-terminated buffer allocated with the
-     supplied allocator; free it with `witty_vt_string_free(allocator, ptr, len)`.
+   - `witty_vt_formatter_format_alloc()` returns a NUL-terminated buffer released with
+     `witty_vt_string_free(allocator, ptr, len)`. `witty_vt_terminal_snapshot_alloc()` returns a
+     binary snapshot buffer released with `witty_vt_snapshot_free(allocator, ptr, len)`.
+     `witty_vt_terminal_snapshot_stream()` streams the same deterministic binary framing directly
+     to a caller sink callback with bounded scratch memory.
 
 ## Thread Safety and Runtime Design
 
@@ -60,5 +63,13 @@ Call `witty_vt_abi_version()` (and compare against `WITTY_VT_ABI_VERSION` at com
   native shared library builds that link V's collector, C-ABI entry points automatically register
   calling host threads on first entry and unregister them on thread exit so `dlopen` consumers in
   C, Rust, and Node-API worker pools never fault on unregistered threads.
+
+## Symbol Visibility and Self-Contained Linkage
+
+- **Strict ELF/Mach-O symbol isolation:** `libwitty-vt.so` is linked with `-Wl,--version-script`
+  and `-Wl,--exclude-libs,ALL` (and `-Wl,-exported_symbols_list` on macOS) so ONLY the documented
+  `witty_vt_*`, `witty_*`, and `ghostty_*` public C ABI symbols are exported. Internal V runtime,
+  Boehm GC, Unicode, `simdutf`, and Highway symbols are hidden (`local: *;`), preventing symbol
+  collisions inside C, Rust, Zig, and Node-API hosts.
 - **Self-contained linkage:** `libwitty-vt.so` resolves all internal V runtime/TLS helpers and
   links cleanly with `-Wl,--no-undefined` and `dlopen(..., RTLD_NOW | RTLD_LOCAL)`.

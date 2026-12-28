@@ -3,7 +3,7 @@
 import flag
 import time
 
-const ui_revision = 'afa8fff5b234069a8400eba986e15f3f3408dcb6'
+const ui_revision = '888288ffe96f3e042cb3505ca7a9a71ef4c1445b'
 
 @[noreturn]
 fn fail(msg string) {

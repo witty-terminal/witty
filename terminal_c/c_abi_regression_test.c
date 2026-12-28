@@ -35,6 +35,9 @@ _Static_assert(sizeof(WittyCell) == 24, "WittyCell layout");
 _Static_assert(sizeof(WittyRenderInfo) == 44, "WittyRenderInfo layout");
 _Static_assert(sizeof(WittyRenderRowInfo) == 12, "WittyRenderRowInfo layout");
 _Static_assert(sizeof(WittyFormatterOptions) == 16, "WittyFormatterOptions layout");
+_Static_assert(sizeof(WittyWriteResult) == 2 * sizeof(size_t) + 8, "WittyWriteResult layout");
+_Static_assert(sizeof(WittyMemoryUsage) == sizeof(size_t) + 10 * sizeof(uint64_t) + 2 * sizeof(uint32_t), "WittyMemoryUsage layout");
+_Static_assert(sizeof(WittySnapshotOptions) == sizeof(size_t) + 8, "WittySnapshotOptions layout");
 _Static_assert(sizeof(WittyAllocator) == 2 * sizeof(void *), "WittyAllocator layout");
 _Static_assert(sizeof(WittyAllocatorVtable) == 4 * sizeof(void *), "WittyAllocatorVtable layout");
 
@@ -112,6 +115,8 @@ typedef struct {
   void (*terminal_free)(WittyTerminal);
   void (*terminal_reset)(WittyTerminal);
   WittyResult (*terminal_feed)(WittyTerminal, const uint8_t *, size_t);
+  WittyResult (*terminal_write_until)(WittyTerminal, const uint8_t *, size_t, uint32_t, WittyWriteResult *);
+  WittyResult (*memory_usage)(WittyTerminal, WittyMemoryUsage *);
   WittyResult (*terminal_resize)(WittyTerminal, uint16_t, uint16_t);
   void (*terminal_get_size)(WittyTerminal, uint16_t *, uint16_t *);
   WittyScreen (*terminal_active_screen)(WittyTerminal);
@@ -134,6 +139,7 @@ typedef struct {
   WittyResult (*render_state_update)(WittyRenderState, WittyTerminal);
   WittyResult (*render_state_get_info)(WittyRenderState, WittyRenderInfo *);
   WittyResult (*render_state_get_dirty_rows)(WittyRenderState, bool *, size_t);
+  bool (*render_state_next_dirty_row)(WittyRenderState, size_t *, uint16_t *, WittyRenderRowInfo *);
   void (*render_state_clear_dirty)(WittyRenderState);
   WittyResult (*render_state_get_row)(WittyRenderState, uint16_t, WittyRenderRowInfo *);
   WittyResult (*render_state_get_row_cells)(WittyRenderState, uint16_t, WittyCell *, size_t, size_t *);
@@ -145,6 +151,9 @@ typedef struct {
   WittyResult (*formatter_format_buf)(WittyFormatter, char *, size_t, size_t *);
   WittyResult (*formatter_format_alloc)(WittyFormatter, const WittyAllocator *, char **, size_t *);
   void (*string_free)(const WittyAllocator *, char *, size_t);
+  WittyResult (*terminal_snapshot_stream)(WittyTerminal, const WittySnapshotOptions *, WittySnapshotWriteFn, void *);
+  WittyResult (*terminal_snapshot_alloc)(WittyTerminal, const WittySnapshotOptions *, const WittyAllocator *, uint8_t **, size_t *);
+  void (*snapshot_free)(const WittyAllocator *, uint8_t *, size_t);
 } VtApi;
 
 #define LOAD_SYM(api, lib, field, sym) \
@@ -183,6 +192,8 @@ static void load_api(void *lib, VtApi *api) {
   LOAD_SYM(api, lib, terminal_free, "witty_vt_terminal_free");
   LOAD_SYM(api, lib, terminal_reset, "witty_vt_terminal_reset");
   LOAD_SYM(api, lib, terminal_feed, "witty_vt_terminal_feed");
+  LOAD_SYM(api, lib, terminal_write_until, "witty_vt_terminal_write_until");
+  LOAD_SYM(api, lib, memory_usage, "witty_vt_memory_usage");
   LOAD_SYM(api, lib, terminal_resize, "witty_vt_terminal_resize");
   LOAD_SYM(api, lib, terminal_get_size, "witty_vt_terminal_get_size");
   LOAD_SYM(api, lib, terminal_active_screen, "witty_vt_terminal_active_screen");
@@ -205,6 +216,7 @@ static void load_api(void *lib, VtApi *api) {
   LOAD_SYM(api, lib, render_state_update, "witty_vt_render_state_update");
   LOAD_SYM(api, lib, render_state_get_info, "witty_vt_render_state_get_info");
   LOAD_SYM(api, lib, render_state_get_dirty_rows, "witty_vt_render_state_get_dirty_rows");
+  LOAD_SYM(api, lib, render_state_next_dirty_row, "witty_vt_render_state_next_dirty_row");
   LOAD_SYM(api, lib, render_state_clear_dirty, "witty_vt_render_state_clear_dirty");
   LOAD_SYM(api, lib, render_state_get_row, "witty_vt_render_state_get_row");
   LOAD_SYM(api, lib, render_state_get_row_cells, "witty_vt_render_state_get_row_cells");
@@ -216,6 +228,9 @@ static void load_api(void *lib, VtApi *api) {
   LOAD_SYM(api, lib, formatter_format_buf, "witty_vt_formatter_format_buf");
   LOAD_SYM(api, lib, formatter_format_alloc, "witty_vt_formatter_format_alloc");
   LOAD_SYM(api, lib, string_free, "witty_vt_string_free");
+  LOAD_SYM(api, lib, terminal_snapshot_stream, "witty_vt_terminal_snapshot_stream");
+  LOAD_SYM(api, lib, terminal_snapshot_alloc, "witty_vt_terminal_snapshot_alloc");
+  LOAD_SYM(api, lib, snapshot_free, "witty_vt_snapshot_free");
 }
 
 static void test_null_guards(void *lib, const VtApi *api) {
@@ -303,6 +318,16 @@ static void test_null_guards(void *lib, const VtApi *api) {
   ghostty_rgb_get_fn(rgb, &r, NULL, &b);
   assert(r == 11 && b == 33);
   ghostty_rgb_get_fn(rgb, NULL, NULL, NULL);
+
+  WittyWriteResult wres = WITTY_INIT_SIZED(WittyWriteResult);
+  assert(api->terminal_write_until(NULL, (const uint8_t *)"a", 1, WITTY_WRITE_BOUNDARY_NONE, &wres) == WITTY_INVALID_VALUE);
+  WittyMemoryUsage mem = WITTY_INIT_SIZED(WittyMemoryUsage);
+  assert(api->memory_usage(NULL, &mem) == WITTY_INVALID_VALUE);
+  size_t cursor = 0;
+  assert(!api->render_state_next_dirty_row(NULL, &cursor, NULL, NULL));
+  assert(api->terminal_snapshot_stream(NULL, NULL, NULL, NULL) == WITTY_INVALID_VALUE);
+  assert(api->terminal_snapshot_alloc(NULL, NULL, NULL, NULL, NULL) == WITTY_INVALID_VALUE);
+  api->snapshot_free(NULL, NULL, 0);
 }
 
 static void test_sgr_tags(const VtApi *api, const WittyAllocator *alloc) {
@@ -496,6 +521,19 @@ static void run_terminal_exercise(const VtApi *api, const WittyAllocator *alloc,
   assert(api->render_state_get_dirty_rows(rs, dirty_flags, 5) == WITTY_SUCCESS);
   assert(!dirty_flags[0] && dirty_flags[1] && !dirty_flags[2] && !dirty_flags[3] && dirty_flags[4]);
 
+  size_t dirty_cursor = 0;
+  uint16_t dirty_y = 0;
+  WittyRenderRowInfo dirty_row_info = {0};
+  uint16_t seen_dirty[5] = {0};
+  size_t seen_count = 0;
+  while (api->render_state_next_dirty_row(rs, &dirty_cursor, &dirty_y, &dirty_row_info)) {
+    assert(seen_count < 5);
+    assert(dirty_row_info.dirty && dirty_row_info.cell_count == 24);
+    seen_dirty[seen_count++] = dirty_y;
+  }
+  assert(seen_count == 2 && seen_dirty[0] == 1 && seen_dirty[1] == 4);
+  assert(!api->render_state_next_dirty_row(rs, &dirty_cursor, &dirty_y, NULL));
+
   api->render_state_clear_dirty(rs);
   const char *same_row = "Q";
   assert(api->terminal_feed(term, (const uint8_t *)same_row, 1) == WITTY_SUCCESS);
@@ -552,6 +590,206 @@ static void run_terminal_exercise(const VtApi *api, const WittyAllocator *alloc,
 }
 
 typedef struct {
+  uint8_t *buf;
+  size_t len;
+  size_t cap;
+} SnapStreamBuf;
+
+static bool snap_stream_collect(void *ctx, const uint8_t *data, size_t len) {
+  SnapStreamBuf *s = (SnapStreamBuf *)ctx;
+  if (s->len + len > s->cap) {
+    size_t ncap = s->cap == 0 ? 4096 : s->cap * 2;
+    while (ncap < s->len + len) ncap *= 2;
+    uint8_t *nbuf = (uint8_t *)realloc(s->buf, ncap);
+    if (!nbuf) return false;
+    s->buf = nbuf;
+    s->cap = ncap;
+  }
+  if (len > 0) memcpy(s->buf + s->len, data, len);
+  s->len += len;
+  return true;
+}
+
+static uint32_t read_u32_le(const uint8_t *p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint16_t read_u16_le(const uint8_t *p) {
+  return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint64_t read_u64_le(const uint8_t *p) {
+  return (uint64_t)read_u32_le(p) | ((uint64_t)read_u32_le(p + 4) << 32);
+}
+
+static uint32_t fnv1a_32_bytes(const uint8_t *p, size_t len) {
+  uint32_t h = 0x811c9dc5u;
+  for (size_t i = 0; i < len; i++) {
+    h ^= p[i];
+    h *= 0x01000193u;
+  }
+  return h;
+}
+
+static void test_write_until_memory_and_snapshot(const VtApi *api, const WittyAllocator *alloc) {
+  WittyTerminalOptions opts = {
+    .cols = 16,
+    .rows = 4,
+    .flags = WITTY_TERMINAL_OPT_HAS_FG_RGB | WITTY_TERMINAL_OPT_HAS_BG_RGB,
+    .max_scrollback_bytes = 512 * 1024,
+  };
+  WittyTerminal term = NULL;
+  assert(api->terminal_new(alloc, &opts, &term) == WITTY_SUCCESS);
+
+  // Initial memory usage invariants (no alternate screen yet).
+  WittyMemoryUsage m0 = WITTY_INIT_SIZED(WittyMemoryUsage);
+  assert(api->memory_usage(term, &m0) == WITTY_SUCCESS);
+  assert(m0.size == sizeof(WittyMemoryUsage));
+  assert(m0.primary_bytes > 0);
+  assert(m0.primary_bytes == m0.primary_grid_bytes + m0.primary_scrollback_bytes);
+  assert(m0.alternate_bytes == 0);
+  assert(m0.total_bytes == m0.primary_bytes + m0.alternate_bytes + m0.placement_bytes);
+  assert(m0.page_count >= 1);
+
+  // Event-stopped VT write_until tests: OSC_END, BEL, LF, GROUND.
+  const char *stream = "\x1b]0;BoundaryTitle\x07\aLineA\n\x1b[31mRed";
+  size_t stream_len = strlen(stream);
+  size_t off = 0;
+  WittyWriteResult wr = WITTY_INIT_SIZED(WittyWriteResult);
+
+  assert(api->terminal_write_until(term, (const uint8_t *)(stream + off), stream_len - off,
+                                   WITTY_WRITE_BOUNDARY_OSC_START, &wr) == WITTY_SUCCESS);
+  assert(wr.stopped && wr.boundary == WITTY_WRITE_BOUNDARY_OSC_START && wr.bytes_consumed == 2);
+  off += wr.bytes_consumed;
+
+  wr = (WittyWriteResult)WITTY_INIT_SIZED(WittyWriteResult);
+  assert(api->terminal_write_until(term, (const uint8_t *)(stream + off), stream_len - off,
+                                   WITTY_WRITE_BOUNDARY_OSC_END, &wr) == WITTY_SUCCESS);
+  assert(wr.stopped && (wr.boundary & WITTY_WRITE_BOUNDARY_OSC_END) != 0);
+  off += wr.bytes_consumed;
+
+  size_t tlen = 0;
+  const char *title = api->terminal_get_title(term, &tlen);
+  assert(title != NULL && tlen == 13 && memcmp(title, "BoundaryTitle", 13) == 0);
+
+  wr = (WittyWriteResult)WITTY_INIT_SIZED(WittyWriteResult);
+  assert(api->terminal_write_until(term, (const uint8_t *)(stream + off), stream_len - off,
+                                   WITTY_WRITE_BOUNDARY_BEL, &wr) == WITTY_SUCCESS);
+  assert(wr.stopped && wr.boundary == WITTY_WRITE_BOUNDARY_BEL && wr.bytes_consumed == 1);
+  assert(api->terminal_bell_count(term) == 1);
+  off += wr.bytes_consumed;
+
+  wr = (WittyWriteResult)WITTY_INIT_SIZED(WittyWriteResult);
+  assert(api->terminal_write_until(term, (const uint8_t *)(stream + off), stream_len - off,
+                                   WITTY_WRITE_BOUNDARY_LF, &wr) == WITTY_SUCCESS);
+  assert(wr.stopped && wr.boundary == WITTY_WRITE_BOUNDARY_LF && wr.bytes_consumed == 6);
+  off += wr.bytes_consumed;
+
+  wr = (WittyWriteResult)WITTY_INIT_SIZED(WittyWriteResult);
+  assert(api->terminal_write_until(term, (const uint8_t *)(stream + off), stream_len - off,
+                                   WITTY_WRITE_BOUNDARY_GROUND, &wr) == WITTY_SUCCESS);
+  assert(wr.stopped && wr.boundary == WITTY_WRITE_BOUNDARY_GROUND && wr.bytes_consumed == 5);
+  off += wr.bytes_consumed;
+
+  wr = (WittyWriteResult)WITTY_INIT_SIZED(WittyWriteResult);
+  assert(api->terminal_write_until(term, (const uint8_t *)(stream + off), stream_len - off,
+                                   WITTY_WRITE_BOUNDARY_NONE, &wr) == WITTY_SUCCESS);
+  assert(!wr.stopped && wr.boundary == WITTY_WRITE_BOUNDARY_NONE && wr.bytes_consumed == 3);
+
+  // Also test APC start/end boundaries cleanly.
+  const char *apc_stream = "\x1b_Ga=q;\x1b\\OK";
+  wr = (WittyWriteResult)WITTY_INIT_SIZED(WittyWriteResult);
+  assert(api->terminal_write_until(term, (const uint8_t *)apc_stream, strlen(apc_stream),
+                                   WITTY_WRITE_BOUNDARY_APC_START, &wr) == WITTY_SUCCESS);
+  assert(wr.stopped && wr.boundary == WITTY_WRITE_BOUNDARY_APC_START && wr.bytes_consumed == 2);
+  size_t apc_off = wr.bytes_consumed;
+  wr = (WittyWriteResult)WITTY_INIT_SIZED(WittyWriteResult);
+  assert(api->terminal_write_until(term, (const uint8_t *)(apc_stream + apc_off),
+                                   strlen(apc_stream) - apc_off,
+                                   WITTY_WRITE_BOUNDARY_GROUND, &wr) == WITTY_SUCCESS);
+  assert(wr.stopped && wr.boundary == WITTY_WRITE_BOUNDARY_GROUND);
+  apc_off += wr.bytes_consumed;
+  assert(strcmp(apc_stream + apc_off, "OK") == 0);
+
+  // Generate scrollback lines and enter alternate screen to test memory accounting.
+  for (int i = 0; i < 8; i++) {
+    char row[32];
+    int n = snprintf(row, sizeof(row), "\r\nHistLine-%d", i);
+    assert(api->terminal_feed(term, (const uint8_t *)row, (size_t)n) == WITTY_SUCCESS);
+  }
+  const char *alt_seq = "\x1b[?1049hAltText";
+  assert(api->terminal_feed(term, (const uint8_t *)alt_seq, strlen(alt_seq)) == WITTY_SUCCESS);
+
+  WittyMemoryUsage m1 = WITTY_INIT_SIZED(WittyMemoryUsage);
+  assert(api->memory_usage(term, &m1) == WITTY_SUCCESS);
+  assert(m1.scrollback_rows > 0);
+  assert(m1.alternate_bytes > 0);
+  assert(m1.primary_bytes == m1.primary_grid_bytes + m1.primary_scrollback_bytes);
+  assert(m1.primary_cold_bytes <= m1.primary_scrollback_bytes);
+  assert(m1.total_bytes == m1.primary_bytes + m1.alternate_bytes + m1.placement_bytes);
+
+  // Binary snapshot stream + alloc must produce identical deterministic bytes.
+  WittySnapshotOptions sopts = {
+    .size = sizeof(WittySnapshotOptions),
+    .flags = WITTY_SNAPSHOT_FLAG_INCLUDE_SCROLLBACK | WITTY_SNAPSHOT_FLAG_INCLUDE_PALETTE,
+    .max_scrollback_rows = 4,
+  };
+  SnapStreamBuf sbuf = {0};
+  assert(api->terminal_snapshot_stream(term, &sopts, snap_stream_collect, &sbuf) == WITTY_SUCCESS);
+
+  uint8_t *abuf = NULL;
+  size_t alen = 0;
+  assert(api->terminal_snapshot_alloc(term, &sopts, alloc, &abuf, &alen) == WITTY_SUCCESS);
+  assert(abuf != NULL && alen == sbuf.len && alen >= 12);
+  assert(memcmp(abuf, sbuf.buf, alen) == 0);
+
+  // Parse header + chunks and verify FNV-1a checksum.
+  assert(read_u32_le(abuf) == WITTY_SNAPSHOT_MAGIC);
+  assert(read_u16_le(abuf + 4) == WITTY_SNAPSHOT_FORMAT_VERSION);
+  assert(read_u32_le(abuf + 8) == WITTY_VT_ABI_VERSION);
+
+  size_t pos = 12;
+  bool saw_header = false, saw_palette = false, saw_end = false;
+  uint64_t row_chunks = 0;
+  size_t end_chunk_start = 0;
+  uint64_t end_rows = 0;
+  uint32_t end_hash = 0;
+  while (pos < alen) {
+    uint8_t kind = abuf[pos];
+    uint32_t plen = read_u32_le(abuf + pos + 1);
+    const uint8_t *payload = abuf + pos + 5;
+    if (kind == WITTY_SNAPSHOT_CHUNK_HEADER) {
+      assert(read_u16_le(payload) == 16 && read_u16_le(payload + 2) == 4);
+      assert(payload[4] == WITTY_SCREEN_ALTERNATE);
+      saw_header = true;
+    } else if (kind == WITTY_SNAPSHOT_CHUNK_PALETTE) {
+      assert(plen == 256 * 3);
+      saw_palette = true;
+    } else if (kind == WITTY_SNAPSHOT_CHUNK_ROW) {
+      uint32_t cells = read_u32_le(payload + 8);
+      assert(cells == 16);
+      assert(plen == 12 + cells * 24);
+      row_chunks++;
+    } else if (kind == WITTY_SNAPSHOT_CHUNK_END) {
+      assert(plen == 12);
+      end_chunk_start = pos;
+      end_rows = read_u64_le(payload);
+      end_hash = read_u32_le(payload + 8);
+      saw_end = true;
+    }
+    pos += 5 + plen;
+  }
+  assert(pos == alen);
+  assert(saw_header && saw_palette && saw_end);
+  assert(row_chunks == 4 && end_rows == row_chunks); // alternate screen has 0 scrollback + 4 viewport rows
+  assert(fnv1a_32_bytes(abuf, end_chunk_start) == end_hash);
+
+  api->snapshot_free(alloc, abuf, alen);
+  free(sbuf.buf);
+  api->terminal_free(term);
+}
+
+typedef struct {
   const VtApi *api;
   const WittyAllocator *alloc;
   int thread_id;
@@ -592,6 +830,7 @@ int main(int argc, char **argv) {
 
   test_sgr_tags(&api, &alloc);
   test_terminal_size_limits(&api, &alloc);
+  test_write_until_memory_and_snapshot(&api, &alloc);
   run_terminal_exercise(&api, &alloc, 0);
 
   pthread_t threads[4];

@@ -186,6 +186,20 @@ pub fn (d Driver) install_resources() ! {
 	if linux { d.install_linux_resources()! }
 }
 
+pub fn desktop_executable_value(cfg Config) string {
+	if cfg.flatpak {
+		return buildcfg.cli_command
+	}
+	normalized := cfg.prefix.replace('\\', '/').trim_right('/')
+	if normalized == '' || normalized.contains('/_temp/') || normalized.ends_with('/_temp')
+		|| normalized.starts_with('_temp/') || normalized == '/tmp' || normalized.starts_with('/tmp/')
+		|| normalized == '/var/tmp' || normalized.starts_with('/var/tmp/')
+		|| normalized.ends_with('/stage/usr') || normalized.ends_with('/stage') {
+		return buildcfg.cli_command
+	}
+	return os.join_path(cfg.prefix, 'bin', buildcfg.cli_command)
+}
+
 fn (d Driver) install_linux_resources() ! {
 	debug := d.cfg.mode in [.debug, .release_safe]
 	name := 'Witty${if debug { ' (Debug)' } else { '' }}'
@@ -194,10 +208,11 @@ fn (d Driver) install_linux_resources() ! {
 		'app.desktop.in': 'share/applications/${app_id}.desktop'
 		'com.witty_terminal.witty.metainfo.xml.in': 'share/metainfo/${app_id}.metainfo.xml'
 	}
+	exec_value := desktop_executable_value(d.cfg)
 	for source, destination in templates {
 		text := os.read_file(os.join_path(d.cfg.root, 'build_assets', 'dist', 'linux', source))!
 		d.install_text(destination, text.replace('@NAME@', name).replace('@APPID@', app_id)
-			.replace('@EXECUTABLE@', os.join_path(d.cfg.prefix, 'bin', buildcfg.cli_command)))!
+			.replace('@EXECUTABLE@', exec_value))!
 	}
 	for source, destination in {
 		'witty_dolphin.desktop': 'share/kio/servicemenus/com.witty_terminal.witty.desktop'

@@ -166,3 +166,106 @@ fn test_lib_vt_version_and_terminal_exports() {
 	assert witty_vt_terminal_snapshot_export(term, rs, &info) == .success
 	assert info.cols == 40 && info.rows == 6
 }
+
+fn test_lib_vt_write_until_memory_usage_dirty_iter_and_snapshot() {
+	assert sizeof(terminal_c.WriteResultC) == 2 * sizeof(voidptr) + 8
+	assert sizeof(terminal_c.MemoryUsageC) == sizeof(voidptr) + 10 * sizeof(u64) + 2 * sizeof(u32)
+	assert sizeof(terminal_c.SnapshotOptionsC) == sizeof(voidptr) + 8
+
+	mut term := voidptr(unsafe { nil })
+	opts := terminal_c.TerminalOptionsC{
+		cols:                 24
+		rows:                 4
+		max_scrollback_bytes: 512 * 1024
+	}
+	assert witty_vt_terminal_new_export(unsafe { nil }, &opts, &term) == .success
+	assert !isnil(term)
+	defer { witty_vt_terminal_free_export(term) }
+
+	// Initial memory usage
+	mut mem0 := terminal_c.MemoryUsageC{
+		size: sizeof(terminal_c.MemoryUsageC)
+	}
+	assert witty_vt_memory_usage_export(term, &mem0) == .success
+	assert mem0.primary_bytes > 0
+	assert mem0.alternate_bytes == 0
+	assert mem0.total_bytes == mem0.primary_bytes
+
+	// write_until stops on OSC_END, BEL, LF, GROUND
+	stream := '\x1b]0;VTest\x07\aHi\n\x1b[31mR'
+	mut off := uint(0)
+	mut wr := terminal_c.WriteResultC{
+		size: sizeof(terminal_c.WriteResultC)
+	}
+	assert witty_vt_terminal_write_until_export(term, unsafe { stream.str + off }, uint(stream.len) - off,
+		terminal_c.write_boundary_osc_end, &wr) == .success
+	assert wr.stopped && (wr.boundary & terminal_c.write_boundary_osc_end) != 0
+	off += wr.bytes_consumed
+
+	wr = terminal_c.WriteResultC{
+		size: sizeof(terminal_c.WriteResultC)
+	}
+	assert witty_vt_terminal_write_until_export(term, unsafe { stream.str + off }, uint(stream.len) - off,
+		terminal_c.write_boundary_bell, &wr) == .success
+	assert wr.stopped && wr.boundary == terminal_c.write_boundary_bell && wr.bytes_consumed == 1
+	assert witty_vt_terminal_bell_count_export(term) == 1
+	off += wr.bytes_consumed
+
+	wr = terminal_c.WriteResultC{
+		size: sizeof(terminal_c.WriteResultC)
+	}
+	assert witty_vt_terminal_write_until_export(term, unsafe { stream.str + off }, uint(stream.len) - off,
+		terminal_c.write_boundary_lf, &wr) == .success
+	assert wr.stopped && wr.boundary == terminal_c.write_boundary_lf && wr.bytes_consumed == 3
+	off += wr.bytes_consumed
+
+	wr = terminal_c.WriteResultC{
+		size: sizeof(terminal_c.WriteResultC)
+	}
+	assert witty_vt_terminal_write_until_export(term, unsafe { stream.str + off }, uint(stream.len) - off,
+		terminal_c.write_boundary_ground, &wr) == .success
+	assert wr.stopped && wr.boundary == terminal_c.write_boundary_ground && wr.bytes_consumed == 5
+	off += wr.bytes_consumed
+
+	wr = terminal_c.WriteResultC{
+		size: sizeof(terminal_c.WriteResultC)
+	}
+	assert witty_vt_terminal_write_until_export(term, unsafe { stream.str + off }, uint(stream.len) - off,
+		terminal_c.write_boundary_none, &wr) == .success
+	assert !wr.stopped && wr.bytes_consumed == 1
+
+	// Incremental dirty-row iteration
+	mut rs := voidptr(unsafe { nil })
+	assert witty_vt_render_state_new_export(unsafe { nil }, &rs) == .success
+	defer { witty_vt_render_state_free_export(rs) }
+	assert witty_vt_render_state_update_export(rs, term) == .success
+	witty_vt_render_state_clear_dirty_export(rs)
+
+	patch := '\x1b[3;1HQ'
+	assert witty_vt_terminal_feed_export(term, patch.str, uint(patch.len)) == .success
+	assert witty_vt_render_state_update_export(rs, term) == .success
+	mut cursor := uint(0)
+	mut row_y := u16(0)
+	mut row_info := terminal_c.RenderRowInfoC{}
+	mut dirty_ys := []u16{}
+	for witty_vt_render_state_next_dirty_row_export(rs, &cursor, &row_y, &row_info) {
+		dirty_ys << row_y
+	}
+	assert 2 in dirty_ys
+
+	// Snapshot alloc & verify magic/header
+	sopts := terminal_c.SnapshotOptionsC{
+		size:                sizeof(terminal_c.SnapshotOptionsC)
+		flags:               terminal_c.snapshot_flag_include_scrollback | terminal_c.snapshot_flag_include_palette
+		max_scrollback_rows: 10
+	}
+	mut snap_buf := &u8(unsafe { nil })
+	mut snap_len := uint(0)
+	assert witty_vt_terminal_snapshot_alloc_export(term, &sopts, unsafe { nil }, &snap_buf, &snap_len) == .success
+	assert !isnil(snap_buf) && snap_len > 12
+	magic := unsafe {
+		u32(snap_buf[0]) | (u32(snap_buf[1]) << 8) | (u32(snap_buf[2]) << 16) | (u32(snap_buf[3]) << 24)
+	}
+	assert magic == terminal_c.snapshot_magic
+	witty_vt_snapshot_free_export(unsafe { nil }, snap_buf, snap_len)
+}

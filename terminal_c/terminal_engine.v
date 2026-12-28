@@ -43,6 +43,28 @@ pub const cell_flag_has_hyperlink = u16(1 << 9)
 pub const cell_flag_protected = u16(1 << 10)
 pub const cell_flag_selected = u16(1 << 11)
 
+pub const write_boundary_none = u32(0)
+pub const write_boundary_ground = u32(1 << 0)
+pub const write_boundary_osc_start = u32(1 << 1)
+pub const write_boundary_osc_end = u32(1 << 2)
+pub const write_boundary_apc_start = u32(1 << 3)
+pub const write_boundary_apc_end = u32(1 << 4)
+pub const write_boundary_dcs_start = u32(1 << 5)
+pub const write_boundary_dcs_end = u32(1 << 6)
+pub const write_boundary_bell = u32(1 << 7)
+pub const write_boundary_lf = u32(1 << 8)
+
+pub const snapshot_magic = u32(0x53545657)
+pub const snapshot_format_version = u16(1)
+pub const snapshot_flag_include_scrollback = u32(1 << 0)
+pub const snapshot_flag_include_palette = u32(1 << 1)
+pub const snapshot_chunk_header = u8(1)
+pub const snapshot_chunk_palette = u8(2)
+pub const snapshot_chunk_row = u8(3)
+pub const snapshot_chunk_end = u8(255)
+pub const snapshot_row_scrollback = u8(0)
+pub const snapshot_row_viewport = u8(1)
+
 pub enum ScreenKeyC as i32 {
 	primary   = 0
 	alternate = 1
@@ -202,6 +224,41 @@ pub mut:
 	reserved              u8
 }
 
+pub struct WriteResultC {
+pub mut:
+	size           uint
+	bytes_consumed uint
+	boundary       u32
+	stopped        bool
+	reserved       [3]u8
+}
+
+pub struct MemoryUsageC {
+pub mut:
+	size                     uint
+	total_bytes              u64
+	primary_bytes            u64
+	primary_grid_bytes       u64
+	primary_scrollback_bytes u64
+	primary_cold_bytes       u64
+	alternate_bytes          u64
+	placement_bytes          u64
+	page_count               u64
+	cold_page_count          u64
+	scrollback_rows          u64
+	kitty_image_count        u32
+	kitty_placement_count    u32
+}
+
+pub struct SnapshotOptionsC {
+pub mut:
+	size                uint
+	flags               u32
+	max_scrollback_rows u32
+}
+
+pub type SnapshotWriteFn = fn (ctx voidptr, data &u8, len uint) bool
+
 pub struct CHandler {
 pub mut:
 	readonly terminal.ReadonlyHandler
@@ -260,9 +317,47 @@ pub fn (mut self CHandler) vt(action terminal.ActionKey, value terminal.ActionVa
 			if !isnil(self.owner) {
 				unsafe {
 					self.owner.bell_count++
+					if (self.owner.stop_mask & write_boundary_bell) != 0 {
+						self.owner.hit_boundary |= write_boundary_bell
+					}
 				}
 			}
 			return
+		}
+		.apc_start {
+			if !isnil(self.owner) && self.owner.stop_mask != 0 {
+				unsafe {
+					self.owner.hit_boundary |= write_boundary_apc_start
+				}
+			}
+		}
+		.apc_end {
+			if !isnil(self.owner) && self.owner.stop_mask != 0 {
+				unsafe {
+					self.owner.hit_boundary |= write_boundary_apc_end
+				}
+			}
+		}
+		.dcs_hook {
+			if !isnil(self.owner) && self.owner.stop_mask != 0 {
+				unsafe {
+					self.owner.hit_boundary |= write_boundary_dcs_start
+				}
+			}
+		}
+		.dcs_unhook {
+			if !isnil(self.owner) && self.owner.stop_mask != 0 {
+				unsafe {
+					self.owner.hit_boundary |= write_boundary_dcs_end
+				}
+			}
+		}
+		.linefeed, .next_line, .index {
+			if !isnil(self.owner) && self.owner.stop_mask != 0 {
+				unsafe {
+					self.owner.hit_boundary |= write_boundary_lf
+				}
+			}
 		}
 		else {}
 	}
@@ -286,6 +381,8 @@ pub mut:
 	cwd_len       uint
 	cwd_cap       uint
 	bell_count    u64
+	stop_mask     u32
+	hit_boundary  u32
 }
 
 fn (mut self TerminalHandle) copy_owned_cstr(value string, mut ptr &&u8, mut len &uint, mut cap &uint) {
@@ -479,6 +576,227 @@ pub fn (mut self TerminalHandle) feed(bytes &u8, len uint) Result {
 	slice := lib_allocator.borrowed_array[u8](voidptr(bytes), int(len), int(len))
 	self.stream.next_slice(slice) or {
 		return .out_of_memory
+	}
+	return .success
+}
+
+pub fn (mut self TerminalHandle) write_until(bytes &u8, len uint, boundary_mask u32, out &WriteResultC) Result {
+	if isnil(out) {
+		return .invalid_value
+	}
+	if len > 0 && isnil(bytes) {
+		return .invalid_value
+	}
+	unsafe {
+		if out.size != 0 && out.size != sizeof(WriteResultC) {
+			return .invalid_value
+		}
+		*out = WriteResultC{
+			size: sizeof(WriteResultC)
+		}
+	}
+	if len == 0 {
+		return .success
+	}
+	if boundary_mask == write_boundary_none {
+		slice := lib_allocator.borrowed_array[u8](voidptr(bytes), int(len), int(len))
+		self.stream.next_slice(slice) or {
+			return .out_of_memory
+		}
+		unsafe {
+			out.bytes_consumed = len
+		}
+		return .success
+	}
+
+	self.stop_mask = boundary_mask
+	self.hit_boundary = 0
+	defer {
+		self.stop_mask = 0
+		self.hit_boundary = 0
+	}
+
+	watch_ctrl := (boundary_mask & (write_boundary_bell | write_boundary_lf)) != 0
+	mut i := uint(0)
+	for i < len {
+		if !watch_ctrl && self.stream.parser.state == .ground {
+			mut j := i
+			for j < len {
+				ch := unsafe { bytes[j] }
+				if ch < 0x20 || ch > 0x7e {
+					break
+				}
+				j++
+			}
+			if j > i {
+				chunk := lib_allocator.borrowed_array[u8](unsafe { voidptr(&bytes[i]) }, int(j - i),
+					int(j - i))
+				self.stream.next_slice(chunk) or {
+					unsafe {
+						out.bytes_consumed = i
+					}
+					return .out_of_memory
+				}
+				i = j
+				if i >= len {
+					break
+				}
+			}
+		}
+
+		prev_state := self.stream.parser.state
+		self.hit_boundary = 0
+		b := unsafe { bytes[i] }
+		self.stream.next(b) or {
+			unsafe {
+				out.bytes_consumed = i
+			}
+			return .out_of_memory
+		}
+		i++
+		new_state := self.stream.parser.state
+
+		mut triggered := u32(0)
+		if (boundary_mask & write_boundary_ground) != 0 && prev_state != .ground
+			&& new_state == .ground {
+			triggered |= write_boundary_ground
+		}
+		if (boundary_mask & write_boundary_osc_start) != 0 && prev_state != .osc_string
+			&& new_state == .osc_string {
+			triggered |= write_boundary_osc_start
+		}
+		if (boundary_mask & write_boundary_osc_end) != 0 && prev_state == .osc_string
+			&& new_state != .osc_string {
+			triggered |= write_boundary_osc_end
+		}
+		if (boundary_mask & write_boundary_apc_start) != 0
+			&& ((prev_state != .sos_pm_apc_string && new_state == .sos_pm_apc_string)
+			|| (self.hit_boundary & write_boundary_apc_start) != 0) {
+			triggered |= write_boundary_apc_start
+		}
+		if (boundary_mask & write_boundary_apc_end) != 0
+			&& ((prev_state == .sos_pm_apc_string && new_state != .sos_pm_apc_string)
+			|| (self.hit_boundary & write_boundary_apc_end) != 0) {
+			triggered |= write_boundary_apc_end
+		}
+		if (boundary_mask & write_boundary_dcs_start) != 0
+			&& ((prev_state != .dcs_passthrough && new_state == .dcs_passthrough)
+			|| (self.hit_boundary & write_boundary_dcs_start) != 0) {
+			triggered |= write_boundary_dcs_start
+		}
+		if (boundary_mask & write_boundary_dcs_end) != 0
+			&& ((prev_state == .dcs_passthrough && new_state != .dcs_passthrough)
+			|| (self.hit_boundary & write_boundary_dcs_end) != 0) {
+			triggered |= write_boundary_dcs_end
+		}
+		triggered |= (self.hit_boundary & boundary_mask & (write_boundary_bell | write_boundary_lf))
+		if triggered != 0 {
+			unsafe {
+				out.bytes_consumed = i
+				out.boundary = triggered
+				out.stopped = true
+			}
+			return .success
+		}
+	}
+
+	unsafe {
+		out.bytes_consumed = len
+	}
+	return .success
+}
+
+pub fn (self &TerminalHandle) memory_usage(out &MemoryUsageC) Result {
+	if isnil(out) {
+		return .invalid_value
+	}
+	unsafe {
+		if out.size != 0 && out.size != sizeof(MemoryUsageC) {
+			return .invalid_value
+		}
+	}
+
+	mut usage := MemoryUsageC{
+		size: sizeof(MemoryUsageC)
+	}
+
+	if primary := self.term.screens.get(.primary) {
+		sb_rows := if primary.pages.total_rows > uint(primary.pages.rows) {
+			primary.pages.total_rows - uint(primary.pages.rows)
+		} else {
+			uint(0)
+		}
+		usage.scrollback_rows = u64(sb_rows)
+
+		mut cum_rows := uint(0)
+		mut cur := primary.pages.pages.first
+		for {
+			node := cur or { break }
+			cur = node.next
+			usage.page_count++
+			node_rows := uint(node.data.size.rows)
+			is_cold := !isnil(node.cold) && node.data.rows.len == 0
+			if is_cold {
+				usage.cold_page_count++
+			}
+			if !isnil(node.cold) {
+				usage.primary_cold_bytes += u64(node.cold.blob_len)
+			}
+			node_bytes := if is_cold {
+				u64(node.cold.blob_len)
+			} else {
+				u64(node.data.memory.len)
+			}
+			if cum_rows + node_rows <= sb_rows {
+				usage.primary_scrollback_bytes += node_bytes
+			} else {
+				usage.primary_grid_bytes += node_bytes
+			}
+			cum_rows += node_rows
+		}
+		usage.primary_bytes = usage.primary_grid_bytes + usage.primary_scrollback_bytes
+
+		img_storage := &primary.kitty_images
+		usage.kitty_image_count += u32(img_storage.images.len)
+		usage.kitty_placement_count += u32(img_storage.placements.len)
+		usage.placement_bytes += u64(img_storage.total_bytes)
+		usage.placement_bytes += u64(img_storage.placements.len) * u64(sizeof(terminal.PlacementEntry))
+		if loading := img_storage.loading {
+			usage.placement_bytes += u64(loading.data.len)
+		}
+	}
+
+	if alt := self.term.screens.get(.alternate) {
+		mut cur := alt.pages.pages.first
+		for {
+			node := cur or { break }
+			cur = node.next
+			usage.page_count++
+			is_cold := !isnil(node.cold) && node.data.rows.len == 0
+			if is_cold {
+				usage.cold_page_count++
+			}
+			node_bytes := if is_cold {
+				u64(node.cold.blob_len)
+			} else {
+				u64(node.data.memory.len)
+			}
+			usage.alternate_bytes += node_bytes
+		}
+
+		img_storage := &alt.kitty_images
+		usage.kitty_image_count += u32(img_storage.images.len)
+		usage.kitty_placement_count += u32(img_storage.placements.len)
+		usage.placement_bytes += u64(img_storage.total_bytes)
+		usage.placement_bytes += u64(img_storage.placements.len) * u64(sizeof(terminal.PlacementEntry))
+		if loading := img_storage.loading {
+			usage.placement_bytes += u64(loading.data.len)
+		}
+	}
+
+	usage.total_bytes = usage.primary_bytes + usage.alternate_bytes + usage.placement_bytes
+	unsafe {
+		*out = usage
 	}
 	return .success
 }
@@ -974,6 +1292,35 @@ pub fn (mut self RenderStateHandle) clear_dirty() {
 	}
 }
 
+pub fn (self &RenderStateHandle) next_dirty_row(cursor &uint, out_y &u16, out_info &RenderRowInfoC) bool {
+	if isnil(cursor) {
+		return false
+	}
+	rows := uint(self.state.row_data.len)
+	mut idx := unsafe { *cursor }
+	for idx < rows {
+		if self.state.row_data[int(idx)].dirty {
+			unsafe {
+				*cursor = idx + 1
+				if !isnil(out_y) {
+					*out_y = u16(idx)
+				}
+			}
+			if !isnil(out_info) {
+				if self.get_row(u16(idx), out_info) != .success {
+					return false
+				}
+			}
+			return true
+		}
+		idx++
+	}
+	unsafe {
+		*cursor = rows
+	}
+	return false
+}
+
 pub fn (self &RenderStateHandle) get_row(y u16, out &RenderRowInfoC) Result {
 	if isnil(out) || int(y) >= self.state.row_data.len {
 		return .invalid_value
@@ -1229,4 +1576,347 @@ pub fn string_free(allocator ?&lib_allocator.Allocator, ptr &u8, len uint) {
 	}
 	selected := lib_allocator.default(allocator)
 	selected.free_bytes(voidptr(ptr), len + 1, 0, 0)
+}
+
+// ============================================================
+// Streaming binary snapshot export
+// ============================================================
+
+fn snap_push_u16_le(mut buf []u8, v u16) {
+	buf << u8(v & 0xff)
+	buf << u8((v >> 8) & 0xff)
+}
+
+fn snap_push_u32_le(mut buf []u8, v u32) {
+	buf << u8(v & 0xff)
+	buf << u8((v >> 8) & 0xff)
+	buf << u8((v >> 16) & 0xff)
+	buf << u8((v >> 24) & 0xff)
+}
+
+fn snap_push_u64_le(mut buf []u8, v u64) {
+	snap_push_u32_le(mut buf, u32(v & 0xffff_ffff))
+	snap_push_u32_le(mut buf, u32(v >> 32))
+}
+
+fn snap_modes_mask(modes TerminalModesC) u32 {
+	mut m := u32(0)
+	if modes.cursor_keys { m |= u32(1) << 0 }
+	if modes.keypad_keys { m |= u32(1) << 1 }
+	if modes.ignore_keypad_with_numlock { m |= u32(1) << 2 }
+	if modes.alt_esc_prefix { m |= u32(1) << 3 }
+	if modes.modify_other_keys_2 { m |= u32(1) << 4 }
+	if modes.bracketed_paste { m |= u32(1) << 5 }
+	if modes.alt_screen { m |= u32(1) << 6 }
+	if modes.focus_event { m |= u32(1) << 7 }
+	if modes.synchronized_output { m |= u32(1) << 8 }
+	if modes.wraparound { m |= u32(1) << 9 }
+	if modes.origin { m |= u32(1) << 10 }
+	if modes.insert_mode { m |= u32(1) << 11 }
+	if modes.reverse_colors { m |= u32(1) << 12 }
+	if modes.cursor_visible { m |= u32(1) << 13 }
+	if modes.cursor_blinking { m |= u32(1) << 14 }
+	if modes.grapheme_cluster { m |= u32(1) << 15 }
+	return m
+}
+
+fn snap_fnv1a_update(hash u32, data []u8) u32 {
+	mut h := hash
+	for b in data {
+		h ^= u32(b)
+		h *= u32(0x01000193)
+	}
+	return h
+}
+
+fn snap_emit_raw(write_fn SnapshotWriteFn, ctx voidptr, data []u8, mut fnv1a &u32, hash_it bool) bool {
+	if data.len == 0 {
+		return true
+	}
+	if hash_it {
+		unsafe {
+			*fnv1a = snap_fnv1a_update(*fnv1a, data)
+		}
+	}
+	return write_fn(ctx, unsafe { &u8(&data[0]) }, uint(data.len))
+}
+
+fn snap_emit_chunk(write_fn SnapshotWriteFn, ctx voidptr, kind u8, payload []u8, mut hdr_buf []u8, mut fnv1a &u32, hash_it bool) bool {
+	hdr_buf.clear()
+	hdr_buf << kind
+	snap_push_u32_le(mut hdr_buf, u32(payload.len))
+	if !snap_emit_raw(write_fn, ctx, hdr_buf, mut fnv1a, hash_it) {
+		return false
+	}
+	return snap_emit_raw(write_fn, ctx, payload, mut fnv1a, hash_it)
+}
+
+pub fn (self &TerminalHandle) snapshot_stream(opts ?&SnapshotOptionsC, write_fn SnapshotWriteFn, ctx voidptr) Result {
+	if isnil(voidptr(write_fn)) {
+		return .invalid_value
+	}
+	mut flags := u32(0)
+	mut max_sb := u32(0)
+	if o := opts {
+		if o.size != 0 && o.size != sizeof(SnapshotOptionsC) {
+			return .invalid_value
+		}
+		flags = o.flags
+		max_sb = o.max_scrollback_rows
+	}
+
+	mut fnv1a := u32(0x811c9dc5)
+	mut scratch := []u8{cap: 4096}
+	mut hdr_buf := []u8{cap: 8}
+	defer {
+		unsafe {
+			scratch.free()
+			hdr_buf.free()
+		}
+	}
+
+	// 1. Stream file header (12 bytes)
+	snap_push_u32_le(mut scratch, snapshot_magic)
+	snap_push_u16_le(mut scratch, snapshot_format_version)
+	snap_push_u16_le(mut scratch, 0)
+	snap_push_u32_le(mut scratch, vt_abi_version)
+	if !snap_emit_raw(write_fn, ctx, scratch, mut &fnv1a, true) {
+		return .out_of_memory
+	}
+
+	// 2. HEADER chunk
+	scratch.clear()
+	cursor := self.get_cursor()
+	modes := self.get_modes()
+	sb_rows := self.scrollback_rows()
+	snap_push_u16_le(mut scratch, self.term.cols)
+	snap_push_u16_le(mut scratch, self.term.rows)
+	scratch << u8(self.active_screen())
+	scratch << if cursor.visible { u8(1) } else { u8(0) }
+	scratch << u8(cursor.style)
+	scratch << u8(0)
+	snap_push_u16_le(mut scratch, cursor.x)
+	snap_push_u16_le(mut scratch, cursor.y)
+	snap_push_u32_le(mut scratch, snap_modes_mask(modes))
+	snap_push_u64_le(mut scratch, u64(sb_rows))
+	snap_push_u32_le(mut scratch, u32(self.title_len))
+	snap_push_u32_le(mut scratch, u32(self.cwd_len))
+	for i in 0 .. int(self.title_len) {
+		scratch << unsafe { self.title_ptr[i] }
+	}
+	for i in 0 .. int(self.cwd_len) {
+		scratch << unsafe { self.cwd_ptr[i] }
+	}
+	if !snap_emit_chunk(write_fn, ctx, snapshot_chunk_header, scratch, mut hdr_buf, mut &fnv1a, true) {
+		return .out_of_memory
+	}
+
+	// 3. Optional PALETTE chunk
+	if (flags & snapshot_flag_include_palette) != 0 {
+		scratch.clear()
+		for i in 0 .. 256 {
+			c := self.term.colors.palette.current[i]
+			scratch << c.r
+			scratch << c.g
+			scratch << c.b
+		}
+		if !snap_emit_chunk(write_fn, ctx, snapshot_chunk_palette, scratch, mut hdr_buf, mut &fnv1a, true) {
+			return .out_of_memory
+		}
+	}
+
+	// 4. Stream scrollback (optional) + viewport ROW chunks
+	fg_def := self.term.colors.foreground.get() or { terminal.RGB{ r: 0xc5, g: 0xc8, b: 0xc6 } }
+	bg_def := self.term.colors.background.get() or { terminal.RGB{ r: 0x1d, g: 0x1f, b: 0x21 } }
+	s := self.term.screens.active
+	mut emitted_rows := u64(0)
+
+	if (flags & snapshot_flag_include_scrollback) != 0 && sb_rows > 0 {
+		sb_start := if max_sb > 0 && sb_rows > uint(max_sb) {
+			sb_rows - uint(max_sb)
+		} else {
+			uint(0)
+		}
+		for r in sb_start .. sb_rows {
+			pin := s.pages.pin(terminal.Point.new(.screen, terminal.Coordinate{
+				x: 0
+				y: u32(r)
+			})) or { return .invalid_value }
+			p := &pin.node.data
+			rac := pin.row_and_cell()
+			page_cells := p.get_cells(rac.row)
+			scratch.clear()
+			scratch << snapshot_row_scrollback
+			mut row_flags := u8(0)
+			if rac.row.header.wrap {
+				row_flags |= 1 << 0
+			}
+			if rac.row.header.wrap_continuation {
+				row_flags |= 1 << 1
+			}
+			scratch << row_flags
+			snap_push_u16_le(mut scratch, 0)
+			snap_push_u32_le(mut scratch, u32(r))
+			snap_push_u32_le(mut scratch, u32(page_cells.len))
+			styled := rac.row.header.styled
+			for raw in page_cells {
+				style := if styled && raw.style_id > 0 {
+					p.styles.get(raw.style_id)
+				} else {
+					terminal.CellStyle{}
+				}
+				c := fill_cell_c(raw, style, false, fg_def, bg_def, &self.term.colors.palette.current)
+				snap_push_u32_le(mut scratch, c.codepoint)
+				scratch << c.fg.r
+				scratch << c.fg.g
+				scratch << c.fg.b
+				scratch << u8(c.fg_kind)
+				scratch << c.bg.r
+				scratch << c.bg.g
+				scratch << c.bg.b
+				scratch << u8(c.bg_kind)
+				scratch << c.underline_rgb.r
+				scratch << c.underline_rgb.g
+				scratch << c.underline_rgb.b
+				scratch << u8(c.underline_kind)
+				scratch << c.fg_palette
+				scratch << c.bg_palette
+				scratch << c.underline_palette
+				scratch << c.wide
+				scratch << c.underline_style
+				scratch << c.semantic_content
+				snap_push_u16_le(mut scratch, c.style_flags)
+			}
+			if !snap_emit_chunk(write_fn, ctx, snapshot_chunk_row, scratch, mut hdr_buf, mut &fnv1a, true) {
+				return .out_of_memory
+			}
+			emitted_rows++
+		}
+	}
+
+	vp_rows := uint(self.term.rows)
+	for r in 0 .. vp_rows {
+		pin := s.pages.pin(terminal.Point.new(.active, terminal.Coordinate{
+			x: 0
+			y: u32(r)
+		})) or { return .invalid_value }
+		p := &pin.node.data
+		rac := pin.row_and_cell()
+		page_cells := p.get_cells(rac.row)
+		scratch.clear()
+		scratch << snapshot_row_viewport
+		mut row_flags := u8(0)
+		if rac.row.header.wrap {
+			row_flags |= 1 << 0
+		}
+		if rac.row.header.wrap_continuation {
+			row_flags |= 1 << 1
+		}
+		scratch << row_flags
+		snap_push_u16_le(mut scratch, 0)
+		snap_push_u32_le(mut scratch, u32(r))
+		snap_push_u32_le(mut scratch, u32(page_cells.len))
+		styled := rac.row.header.styled
+		for raw in page_cells {
+			style := if styled && raw.style_id > 0 {
+				p.styles.get(raw.style_id)
+			} else {
+				terminal.CellStyle{}
+			}
+			c := fill_cell_c(raw, style, false, fg_def, bg_def, &self.term.colors.palette.current)
+			snap_push_u32_le(mut scratch, c.codepoint)
+			scratch << c.fg.r
+			scratch << c.fg.g
+			scratch << c.fg.b
+			scratch << u8(c.fg_kind)
+			scratch << c.bg.r
+			scratch << c.bg.g
+			scratch << c.bg.b
+			scratch << u8(c.bg_kind)
+			scratch << c.underline_rgb.r
+			scratch << c.underline_rgb.g
+			scratch << c.underline_rgb.b
+			scratch << u8(c.underline_kind)
+			scratch << c.fg_palette
+			scratch << c.bg_palette
+			scratch << c.underline_palette
+			scratch << c.wide
+			scratch << c.underline_style
+			scratch << c.semantic_content
+			snap_push_u16_le(mut scratch, c.style_flags)
+		}
+		if !snap_emit_chunk(write_fn, ctx, snapshot_chunk_row, scratch, mut hdr_buf, mut &fnv1a, true) {
+			return .out_of_memory
+		}
+		emitted_rows++
+	}
+
+	// 5. END chunk (hash covers everything before END)
+	scratch.clear()
+	snap_push_u64_le(mut scratch, emitted_rows)
+	snap_push_u32_le(mut scratch, fnv1a)
+	if !snap_emit_chunk(write_fn, ctx, snapshot_chunk_end, scratch, mut hdr_buf, mut &fnv1a, false) {
+		return .out_of_memory
+	}
+	return .success
+}
+
+struct SnapshotAllocSink {
+mut:
+	buf []u8
+}
+
+fn snapshot_alloc_sink_write(ctx voidptr, data &u8, len uint) bool {
+	if isnil(ctx) || (len > 0 && isnil(data)) {
+		return false
+	}
+	mut sink := unsafe { &SnapshotAllocSink(ctx) }
+	for i in 0 .. int(len) {
+		sink.buf << unsafe { data[i] }
+	}
+	return true
+}
+
+@[unsafe]
+pub fn (self &TerminalHandle) snapshot_alloc(opts ?&SnapshotOptionsC, allocator ?&lib_allocator.Allocator, out_buf &&u8, out_len &uint) Result {
+	if isnil(out_buf) || isnil(out_len) {
+		return .invalid_value
+	}
+	mut sink := SnapshotAllocSink{
+		buf: []u8{cap: 4096}
+	}
+	defer {
+		unsafe { sink.buf.free() }
+	}
+	status := self.snapshot_stream(opts, snapshot_alloc_sink_write, voidptr(&sink))
+	if status != .success {
+		return status
+	}
+	selected := lib_allocator.default(allocator)
+	n := uint(sink.buf.len)
+	alloc_size := if n == 0 { uint(1) } else { n }
+	raw := selected.alloc_bytes(alloc_size, 0, 0)
+	if isnil(raw) {
+		return .out_of_memory
+	}
+	if n > 0 {
+		unsafe {
+			vmemcpy(raw, &sink.buf[0], int(n))
+		}
+	}
+	unsafe {
+		*out_buf = &u8(raw)
+		*out_len = n
+	}
+	return .success
+}
+
+@[unsafe]
+pub fn snapshot_free(allocator ?&lib_allocator.Allocator, ptr &u8, len uint) {
+	if isnil(ptr) {
+		return
+	}
+	selected := lib_allocator.default(allocator)
+	free_size := if len == 0 { uint(1) } else { len }
+	selected.free_bytes(voidptr(ptr), free_size, 0, 0)
 }

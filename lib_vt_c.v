@@ -731,6 +731,25 @@ fn witty_vt_terminal_feed_export(raw voidptr, bytes &u8, len uint) terminal_c.Re
 	return handle.feed(bytes, len)
 }
 
+@[export: 'witty_vt_terminal_write_until']
+fn witty_vt_terminal_write_until_export(raw voidptr, bytes &u8, len uint, boundary_mask u32, out &terminal_c.WriteResultC) terminal_c.Result {
+	terminal_c.ensure_runtime_thread()
+	if isnil(raw) {
+		return .invalid_value
+	}
+	mut handle := unsafe { &terminal_c.TerminalHandle(raw) }
+	return handle.write_until(bytes, len, boundary_mask, out)
+}
+
+@[export: 'witty_vt_memory_usage']
+fn witty_vt_memory_usage_export(raw voidptr, out &terminal_c.MemoryUsageC) terminal_c.Result {
+	if isnil(raw) {
+		return .invalid_value
+	}
+	handle := unsafe { &terminal_c.TerminalHandle(raw) }
+	return handle.memory_usage(out)
+}
+
 @[export: 'witty_vt_terminal_resize']
 fn witty_vt_terminal_resize_export(raw voidptr, cols u16, rows u16) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
@@ -992,6 +1011,15 @@ fn witty_vt_render_state_get_dirty_rows_export(state_raw voidptr, out_dirty_flag
 	return state.get_dirty_rows(out_dirty_flags, len)
 }
 
+@[export: 'witty_vt_render_state_next_dirty_row']
+fn witty_vt_render_state_next_dirty_row_export(state_raw voidptr, cursor &uint, out_y &u16, out_info &terminal_c.RenderRowInfoC) bool {
+	if isnil(state_raw) {
+		return false
+	}
+	state := unsafe { &terminal_c.RenderStateHandle(state_raw) }
+	return state.next_dirty_row(cursor, out_y, out_info)
+}
+
 @[export: 'witty_vt_render_state_clear_dirty']
 fn witty_vt_render_state_clear_dirty_export(state_raw voidptr) {
 	if isnil(state_raw) {
@@ -1112,5 +1140,47 @@ fn witty_vt_string_free_export(allocator &lib_allocator.Allocator, ptr &u8, len 
 	terminal_c.ensure_runtime_thread()
 	unsafe {
 		terminal_c.string_free(lib_vt_allocator(allocator), ptr, len)
+	}
+}
+
+// ============================================================
+// Binary snapshot streaming
+// ============================================================
+
+@[export: 'witty_vt_terminal_snapshot_stream']
+fn witty_vt_terminal_snapshot_stream_export(term_raw voidptr, opts &terminal_c.SnapshotOptionsC, write_fn terminal_c.SnapshotWriteFn, ctx voidptr) terminal_c.Result {
+	terminal_c.ensure_runtime_thread()
+	if isnil(term_raw) {
+		return .invalid_value
+	}
+	handle := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	opt_val := if isnil(opts) {
+		?(&terminal_c.SnapshotOptionsC)(none)
+	} else {
+		?(&terminal_c.SnapshotOptionsC)(unsafe { opts })
+	}
+	return handle.snapshot_stream(opt_val, write_fn, ctx)
+}
+
+@[export: 'witty_vt_terminal_snapshot_alloc']
+fn witty_vt_terminal_snapshot_alloc_export(term_raw voidptr, opts &terminal_c.SnapshotOptionsC, allocator &lib_allocator.Allocator, out_buf &&u8, out_len &uint) terminal_c.Result {
+	terminal_c.ensure_runtime_thread()
+	if isnil(term_raw) {
+		return .invalid_value
+	}
+	handle := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	opt_val := if isnil(opts) {
+		?(&terminal_c.SnapshotOptionsC)(none)
+	} else {
+		?(&terminal_c.SnapshotOptionsC)(unsafe { opts })
+	}
+	return unsafe { handle.snapshot_alloc(opt_val, lib_vt_allocator(allocator), out_buf, out_len) }
+}
+
+@[export: 'witty_vt_snapshot_free']
+fn witty_vt_snapshot_free_export(allocator &lib_allocator.Allocator, ptr &u8, len uint) {
+	terminal_c.ensure_runtime_thread()
+	unsafe {
+		terminal_c.snapshot_free(lib_vt_allocator(allocator), ptr, len)
 	}
 }
