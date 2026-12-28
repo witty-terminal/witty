@@ -10,6 +10,13 @@ fn windows_test_shell() string {
 	return os.join_path(windir, 'System32', 'cmd.exe')
 }
 
+fn wait_timeout_ms_for_platform() int {
+	$if windows {
+		return 15000
+	}
+	return 4000
+}
+
 fn test_resolve_agent_term_honest_fallback() {
 	tmp := os.join_path(os.temp_dir(), 'witty_w33_terminfo_${os.getpid()}')
 	os.mkdir_all(tmp) or {}
@@ -147,13 +154,13 @@ fn test_headless_session_echo_diff_osc133_and_screenshot() {
 	assert s0.command.status == 'unknown'
 
 	$if windows {
-		sess.send_input('echo HEADLESS_OK_W33'.bytes(), true) or { panic(err) }
+		sess.send_input('echo HEADLESS_OK_^W33'.bytes(), true) or { panic(err) }
 	} $else {
 		sess.send_input('printf "%s%s\\n" "HEADLESS_OK_" "W33"'.bytes(), true) or { panic(err) }
 	}
 	w1 := sess.wait(WaitOptions{
 		contains:   'HEADLESS_OK_W33'
-		timeout_ms: 4000
+		timeout_ms: wait_timeout_ms_for_platform()
 	}) or { panic(err) }
 	assert w1.matched
 	assert !w1.timed_out
@@ -173,7 +180,7 @@ fn test_headless_session_echo_diff_osc133_and_screenshot() {
 		w2 := sess.wait(WaitOptions{
 			since_seq:  seq_before_osc
 			contains:   'OSC_DONE'
-			timeout_ms: 4000
+			timeout_ms: wait_timeout_ms_for_platform()
 		}) or { panic(err) }
 		assert w2.matched
 		assert w2.snapshot.command.has_osc133
@@ -274,7 +281,7 @@ fn test_session_ipc_0600_uid_and_roundtrip() {
 		wait_resp := send_session_rpc(sid, SessionRpcRequest{
 			op:         'wait'
 			contains:   'IPC_HELLO_33'
-			timeout_ms: 4000
+			timeout_ms: wait_timeout_ms_for_platform()
 		}) or { panic(err) }
 		assert wait_resp.ok
 		wr := wait_resp.wait_result or { panic('missing wait_result') }
@@ -385,7 +392,7 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	assert inspect_raw.contains(sid)
 
 	send_input_cmd := $if windows {
-		'echo MCP_OK_W33'
+		'echo MCP_OK_^W33'
 	} $else {
 		'printf \\"%s%s\\\\n\\" \\"MCP_OK_\\" \\"W33\\"'
 	}
@@ -394,7 +401,7 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	}
 	assert !send_raw.contains('"isError":true')
 
-	wait_ok := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"session_wait","arguments":{"session_id":"${sid}","contains":"MCP_OK_W33","timeout_ms":4000}}}') or {
+	wait_ok := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"session_wait","arguments":{"session_id":"${sid}","contains":"MCP_OK_W33","timeout_ms":${wait_timeout_ms_for_platform()}}}') or {
 		panic('missing session_wait response')
 	}
 	assert wait_ok.contains('MCP_OK_W33')
