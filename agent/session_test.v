@@ -78,6 +78,19 @@ fn test_observation_history_diff_and_missed_resync() {
 	hist.record(&s1)
 	hist.record(&s2)
 
+	// since_seq=0 skips blank rows and avoids duplicating full_lines.
+	init_diff := hist.diff_since(&s1, 0)
+	assert init_diff.full_resync_required
+	assert !init_diff.missed_updates
+	assert init_diff.changes.len == 2
+	assert init_diff.full_lines.len == 0
+	init_json := format_diff_json(&init_diff)
+	assert !init_json.contains('"wrapped":false')
+	assert !init_json.contains('"full_lines"')
+	decoded_init := json2.decode[ObservationDiff](init_json) or { panic(err) }
+	assert decoded_init.changes.len == 2
+	assert decoded_init.changes[1].text == 'beta'
+
 	diff := hist.diff_since(&s2, 1)
 	assert !diff.missed_updates
 	assert !diff.full_resync_required

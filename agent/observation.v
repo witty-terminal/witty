@@ -436,11 +436,13 @@ pub fn (h &ObservationHistory) diff_since(current &ObservationSnapshot, since_se
 	}
 
 	if since_seq == 0 {
-		mut changes := []RowDiffEntry{cap: current.lines.len}
+		mut changes := []RowDiffEntry{}
 		for i, line in current.lines {
-			changes << RowDiffEntry{
-				row:  u16(i)
-				text: line
+			if line.len > 0 {
+				changes << RowDiffEntry{
+					row:  u16(i)
+					text: line
+				}
 			}
 		}
 		return ObservationDiff{
@@ -457,16 +459,17 @@ pub fn (h &ObservationHistory) diff_since(current &ObservationSnapshot, since_se
 			cwd:                  current.cwd
 			command:              current.command
 			changes:              changes
-			full_lines:           current.lines.clone()
 		}
 	}
 
 	base := h.find(since_seq) or {
-		mut changes := []RowDiffEntry{cap: current.lines.len}
+		mut changes := []RowDiffEntry{}
 		for i, line in current.lines {
-			changes << RowDiffEntry{
-				row:  u16(i)
-				text: line
+			if line.len > 0 {
+				changes << RowDiffEntry{
+					row:  u16(i)
+					text: line
+				}
 			}
 		}
 		return ObservationDiff{
@@ -520,7 +523,77 @@ pub fn format_observation_json(snap &ObservationSnapshot) string {
 }
 
 pub fn format_diff_json(diff &ObservationDiff) string {
-	return json2.encode(*diff, escape_unicode: true, time_as_unix: true)
+	mut changes_arr := []json2.Any{cap: diff.changes.len}
+	for c in diff.changes {
+		mut cm := {
+			'row':  json2.Any(int(c.row))
+			'text': json2.Any(c.text)
+		}
+		if c.wrapped {
+			cm['wrapped'] = json2.Any(true)
+		}
+		changes_arr << json2.Any(cm)
+	}
+	mut cmd_map := {
+		'has_osc133': json2.Any(diff.command.has_osc133)
+		'status':     json2.Any(diff.command.status)
+	}
+	if diff.command.has_osc133 {
+		cmd_map['has_exit_code'] = json2.Any(diff.command.has_exit_code)
+		if diff.command.has_exit_code {
+			cmd_map['exit_code'] = json2.Any(diff.command.exit_code)
+		}
+		cmd_map['duration_ms'] = json2.Any(diff.command.duration_ms)
+		if diff.command.cwd.len > 0 {
+			cmd_map['cwd'] = json2.Any(diff.command.cwd)
+		}
+		cmd_map['block_id'] = json2.Any(diff.command.block_id)
+	}
+	mut dims_map := {
+		'cols': json2.Any(int(diff.dimensions.cols))
+		'rows': json2.Any(int(diff.dimensions.rows))
+	}
+	if diff.dimensions.scrollback_rows > 0 {
+		dims_map['scrollback_rows'] = json2.Any(diff.dimensions.scrollback_rows)
+	}
+	mut cur_map := {
+		'row':     json2.Any(int(diff.cursor.row))
+		'col':     json2.Any(int(diff.cursor.col))
+		'visible': json2.Any(diff.cursor.visible)
+	}
+	if diff.cursor.style.len > 0 {
+		cur_map['style'] = json2.Any(diff.cursor.style)
+	}
+	if diff.cursor.blinking {
+		cur_map['blinking'] = json2.Any(true)
+	}
+	mut root := {
+		'schema_version':       json2.Any(diff.schema_version)
+		'session_id':           json2.Any(diff.session_id)
+		'base_sequence':        json2.Any(diff.base_sequence)
+		'sequence':             json2.Any(diff.sequence)
+		'missed_updates':       json2.Any(diff.missed_updates)
+		'full_resync_required': json2.Any(diff.full_resync_required)
+		'dimensions':           json2.Any(dims_map)
+		'cursor':               json2.Any(cur_map)
+		'alternate_screen':     json2.Any(diff.alternate_screen)
+		'command':              json2.Any(cmd_map)
+		'changes':              json2.Any(changes_arr)
+	}
+	if diff.title.len > 0 {
+		root['title'] = json2.Any(diff.title)
+	}
+	if diff.cwd.len > 0 {
+		root['cwd'] = json2.Any(diff.cwd)
+	}
+	if diff.full_lines.len > 0 {
+		mut fl := []json2.Any{cap: diff.full_lines.len}
+		for l in diff.full_lines {
+			fl << json2.Any(l)
+		}
+		root['full_lines'] = json2.Any(fl)
+	}
+	return json2.encode(root, escape_unicode: true, time_as_unix: true)
 }
 
 pub fn format_cursor_json(snap &ObservationSnapshot) string {

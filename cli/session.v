@@ -436,6 +436,9 @@ fn spawn_detached_session(sid string, cols u16, rows u16, cwd string, scrollback
 		child_args << command
 	}
 	mut proc := os.new_process(exe)
+	mut child_env := os.environ()
+	child_env['GC_MARKERS'] = '1'
+	proc.set_environment(child_env)
 	proc.set_args(child_args)
 	proc.run()
 	if proc.pid <= 0 {
