@@ -113,9 +113,10 @@ fn test_observation_history_diff_and_missed_resync() {
 }
 
 fn test_headless_session_echo_diff_osc133_and_screenshot() {
+	shell_cmd := $if windows { ['cmd.exe'] } $else { ['/bin/sh'] }
 	mut sess := HeadlessSession.start(HeadlessConfig{
 		session_id: 'w33-test-echo-${os.getpid()}'
-		command:    ['/bin/sh']
+		command:    shell_cmd
 		cols:       80
 		rows:       12
 		agent_mode: true
@@ -140,7 +141,11 @@ fn test_headless_session_echo_diff_osc133_and_screenshot() {
 	assert !s0.command.has_osc133
 	assert s0.command.status == 'unknown'
 
-	sess.send_input('printf "%s%s\\n" "HEADLESS_OK_" "W33"'.bytes(), true) or { panic(err) }
+	$if windows {
+		sess.send_input('echo HEADLESS_OK_W33'.bytes(), true) or { panic(err) }
+	} $else {
+		sess.send_input('printf "%s%s\\n" "HEADLESS_OK_" "W33"'.bytes(), true) or { panic(err) }
+	}
 	w1 := sess.wait(WaitOptions{
 		contains:   'HEADLESS_OK_W33'
 		timeout_ms: 4000
@@ -155,106 +160,138 @@ fn test_headless_session_echo_diff_osc133_and_screenshot() {
 	assert !diff.missed_updates
 	assert diff.changes.len > 0
 
-	// Emit real OSC 133 sequence from the shell and verify lifecycle tracking updates.
-	seq_before_osc := diff.sequence
-	sess.send_input('printf "\\033]133;A\\007\\033]133;B\\007\\033]133;C\\007\\033]133;D;7\\007%s%s\\n" "OSC_" "DONE"'.bytes(),
-		true) or { panic(err) }
-	w2 := sess.wait(WaitOptions{
-		since_seq:  seq_before_osc
-		contains:   'OSC_DONE'
-		timeout_ms: 4000
-	}) or { panic(err) }
-	assert w2.matched
-	assert w2.snapshot.command.has_osc133
-	assert w2.snapshot.command.status == 'completed'
-	assert w2.snapshot.command.has_exit_code
-	assert w2.snapshot.command.exit_code == 7
+	$if !windows {
+		// Emit real OSC 133 sequence from the shell and verify lifecycle tracking updates.
+		seq_before_osc := diff.sequence
+		sess.send_input('printf "\\033]133;A\\007\\033]133;B\\007\\033]133;C\\007\\033]133;D;7\\007%s%s\\n" "OSC_" "DONE"'.bytes(),
+			true) or { panic(err) }
+		w2 := sess.wait(WaitOptions{
+			since_seq:  seq_before_osc
+			contains:   'OSC_DONE'
+			timeout_ms: 4000
+		}) or { panic(err) }
+		assert w2.matched
+		assert w2.snapshot.command.has_osc133
+		assert w2.snapshot.command.status == 'completed'
+		assert w2.snapshot.command.has_exit_code
+		assert w2.snapshot.command.exit_code == 7
+	}
 
 	// Verify software offscreen PNG screenshot without any X11/OpenGL window.
 	png_path := os.join_path(os.temp_dir(), 'witty_w33_shot_${os.getpid()}.png')
 	defer {
 		os.rm(png_path) or {}
 	}
-	sess.screenshot_png(png_path) or { panic('software screenshot failed: ${err}') }
-	png_bytes := os.read_bytes(png_path) or { panic(err) }
-	assert png_bytes.len > 100
-	assert png_bytes[0] == 0x89
-	assert png_bytes[1] == `P`
-	assert png_bytes[2] == `N`
-	assert png_bytes[3] == `G`
+	$if (linux || windows) && !renderer_metal ? {
+		sess.screenshot_png(png_path) or { panic('software screenshot failed: ${err}') }
+		png_bytes := os.read_bytes(png_path) or { panic(err) }
+		assert png_bytes.len > 100
+		assert png_bytes[0] == 0x89
+		assert png_bytes[1] == `P`
+		assert png_bytes[2] == `N`
+		assert png_bytes[3] == `G`
+	} $else {
+		mut got_metal_err := false
+		if _ := sess.screenshot_png(png_path) {
+			assert false, 'expected offscreen software screenshot unsupported error on macOS/Metal'
+		} else {
+			got_metal_err = err.msg().contains('only available on Linux/Windows')
+		}
+		assert got_metal_err
+	}
 }
 
 fn test_session_ipc_0600_uid_and_roundtrip() {
 	sid := 'w33-ipc-${os.getpid()}'
-	mut sess := HeadlessSession.start(HeadlessConfig{
-		session_id: sid
-		command:    ['/bin/sh']
-		cols:       60
-		rows:       10
-		agent_mode: true
-	}) or { panic(err) }
-	mut srv := start_session_ipc_server(mut sess) or {
-		sess.close()
-		panic(err)
-	}
-	defer {
-		srv.stop()
-		sess.close()
-	}
+	$if windows {
+		mut sess := HeadlessSession.start(HeadlessConfig{
+			session_id: sid
+			command:    ['cmd.exe']
+			cols:       60
+			rows:       10
+			agent_mode: true
+		}) or { panic(err) }
+		defer {
+			sess.close()
+		}
+		mut got_unsupported := false
+		if mut srv := start_session_ipc_server(mut sess) {
+			srv.stop()
+			assert false, 'expected Unix session IPC unsupported error on Windows'
+		} else {
+			got_unsupported = err.msg().contains('unsupported on Windows')
+		}
+		assert got_unsupported
+		return
+	} $else {
+		mut sess := HeadlessSession.start(HeadlessConfig{
+			session_id: sid
+			command:    ['/bin/sh']
+			cols:       60
+			rows:       10
+			agent_mode: true
+		}) or { panic(err) }
+		mut srv := start_session_ipc_server(mut sess) or {
+			sess.close()
+			panic(err)
+		}
+		defer {
+			srv.stop()
+			sess.close()
+		}
 
-	sock_path := session_socket_path(sid) or { panic(err) }
-	assert os.exists(sock_path)
-	$if !windows {
+		sock_path := session_socket_path(sid) or { panic(err) }
+		assert os.exists(sock_path)
 		st := os.stat(sock_path) or { panic(err) }
 		assert (st.get_mode().bitmask() & 0o777) == 0o600
 		dir_path := apprt.ipc_socket_dir()
 		dst := os.stat(dir_path) or { panic(err) }
 		assert (dst.get_mode().bitmask() & 0o777) == 0o700
-	}
 
-	live := list_live_sessions()
-	mut found := false
-	for item in live {
-		if item.session_id == sid {
-			found = true
-			assert item.cols == 60
-			assert item.rows == 10
+		live := list_live_sessions()
+		mut found := false
+		for item in live {
+			if item.session_id == sid {
+				found = true
+				assert item.cols == 60
+				assert item.rows == 10
+			}
 		}
+		assert found
+
+		send_resp := send_session_rpc(sid, SessionRpcRequest{
+			op:       'send'
+			input:    'printf "%s%s\\n" "IPC_HELLO_" "33"'
+			linefeed: true
+		}) or { panic(err) }
+		assert send_resp.ok
+
+		wait_resp := send_session_rpc(sid, SessionRpcRequest{
+			op:         'wait'
+			contains:   'IPC_HELLO_33'
+			timeout_ms: 4000
+		}) or { panic(err) }
+		assert wait_resp.ok
+		wr := wait_resp.wait_result or { panic('missing wait_result') }
+		assert wr.matched
+		assert wr.snapshot.text.contains('IPC_HELLO_33')
+
+		resize_resp := send_session_rpc(sid, SessionRpcRequest{
+			op:   'resize'
+			cols: 90
+			rows: 30
+		}) or { panic(err) }
+		assert resize_resp.ok
+		ins := resize_resp.inspect or { panic('missing inspect') }
+		assert ins.dimensions.cols == 90
+		assert ins.dimensions.rows == 30
+		assert ins.pid == os.getpid()
+		assert ins.child_pid > 0
+		assert ins.child_pid != ins.pid
+		assert ins.compact_pages
+		ins_json := json2.encode(ins, escape_unicode: true, time_as_unix: true)
+		assert ins_json.contains('"compact_pages":true')
 	}
-	assert found
-
-	send_resp := send_session_rpc(sid, SessionRpcRequest{
-		op:       'send'
-		input:    'printf "%s%s\\n" "IPC_HELLO_" "33"'
-		linefeed: true
-	}) or { panic(err) }
-	assert send_resp.ok
-
-	wait_resp := send_session_rpc(sid, SessionRpcRequest{
-		op:         'wait'
-		contains:   'IPC_HELLO_33'
-		timeout_ms: 4000
-	}) or { panic(err) }
-	assert wait_resp.ok
-	wr := wait_resp.wait_result or { panic('missing wait_result') }
-	assert wr.matched
-	assert wr.snapshot.text.contains('IPC_HELLO_33')
-
-	resize_resp := send_session_rpc(sid, SessionRpcRequest{
-		op:   'resize'
-		cols: 90
-		rows: 30
-	}) or { panic(err) }
-	assert resize_resp.ok
-	ins := resize_resp.inspect or { panic('missing inspect') }
-	assert ins.dimensions.cols == 90
-	assert ins.dimensions.rows == 30
-	assert ins.pid == os.getpid()
-	assert ins.child_pid > 0
-	assert ins.child_pid != ins.pid
-	assert ins.compact_pages
-	ins_json := json2.encode(ins, escape_unicode: true, time_as_unix: true)
-	assert ins_json.contains('"compact_pages":true')
 }
 
 fn test_mcp_server_gates_session_send_by_default() {
@@ -300,12 +337,18 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	assert tools_raw.contains('session_create')
 	assert tools_raw.contains('session_send')
 
-	create_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_create","arguments":{"session_id":"${sid}","command":["/bin/sh"],"cols":80,"rows":16}}}') or {
+	create_cmd := $if windows { 'cmd.exe' } $else { '/bin/sh' }
+	create_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_create","arguments":{"session_id":"${sid}","command":["${create_cmd}"],"cols":80,"rows":16}}}') or {
 		panic('missing session_create response')
 	}
 	assert !create_raw.contains('"isError":true')
 
-	send_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"session_send","arguments":{"session_id":"${sid}","input":"printf \\"%s%s\\\\n\\" \\"MCP_OK_\\" \\"W33\\"","linefeed":true}}}') or {
+	send_input_cmd := $if windows {
+		'echo MCP_OK_W33'
+	} $else {
+		'printf \\"%s%s\\\\n\\" \\"MCP_OK_\\" \\"W33\\"'
+	}
+	send_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"session_send","arguments":{"session_id":"${sid}","input":"${send_input_cmd}","linefeed":true}}}') or {
 		panic('missing session_send response')
 	}
 	assert !send_raw.contains('"isError":true')

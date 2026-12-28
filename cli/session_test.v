@@ -92,51 +92,116 @@ fn test_missing_display_fails_cleanly_on_linux() {
 fn test_cli_session_ipc_roundtrip_and_screenshot() {
 	configure_agent_logging()
 	sid := 'cli-w33-${os.getpid()}'
-	mut sess := agent.HeadlessSession.start(agent.HeadlessConfig{
-		session_id: sid
-		command:    ['/bin/sh']
-		cols:       70
-		rows:       14
-		agent_mode: true
-	}) or { panic(err) }
-	mut srv := agent.start_session_ipc_server(mut sess) or {
-		sess.close()
-		panic(err)
-	}
-	defer {
-		srv.stop()
-		sess.close()
-	}
+	$if windows {
+		mut sess := agent.HeadlessSession.start(agent.HeadlessConfig{
+			session_id: sid
+			command:    ['cmd.exe']
+			cols:       70
+			rows:       14
+			agent_mode: true
+		}) or { panic(err) }
+		defer {
+			sess.close()
+		}
+		mut got_unsupported := false
+		if mut srv := agent.start_session_ipc_server(mut sess) {
+			srv.stop()
+			assert false, 'expected Unix session IPC unsupported error on Windows'
+		} else {
+			got_unsupported = err.msg().contains('unsupported on Windows')
+		}
+		assert got_unsupported
 
-	assert (run_session_command(['list', '--json']) or { panic(err) }) == 0
-	assert (run_session_command(['send', '--session=${sid}', '--linefeed',
-		'--text=printf "%s%s\\n" "CLI_W33_" "OK"']) or { panic(err) }) == 0
-	assert (run_session_command(['wait', '--session=${sid}', '--contains=CLI_W33_OK',
-		'--timeout-ms=4000']) or { panic(err) }) == 0
-	assert (run_screen_command(['--session=${sid}', '--json']) or { panic(err) }) == 0
+		sess.send_input('echo CLI_W33_OK'.bytes(), true) or { panic(err) }
+		w := sess.wait(agent.WaitOptions{
+			contains:   'CLI_W33_OK'
+			timeout_ms: 4000
+		}) or { panic(err) }
+		assert w.matched
 
-	shot_path := os.join_path(os.temp_dir(), 'cli_w33_shot_${os.getpid()}.png')
-	defer {
-		os.rm(shot_path) or {}
+		shot_path := os.join_path(os.temp_dir(), 'cli_w33_shot_${os.getpid()}.png')
+		defer {
+			os.rm(shot_path) or {}
+		}
+		sess.screenshot_png(shot_path) or { panic(err) }
+		bytes := os.read_bytes(shot_path) or { panic(err) }
+		assert bytes.len > 100
+		assert bytes[0] == 0x89 && bytes[1] == `P` && bytes[2] == `N` && bytes[3] == `G`
+
+		snap := sess.snapshot(agent.SnapshotOptions{}) or { panic(err) }
+		raw := agent.format_observation_json(&snap)
+		doc := json2.decode[json2.Any](raw) or { panic(err) }
+		m := doc.as_map()
+		assert m['schema_version'] or { json2.Any('') }.str() == agent.observation_schema_version
+		assert (m['pid'] or { json2.Any(0) }).int() == os.getpid()
+		assert (m['child_pid'] or { json2.Any(0) }).int() > 0
+		assert !raw.contains('[INFO ')
+	} $else {
+		mut sess := agent.HeadlessSession.start(agent.HeadlessConfig{
+			session_id: sid
+			command:    ['/bin/sh']
+			cols:       70
+			rows:       14
+			agent_mode: true
+		}) or { panic(err) }
+		mut srv := agent.start_session_ipc_server(mut sess) or {
+			sess.close()
+			panic(err)
+		}
+		defer {
+			srv.stop()
+			sess.close()
+		}
+
+		assert (run_session_command(['list', '--json']) or { panic(err) }) == 0
+		assert (run_session_command(['send', '--session=${sid}', '--linefeed',
+			'--text=printf "%s%s\\n" "CLI_W33_" "OK"']) or { panic(err) }) == 0
+		assert (run_session_command(['wait', '--session=${sid}', '--contains=CLI_W33_OK',
+			'--timeout-ms=4000']) or { panic(err) }) == 0
+		assert (run_screen_command(['--session=${sid}', '--json']) or { panic(err) }) == 0
+
+		shot_path := os.join_path(os.temp_dir(), 'cli_w33_shot_${os.getpid()}.png')
+		defer {
+			os.rm(shot_path) or {}
+		}
+		$if (linux || windows) && !renderer_metal ? {
+			assert (run_session_command(['screenshot', '--session=${sid}', '--output=${shot_path}']) or {
+				panic(err)
+			}) == 0
+			assert (run_screenshot_subcommand(['--session=${sid}', '--output=${shot_path}'],
+				0.02) or { panic(err) }) == 0
+			bytes := os.read_bytes(shot_path) or { panic(err) }
+			assert bytes.len > 100
+			assert bytes[0] == 0x89 && bytes[1] == `P` && bytes[2] == `N` && bytes[3] == `G`
+		} $else {
+			mut got_session_shot_err := false
+			if _ := run_session_command(['screenshot', '--session=${sid}', '--output=${shot_path}']) {
+				assert false, 'expected session screenshot unsupported error on macOS/Metal'
+			} else {
+				got_session_shot_err = err.msg().contains('only available on Linux/Windows')
+			}
+			assert got_session_shot_err
+
+			mut got_sub_shot_err := false
+			if _ := run_screenshot_subcommand(['--session=${sid}', '--output=${shot_path}'],
+				0.02) {
+				assert false, 'expected screenshot subcommand unsupported error on macOS/Metal'
+			} else {
+				got_sub_shot_err = err.msg().contains('only available on Linux/Windows')
+			}
+			assert got_sub_shot_err
+		}
+
+		// Verify serialized JSON contract fields via direct snapshot encode.
+		snap := sess.snapshot(agent.SnapshotOptions{}) or { panic(err) }
+		raw := agent.format_observation_json(&snap)
+		doc := json2.decode[json2.Any](raw) or { panic(err) }
+		m := doc.as_map()
+		assert m['schema_version'] or { json2.Any('') }.str() == agent.observation_schema_version
+		assert (m['pid'] or { json2.Any(0) }).int() == os.getpid()
+		assert (m['child_pid'] or { json2.Any(0) }).int() > 0
+		assert !raw.contains('[INFO ')
 	}
-	assert (run_session_command(['screenshot', '--session=${sid}', '--output=${shot_path}']) or {
-		panic(err)
-	}) == 0
-	assert (run_screenshot_subcommand(['--session=${sid}', '--output=${shot_path}'],
-		0.02) or { panic(err) }) == 0
-	bytes := os.read_bytes(shot_path) or { panic(err) }
-	assert bytes.len > 100
-	assert bytes[0] == 0x89 && bytes[1] == `P` && bytes[2] == `N` && bytes[3] == `G`
-
-	// Verify serialized JSON contract fields via direct snapshot encode.
-	snap := sess.snapshot(agent.SnapshotOptions{}) or { panic(err) }
-	raw := agent.format_observation_json(&snap)
-	doc := json2.decode[json2.Any](raw) or { panic(err) }
-	m := doc.as_map()
-	assert m['schema_version'] or { json2.Any('') }.str() == agent.observation_schema_version
-	assert (m['pid'] or { json2.Any(0) }).int() == os.getpid()
-	assert (m['child_pid'] or { json2.Any(0) }).int() > 0
-	assert !raw.contains('[INFO ')
 }
 
 fn test_help_output_exposes_agent_capabilities() {
@@ -169,26 +234,39 @@ fn test_screenshot_subcommand_routing_and_bounds_validation() {
 	defer {
 		os.rm(out_png) or {}
 	}
-	assert (run_screenshot_subcommand(['--output=${out_png}', '--settle-ms=15', '-e', '/bin/sh',
-		'-c', 'echo SUB_SHOT_OK'], 0.015) or { panic(err) }) == 0
-	bytes := os.read_bytes(out_png) or { panic(err) }
-	assert bytes.len > 100 && bytes[0] == 0x89 && bytes[1] == `P` && bytes[2] == `N`
-		&& bytes[3] == `G`
+	shell_exe := $if windows { 'cmd.exe' } $else { '/bin/sh' }
+	shell_flag := $if windows { '/c' } $else { '-c' }
+	$if (linux || windows) && !renderer_metal ? {
+		assert (run_screenshot_subcommand(['--output=${out_png}', '--settle-ms=15', '-e', shell_exe,
+			shell_flag, 'echo SUB_SHOT_OK'], 0.015) or { panic(err) }) == 0
+		bytes := os.read_bytes(out_png) or { panic(err) }
+		assert bytes.len > 100 && bytes[0] == 0x89 && bytes[1] == `P` && bytes[2] == `N`
+			&& bytes[3] == `G`
+	} $else {
+		mut got_sub_err := false
+		if _ := run_screenshot_subcommand(['--output=${out_png}', '--settle-ms=15', '-e', shell_exe,
+			shell_flag, 'echo SUB_SHOT_OK'], 0.015) {
+			assert false, 'expected standalone screenshot subcommand unsupported error on macOS/Metal'
+		} else {
+			got_sub_err = err.msg().contains('only available on Linux/Windows')
+		}
+		assert got_sub_err
+	}
 
 	// Bounded numeric flags reject negative, zero, non-numeric, and oversized values.
-	if _ := run_screen_command(['--max-bytes=0', '-e', '/bin/sh', '-c', 'echo x']) {
+	if _ := run_screen_command(['--max-bytes=0', '-e', shell_exe, shell_flag, 'echo x']) {
 		assert false, '--max-bytes=0 must fail'
 	}
-	if _ := run_screen_command(['--max-bytes=-5', '-e', '/bin/sh', '-c', 'echo x']) {
+	if _ := run_screen_command(['--max-bytes=-5', '-e', shell_exe, shell_flag, 'echo x']) {
 		assert false, '--max-bytes=-5 must fail'
 	}
-	if _ := run_screen_command(['--max-bytes=99999999', '-e', '/bin/sh', '-c', 'echo x']) {
+	if _ := run_screen_command(['--max-bytes=99999999', '-e', shell_exe, shell_flag, 'echo x']) {
 		assert false, 'oversized --max-bytes must fail'
 	}
-	if _ := run_screen_command(['--limit=0', '-e', '/bin/sh', '-c', 'echo x']) {
+	if _ := run_screen_command(['--limit=0', '-e', shell_exe, shell_flag, 'echo x']) {
 		assert false, '--limit=0 must fail'
 	}
-	if _ := run_screen_command(['--limit=abc', '-e', '/bin/sh', '-c', 'echo x']) {
+	if _ := run_screen_command(['--limit=abc', '-e', shell_exe, shell_flag, 'echo x']) {
 		assert false, 'non-numeric --limit must fail'
 	}
 	if _ := run_session_command(['events', '--max=0']) {
@@ -203,6 +281,7 @@ fn test_screenshot_subcommand_routing_and_bounds_validation() {
 	}
 
 	// Valid --limit and --max-bytes work cleanly.
-	assert (run_screen_command(['--text', '--limit=2', '--max-bytes=128', '-e', '/bin/sh', '-c',
-		'printf "a\\nb\\nc\\n"']) or { panic(err) }) == 0
+	lines_cmd := $if windows { 'echo a& echo b& echo c' } $else { 'printf "a\\nb\\nc\\n"' }
+	assert (run_screen_command(['--text', '--limit=2', '--max-bytes=128', '-e', shell_exe, shell_flag,
+		lines_cmd]) or { panic(err) }) == 0
 }
