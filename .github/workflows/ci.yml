@@ -5,11 +5,6 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
-    inputs:
-      v_ref:
-        description: V commit or branch to build instead of the pinned one
-        type: string
-        default: ''
   workflow_call:
     secrets:
       MACOS_CERTIFICATE_BASE64:
@@ -36,7 +31,6 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ inputs.release_tag }}
-  WITTY_V_REF: ${{ inputs.v_ref }}
   V_C_ERROR_BUG_REPORT_DISABLED: '1'
   V_MACOS_V3_NO_FALLBACK: '1'
   WITTY_BUILD_VERBOSE: '1'
@@ -250,6 +244,13 @@ jobs:
               -e /bin/sh -c 'printf "%s\n" "Witty release smoke test"; exec /bin/sleep 10'
             sips -g format "$smoke_dir/terminal.png" | grep -E '^  format: png$'
           fi
+      - name: Save compiler revisions for the release SBOM
+        if: inputs.release_tag != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: v-toolchain-macos-arm64
+          path: ${{ runner.temp }}/v-toolchain.txt
+          if-no-files-found: error
       - name: Package release
         if: inputs.release_tag != ''
         run: tar -czf "$RUNNER_TEMP/witty-macos-arm64.tar.gz" -C "$RUNNER_TEMP" witty
@@ -324,8 +325,9 @@ jobs:
           test -f "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
           "$exe" --version | tee "$RUNNER_TEMP/witty-version"
           grep -E 'app runtime +: ui$' "$RUNNER_TEMP/witty-version"
-          if ldd "$exe" | grep -q 'not found'; then
-            ldd "$exe"
+          ldd_exe=$(ldd "$exe")
+          if grep -q 'not found' <<< "$ldd_exe"; then
+            printf '%s\n' "$ldd_exe"
             exit 1
           fi
           ldd_vt=$(ldd -r "$vt_lib" 2>&1)
@@ -435,6 +437,13 @@ jobs:
           name: linux-${{ matrix.arch }}-screenshot-diagnostics
           path: ${{ runner.temp }}/linux-screenshot-smoke
           if-no-files-found: ignore
+      - name: Save compiler revisions for the release SBOM
+        if: inputs.release_tag != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: v-toolchain-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/v-toolchain.txt
+          if-no-files-found: error
       - name: Package release
         if: inputs.release_tag != ''
         env:
@@ -588,6 +597,13 @@ jobs:
             done
           fi
           test -z "$(find "$RUNNER_TEMP/witty" -iname '*ghostty*' -print -quit)"
+      - name: Save compiler revisions for the release SBOM
+        if: inputs.release_tag != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: v-toolchain-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/v-toolchain.txt
+          if-no-files-found: error
       - name: Package release
         if: inputs.release_tag != ''
         shell: pwsh
@@ -622,7 +638,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      WITTY_FASTC_REF: none
+      WITTY_BUILD_FASTC: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

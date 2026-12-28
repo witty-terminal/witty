@@ -2038,7 +2038,8 @@ pub mut:
 	// The search state for the surface. When none, no search is active.
 	search ?&SurfaceSearch
 
-	command_timer  ?u64
+	command_timer      ?u64
+	queue_render_count u64
 	last_bell_time ?u64
 
 	pressed_key          ?KeyEvent
@@ -3127,6 +3128,7 @@ pub fn (mut self Surface) set_font_size(size DesiredSize) ! {
 // isn't guaranteed to happen immediately but it will happen as soon as
 // practical.
 fn (mut self Surface) queue_render() ! {
+	self.queue_render_count++
 	self.renderer_thread.wakeup.notify()!
 }
 
@@ -3335,6 +3337,7 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 				self.renderer_state.mutex.unlock()
 			}
 		} else if !self.mouse.mods.shift() {
+			had_over_link := self.mouse.over_link
 			self.rt_app.perform_action(
 				apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
 				.mouse_shape,
@@ -3345,7 +3348,9 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 				.mouse_over_link,
 				apprt.ActionValue(apprt.MouseOverLink{}),
 			)!
-			self.queue_render()!
+			if had_over_link {
+				self.queue_render()!
+			}
 		}
 	}
 
@@ -3399,24 +3404,34 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 		return .ignored
 	}
 
-	// For non-modifier keys: clear selection and scroll to bottom
+	// For non-modifier keys: clear selection and scroll to bottom only when
+	// needed, avoiding drawing a stale pre-echo frame before the PTY reply.
 	if !event.key.modifier() {
 		self.renderer_state.mutex.lock()
+		mut needs_render := false
 		if self.config.selection_clear_on_typing || event.key == .escape {
-			self.set_selection(none) or {
-				self.renderer_state.mutex.unlock()
-				return err
+			if self.renderer_state.terminal_.screens.active.selection != none {
+				self.set_selection(none) or {
+					self.renderer_state.mutex.unlock()
+					return err
+				}
+				needs_render = true
 			}
 		}
 		if self.config.scroll_to_bottom_keystroke {
-			self.renderer_state.terminal_.scroll_viewport(terminal.scroll_viewport_bottom) or {
+			if !self.renderer_state.terminal_.screens.active.viewport_is_bottom() {
+				self.renderer_state.terminal_.scroll_viewport(terminal.scroll_viewport_bottom) or {
+					self.renderer_state.mutex.unlock()
+					return err
+				}
+				needs_render = true
+			}
+		}
+		if needs_render {
+			self.queue_render() or {
 				self.renderer_state.mutex.unlock()
 				return err
 			}
-		}
-		self.queue_render() or {
-			self.renderer_state.mutex.unlock()
-			return err
 		}
 		self.renderer_state.mutex.unlock()
 	}
@@ -5471,6 +5486,9 @@ fn (mut self Surface) report_initial_window_size(size apprt.InitialSize) ! {
 }
 
 fn (mut self Surface) scroll_to_bottom() ! {
+	if self.renderer_state.terminal_.screens.active.viewport_is_bottom() {
+		return
+	}
 	self.renderer_state.terminal_.scroll_viewport(terminal.scroll_viewport_bottom)!
 	self.queue_render()!
 }
@@ -6049,6 +6067,11 @@ fn (mut self Surface) encode_key_opts() input.Options {
 	}
 	t := self.renderer_state.terminal_
 	mut opts := input.Options.from_terminal(t)
+	$for enum_val in terminal.Mode.values {
+		$if enum_val.name == 'win32_input_mode' {
+			opts.win32_input_mode = t.modes.get(terminal.Mode(enum_val.value))
+		}
+	}
 	$if macos {
 		opts.macos_option_as_alt = self.config.macos_option_as_alt or {
 			if !self.mouse.mods.alt() {

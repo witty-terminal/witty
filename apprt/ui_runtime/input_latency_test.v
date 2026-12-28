@@ -388,3 +388,19 @@ fn test_dispatch_window_event_search_before_first_layout() ! {
 		assert h.pop_written_bytes() == none
 	}
 }
+
+fn test_dispatch_window_event_avoids_stale_pre_echo_renders() ! {
+	$if !vinix ? {
+		mut h := new_input_latency_harness()!
+		defer {
+			h.close()
+		}
+		before := h.surf.queue_render_count
+		down_x := gg.Event{ typ: .key_down, key_code: .x }
+		char_x := gg.Event{ typ: .char, char_code: u32(`x`) }
+		assert dispatch_window_event(&down_x)
+		assert dispatch_window_event(&char_x)
+		assert (h.pop_written_bytes() or { '' }) == 'x'
+		assert h.surf.queue_render_count == before
+	}
+}

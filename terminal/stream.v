@@ -691,7 +691,7 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 	if offset >= uint(input.len) {
 		return
 	}
-	offset += self.consume_all_escapes(input[offset..])!
+	offset = self.consume_all_escapes(input, offset)!
 
 	// If we're in the ground state then we can use SIMD to process
 	// input until we see an ESC (0x1B), since all other characters
@@ -716,11 +716,13 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 				}
 				mut end := p
 				if p == offset + 8 && p < uint(input.len) {
-					end += uint(simd.scan_ascii_printable_len(input[p..]))
+					end += uint(simd.scan_ascii_printable_len(unsafe { input[p..] }))
 				}
 				run_len := int(end - offset)
-				if has_print_ascii_bytes && run_len >= 8 {
-					self.dispatch_print_ascii_bytes(input[offset..end])!
+				if has_print_ascii_bytes && run_len >= 4 {
+					run := lib_allocator.borrowed_array[u8](unsafe { &input[offset] }, run_len,
+						run_len)
+					self.dispatch_print_ascii_bytes(run)!
 				} else if has_print_run && run_len >= 8 {
 					self.ensure_cp_scratch()
 					for k in 0 .. run_len {
@@ -736,7 +738,7 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 				continue
 			}
 			if b0 == 0x1b {
-				offset += self.consume_all_escapes(input[offset..])!
+				offset = self.consume_all_escapes(input, offset)!
 				continue
 			}
 			if b0 <= 0x0f {
@@ -814,13 +816,13 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 				return
 			}
 			if input[offset] == 0x1B {
-				offset += self.consume_all_escapes(input[offset..])!
+				offset = self.consume_all_escapes(input, offset)!
 			}
 			continue
 		}
 
 		// Process control sequences until we run out.
-		offset += self.consume_all_escapes(input[offset..])!
+		offset = self.consume_all_escapes(input, offset)!
 	}
 }
 
@@ -1339,6 +1341,31 @@ fn (mut self Stream[H]) emit_report_pwd(url string) ! {
 fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, params_sep SepList) ! {
 	has_single := stream_has_set_attribute[H]()
 	has_batch_hook := stream_has_set_attributes[H]()
+	if param_count == 5 && params[1] == 2 && params_sep.bits == 0
+		&& (params[0] == 38 || params[0] == 48) {
+		rgb := RGB{
+			r: u8(params[2])
+			g: u8(params[3])
+			b: u8(params[4])
+		}
+		attr := if params[0] == 38 {
+			SgrAttribute(SgrDirectColorFg{
+				rgb: rgb
+			})
+		} else {
+			SgrAttribute(SgrDirectColorBg{
+				rgb: rgb
+			})
+		}
+		if has_batch_hook && !has_single {
+			self.ensure_sgr_scratch(1)
+			self.sgr_scratch[0] = attr
+			self.emit_sgr_batch(self.sgr_scratch[..1])!
+		} else {
+			self.emit_sgr_attr(attr)!
+		}
+		return
+	}
 	if param_count == 0 {
 		if has_batch_hook && !has_single {
 			self.ensure_sgr_scratch(1)
@@ -1742,16 +1769,32 @@ fn (mut self Stream[H]) dispatch_fast_csi_no_inter(final_byte u8, p_idx int) !bo
 }
 
 // Parses back-to-back escape sequences until none are left.
-// Returns the number of bytes consumed from the provided input.
+// Returns the offset immediately after the last escape sequence.
 //
-// Expects input to start with 0x1B, use consume_until_ground first
+// Expects the remaining input to start with 0x1B, use consume_until_ground first
 // if the stream may be in the middle of an escape sequence.
 @[direct_array_access]
-fn (mut self Stream[H]) consume_all_escapes(input []u8) !uint {
-	mut offset := uint(0)
+fn (mut self Stream[H]) consume_all_escapes(input []u8, start uint) !uint {
+	mut offset := start
 	has_vt_raw := stream_has_vt_raw[H]()
 	for offset < uint(input.len) && input[offset] == 0x1B {
 		if !has_vt_raw && offset + 2 < uint(input.len) && input[offset + 1] == u8(`[`) {
+			// A complete SGR reset is common between adjacent colored spans.
+			// Keep the same parser bookkeeping as the general CSI path.
+			if offset + 3 < uint(input.len) && input[offset + 2] == `0` && input[offset + 3] == `m` {
+				self.parser.clear()
+				self.parser.params[0] = 0
+				self.parser.params_idx = 1
+				if stream_has_set_attributes[H]() && !stream_has_set_attribute[H]() {
+					self.ensure_sgr_scratch(1)
+					self.sgr_scratch[0] = SgrUnset{}
+					self.emit_sgr_batch(self.sgr_scratch[..1])!
+				} else {
+					self.emit_sgr_attr(SgrUnset{})!
+				}
+				offset += 4
+				continue
+			}
 			mut p := offset + 2
 			mut inter_len := 0
 			mut inter0 := u8(0)

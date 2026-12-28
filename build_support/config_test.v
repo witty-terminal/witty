@@ -155,7 +155,7 @@ fn test_fastc_noalloc_backend_selection() ! {
 	}
 	driver := Driver{cfg: cfg}
 
-	// Unpatched abb0ed032a rejection string falls back to C backend.
+	// Older FastC parser rejection falls back to C backend.
 	os.write_file(fn_file, "module fastc\nfn foo() { return g.unsupported('fastc parser does not support @[noalloc]') }\n")!
 	assert !fastc_supports_noalloc(fake_v)
 	assert driver.app_backend() == 'c'

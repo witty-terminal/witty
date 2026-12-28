@@ -1549,17 +1549,26 @@ pub struct ShaperCache {
 mut:
 	entries     datastruct.U64CacheTable[[]ShapeCell]
 	recent_runs [512]u64
+	// The renderer owns this cache and resets it on grid or feature changes.
+	ascii_indices []CodepointValue
+	run_bytes     []u8
+	glyphs        []GlyphL1Entry
 }
 
 pub fn ShaperCache.init() ShaperCache {
 	return ShaperCache{
 		// Keep up to 256 reusable runs per renderer.
 		entries: datastruct.U64CacheTable.init_with_buckets[[]ShapeCell](32)
+		ascii_indices: []CodepointValue{len: 4 * 128}
+		glyphs:        []GlyphL1Entry{len: glyph_l1_size}
 	}
 }
 
 pub fn (mut c ShaperCache) deinit() {
 	c.entries.clear()
+	c.ascii_indices = []
+	c.glyphs = []
+	c.run_bytes = []
 	c.recent_runs = [512]u64{}
 }
 
@@ -1663,6 +1672,7 @@ pub struct RunIterator {
 mut:
 	// Runs in the same row reuse the byte buffer for their shaping cache key.
 	hasher SourceHash
+	ascii_indices []CodepointValue
 pub mut:
 	shaper_ptr  voidptr = unsafe { nil }
 	opts        RunOptions
@@ -1670,6 +1680,19 @@ pub mut:
 	prepare_fn  fn (voidptr)                 = unsafe { nil }
 	add_fn      fn (voidptr, u32, u32) !void = unsafe { nil }
 	finalize_fn fn (voidptr)                 = unsafe { nil }
+}
+
+// Each renderer consumes one run at a time. Reuse the key buffer across
+// rows, allowing exceptionally long grapheme sequences to grow it privately.
+pub fn (mut it RunIterator) use_cache(mut cache ShaperCache) {
+	needed := it.opts.render_cells.len * 8 + 11
+	if cache.run_bytes.cap < needed {
+		cache.run_bytes = []u8{cap: needed}
+	}
+	// A V slice discards its capacity on clear(). Borrow the empty array
+	// header directly. Only the iterator changes its local length.
+	it.hasher.data = unsafe { cache.run_bytes }
+	it.ascii_indices = unsafe { cache.ascii_indices[..] }
 }
 
 // RunIteratorHooks lets each shaping backend receive the run's codepoints
@@ -1745,8 +1768,10 @@ fn (mut it RunIterator) prepare() {
 }
 
 fn (mut it RunIterator) add_codepoint(cp u32, cluster u32) ! {
-	it.hasher.put_u32(cp)
-	it.hasher.put_u32(cluster)
+	// One append per codepoint, in the same little-endian order as two put_u32s.
+	pair := [u8(cp), u8(cp >> 8), u8(cp >> 16), u8(cp >> 24), u8(cluster), u8(cluster >> 8),
+		u8(cluster >> 16), u8(cluster >> 24)]!
+	unsafe { it.hasher.data.push_many(&pair[0], 8) }
 	if it.add_fn != unsafe { nil } {
 		it.add_fn(it.shaper_ptr, cp, cluster)!
 	} else {
@@ -1883,7 +1908,20 @@ fn (mut it RunIterator) next_render_cells() !TextRunValue {
 			}
 		}
 		mut resolved_cp := cell.raw.codepoint()
-		mut index_value := index_for_render_cell(it.opts.grid, cell, font_style, presentation)!
+		mut index_value := CodepointValue{}
+		if it.ascii_indices.len > 0 && cell.raw.content_tag == .codepoint
+			&& resolved_cp >= 0x20 && resolved_cp <= 0x7e {
+			// Font selection is stable within a grid. Keep ASCII hits local
+			// to the shaper instead of locking the shared grid for each cell.
+			slot := int(font_style) * 128 + int(resolved_cp)
+			index_value = it.ascii_indices[slot]
+			if !index_value.has_value {
+				index_value = index_for_render_cell(it.opts.grid, cell, font_style, presentation)!
+				it.ascii_indices[slot] = index_value
+			}
+		} else {
+			index_value = index_for_render_cell(it.opts.grid, cell, font_style, presentation)!
+		}
 		if !index_value.has_value {
 			mut grid := unsafe { it.opts.grid }
 			index_value = grid.get_index(0xfffd, font_style, presentation)!

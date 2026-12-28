@@ -46,6 +46,7 @@ mut:
 	scrollbar_drag_pane   int
 	scrollbar_drag_offset f64
 	software_fallback     bool
+	server_mode           bool
 	ipc_server            IpcServerState
 }
 
@@ -85,9 +86,24 @@ fn check_display_available() ! {
 }
 
 pub fn run(mut terminal core.App, path string, delay f64) ! {
+	run_with_server_mode(mut terminal, path, delay, false, '')!
+}
+
+// run_server starts Witty as a shared-process daemon sharing config, font
+// discovery/grids, and the UI display connection across client tabs opened via
+// `witty +new-window` / `witty client`.
+pub fn run_server(mut terminal core.App, class_override string) ! {
+	run_with_server_mode(mut terminal, '', 0, true, class_override)!
+}
+
+fn run_with_server_mode(mut terminal core.App, path string, delay f64, server_mode bool, class_override string) ! {
 	check_display_available()!
 	internal_os.init_global_domain() or { log.warn('i18n initialization failed: ${err}') }
-	mut config := configpkg.Config.load_argv(internal_os.process_args()) or { config_load_failure(err) }
+	raw_args := if server_mode { strip_server_cli_flags(internal_os.process_args()) } else { internal_os.process_args() }
+	mut config := configpkg.Config.load_argv(raw_args) or { config_load_failure(err) }
+	if class_override.len > 0 {
+		config.class = class_override
+	}
 	if path != '' {
 		config.wait_after_command = true
 		config.window_show_tab_bar = .never
@@ -97,6 +113,7 @@ pub fn run(mut terminal core.App, path string, delay f64) ! {
 		runtime:          &apprt.RuntimeApp{ config: config, action_fn: dispatch_action, wakeup_fn: wakeup }
 		screenshot:       path
 		screenshot_delay: delay
+		server_mode:      server_mode
 	}
 	app.runtime.user_data = app
 	g_app = app
@@ -235,6 +252,12 @@ fn build_screen() ui.Element {
 fn (mut app App) drain_ipc_actions() {
 	actions := app.ipc_server.drain_actions()
 	for action in actions {
+		if app.server_mode {
+			app.open_ipc_tab(action.new_window.arguments) or {
+				log.warn('failed to open shared-process IPC tab: ${err}')
+			}
+			continue
+		}
 		app.new_window_with_args(action.new_window.arguments) or {
 			log.warn('failed to handle IPC new_window: ${err}')
 		}

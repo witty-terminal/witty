@@ -258,7 +258,11 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 				if target.compute != unsafe { nil } && C.witty_window_compute_can_write(target.texture)
 					&& self.images.kitty_placements.len == 0 && self.images.overlay_placements.len == 0 {
 					window_request = target.compute
-					if C.witty_window_raster_cpu_writable(target.texture) {
+					// Keep the low-memory raster path for small windows. For
+					// large drawables, avoid blending and uploading every pixel
+					// on the CPU when the Metal compute pipeline is available.
+					if (u64(surface_width) * surface_height < 2_000_000 || frame_state.window_compute.failed)
+						&& C.witty_window_raster_cpu_writable(target.texture) {
 						window_request.result = self.draw_window_raster(mut frame_state.window_raster,
 							&gpu_uniforms, window_request)
 						if window_request.result != .drawn { return }

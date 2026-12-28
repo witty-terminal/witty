@@ -28,6 +28,8 @@ pub mut:
 	modify_other_keys_state_2 bool
 	// Kitty keyboard protocol flags.
 	kitty_flags KittyFlags
+	// Windows Terminal / ConPTY win32-input-mode (CSI ?9001h).
+	win32_input_mode bool
 	// Determines whether the "option" key on macOS is treated
 	// as "alt" or not. See the Ghostty `macos_option-as-alt` config
 	// docs for a more detailed description of why this is needed.
@@ -37,6 +39,12 @@ pub mut:
 // from_terminal initializes all encoding options available from terminal
 // state. macos_option_as_alt remains false because it depends on app config.
 pub fn Options.from_terminal(t &terminal.Terminal) Options {
+	mut win32_input_mode := false
+	$for enum_val in terminal.Mode.values {
+		$if enum_val.name == 'win32_input_mode' {
+			win32_input_mode = t.modes.get(terminal.Mode(enum_val.value))
+		}
+	}
 	return Options{
 		alt_esc_prefix:             t.modes.get(.alt_esc_prefix)
 		cursor_key_application:     t.modes.get(.cursor_keys)
@@ -44,6 +52,7 @@ pub fn Options.from_terminal(t &terminal.Terminal) Options {
 		ignore_keypad_with_numlock: t.modes.get(.ignore_keypad_with_numlock)
 		modify_other_keys_state_2:  t.flags.modify_other_keys_2()
 		kitty_flags:                t.screens.active.kitty_keyboard.current()
+		win32_input_mode:           win32_input_mode
 		macos_option_as_alt:        .false_
 	}
 }
@@ -65,6 +74,9 @@ pub fn encode(event KeyEvent, opts Options) string {
 pub fn encode_writer(mut writer io.Writer, event KeyEvent, opts Options) ! {
 	if opts.kitty_flags.int() != 0 {
 		return kitty_encode_writer(mut writer, event, opts)
+	}
+	if opts.win32_input_mode {
+		return win32_encode_writer(mut writer, event, opts)
 	}
 	return legacy_encode_writer(mut writer, event, opts)
 }

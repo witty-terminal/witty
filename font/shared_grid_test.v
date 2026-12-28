@@ -82,6 +82,22 @@ fn test_graph_runs_reuse_hash_storage_without_mixing_styles() ! {
 	assert first.hash == last.hash
 	assert first.hash != label.hash
 	assert (it.next()!).get() == none
+
+	mut cache := ShaperCache.init()
+	defer { cache.deinit() }
+	for _ in 0 .. 2 {
+		mut cached := shaper.run_iterator(RunOptions{ grid: &grid, render_cells: cells })
+		cached.use_cache(mut cache)
+		for expected in [first, label, last] {
+			actual := (cached.next()!).get() or { return error('missing cached run') }
+			assert cached.hasher.data.data == cache.run_bytes.data
+			assert actual.hash == expected.hash
+			assert actual.offset == expected.offset
+			assert actual.font_index == expected.font_index
+		}
+		assert (cached.next()!).get() == none
+	}
+	assert cache.ascii_indices[int(Style.regular) * 128 + int(`m`)].has_value
 }
 
 fn test_shared_grid_render_glyph_cache() {
@@ -95,6 +111,11 @@ fn test_shared_grid_render_glyph_cache() {
 	count := grid.glyphs.len
 	second := grid.render_glyph(value.index, glyph_index, opts) or { panic(err) }
 	assert first == second
+	mut cache := ShaperCache.init()
+	defer { cache.deinit() }
+	for _ in 0 .. 2 {
+		assert cache.render_glyph(mut grid, value.index, glyph_index, opts)! == first
+	}
 	assert grid.glyphs.len == count
 }
 
