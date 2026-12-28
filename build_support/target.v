@@ -6,6 +6,17 @@ fn (cfg Config) target_tool(name string, fallback string) string {
 	if cfg.target.os == 'vinix' {
 		if tool := os.getenv_opt('WITTY_VINIX_' + name) { return tool }
 	}
+	if name == 'CC' && cfg.cc.len > 0 && cfg.target.os != 'vinix' {
+		return cfg.cc
+	}
+	if name == 'CXX' && cfg.cc.len > 0 && cfg.target.os != 'vinix' {
+		if cxx_env := os.getenv_opt('CXX') {
+			if compiler_family(cxx_env) == compiler_family(cfg.cc) {
+				return cxx_env
+			}
+		}
+		return matching_cxx_compiler(cfg.cc)
+	}
 	return os.getenv_opt(name) or { fallback }
 }
 
@@ -13,30 +24,33 @@ fn (cfg Config) target_tool(name string, fallback string) string {
 // the artifact, rather than accidentally compiling dependencies for the host.
 pub fn (cfg Config) native_arguments() []string {
 	mut args := []string{}
-	arch := if cfg.target.arch == 'aarch64' { 'arm64' } else { cfg.target.arch }
-	if cfg.target.darwin() {
-		platform := if cfg.target.os == 'macos' { 'macosx' } else { 'ios' }
-		args << ['-target', '${arch}-apple-${platform}${cfg.target.minimum}${if cfg.target.abi == 'simulator' {
-			'-simulator'
-		} else {
-			''
-		}}']
-	} else if cfg.target.os in ['linux', 'vinix'] {
-		args << ['-target', '${cfg.target.arch}-unknown-linux-${if cfg.target.abi == '' {
-			'gnu'
-		} else {
-			cfg.target.abi
-		}}']
-	} else if cfg.target.os == 'windows' {
-		args << ['-target', '${cfg.target.arch}-w64-windows-${if cfg.target.abi == '' {
-			'gnu'
-		} else {
-			cfg.target.abi
-		}}']
-	} else if cfg.target.os == 'freebsd' {
-		args << ['-target', '${cfg.target.arch}-unknown-freebsd']
-	} else if cfg.target.wasm() {
-		args << ['-target', '${cfg.target.arch}-unknown-${cfg.target.os}']
+	cc := cfg.target_tool('CC', 'clang')
+	if compiler_family(cc) != 'gcc' {
+		arch := if cfg.target.arch == 'aarch64' { 'arm64' } else { cfg.target.arch }
+		if cfg.target.darwin() {
+			platform := if cfg.target.os == 'macos' { 'macosx' } else { 'ios' }
+			args << ['-target', '${arch}-apple-${platform}${cfg.target.minimum}${if cfg.target.abi == 'simulator' {
+				'-simulator'
+			} else {
+				''
+			}}']
+		} else if cfg.target.os in ['linux', 'vinix'] {
+			args << ['-target', '${cfg.target.arch}-unknown-linux-${if cfg.target.abi == '' {
+				'gnu'
+			} else {
+				cfg.target.abi
+			}}']
+		} else if cfg.target.os == 'windows' {
+			args << ['-target', '${cfg.target.arch}-w64-windows-${if cfg.target.abi == '' {
+				'gnu'
+			} else {
+				cfg.target.abi
+			}}']
+		} else if cfg.target.os == 'freebsd' {
+			args << ['-target', '${cfg.target.arch}-unknown-freebsd']
+		} else if cfg.target.wasm() {
+			args << ['-target', '${cfg.target.arch}-unknown-${cfg.target.os}']
+		}
 	}
 	args << match cfg.mode {
 		.debug { ['-O0', '-g'] }

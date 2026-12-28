@@ -93,7 +93,7 @@ pub fn (d Driver) build_native_dependencies(vt_only bool) !NativeDeps {
 		arguments: native_arguments
 	}
 	cxx := NativeCompileOptions{
-		compiler:  d.cfg.target_tool('CXX', 'clang++')
+		compiler:  d.cfg.target_tool('CXX', matching_cxx_compiler(cc_tool))
 		arguments: native_arguments
 	}
 	mut deps := NativeDeps{}
@@ -348,11 +348,15 @@ pub fn (d Driver) build_simd(options NativeCompileOptions) ![]string {
 		hwy << ['-std=c++17', '-Wno-builtin-macro-redefined', '-D__DATE__="redacted"',
 			'-D__TIMESTAMP__="redacted"', '-D__TIME__="redacted"', '-fmerge-all-constants', '-Wall',
 			'-Wextra', '-Wconversion', '-Wsign-conversion', '-Wvla', '-Wnon-virtual-dtor',
-			'-Wfloat-overflow-conversion', '-Wfloat-zero-conversion', '-Wfor-loop-analysis',
-			'-Wgnu-redeclared-enum', '-Winfinite-recursion', '-Wself-assign', '-Wstring-conversion',
-			'-Wtautological-overlap-compare', '-Wthread-safety-analysis', '-Wundefined-func-template',
-			'-fno-cxx-exceptions', '-fno-slp-vectorize', '-fno-vectorize', '-fno-sanitize=undefined',
-			'-fno-sanitize-trap=undefined']
+			'-fno-sanitize=undefined', '-fno-sanitize-trap=undefined']
+		if compiler_family(options.compiler) == 'gcc' {
+			hwy << ['-fno-tree-slp-vectorize', '-fno-tree-vectorize']
+		} else {
+			hwy << ['-Wfloat-overflow-conversion', '-Wfloat-zero-conversion', '-Wfor-loop-analysis',
+				'-Wgnu-redeclared-enum', '-Winfinite-recursion', '-Wself-assign', '-Wstring-conversion',
+				'-Wtautological-overlap-compare', '-Wthread-safety-analysis', '-Wundefined-func-template',
+				'-fno-cxx-exceptions', '-fno-slp-vectorize', '-fno-vectorize']
+		}
 		if d.cfg.target.os == 'freebsd' || d.cfg.target.abi == 'musl' { hwy << '-fPIC' }
 		if d.cfg.target.os != 'windows' { hwy << ['-fmath-errno', '-fno-exceptions'] }
 		result << d.compile_native('highway', root, ['highway_bridge.cpp', 'abort.cpp',

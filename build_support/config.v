@@ -75,6 +75,7 @@ pub mut:
 	root string
 	prefix string
 	compiler string
+	cc string
 	target Target
 	mode Mode
 	xcframework_target string = 'universal'
@@ -159,7 +160,7 @@ pub fn init_config(root string, args []string) !Config {
 		steps << arg
 	}
 	for key, _ in options {
-		if key !in ['optimize', 'target', 'xcframework-target', 'font-backend', 'app-runtime', 'renderer',
+		if key !in ['optimize', 'target', 'cc', 'xcframework-target', 'font-backend', 'app-runtime', 'renderer',
 			'flatpak', 'snap', 'sentry', 'simd', 'i18n', 'wayland', 'version-string',
 			'patch-rpath', 'pie', 'strip', 'lto', 'pgo', 'pgo-profile', 'emit-exe', 'emit-test-exe',
 			'emit-unicode-table-gen', 'emit-bench', 'emit-helpgen', 'emit-docs', 'emit-terminfo',
@@ -269,16 +270,26 @@ pub fn init_config(root string, args []string) !Config {
 		'use' { PgoMode.use }
 		else { return error('invalid pgo=${pgo_opt} (expected false, generate, or use)') }
 	}
+	cc_opt := options['cc'] or { os.getenv_opt('CC') or { '' } }
+	effective_cc := if cc_opt.len > 0 {
+		cc_opt
+	} else if 'pgo' in steps {
+		os.getenv_opt('WITTY_PGO_CC') or { 'clang' }
+	} else {
+		'clang'
+	}
 	if 'pgo-profile' in options && options['pgo-profile'].len == 0 && pgo != .none {
 		return error('pgo-profile must not be empty when -Dpgo=${pgo_opt}')
 	}
 	raw_pgo_profile := options['pgo-profile'] or { '' }
 	pgo_profile := if raw_pgo_profile.len > 0 {
 		os.abs_path(raw_pgo_profile)
+	} else if pgo != .none && compiler_family(effective_cc) == 'gcc' {
+		os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'gcc', 'gcda')
 	} else if pgo == .generate {
-		os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'raw')
+		os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'clang', 'raw')
 	} else if pgo == .use {
-		os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'witty.profdata')
+		os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'clang', 'witty.profdata')
 	} else {
 		''
 	}
@@ -286,7 +297,7 @@ pub fn init_config(root string, args []string) !Config {
 		return error('LTO and PGO options are not supported for ${target.os}')
 	}
 	return Config{
-		root: os.abs_path(root), prefix: prefix, compiler: compiler, target: target, mode: mode,
+		root: os.abs_path(root), prefix: prefix, compiler: compiler, cc: cc_opt, target: target, mode: mode,
 		xcframework_target: xc_target, app_runtime: runtime, renderer: renderer, font_backend: font_backend,
 		sentry: option_bool(options, 'sentry', false)!, simd: option_bool(options, 'simd', !target.wasm())!,
 		i18n: option_bool(options, 'i18n', target.darwin() || (target.os in ['linux', 'freebsd'] && target.abi == 'gnu'))!,
@@ -427,6 +438,25 @@ pub fn lto_compile_and_link_flags(lto LtoMode, cc string, os_tag string) !([]str
 	}
 }
 
+pub fn matching_cxx_compiler(cc string) string {
+	if cc.len == 0 {
+		return 'clang++'
+	}
+	dir := os.dir(cc)
+	base := os.file_name(cc)
+	mut cxx_base := base
+	if base.contains('clang') && !base.contains('clang++') {
+		cxx_base = base.replace('clang', 'clang++')
+	} else if base.contains('gcc') {
+		cxx_base = base.replace('gcc', 'g++')
+	} else if base == 'cc' {
+		cxx_base = 'c++'
+	} else {
+		return 'clang++'
+	}
+	return if dir != '' && dir != '.' { os.join_path(dir, cxx_base) } else { cxx_base }
+}
+
 pub fn pgo_compile_and_link_flags(pgo PgoMode, profile_path string, cc string, os_tag string) !([]string, []string) {
 	if pgo == .none {
 		return []string{}, []string{}
@@ -437,17 +467,40 @@ pub fn pgo_compile_and_link_flags(pgo PgoMode, profile_path string, cc string, o
 	if os_tag in ['vinix', 'freestanding', 'wasi'] {
 		return error('PGO is unsupported for target OS: ${os_tag}')
 	}
-	if compiler_family(cc) != 'clang' {
-		return error('Clang PGO (-Dpgo=${pgo}) requires Clang (got ${cc})')
-	}
-	return match pgo {
-		.none { []string{}, []string{} }
-		.generate {
-			['-fprofile-generate=' + profile_path], ['-fprofile-generate=' + profile_path]
+	family := compiler_family(cc)
+	if family == 'clang' {
+		return match pgo {
+			.none { []string{}, []string{} }
+			.generate {
+				['-fprofile-generate=' + profile_path], ['-fprofile-generate=' + profile_path]
+			}
+			.use {
+				['-fprofile-use=' + profile_path, '-Wno-profile-instr-unprofiled',
+					'-Wno-profile-instr-out-of-date'], ['-fprofile-use=' + profile_path]
+			}
 		}
-		.use {
-			['-fprofile-use=' + profile_path, '-Wno-profile-instr-unprofiled',
-				'-Wno-profile-instr-out-of-date'], ['-fprofile-use=' + profile_path]
+	}
+	if family == 'gcc' {
+		return match pgo {
+			.none { []string{}, []string{} }
+			.generate {
+				['-fprofile-generate=' + profile_path], ['-fprofile-generate=' + profile_path]
+			}
+			.use {
+				['-fprofile-use=' + profile_path, '-fprofile-correction', '-Wno-missing-profile',
+					'-Wno-coverage-mismatch'], ['-fprofile-use=' + profile_path,
+					'-fprofile-correction']
+			}
 		}
 	}
+	return error('PGO (-Dpgo=${pgo}) requires Clang or GCC (got ${cc})')
+}
+
+pub fn gcc_pgo_dump_flags(pgo PgoMode, profile_path string, cc string, unit_name string) []string {
+	if pgo == .none || profile_path.len == 0 || unit_name.len == 0
+		|| compiler_family(cc) != 'gcc' {
+		return []string{}
+	}
+	dir := profile_path.trim_right('/') + '/'
+	return ['-dumpdir', dir, '-dumpbase', unit_name]
 }

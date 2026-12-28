@@ -75,8 +75,35 @@ pub fn write_pgo_training_corpus(dir string) ![]string {
 	return files
 }
 
-// build_pgo runs a two-pass Clang ThinLTO + PGO build: instrumented training against a
-// deterministic headless VT corpus, llvm-profdata merge, and final optimized install.
+// pgo_default_lto picks the default LTO mode for two-pass PGO builds by compiler family.
+pub fn pgo_default_lto(cc string, requested LtoMode) LtoMode {
+	if requested != .none {
+		return requested
+	}
+	return if compiler_family(cc) == 'gcc' { LtoMode.full } else { LtoMode.thin }
+}
+
+// pgo_paths_for_compiler isolates Clang (.profraw/.profdata) and GCC (.gcda) profile dirs.
+pub fn pgo_paths_for_compiler(pgo_root string, cc string, explicit_profile string) (string, string) {
+	if compiler_family(cc) == 'gcc' {
+		dir := if explicit_profile.len > 0 {
+			explicit_profile
+		} else {
+			os.join_path(pgo_root, 'gcc', 'gcda')
+		}
+		return dir, dir
+	}
+	raw_dir := os.join_path(pgo_root, 'clang', 'raw')
+	profdata := if explicit_profile.len > 0 {
+		explicit_profile
+	} else {
+		os.join_path(pgo_root, 'clang', 'witty.profdata')
+	}
+	return raw_dir, profdata
+}
+
+// build_pgo runs a two-pass LTO + PGO build for Clang or GCC: instrumented training against
+// a deterministic headless VT corpus, profile preparation, and final optimized install.
 pub fn (d Driver) build_pgo() ! {
 	host := host_target()
 	if d.cfg.target.wasm() || d.cfg.target.os == 'vinix' {
@@ -85,38 +112,51 @@ pub fn (d Driver) build_pgo() ! {
 	if d.cfg.target.os != host.os || d.cfg.target.arch != host.arch {
 		return error('two-pass PGO requires a native host target (got ${d.cfg.target.arch}-${d.cfg.target.os})')
 	}
-	cc := d.cfg.target_tool('CC', 'clang')
-	lto := if d.cfg.lto == .none { LtoMode.thin } else { d.cfg.lto }
-	lto_compile_and_link_flags(lto, cc, d.cfg.target.os)!
-	pgo_compile_and_link_flags(.generate, '/tmp', cc, d.cfg.target.os)!
-	llvm_profdata := find_llvm_profdata(cc)!
+	mut effective_cfg := d.cfg
+	if effective_cfg.cc.len == 0 {
+		if pgo_cc := os.getenv_opt('WITTY_PGO_CC') {
+			if pgo_cc.len > 0 {
+				effective_cfg = Config{
+					...effective_cfg
+					cc: pgo_cc
+				}
+			}
+		}
+	}
+	cc := effective_cfg.target_tool('CC', 'clang')
+	family := compiler_family(cc)
+	if family !in ['clang', 'gcc'] {
+		return error('two-pass PGO requires Clang or GCC (got ${cc})')
+	}
+	lto := pgo_default_lto(cc, effective_cfg.lto)
+	lto_compile_and_link_flags(lto, cc, effective_cfg.target.os)!
+	pgo_compile_and_link_flags(.generate, '/tmp', cc, effective_cfg.target.os)!
+	llvm_profdata := if family == 'clang' { find_llvm_profdata(cc)! } else { '' }
 
-	mode := if d.cfg.mode == .debug { Mode.release_fast } else { d.cfg.mode }
-	strip := if d.cfg.mode == .debug { true } else { d.cfg.strip }
+	mode := if effective_cfg.mode == .debug { Mode.release_fast } else { effective_cfg.mode }
+	strip := if effective_cfg.mode == .debug { true } else { effective_cfg.strip }
 
 	pgo_root := d.cache_path('pgo')
-	raw_dir := os.join_path(pgo_root, 'raw')
-	corpus_dir := os.join_path(pgo_root, 'corpus')
-	stage_prefix := os.join_path(pgo_root, 'stage-prefix')
-	profdata := if d.cfg.pgo_profile.len > 0 {
-		d.cfg.pgo_profile
-	} else {
-		os.join_path(pgo_root, 'witty.profdata')
-	}
+	raw_dir, profdata := pgo_paths_for_compiler(pgo_root, cc, effective_cfg.pgo_profile)
+	compiler_root := os.join_path(pgo_root, family)
+	corpus_dir := os.join_path(compiler_root, 'corpus')
+	stage_prefix := os.join_path(compiler_root, 'stage-prefix')
 
 	if os.exists(raw_dir) { os.rmdir_all(raw_dir)! }
 	if os.exists(corpus_dir) { os.rmdir_all(corpus_dir)! }
 	if os.exists(stage_prefix) { os.rmdir_all(stage_prefix)! }
 	os.mkdir_all(raw_dir)!
 	os.mkdir_all(corpus_dir)!
-	os.mkdir_all(os.dir(profdata))!
+	if family == 'clang' {
+		os.mkdir_all(os.dir(profdata))!
+	}
 
 	corpus_files := write_pgo_training_corpus(corpus_dir)!
 	sample_cfg := os.join_path(corpus_dir, 'sample.conf')
 	os.write_file(sample_cfg, 'font-size = 13\nscrollback-limit = 10000\n')!
 
 	gen_cfg := Config{
-		...d.cfg
+		...effective_cfg
 		prefix:           stage_prefix
 		mode:             mode
 		lto:              lto
@@ -130,37 +170,48 @@ pub fn (d Driver) build_pgo() ! {
 	}
 	(Driver{ cfg: gen_cfg }).install()!
 
-	exe_ext := if d.cfg.target.os == 'windows' { '.exe' } else { '' }
+	exe_ext := if effective_cfg.target.os == 'windows' { '.exe' } else { '' }
 	bench_exe := os.join_path(stage_prefix, 'bin', 'witty-bench' + exe_ext)
-	train_env := {
-		'LLVM_PROFILE_FILE': os.join_path(raw_dir, 'witty-%p-%m.profraw')
+	train_env := if family == 'clang' {
+		{
+			'LLVM_PROFILE_FILE': os.join_path(raw_dir, 'witty-%p-%m.profraw')
+		}
+	} else {
+		map[string]string{}
 	}
 	for corpus_file in corpus_files {
-		checked_process_env(d.cfg.root, [bench_exe, '+terminal-stream', '--data=' + corpus_file],
-			train_env, false)!
+		checked_process_env(effective_cfg.root, [bench_exe, '+terminal-stream',
+			'--data=' + corpus_file], train_env, false)!
 	}
-	checked_process_env(d.cfg.root, [bench_exe, '+screen-clone', '--mode=clone',
+	checked_process_env(effective_cfg.root, [bench_exe, '+screen-clone', '--mode=clone',
 		'--data=' + corpus_files.last()], train_env, false)!
 	if gen_cfg.emit_exe {
 		witty_exe := os.join_path(stage_prefix, 'bin', buildcfg.cli_command + exe_ext)
 		if os.is_file(witty_exe) {
-			checked_process_env(d.cfg.root, [witty_exe, '--help'], train_env, false)!
-			checked_process_env(d.cfg.root, [witty_exe, '+version'], train_env, false)!
-			checked_process_env(d.cfg.root, [witty_exe, '+validate-config',
+			checked_process_env(effective_cfg.root, [witty_exe, '--help'], train_env, false)!
+			checked_process_env(effective_cfg.root, [witty_exe, '+version'], train_env, false)!
+			checked_process_env(effective_cfg.root, [witty_exe, '+validate-config',
 				'--config-file=' + sample_cfg], train_env, false)!
 		}
 	}
 
-	raw_files := os.walk_ext(raw_dir, '.profraw')
-	if raw_files.len == 0 {
-		return error('PGO training produced no .profraw files in ${raw_dir}')
+	if family == 'clang' {
+		raw_files := os.walk_ext(raw_dir, '.profraw', hidden: true)
+		if raw_files.len == 0 {
+			return error('PGO training produced no .profraw files in ${raw_dir}')
+		}
+		mut merge_cmd := [llvm_profdata, 'merge', '-output=' + profdata]
+		merge_cmd << raw_files
+		checked_process(effective_cfg.root, merge_cmd)!
+	} else {
+		gcda_files := os.walk_ext(raw_dir, '.gcda', hidden: true)
+		if gcda_files.len == 0 {
+			return error('PGO training produced no .gcda files in ${raw_dir}')
+		}
 	}
-	mut merge_cmd := [llvm_profdata, 'merge', '-output=' + profdata]
-	merge_cmd << raw_files
-	checked_process(d.cfg.root, merge_cmd)!
 
 	use_cfg := Config{
-		...d.cfg
+		...effective_cfg
 		mode:        mode
 		lto:         lto
 		pgo:         .use
@@ -169,7 +220,9 @@ pub fn (d Driver) build_pgo() ! {
 	}
 	(Driver{ cfg: use_cfg }).install()!
 
-	os.rmdir_all(raw_dir) or {}
+	if family == 'clang' {
+		os.rmdir_all(raw_dir) or {}
+	}
 	os.rmdir_all(corpus_dir) or {}
 	os.rmdir_all(stage_prefix) or {}
 }

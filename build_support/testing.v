@@ -238,6 +238,7 @@ fn (d Driver) test_worker(tests Driver, deps NativeDeps, vt_only bool, valgrind 
 
 fn (d Driver) run_test_file(tests Driver, deps NativeDeps, file string, vt_only bool, valgrind bool, install_only bool) ! {
 	mut args := tests.v_arguments(.exe, deps)!
+	args << tests.gcc_pgo_v_flags('witty-tests')
 	if tests.cfg.target.os == 'macos' {
 		// Test executables link Breakpad too; see macos_bundled_gc_options.
 		args << macos_bundled_gc_options

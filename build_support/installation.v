@@ -8,6 +8,7 @@ pub fn (d Driver) install_benchmarks() ! {
 	for name, folder in {'witty-gen': 'tools/gen', 'witty-bench': 'tools/bench'} {
 		output := d.cache_path('artifacts', name + if d.cfg.target.os == 'windows' { '.exe' } else { '' })
 		mut command := selected.v_arguments(.exe, deps)!
+		command << selected.gcc_pgo_v_flags(name)
 		command << ['-o', output, os.join_path(d.cfg.root, folder)]
 		checked_process(d.cfg.root, command)!
 		if selected.cfg.strip {

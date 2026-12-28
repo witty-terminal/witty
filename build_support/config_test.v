@@ -218,8 +218,36 @@ fn test_lto_and_pgo_options_and_flags() ! {
 
 	gen := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dpgo=generate'])!
 	assert gen.pgo == .generate
-	assert gen.pgo_profile == os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'raw')
+	assert gen.pgo_profile == os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'clang',
+		'raw')
 	assert (Driver{cfg: gen}).app_backend() == 'c'
+
+	clang_use := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dpgo=use'])!
+	assert clang_use.pgo_profile == os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'clang',
+		'witty.profdata')
+
+	gcc_gen := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast',
+		'-Dcc=gcc', '-Dpgo=generate'])!
+	assert gcc_gen.cc == 'gcc'
+	assert gcc_gen.pgo == .generate
+	assert gcc_gen.pgo_profile == os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'gcc',
+		'gcda')
+	assert '-O3' in gcc_gen.native_arguments()
+	assert '-target' !in gcc_gen.native_arguments()
+	assert gcc_gen.target_tool('CC', 'clang') == 'gcc'
+	assert gcc_gen.target_tool('CXX', 'clang++') == 'g++'
+
+	gcc_use := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast',
+		'-Dcc=gcc', '-Dlto=full', '-Dpgo=use'])!
+	assert gcc_use.pgo_profile == gcc_gen.pgo_profile
+	assert '-O3' in gcc_use.native_arguments()
+
+	gcc_small := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseSmall',
+		'-Dcc=gcc', '-Dpgo=use'])!
+	assert '-Os' in gcc_small.native_arguments()
+	gcc_safe := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseSafe',
+		'-Dcc=gcc'])!
+	assert '-O2' in gcc_safe.native_arguments()
 
 	custom_prof := os.join_path(os.abs_path(os.temp_dir()), 'witty-test-custom.profdata')
 	use_cfg := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast',
@@ -253,10 +281,38 @@ fn test_lto_and_pgo_options_and_flags() ! {
 		'-Wno-profile-instr-out-of-date']
 	assert p_use_l == ['-fprofile-use=' + custom_prof]
 
-	if _, _ := pgo_compile_and_link_flags(.generate, '/tmp/pgo-raw', 'gcc', 'linux') {
+	p_gcc_gen_c, p_gcc_gen_l := pgo_compile_and_link_flags(.generate, '/tmp/pgo-gcc', 'gcc',
+		'linux')!
+	assert p_gcc_gen_c == ['-fprofile-generate=/tmp/pgo-gcc']
+	assert p_gcc_gen_l == ['-fprofile-generate=/tmp/pgo-gcc']
+	p_gcc_use_c, p_gcc_use_l := pgo_compile_and_link_flags(.use, '/tmp/pgo-gcc', 'gcc',
+		'linux')!
+	assert p_gcc_use_c == ['-fprofile-use=/tmp/pgo-gcc', '-fprofile-correction',
+		'-Wno-missing-profile', '-Wno-coverage-mismatch']
+	assert p_gcc_use_l == ['-fprofile-use=/tmp/pgo-gcc', '-fprofile-correction']
+
+	assert gcc_pgo_dump_flags(.use, '/tmp/pgo-gcc', 'gcc', 'witty-bench') == ['-dumpdir',
+		'/tmp/pgo-gcc/', '-dumpbase', 'witty-bench']
+	assert gcc_pgo_dump_flags(.use, '/tmp/pgo-gcc', 'clang', 'witty-bench').len == 0
+
+	assert matching_cxx_compiler('gcc') == 'g++'
+	assert matching_cxx_compiler('/usr/bin/x86_64-linux-gnu-gcc-14') == '/usr/bin/x86_64-linux-gnu-g++-14'
+	assert matching_cxx_compiler('clang') == 'clang++'
+
+	assert pgo_default_lto('gcc', .none) == .full
+	assert pgo_default_lto('clang', .none) == .thin
+	assert pgo_default_lto('gcc', .full) == .full
+
+	clang_raw, clang_prof := pgo_paths_for_compiler('/tmp/pgo-root', 'clang', '')
+	gcc_raw, gcc_prof := pgo_paths_for_compiler('/tmp/pgo-root', 'gcc', '')
+	assert clang_raw != gcc_raw
+	assert clang_prof != gcc_prof
+	assert gcc_raw == gcc_prof
+
+	if _, _ := pgo_compile_and_link_flags(.generate, '/tmp/pgo-raw', 'tcc', 'linux') {
 		assert false
 	} else {
-		assert err.msg().contains('Clang')
+		assert err.msg().contains('Clang or GCC')
 	}
 }
 

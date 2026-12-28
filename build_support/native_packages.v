@@ -399,7 +399,12 @@ pub fn (d Driver) build_oniguruma(options NativeCompileOptions) !string {
 	}
 	template := os.read_file(os.join_path(root, 'src', 'config.h.cmake.in'))!
 	write_if_changed(os.join_path(root, 'src', 'config.h'), configure_cmake(template, values))!
-	return d.compile_native('onig', root, native_sources('oniguruma')!, options, ['-I' + os.join_path(root, 'src')])
+	mut onig_flags := ['-I' + os.join_path(root, 'src')]
+	if compiler_family(options.compiler) == 'gcc' {
+		// Oniguruma 6.9.9 declares K&R ANYARGS callbacks incompatible with GCC C23 defaults.
+		onig_flags << ['-std=gnu11', '-Wno-incompatible-pointer-types']
+	}
+	return d.compile_native('onig', root, native_sources('oniguruma')!, options, onig_flags)
 }
 
 // std.Build.Step.ConfigHeader's cmake spelling, used by the source package.

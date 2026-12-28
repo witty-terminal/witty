@@ -87,6 +87,18 @@ pub fn (d Driver) v_arguments(artifact Artifact, deps NativeDeps) ![]string {
 	return d.v_backend_arguments(artifact, deps, 'c')
 }
 
+fn (d Driver) gcc_pgo_v_flags(unit_name string) []string {
+	if d.cfg.target.wasm() {
+		return []string{}
+	}
+	cc := d.cfg.target_tool('CC', 'clang')
+	mut args := []string{}
+	for flag in gcc_pgo_dump_flags(d.cfg.pgo, d.cfg.pgo_profile, cc, unit_name) {
+		args << ['-cflags', compiler_argument(flag)]
+	}
+	return args
+}
+
 fn (d Driver) v_backend_arguments(artifact Artifact, deps NativeDeps, backend string) ![]string {
 	module_path := d.compiler_module_path()!
 	mut args := [d.cfg.compiler, '-path', module_path]
@@ -380,6 +392,7 @@ fn (d Driver) build_vt_overlapped(background bool, while_compiling ...fn () !) !
 	source := d.stage_sources('vt', files)!
 	mut args :=
 		d.v_arguments(if d.cfg.target.wasm() { Artifact.wasm_module } else { Artifact.lib }, deps)!
+	args << d.gcc_pgo_v_flags('libwitty-vt')
 	args << ['-d', 'no_oniguruma', '-d', 'no_i18n', '-d', 'no_sentry']
 	if !d.cfg.target.wasm() { args = args.filter(it != '-shared') }
 	extension := if d.cfg.target.wasm() {
@@ -460,6 +473,7 @@ pub fn (d Driver) build_library(deps NativeDeps, static_ bool) !string {
 	source := d.stage_sources('lib', ['main_c.v', 'embedded_c.v', 'embedded_c_darwin.v', 'config_c.v',
 		'build_config.v'])!
 	mut args := d.v_arguments(.lib, deps)!
+	args << d.gcc_pgo_v_flags('libwitty')
 	args = args.filter(it != '-shared')
 	object := d.artifact_path('libwitty.o')
 	os.mkdir_all(os.dir(object))!
@@ -514,6 +528,9 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 	}
 	backend := d.app_backend()
 	mut args := d.v_backend_arguments(.exe, deps, backend)!
+	if !d.tinycc(backend) {
+		args << d.gcc_pgo_v_flags('witty')
+	}
 	if d.cfg.target.os == 'macos' {
 		args << macos_bundled_gc_options
 		args << ['-ldflags', '-Wl,-dead_strip_dylibs']
