@@ -8,7 +8,7 @@ fn main() {
 	// Build diagnostics stay local; some V versions auto-submit C failures.
 	os.setenv('V_C_ERROR_BUG_REPORT_DISABLED', '1', true)
 	if '--help' in os.args {
-		println('Witty build driver (translated from Ghostty build.zig)\n\nUsage: v run tools/build [step] [-Dname=value] [--prefix path] [-- args]\n\nSteps: install, fastc, run, lib-vt, test, test-lib-vt, run-valgrind, test-valgrind,\n       check-vinix, dist, distcheck, update-translations, resources, docs, locales, webdata, config, version\n\nOptions match src/build/Config.zig; --system and -fsys=NAME control system libraries.')
+		println('Witty build driver (translated from Ghostty build.zig)\n\nUsage: v run tools/build [step] [-Dname=value] [--prefix path] [-- args]\n\nSteps: install, fastc, pgo, run, lib-vt, test, test-lib-vt, run-valgrind, test-valgrind,\n       check-vinix, dist, distcheck, update-translations, resources, docs, locales, webdata, config, version\n\nOptions match src/build/Config.zig; --system and -fsys=NAME control system libraries.')
 		return
 	}
 	root := os.real_path(os.join_path(os.dir(@FILE), '..', '..'))
@@ -31,6 +31,7 @@ fn main() {
 				println(driver.build_executable(deps) or { eprintln(err); exit(1) })
 			}
 			'install' { driver.install() or { eprintln(err); exit(1) } }
+			'pgo' { driver.build_pgo() or { eprintln(err); exit(1) } }
 			'check-vinix' { driver.check_vinix() or { eprintln(err); exit(1) } }
 			'run' { driver.run_executable(false) or { eprintln(err); exit(1) } }
 			'run-valgrind' { driver.run_executable(true) or { eprintln(err); exit(1) } }
