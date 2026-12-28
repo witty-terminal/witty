@@ -201,7 +201,7 @@ fn test_has_codepoint_emoji_default_graphical() {
 	mut c := Collection.init()
 	defer { c.deinit() }
 	c.load_options = collection_test_options(lib, 12)
-	idx := collection_test_add(mut c, embedded_emoji, .regular, .none_)
+	idx := collection_test_add(mut c, embedded_emoji_bytes(), .regular, .none_)
 	assert !c.has_codepoint(idx, u32(`A`), PresentationMode.any())
 	assert c.has_codepoint(idx, 0x1f978, PresentationMode.any())
 }
@@ -264,7 +264,7 @@ fn test_adjusted_sizes() {
 	assert (c.get_face(Index{}) or { panic(err) }).size.points == (c.get_face(none_idx) or {
 		panic(err)
 	}).size.points
-	symbol_idx := collection_test_add(mut c, embedded_symbols_nerd_font, .regular, .ex_height)
+	symbol_idx := collection_test_add(mut c, embedded_symbols_nerd_font_bytes(), .regular, .ex_height)
 	primary_metrics := collection_test_metrics(mut c, Index{})
 	symbol_metrics := collection_test_metrics(mut c, symbol_idx)
 	assert_collection_close(primary_metrics.line_height(), symbol_metrics.line_height(), 0.5)
@@ -351,4 +351,66 @@ fn test_presentation_mode() {
 
 	any := PresentationMode.any()
 	assert any is PresentationModeAny
+}
+
+fn test_ensure_embedded_fallbacks_gates_cjk_and_arabic() ! {
+	mut lib := Library.init_backend(.freetype)!
+	defer { lib.deinit() }
+	mut c := Collection.init()
+	defer { c.deinit() }
+	c.load_options = collection_test_options(lib, 12)
+	_ = c.add(Face.init_mem(lib, embedded_regular, c.load_options?.face_options())!, AddOptions{
+		style:           .regular
+		size_adjustment: .none_
+	})!
+	c.add_pending_embedded(PendingEmbeddedFace{
+		kind:    .symbols
+		data_fn: embedded_symbols_nerd_font_bytes
+		opts:    AddOptions{ style: .regular, fallback: true, size_adjustment: .none_ }
+	})
+	c.add_pending_embedded(PendingEmbeddedFace{
+		kind:    .emoji_color
+		data_fn: embedded_emoji_bytes
+		opts:    AddOptions{ style: .regular, fallback: true, size_adjustment: .none_ }
+	})
+	c.add_pending_embedded(PendingEmbeddedFace{
+		kind:    .emoji_text
+		data_fn: embedded_emoji_text_bytes
+		opts:    AddOptions{ style: .regular, fallback: true, size_adjustment: .none_ }
+	})
+
+	// CJK & Arabic misses must NOT materialize SymbolsNerdFont or Emoji TTFs.
+	c.ensure_embedded_fallbacks_for(0x4e2d, .regular, PresentationMode.default_(.text))!
+	c.ensure_embedded_fallbacks_for(0x0627, .regular, PresentationMode.default_(.text))!
+	c.ensure_embedded_fallbacks_for(0x4e2d, .regular, PresentationMode.any())!
+	assert c.pending_embedded.len == 3
+	assert c.regular_faces.len == 1
+
+	// Nerd Font symbol miss materializes only .symbols.
+	c.ensure_embedded_fallbacks_for(0xf07b, .regular, PresentationMode.default_(.text))!
+	assert c.pending_embedded.len == 2
+	assert c.regular_faces.len == 2
+
+	// Emoji miss materializes only the requested emoji face.
+	c.ensure_embedded_fallbacks_for(0x1f600, .regular, PresentationMode.default_(.emoji))!
+	assert c.pending_embedded.len == 1
+	assert c.regular_faces.len == 3
+}
+
+fn test_face_get_scale_metrics_matches_full_metrics() ! {
+	mut lib := Library.init_backend(.freetype)!
+	defer { lib.deinit() }
+	mut face := Face.init_mem(lib, embedded_inconsolata, FaceOptions{
+		size: DesiredSize{ points: 12, xdpi: 96, ydpi: 96 }
+	})!
+	defer { face.deinit() }
+	full := face.get_metrics()
+	scale := face.get_scale_metrics()
+	assert scale.px_per_em == full.px_per_em
+	assert scale.ascent == full.ascent
+	assert scale.descent == full.descent
+	assert scale.line_gap == full.line_gap
+	assert scale.cap_height == full.cap_height
+	assert scale.ex_height == full.ex_height
+	assert scale.ic_width == full.ic_width
 }
