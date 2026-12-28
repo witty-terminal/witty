@@ -221,10 +221,10 @@ fn test_lto_and_pgo_options_and_flags() ! {
 	assert gen.pgo_profile == os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'raw')
 	assert (Driver{cfg: gen}).app_backend() == 'c'
 
-	custom_prof := '/tmp/witty-test-custom.profdata'
+	custom_prof := os.join_path(os.abs_path(os.temp_dir()), 'witty-test-custom.profdata')
 	use_cfg := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast',
 		'-Dlto=thin', '-Dpgo=use', '-Dpgo-profile=${custom_prof}'])!
-	assert use_cfg.lto == .thin && use_cfg.pgo == .use && use_cfg.pgo_profile == custom_prof
+	assert use_cfg.lto == .thin && use_cfg.pgo == .use && use_cfg.pgo_profile == os.abs_path(custom_prof)
 	assert '-O3' in use_cfg.native_arguments()
 
 	c_thin, l_thin := lto_compile_and_link_flags(.thin, 'clang', 'linux')!
