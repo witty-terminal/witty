@@ -7366,10 +7366,10 @@ fn test_print_codepoint_run_marks_kitty_virtual_placeholder() {
 	defer { s.deinit() }
 
 	t.screens.active.kitty_images.dirty = false
-	// Stream 3 consecutive U+10EEEE (UTF-8: F4 8E BB AE) so Stream routes via vt_print_codepoint_run.
+	// Stream 4 consecutive U+10EEEE (UTF-8: F4 8E BB AE) so Stream routes via vt_print_codepoint_run (decoded.len >= 4).
 	placeholder_utf8 := [u8(0xf4), 0x8e, 0xbb, 0xae]
 	mut payload := []u8{}
-	for _ in 0 .. 3 {
+	for _ in 0 .. 4 {
 		payload << placeholder_utf8
 	}
 	s.next_slice(payload) or { panic(err) }
@@ -7377,7 +7377,17 @@ fn test_print_codepoint_run_marks_kitty_virtual_placeholder() {
 	row := active_row(&t, 0)
 	assert row.header.kitty_virtual_placeholder
 	assert t.screens.active.kitty_images.dirty
-	for x in 0 .. 3 {
+	for x in 0 .. 4 {
 		assert row.cells[x].codepoint == kitty_unicode_placeholder
 	}
+
+	// Also exercise Terminal.print_codepoint_run directly on row 1.
+	t.set_cursor_pos(2, 1)
+	t.screens.active.kitty_images.dirty = false
+	t.print_codepoint_run([kitty_unicode_placeholder, kitty_unicode_placeholder]) or { panic(err) }
+	row1 := active_row(&t, 1)
+	assert row1.header.kitty_virtual_placeholder
+	assert t.screens.active.kitty_images.dirty
+	assert row1.cells[0].codepoint == kitty_unicode_placeholder
+	assert row1.cells[1].codepoint == kitty_unicode_placeholder
 }
