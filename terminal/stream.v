@@ -765,67 +765,8 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 			// Print runs are consumed synchronously before the next decode reuses self.cp_scratch.
 			decoded := lib_allocator.borrowed_array[u32](self.cp_scratch.data, res.decoded,
 				self.cp_scratch.cap)
-			if stream_has_print_codepoint_run[H]() && decoded.len >= 4 {
-				mut idx := 0
-				for idx < decoded.len {
-					cp0 := decoded[idx]
-					if (cp0 >= 0x20 && cp0 <= 0x7e) || cp0 >= 0xa0 {
-						mut run_end := idx + 1
-						for run_end < decoded.len {
-							cp := decoded[run_end]
-							if !((cp >= 0x20 && cp <= 0x7e) || cp >= 0xa0) {
-								break
-							}
-							run_end++
-						}
-						if run_end - idx >= 2 {
-							self.dispatch_print_codepoint_run(lib_allocator.borrowed_array[u32](unsafe { &decoded[idx] },
-								run_end - idx, run_end - idx))!
-							idx = run_end
-							continue
-						}
-						for idx < run_end {
-							self.print(decoded[idx])!
-							idx++
-						}
-						continue
-					}
-					if cp0 <= 0xF {
-						self.execute(u8(cp0))!
-					} else {
-						self.print(cp0)!
-					}
-					idx++
-				}
-			} else if has_print_run && decoded.len >= 4 {
-				mut idx := 0
-				for idx < decoded.len {
-					cp := decoded[idx]
-					if cp >= 0x20 && cp <= 0x7e {
-						mut run_end := idx + 1
-						for run_end < decoded.len && decoded[run_end] >= 0x20
-							&& decoded[run_end] <= 0x7e {
-							run_end++
-						}
-						if run_end - idx >= 2 {
-							self.dispatch_print_run(lib_allocator.borrowed_array[u32](unsafe { &decoded[idx] },
-								run_end - idx, run_end - idx))!
-							idx = run_end
-							continue
-						}
-						for idx < run_end {
-							self.print(decoded[idx])!
-							idx++
-						}
-						continue
-					}
-					if cp <= 0xF {
-						self.execute(u8(cp))!
-					} else {
-						self.print(cp)!
-					}
-					idx++
-				}
+			if (has_print_run || stream_has_print_codepoint_run[H]()) && decoded.len >= 4 {
+				self.dispatch_decoded_runs(decoded)!
 			} else {
 				for cp in decoded {
 					if cp <= 0xF {
@@ -937,6 +878,92 @@ fn (mut self Stream[H]) dispatch_print_codepoint_run(run []u32) ! {
 			self.handler.vt_print_codepoint_run(run)!
 			return
 		}
+	}
+}
+
+@[noinline]
+fn (mut self Stream[H]) dispatch_decoded_runs(decoded []u32) ! {
+	has_ascii := stream_has_print_run[H]()
+	if stream_has_print_codepoint_run[H]() {
+		mut idx := 0
+		for idx < decoded.len {
+			cp0 := decoded[idx]
+			if cp0 >= 0x20 && cp0 <= 0x7e && has_ascii {
+				mut ascii_end := idx + 1
+				for ascii_end < decoded.len && decoded[ascii_end] >= 0x20
+					&& decoded[ascii_end] <= 0x7e {
+					ascii_end++
+				}
+				if ascii_end - idx >= 4 {
+					self.dispatch_print_run(lib_allocator.borrowed_array[u32](unsafe { &decoded[idx] },
+						ascii_end - idx, ascii_end - idx))!
+					idx = ascii_end
+					continue
+				}
+				if ascii_end == decoded.len || decoded[ascii_end] < 0xa0 {
+					for idx < ascii_end {
+						self.print(decoded[idx])!
+						idx++
+					}
+					continue
+				}
+			}
+			if (cp0 >= 0x20 && cp0 <= 0x7e) || cp0 >= 0xa0 {
+				mut run_end := idx + 1
+				for run_end < decoded.len {
+					cp := decoded[run_end]
+					if !((cp >= 0x20 && cp <= 0x7e) || cp >= 0xa0) {
+						break
+					}
+					run_end++
+				}
+				if run_end - idx >= 2 {
+					self.dispatch_print_codepoint_run(lib_allocator.borrowed_array[u32](unsafe { &decoded[idx] },
+						run_end - idx, run_end - idx))!
+					idx = run_end
+					continue
+				}
+				for idx < run_end {
+					self.print(decoded[idx])!
+					idx++
+				}
+				continue
+			}
+			if cp0 <= 0xF {
+				self.execute(u8(cp0))!
+			} else {
+				self.print(cp0)!
+			}
+			idx++
+		}
+		return
+	}
+	mut idx := 0
+	for idx < decoded.len {
+		cp := decoded[idx]
+		if cp >= 0x20 && cp <= 0x7e {
+			mut run_end := idx + 1
+			for run_end < decoded.len && decoded[run_end] >= 0x20 && decoded[run_end] <= 0x7e {
+				run_end++
+			}
+			if run_end - idx >= 4 {
+				self.dispatch_print_run(lib_allocator.borrowed_array[u32](unsafe { &decoded[idx] },
+					run_end - idx, run_end - idx))!
+				idx = run_end
+				continue
+			}
+			for idx < run_end {
+				self.print(decoded[idx])!
+				idx++
+			}
+			continue
+		}
+		if cp <= 0xF {
+			self.execute(u8(cp))!
+		} else {
+			self.print(cp)!
+		}
+		idx++
 	}
 }
 

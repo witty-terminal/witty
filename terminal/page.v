@@ -959,13 +959,31 @@ pub fn (mut self StyleSet) add(style CellStyle) !u32 {
 	if self.set.next_id >= u16(self.set.layout.cap) {
 		if self.set.living < uint(f64(self.set.layout.cap) * 0.9) {
 			mut dead_id := u16(0)
-			for i in 1 .. int(self.set.next_id) {
+			limit := int(self.set.next_id)
+			mut start := int(self.set.dead_scan_hint)
+			if start < 1 || start >= limit {
+				start = 1
+			}
+			for i in start .. limit {
 				if items[i].meta.ref_count == 0 {
 					dead_id = u16(i)
 					break
 				}
 			}
+			if dead_id == 0 && start > 1 {
+				for i in 1 .. start {
+					if items[i].meta.ref_count == 0 {
+						dead_id = u16(i)
+						break
+					}
+				}
+			}
 			if dead_id > 0 {
+				self.set.dead_scan_hint = if int(dead_id) + 1 < limit {
+					u16(int(dead_id) + 1)
+				} else {
+					u16(1)
+				}
 				self.set.delete_item(self.base, dead_id)
 				new_id = dead_id
 			} else {

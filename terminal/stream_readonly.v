@@ -379,6 +379,10 @@ pub fn (mut self ReadonlyHandler) vt_set_attributes(attrs []SgrAttribute) ! {
 		return
 	}
 	mut screen := self.terminal.screens.active
+	if screen.cursor.style_id == default_style_id && attrs.len == 1 && attrs[0] is SgrUnset
+		&& screen.cursor.style.default() {
+		return
+	}
 	old_style := screen.cursor.style
 	mut applied := false
 	for attr in attrs {

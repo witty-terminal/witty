@@ -46,23 +46,25 @@ pub fn generic_ref_set_layout[T, I, R](capacity uint) GenericRefSetLayout[I] {
 
 pub struct GenericRefCountedSet[T, I, R, X] {
 pub mut:
-	table_offset Offset
-	items_offset Offset
-	max_psl      I
-	psl_stats    [32]I
-	living       uint
-	next_id      I
-	layout       GenericRefSetLayout[I]
-	context      X
+	table_offset   Offset
+	items_offset   Offset
+	max_psl        I
+	psl_stats      [32]I
+	living         uint
+	next_id        I
+	dead_scan_hint I
+	layout         GenericRefSetLayout[I]
+	context        X
 }
 
 pub fn generic_ref_set_init[T, I, R, X](buf OffsetBuf, layout GenericRefSetLayout[I], context X) GenericRefCountedSet[T, I, R, X] {
 	mut self := GenericRefCountedSet[T, I, R, X]{
-		table_offset: buf.member(layout.table_start)
-		items_offset: buf.member(layout.items_start)
-		next_id:      I(1)
-		layout:       layout
-		context:      context
+		table_offset:   buf.member(layout.table_start)
+		items_offset:   buf.member(layout.items_start)
+		next_id:        I(1)
+		dead_scan_hint: I(1)
+		layout:         layout
+		context:        context
 	}
 	mut buckets := self.table_view(buf.base)
 	for i in 0 .. buckets.len {
@@ -91,7 +93,9 @@ fn (self &GenericRefCountedSet[T, I, R, X]) items_view(base &u8) []GenericRefSet
 
 fn (mut self GenericRefCountedSet[T, I, R, X]) deleted_value(value T) {
 	$for method in X.methods {
-		$if method.name == 'deleted' { self.context.deleted(value) }
+		$if method.name == 'deleted' {
+			self.context.deleted(value)
+		}
 	}
 }
 
@@ -140,13 +144,31 @@ pub fn (mut self GenericRefCountedSet[T, I, R, X]) add(base &u8, value T) !I {
 		// instead of forcing callers to clone and rehash the entire page.
 		if self.living < uint(f64(self.layout.cap) * 0.9) {
 			mut dead_id := I(0)
-			for i in 1 .. int(self.next_id) {
+			limit := int(self.next_id)
+			mut start := int(self.dead_scan_hint)
+			if start < 1 || start >= limit {
+				start = 1
+			}
+			for i in start .. limit {
 				if items[i].meta.ref_count == 0 {
 					dead_id = I(i)
 					break
 				}
 			}
+			if dead_id == I(0) && start > 1 {
+				for i in 1 .. start {
+					if items[i].meta.ref_count == 0 {
+						dead_id = I(i)
+						break
+					}
+				}
+			}
 			if dead_id > I(0) {
+				self.dead_scan_hint = if int(dead_id) + 1 < limit {
+					I(int(dead_id) + 1)
+				} else {
+					I(1)
+				}
 				self.delete_item(base, dead_id)
 				new_id = dead_id
 			} else {
