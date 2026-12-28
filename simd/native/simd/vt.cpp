@@ -9,24 +9,34 @@
 #include <simd/index_of.h>
 #include <simd/vt.h>
 
-HWY_BEFORE_NAMESPACE();
+#ifndef WITTY_SIMD_VT_SCALAR_HELPERS_DEFINED
+#define WITTY_SIMD_VT_SCALAR_HELPERS_DEFINED
 namespace ghostty {
-namespace HWY_NAMESPACE {
 
-namespace hn = hwy::HWY_NAMESPACE;
-
-using T = uint8_t;
-
-static inline bool IsContinuationByte(uint8_t b) {
+static inline bool IsContinuationByteScalar(uint8_t b) {
   return (b & 0xC0u) == 0x80u;
 }
 
-// Zero-allocation fallback decoding UTF-8 into UTF-32 with U+FFFD replacement
+static inline size_t TrimPartialUTF8Scalar(const uint8_t* HWY_RESTRICT input,
+                                           size_t rem) {
+  if (rem >= 1 && input[rem - 1] >= 0xC0u) {
+    return rem - 1;
+  }
+  if (rem >= 2 && input[rem - 2] >= 0xE0u) {
+    return rem - 2;
+  }
+  if (rem >= 3 && input[rem - 3] >= 0xF0u) {
+    return rem - 3;
+  }
+  return rem;
+}
+
+// Zero-allocation scalar decoding of UTF-8 into UTF-32 with U+FFFD replacement
 // matching utf8::replace_invalid semantics (consumes trailing continuation
 // bytes of malformed multi-byte sequences as a single U+FFFD).
-static size_t DecodeUTF8WithReplacement(const uint8_t* HWY_RESTRICT input,
-                                        size_t count,
-                                        char32_t* output) {
+static size_t DecodeUTF8WithReplacementScalar(const uint8_t* HWY_RESTRICT input,
+                                              size_t count,
+                                              char32_t* output) {
   size_t i = 0;
   size_t out = 0;
   while (i < count) {
@@ -37,7 +47,7 @@ static size_t DecodeUTF8WithReplacement(const uint8_t* HWY_RESTRICT input,
       continue;
     }
     if (b0 >= 0xC2u && b0 <= 0xDFu) {
-      if (i + 1 < count && IsContinuationByte(input[i + 1])) {
+      if (i + 1 < count && IsContinuationByteScalar(input[i + 1])) {
         output[out++] =
             (static_cast<char32_t>(b0 & 0x1Fu) << 6) |
             static_cast<char32_t>(input[i + 1] & 0x3Fu);
@@ -45,7 +55,7 @@ static size_t DecodeUTF8WithReplacement(const uint8_t* HWY_RESTRICT input,
       } else {
         output[out++] = 0xFFFDu;
         ++i;
-        while (i < count && IsContinuationByte(input[i])) {
+        while (i < count && IsContinuationByteScalar(input[i])) {
           ++i;
         }
       }
@@ -55,7 +65,7 @@ static size_t DecodeUTF8WithReplacement(const uint8_t* HWY_RESTRICT input,
       if (i + 2 < count) {
         const uint8_t b1 = input[i + 1];
         const uint8_t b2 = input[i + 2];
-        if (IsContinuationByte(b1) && IsContinuationByte(b2) &&
+        if (IsContinuationByteScalar(b1) && IsContinuationByteScalar(b2) &&
             !(b0 == 0xE0u && b1 < 0xA0u) &&
             !(b0 == 0xEDu && b1 >= 0xA0u)) {
           output[out++] =
@@ -68,7 +78,7 @@ static size_t DecodeUTF8WithReplacement(const uint8_t* HWY_RESTRICT input,
       }
       output[out++] = 0xFFFDu;
       ++i;
-      while (i < count && IsContinuationByte(input[i])) {
+      while (i < count && IsContinuationByteScalar(input[i])) {
         ++i;
       }
       continue;
@@ -78,8 +88,8 @@ static size_t DecodeUTF8WithReplacement(const uint8_t* HWY_RESTRICT input,
         const uint8_t b1 = input[i + 1];
         const uint8_t b2 = input[i + 2];
         const uint8_t b3 = input[i + 3];
-        if (IsContinuationByte(b1) && IsContinuationByte(b2) &&
-            IsContinuationByte(b3) &&
+        if (IsContinuationByteScalar(b1) && IsContinuationByteScalar(b2) &&
+            IsContinuationByteScalar(b3) &&
             !(b0 == 0xF0u && b1 < 0x90u) &&
             !(b0 == 0xF4u && b1 > 0x8Fu)) {
           output[out++] =
@@ -93,7 +103,7 @@ static size_t DecodeUTF8WithReplacement(const uint8_t* HWY_RESTRICT input,
       }
       output[out++] = 0xFFFDu;
       ++i;
-      while (i < count && IsContinuationByte(input[i])) {
+      while (i < count && IsContinuationByteScalar(input[i])) {
         ++i;
       }
       continue;
@@ -102,13 +112,24 @@ static size_t DecodeUTF8WithReplacement(const uint8_t* HWY_RESTRICT input,
     output[out++] = 0xFFFDu;
     ++i;
     if (b0 >= 0xC0u) {
-      while (i < count && IsContinuationByte(input[i])) {
+      while (i < count && IsContinuationByteScalar(input[i])) {
         ++i;
       }
     }
   }
   return out;
 }
+
+}  // namespace ghostty
+#endif  // WITTY_SIMD_VT_SCALAR_HELPERS_DEFINED
+
+HWY_BEFORE_NAMESPACE();
+namespace ghostty {
+namespace HWY_NAMESPACE {
+
+namespace hn = hwy::HWY_NAMESPACE;
+
+using T = uint8_t;
 
 // Decode the UTF-8 text in input into output. Returns the number of decoded
 // characters. This function assumes output is large enough.
@@ -122,6 +143,9 @@ size_t DecodeUTF8(const uint8_t* HWY_RESTRICT input,
   if (count == 0) {
     return 0;
   }
+  if (count < 32) {
+    return DecodeUTF8WithReplacementScalar(input, count, output);
+  }
 
   // Assume no errors for fast path.
   const size_t decoded = simdutf::convert_utf8_to_utf32(
@@ -130,7 +154,7 @@ size_t DecodeUTF8(const uint8_t* HWY_RESTRICT input,
     return decoded;
   }
 
-  return DecodeUTF8WithReplacement(input, count, output);
+  return DecodeUTF8WithReplacementScalar(input, count, output);
 }
 
 /// Decode the UTF-8 text in input into output until an escape
@@ -270,23 +294,43 @@ size_t ghostty_simd_decode_utf8_until_control_seq(const uint8_t* HWY_RESTRICT
     *output_count = 0;
     return 0;
   }
-  if (count < 32) {
-    size_t i = 0;
-    while (i < count) {
-      const uint8_t b = input[i];
-      if (b == 0x1B) {
-        *output_count = i;
-        return i;
-      }
-      if (b >= 0x80u) {
-        break;
-      }
-      output[i] = static_cast<char32_t>(b);
-      ++i;
+  // Scan the leading < 32 bytes before paying HWY_DYNAMIC_DISPATCH / IndexOfImpl / simdutf.
+  // This catches short UTF-8 runs between SGR escapes (e.g. btop Braille/box-drawing) even
+  // when the remaining frame slice is tens of KiB.
+  const size_t scan_limit = count < 32 ? count : 32;
+  size_t i = 0;
+  while (i < scan_limit) {
+    const uint8_t b = input[i];
+    if (b == 0x1Bu) {
+      *output_count = i;
+      return i;
     }
-    if (i == count) {
-      *output_count = count;
-      return count;
+    if (b >= 0x80u) {
+      break;
+    }
+    output[i] = static_cast<char32_t>(b);
+    ++i;
+  }
+  if (i == count) {
+    *output_count = count;
+    return count;
+  }
+  if (i < scan_limit) {
+    for (size_t k = i + 1; k < scan_limit; ++k) {
+      if (input[k] == 0x1Bu) {
+        const size_t tail_decoded = ghostty::DecodeUTF8WithReplacementScalar(
+            input + i, k - i, output + i);
+        *output_count = i + tail_decoded;
+        return k;
+      }
+    }
+    if (count < 32) {
+      const size_t trimmed =
+          ghostty::TrimPartialUTF8Scalar(input + i, count - i);
+      const size_t tail_decoded = ghostty::DecodeUTF8WithReplacementScalar(
+          input + i, trimmed, output + i);
+      *output_count = i + tail_decoded;
+      return i + trimmed;
     }
   }
   return ghostty::DecodeUTF8UntilControlSeq(input, count, output, output_count);
