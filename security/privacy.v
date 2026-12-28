@@ -61,9 +61,16 @@ pub fn redact_private_paths(input string, home_dir string) string {
 	trimmed_home := trim_trailing_slash(home_dir)
 	if trimmed_home.len > 1 {
 		out = out.replace(trimmed_home, '~')
+		escaped_home := trimmed_home.replace('\\', '\\\\')
+		if escaped_home != trimmed_home {
+			out = out.replace(escaped_home, '~')
+		}
 	}
 	out = redact_user_home_prefix(out, '/home/')
 	out = redact_user_home_prefix(out, '/Users/')
+	out = redact_user_home_prefix(out, 'C:\\\\Users\\\\')
+	out = redact_user_home_prefix(out, 'C:\\Users\\')
+	out = redact_user_home_prefix(out, 'C:/Users/')
 	return out
 }
 
@@ -191,7 +198,9 @@ fn redact_known_token_prefixes(input string) string {
 
 fn redact_key_value_secrets(input string) string {
 	sensitive_keys := ['password', 'passwd', 'secret', 'token', 'api_key', 'apikey', 'dsn',
-		'credential', 'private_key', 'access_key', 'client_secret', 'authorization']
+		'credential', 'private_key', 'access_key', 'client_secret', 'authorization',
+		'histfile', 'zsh_history', 'bash_exec_history', 'prompt_command', 'command_history',
+		'shell_history', 'cookie', 'session_key', 'bearer']
 	mut result := strings.new_builder(input.len)
 	mut i := 0
 	for i < input.len {
@@ -312,4 +321,11 @@ pub fn scrub_crash_payload(payload string, home_dir string) string {
 		filtered << redact_private_paths(redact_sensitive_log(line), home_dir)
 	}
 	return filtered.join('\n')
+}
+
+// redact_agent_json_text scrubs credentials, tokens, private home paths, and
+// history fields in serialized agent/MCP JSON payloads without breaking JSON
+// framing.
+pub fn redact_agent_json_text(json_text string, home_dir string) string {
+	return redact_private_paths(redact_sensitive_log(json_text), home_dir)
 }

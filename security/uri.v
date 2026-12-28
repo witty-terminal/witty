@@ -147,6 +147,78 @@ fn extract_uri_scheme(uri string) ?string {
 	return raw_scheme.to_lower()
 }
 
+pub struct HtmlUriPolicy {
+pub:
+	allow_http   bool = true
+	allow_https  bool = true
+	allow_mailto bool = true
+	allow_file   bool
+	max_uri_len  int = default_max_uri_len
+}
+
+// validate_html_or_osc8_uri enforces strict scheme allowlisting for HTML link
+// export and OSC 8 hyperlinks, rejecting protocol-relative URLs, entity
+// obfuscation, and arbitrary scheme execution.
+pub fn validate_html_or_osc8_uri(raw_uri string, policy HtmlUriPolicy) !ValidatedUri {
+	trimmed := raw_uri.trim_space()
+	if trimmed.starts_with('//') {
+		return error('protocol-relative URI is blocked')
+	}
+	lower := trimmed.to_lower()
+	if lower.contains('&#') || lower.contains('&colon;') {
+		return error('HTML entity-encoded URI scheme is blocked')
+	}
+	validated := validate_open_uri(trimmed, UriValidationConfig{
+		allow_file_scheme:     policy.allow_file
+		file_scheme_confirmed: policy.allow_file
+		max_uri_len:           policy.max_uri_len
+	})!
+	match validated.scheme {
+		'http' {
+			if !policy.allow_http {
+				return error('http URI scheme is disabled by policy')
+			}
+		}
+		'https' {
+			if !policy.allow_https {
+				return error('https URI scheme is disabled by policy')
+			}
+		}
+		'mailto' {
+			if !policy.allow_mailto {
+				return error('mailto URI scheme is disabled by policy')
+			}
+		}
+		'file' {
+			if !policy.allow_file {
+				return error('file URI scheme is disabled by policy')
+			}
+		}
+		else {
+			return error('URI scheme "${validated.scheme}" is not allowlisted')
+		}
+	}
+	return validated
+}
+
+// sanitize_html_href returns an HTML-attribute-escaped safe URI or an empty
+// string if the URI fails HtmlUriPolicy validation.
+pub fn sanitize_html_href(raw_uri string, policy HtmlUriPolicy) string {
+	validated := validate_html_or_osc8_uri(raw_uri, policy) or { return '' }
+	mut sb := strings.new_builder(validated.normalized.len)
+	for ch in validated.normalized.bytes() {
+		match ch {
+			`&` { sb.write_string('&amp;') }
+			`"` { sb.write_string('&quot;') }
+			`'` { sb.write_string('&#39;') }
+			`<` { sb.write_string('&lt;') }
+			`>` { sb.write_string('&gt;') }
+			else { sb.write_u8(ch) }
+		}
+	}
+	return sb.str()
+}
+
 // sanitize_uri_for_display strips control characters and Unicode bidirectional
 // override characters before showing a URI in hover previews or prompts.
 pub fn sanitize_uri_for_display(raw_uri string) string {

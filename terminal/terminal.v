@@ -3572,10 +3572,34 @@ fn clone_error_capacity(err PageCloneError) ?IncreaseCapacity {
 	}
 }
 
-// TODO(qwerasd): `insertLines` and `deleteLines` are 99% identical,
-// the majority of their logic can (and should) be abstracted in to
-// a single shared helper function, probably on `Screen` not here.
-// I'm just too lazy to do that rn :p
+// Shift a single full-width line within this page. Stop at the page
+// boundary so the caller can clone the crossing row and retry allocation
+// failures with its tracked pin. The next destination is the recycled row.
+fn (mut self Terminal) shift_page_lines(mut pin Pin, remaining uint, insert bool) uint {
+	if remaining < 2 {
+		return 0
+	}
+	mut node := pin.node
+	node.ensure_warm()
+	mut page := &node.data
+	available := if insert { uint(pin.y) } else { uint(page.size.rows) - 1 - pin.y }
+	n := math.min(remaining - 1, available)
+	if n == 0 {
+		return 0
+	}
+	first := if insert { int(pin.y) - int(n) } else { int(pin.y) }
+	mut rows := unsafe { page.rows[first..first + int(n) + 1] }
+	for mut row in rows {
+		self.row_will_be_shifted(mut page, mut row)
+		row.header.wrap = false
+		row.header.wrap_continuation = false
+		row.header.dirty = true
+	}
+	rotate_row_views(mut rows, insert)
+	node.mark_warm_dirty()
+	pin.y = u16(if insert { first } else { first + int(n) })
+	return n
+}
 
 // Insert amount lines at the current cursor row. The contents of the line
 // at the current cursor row and below (to the bottom-most line in the
@@ -3646,6 +3670,9 @@ pub fn (mut self Terminal) insert_lines(count uint) {
 
 	// Traverse from the bottom up
 	for y > 0 {
+		if !left_right && adjusted_count == 1 {
+			y -= self.shift_page_lines(mut cur_p, y, true)
+		}
 		cur_rac := cur_p.row_and_cell()
 		mut cur_row := cur_rac.row
 
@@ -3725,16 +3752,9 @@ fn (mut self Terminal) shift_row(src_p Pin, src_row &RowData, dst_p Pin, dst_row
 	}
 
 	if !left_right {
-		// Swap the src/dst cells. This ensures that our dst gets the
-		// proper shifted rows and src gets non-garbage cell data that
-		// we can clear.
-		mut dst_mut := unsafe { dst_row }
-		mut src_mut := unsafe { src_row }
-		dst := *dst_row
-		unsafe {
-			*dst_mut = *src_row
-			*src_mut = dst
-		}
+		// Keep header pointers in page order for subsequent bulk rotations.
+		mut page := &dst_p.node.data
+		page.swap_rows(int(dst_p.y), int(src_p.y))
 
 		// Ensure what we did didn't corrupt the page
 		dst_p.node.data.assert_integrity()
@@ -3812,6 +3832,9 @@ pub fn (mut self Terminal) delete_lines(count uint) {
 
 	// Traverse from the top down
 	for y < rem {
+		if !left_right && adjusted_count == 1 {
+			y += self.shift_page_lines(mut cur_p, rem - y, false)
+		}
 		cur_rac := cur_p.row_and_cell()
 		mut cur_row := cur_rac.row
 

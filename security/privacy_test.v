@@ -53,3 +53,16 @@ fn test_redact_env_map_and_crash_payload_scrubbing() {
 	assert scrubbed.contains('{"msg":"token=[REDACTED]"}')
 	assert scrubbed.contains('[REDACTED_HISTORY_ENTRY]')
 }
+
+fn test_redact_agent_json_text_scrubs_credentials_history_and_escaped_paths() {
+	raw_json := '{"cwd":"C:\\\\Users\\\\alice\\\\repo","home":"/home/alice","command_history":"export AWS_SECRET=abc","env":{"GITHUB_TOKEN":"ghp_1234567890abcdef","HISTFILE":"/home/alice/.zsh_history","PROMPT_COMMAND":"evil"}}'
+	scrubbed := redact_agent_json_text(raw_json, 'C:\\Users\\alice')
+	assert !scrubbed.contains('ghp_1234567890abcdef')
+	assert !scrubbed.contains('/home/alice')
+	assert !scrubbed.contains('C:\\\\Users\\\\alice')
+	assert !scrubbed.contains('export AWS_SECRET=abc')
+	assert !scrubbed.contains('.zsh_history')
+	assert !scrubbed.contains('evil')
+	assert scrubbed.contains('"cwd":"~\\\\repo"')
+	assert scrubbed.contains('"[REDACTED]"')
+}

@@ -808,3 +808,28 @@ fn test_render_state_fast_clean_clears_selection_when_dropped() ! {
 	assert state.dirty == .partial
 	assert (state.dirty_row_range() or { [u16(99), 99]! }) == [u16(1), 1]!
 }
+
+fn test_render_state_reuses_styles_only_within_a_span() ! {
+	mut t := Terminal.init(Options{ cols: 12, rows: 2 })!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	mut state := RenderState.empty()
+	defer { state.deinit() }
+	stream.next_slice('\x1b[1mABe\u0301\x1b[0mCD\x1b[3mEF'.bytes())!
+	state.update(mut t)
+	for x in 0 .. 3 {
+		assert state.row_data[0].cells[x].style.flags.bold()
+	}
+	assert state.row_data[0].cells[2].grapheme.len == 1
+	assert state.row_data[0].cells[3].style.default()
+	assert state.row_data[0].cells[4].style.default()
+	assert state.row_data[0].cells[5].style.flags.italic()
+	assert state.row_data[0].cells[6].style.flags.italic()
+	stream.next_slice('\r\x1b[0mabcdefg'.bytes())!
+	state.update(mut t)
+	for x in 0 .. 7 {
+		assert state.row_data[0].cells[x].style.default()
+		assert state.row_data[0].cells[x].grapheme.len == 0
+	}
+}

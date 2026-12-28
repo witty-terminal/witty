@@ -3252,21 +3252,7 @@ pub fn (mut self Screen) clear_cells(mut page Page, mut row RowData, mut cells [
 	}
 
 	if row.header.styled {
-		// Release each contiguous style span once. The default style
-		// has no reference count, even on partially styled rows.
-		mut i := 0
-		for i < cells.len {
-			id := cells[i].style_id
-			i++
-			if id == default_style_id {
-				continue
-			}
-			start := i - 1
-			for i < cells.len && cells[i].style_id == id {
-				i++
-			}
-			page.styles.release_multiple(id, u16(i - start))
-		}
+		page.styles.release_cells(cells)
 
 		// If we have no left/right scroll region we can be sure
 		// that we've cleared all the styles, so we clear the

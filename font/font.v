@@ -1548,7 +1548,7 @@ pub:
 pub struct ShaperCache {
 mut:
 	entries     datastruct.U64CacheTable[[]ShapeCell]
-	recent_runs [512]u64
+	recent_runs [][4]u64
 	// The renderer owns this cache and resets it on grid or feature changes.
 	ascii_indices []CodepointValue
 	run_bytes     []u8
@@ -1557,8 +1557,10 @@ mut:
 
 pub fn ShaperCache.init() ShaperCache {
 	return ShaperCache{
-		// Keep up to 256 reusable runs per renderer.
-		entries: datastruct.U64CacheTable.init_with_buckets[[]ShapeCell](32)
+		// Repeated screens can span hundreds of distinct styled runs.
+		// Keep 1024 results and a smaller history of keys without glyphs.
+		entries:       datastruct.U64CacheTable.init_with_buckets[[]ShapeCell](128)
+		recent_runs:   [][4]u64{len: 256}
 		ascii_indices: []CodepointValue{len: 4 * 128}
 		glyphs:        []GlyphL1Entry{len: glyph_l1_size}
 	}
@@ -1569,7 +1571,7 @@ pub fn (mut c ShaperCache) deinit() {
 	c.ascii_indices = []
 	c.glyphs = []
 	c.run_bytes = []
-	c.recent_runs = [512]u64{}
+	c.recent_runs = []
 }
 
 // Get cached shaping results for a run.
@@ -1580,10 +1582,22 @@ pub fn (mut c ShaperCache) get(run TextRun) ?[]ShapeCell {
 // has_recent_run remembers cache misses so one-time runs do not evict
 // shaping results that have already been reused.
 pub fn (mut c ShaperCache) has_recent_run(run TextRun) bool {
+	if run.hash == 0 || c.recent_runs.len == 0 {
+		return false
+	}
+	// A single slot per bucket permanently misses alternating colliding
+	// runs. Remember the four most recent distinct misses in each bucket.
 	index := int(run.hash % u64(c.recent_runs.len))
-	repeated := run.hash != 0 && c.recent_runs[index] == run.hash
-	c.recent_runs[index] = run.hash
-	return repeated
+	mut previous := run.hash
+	for i in 0 .. 4 {
+		key := c.recent_runs[index][i]
+		c.recent_runs[index][i] = previous
+		if key == run.hash {
+			return true
+		}
+		previous = key
+	}
+	return false
 }
 
 // Store shaping results for a run in the cache.

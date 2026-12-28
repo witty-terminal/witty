@@ -78,8 +78,13 @@ fn test_shaper_cache_remembers_repeated_misses() {
 	assert !cache.has_recent_run(run)
 	assert cache.has_recent_run(run)
 	assert !cache.has_recent_run(collision)
-	assert !cache.has_recent_run(run)
 	assert cache.has_recent_run(run)
+	assert cache.has_recent_run(collision)
+	for i in 2 .. 5 {
+		assert !cache.has_recent_run(TextRun{ hash: u64(1 + i * 512) })
+	}
+	assert cache.has_recent_run(collision)
+	assert !cache.has_recent_run(run)
 }
 
 fn test_public_shaper_identity_shape() {
