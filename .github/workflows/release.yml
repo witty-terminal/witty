@@ -171,6 +171,12 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Download compiler revisions for each target
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: v-toolchain-*
+          path: toolchains
+
       - name: Validate archives, generate SHA256SUMS, and build CycloneDX 1.5 SBOM
         env:
           TAG: ${{ needs.verify.outputs.tag }}
@@ -210,7 +216,6 @@ jobs:
 
           tag, version, github_repo, repo_dir, *archives = sys.argv[1:]
           repo_path = Path(repo_dir)
-          install_v = (repo_path / ".github/scripts/install-v.sh").read_text(encoding="utf-8")
           install_ui = (repo_path / ".github/scripts/install_ui.vsh").read_text(encoding="utf-8")
 
           def extract_pin(text: str, pattern: str, label: str) -> str:
@@ -219,43 +224,38 @@ jobs:
                   raise SystemExit(f"Could not extract pinned commit for {label}")
               return m.group(1)
 
-          v_pin = extract_pin(install_v, r"WITTY_V_REF:-([0-9a-f]{40})", "vlang/v")
-          vc_pin = extract_pin(install_v, r"WITTY_VC_REF:-([0-9a-f]{40})", "vlang/vc")
-          fastc_pin = extract_pin(install_v, r"WITTY_FASTC_REF:-([0-9a-f]{40})", "fastc")
           ui_pin = extract_pin(install_ui, r"ui_revision\s*=\s*'([0-9a-f]{40})'", "vlang/ui")
 
           repo_url = f"https://github.com/{github_repo}"
           sbom_name = f"witty-{tag}-sbom.cdx.json"
           root_purl = f"pkg:github/{github_repo}@{tag}"
 
+          # Upstream can advance between runners. Associate each archive with
+          # its own build and deduplicate revisions shared across targets.
+          toolchains = {}
+          dependencies = []
+          for archive in sorted(archives):
+              target = re.fullmatch(r"witty-(?:vt-)?(.+?)(?:\.tar\.gz|\.zip)", archive)[1]
+              manifest = Path("../toolchains") / f"v-toolchain-{target}" / "v-toolchain.txt"
+              v_rev, vc_rev = manifest.read_text(encoding="utf-8").splitlines()
+              if not all(re.fullmatch(r"[0-9a-f]{40}", rev) for rev in (v_rev, vc_rev)):
+                  raise SystemExit(f"Invalid compiler revisions in {manifest}")
+              refs = []
+              for name, rev in (("vlang/v", v_rev), ("vlang/vc", vc_rev)):
+                  ref = f"pkg:github/{name}@{rev}"
+                  toolchains[ref] = {
+                      "type": "library",
+                      "bom-ref": ref,
+                      "name": name,
+                      "version": rev,
+                      "licenses": [{"license": {"id": "MIT"}}],
+                      "purl": ref,
+                  }
+                  refs.append(ref)
+              dependencies.append({"ref": f"asset:{archive}", "dependsOn": refs})
+
           components = [
-              {
-                  "type": "library",
-                  "bom-ref": f"pkg:github/vlang/v@{v_pin}",
-                  "name": "vlang/v",
-                  "version": v_pin,
-                  "description": "Pinned V compiler and bundled runtime (boehm-gc)",
-                  "licenses": [{"license": {"id": "MIT"}}],
-                  "purl": f"pkg:github/vlang/v@{v_pin}",
-              },
-              {
-                  "type": "library",
-                  "bom-ref": f"pkg:github/vlang/vc@{vc_pin}",
-                  "name": "vlang/vc",
-                  "version": vc_pin,
-                  "description": "Pinned V bootstrap C source",
-                  "licenses": [{"license": {"id": "MIT"}}],
-                  "purl": f"pkg:github/vlang/vc@{vc_pin}",
-              },
-              {
-                  "type": "library",
-                  "bom-ref": f"pkg:github/vlang/v@{fastc_pin}#fastc",
-                  "name": "vlang/v (FastC)",
-                  "version": fastc_pin,
-                  "description": "Pinned V FastC compiler revision",
-                  "licenses": [{"license": {"id": "MIT"}}],
-                  "purl": f"pkg:github/vlang/v@{fastc_pin}",
-              },
+              *toolchains.values(),
               {
                   "type": "library",
                   "bom-ref": f"pkg:github/vlang/ui@{ui_pin}",
@@ -300,12 +300,10 @@ jobs:
               },
               "components": components,
               "dependencies": [
+                  *dependencies,
                   {
                       "ref": root_purl,
                       "dependsOn": [
-                          f"pkg:github/vlang/v@{v_pin}",
-                          f"pkg:github/vlang/vc@{vc_pin}",
-                          f"pkg:github/vlang/v@{fastc_pin}#fastc",
                           f"pkg:github/vlang/ui@{ui_pin}",
                       ]
                       + [f"asset:{a}" for a in sorted(archives)],

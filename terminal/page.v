@@ -911,6 +911,10 @@ pub fn (mut self StyleSet) use_multiple(id u32, n u16) {
 
 pub fn (mut self StyleSet) release(id u32) { self.set.release(self.base, u16(id)) }
 
+fn (mut self StyleSet) release_multiple(id u32, n u16) {
+	self.set.release_multiple(self.base, u16(id), n)
+}
+
 pub fn (self &StyleSet) get(id u32) CellStyle { return self.set.get(self.base, u16(id)).style() }
 
 pub fn (self &StyleSet) count() uint { return self.set.count() }

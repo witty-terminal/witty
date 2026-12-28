@@ -585,3 +585,78 @@ fn test_reload_config_updates_font_size_and_family_live() ! {
 	assert h.app.runtime.config.font_size == 18
 	assert h.app.runtime.config.font_family == ['DejaVu Sans Mono']
 }
+
+fn test_strip_server_cli_flags_and_parse_ipc_open_request() ! {
+	assert strip_server_cli_flags(['witty', '--server', '--title=Main']) == ['witty',
+		'--title=Main']
+
+	base := os.join_path(os.temp_dir(), 'witty-ipc-req-test-${os.getpid()}')
+	work_dir := os.join_path(base, 'work')
+	os.rmdir_all(base) or {}
+	os.mkdir_all(work_dir)!
+	defer {
+		os.rmdir_all(base) or {}
+	}
+
+	store := security.TrustStore.new(os.join_path(base, 'trusted.tsv'))
+	req := parse_ipc_open_request([
+		'--working-directory=${work_dir}',
+		'--title=Build\x1b]0;Tab',
+		'-e',
+		'sh',
+		'-c',
+		'echo hi',
+	], &store, [])!
+	assert req.working_directory or { '' } == security.canonicalize_path(work_dir)!
+	assert req.title or { '' } == 'Build]0;Tab'
+	cmd := req.command or {
+		assert false, 'expected DirectCmd from -e'
+		return
+	}
+	assert cmd is configpkg.DirectCmd
+	assert (cmd as configpkg.DirectCmd).direct == ['sh', '-c', 'echo hi']
+
+	if _ := parse_ipc_open_request(['--working-directory=${os.join_path(base, 'missing')}'],
+		&store, []) {
+		assert false, 'expected error for missing IPC working directory'
+	}
+}
+
+fn test_on_ime_event_routes_preedit_commit_and_clear() ! {
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+	on_ime_event(ui.ImeEvent{
+		kind:   .preedit
+		text:   'かん'
+		cursor: 2
+		length: 2
+	})
+	pane := h.app.active_pane() or {
+		assert false, 'expected active pane'
+		return
+	}
+	assert pane.has_preedit
+	assert h.surf.renderer_state.preedit != none
+
+	on_ime_event(ui.ImeEvent{
+		kind: .commit
+		text: '漢'
+	})
+	assert !pane.has_preedit
+	assert h.surf.renderer_state.preedit == none
+	assert h.surf.io.messages.len == 1
+	assert h.surf.io.messages[0].write_slice().bytestr() == '漢'
+
+	on_ime_event(ui.ImeEvent{
+		kind: .preedit
+		text: '字'
+	})
+	assert pane.has_preedit
+	on_ime_event(ui.ImeEvent{
+		kind: .clear
+	})
+	assert !pane.has_preedit
+	assert h.surf.renderer_state.preedit == none
+}

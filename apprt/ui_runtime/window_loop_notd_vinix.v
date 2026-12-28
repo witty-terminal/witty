@@ -52,7 +52,7 @@ fn run_window(mut app App) {
 		os.setenv('RESOURCE_NAME', instance_name, false)
 	}
 	mut width, mut height := 800, 600
-	$if windows {
+	$if windows || linux {
 		if path == '' && !config.fullscreen && config.window_width > 0 && config.window_height > 0 {
 			if size := app.core.initial_window_size(&config) {
 				width, height = int(size.width), int(size.height)
@@ -64,6 +64,7 @@ fn run_window(mut app App) {
 	ui.on_window_ready(window_ready)
 	ui.on_window_cleanup(window_cleanup)
 	ui.set_window_event_filter(window_event)
+	ui.on_ime(on_ime_event)
 	ui.set_gl_surface_renderer(render_pane)
 	$if macos {
 		ui.set_window_surface_renderer(render_window_pane)
@@ -196,6 +197,9 @@ fn (mut app App) draw(mut pane Pane, scale f64) ! {
 		pane.surface.draw_coalesced()!
 	}
 	if pane.present()! {
+		if pane.has_preedit {
+			app.sync_ime_cursor_rect()
+		}
 		if app.screenshot != '' && !app.capture_started {
 			app.capture_started = true
 			ui.after(app.screenshot_delay, mark_capture_due)

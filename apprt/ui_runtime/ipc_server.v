@@ -1,8 +1,10 @@
 module ui_runtime
 
 import apprt
+import configpkg
 import log
 import os
+import security
 import sync
 
 struct IpcServerState {
@@ -143,16 +145,63 @@ $if !windows && !vinix ? {
 }
 
 pub fn send_single_instance_ipc(class_name string, args ?[]string) !bool {
-	valid_class := apprt.validate_ipc_class(class_name)!
-	action := apprt.IpcAction{
-		new_window: apprt.IpcNewWindow{ arguments: args }
+	return apprt.try_client_new_window(class_name, args)
+}
+
+pub struct IpcOpenRequest {
+pub mut:
+	working_directory ?string
+	title             ?string
+	command           ?configpkg.Command
+}
+
+pub fn strip_server_cli_flags(argv []string) []string {
+	mut out := []string{cap: argv.len}
+	for i, arg in argv {
+		if i > 0 && arg == '--server' {
+			continue
+		}
+		out << arg
 	}
-	apprt.validate_ipc_action(action)!
-	sock_path := apprt.ipc_socket_path(valid_class)!
-	fd := apprt.connect_secure_ipc_socket(sock_path)!
-	defer {
-		os.fd_close(fd)
+	return out
+}
+
+pub fn parse_ipc_open_request(ipc_args ?[]string, store &security.TrustStore, trusted_roots []string) !IpcOpenRequest {
+	mut req := IpcOpenRequest{}
+	raw := ipc_args or { return req }
+	parsed := apprt.parse_client_launch_args(raw)!
+	if wd := parsed.working_directory {
+		if wd.len > 0 {
+			canon := security.canonicalize_path(wd)!
+			if !os.is_dir(canon) {
+				return error('IPC working directory does not exist: ${canon}')
+			}
+			// Canonicalized explicit CLI/IPC directory; local workspace configs
+			// inside it remain gated by TrustStore / trusted_roots.
+			_ = store
+			_ = trusted_roots
+			req.working_directory = canon
+		}
 	}
-	apprt.send_ipc_action(fd, action)!
-	return true
+	if title := parsed.title {
+		sanitized := security.sanitize_uri_for_display(title)
+		if sanitized.len > 0 {
+			req.title = sanitized
+		}
+	}
+	if cmd_args := parsed.command_args {
+		if cmd_args.len > 0 {
+			req.command = configpkg.Command(configpkg.DirectCmd{
+				direct: cmd_args
+			})
+		}
+	}
+	return req
+}
+
+fn (mut app App) open_ipc_tab(ipc_args ?[]string) ! {
+	store := configpkg.load_trust_store()
+	roots := configpkg.default_trusted_config_roots()
+	req := parse_ipc_open_request(ipc_args, &store, roots)!
+	app.new_tab_with_options(app.active_pane(), req.working_directory, req.command, req.title)!
 }

@@ -263,12 +263,18 @@ pub fn (self &CellStyle) underline_color(palette [256]RGB) ?RGB {
 // explicitly preserves the same field layout without relying on V struct
 // padding or inactive tagged-union storage.
 pub fn (self &CellStyle) hash() u64 {
-	fg_data := self.fg_color.data()
-	bg_data := self.bg_color.data()
-	underline_data := self.underline_color.data()
+	return store_style(*self).hash()
+}
 
-	low := u64(int(self.fg_color.tag())) | (u64(int(self.bg_color.tag())) << 8) | (u64(int(self.underline_color.tag())) << 16) | (fg_data << 24) | ((bg_data & 0xffff) << 48)
-	high := (bg_data >> 16) | (underline_data << 8) | (u64(self.flags.int()) << 32)
+// Page style lookups already have packed colors. Hash the payloads directly
+// instead of expanding them into sum types and immediately packing them again.
+@[inline]
+fn (self &StoredStyle) hash() u64 {
+	low := u64(self.fg_color.tag) | (u64(self.bg_color.tag) << 8)
+		| (u64(self.underline_color.tag) << 16) | (u64(self.fg_color.payload) << 24)
+		| (u64(self.bg_color.payload & 0xffff) << 48)
+	high := u64(self.bg_color.payload >> 16) | (u64(self.underline_color.payload) << 8)
+		| (u64(self.flags) << 32)
 	return internal_hash.int_u64(low ^ high)
 }
 

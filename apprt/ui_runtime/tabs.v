@@ -1,6 +1,7 @@
 module ui_runtime
 
 import apprt
+import configpkg
 import datastruct
 import log
 import math
@@ -31,11 +32,15 @@ fn (app &App) pane_by_id(id int) ?&Pane {
 }
 
 fn (mut app App) new_tab(parent ?&Pane) ! {
-	mut pane := app.create_pane(if app.runtime.config.tab_inherit_working_directory {
+	app.new_tab_with_options(parent, none, none, none)!
+}
+
+fn (mut app App) new_tab_with_options(parent ?&Pane, working_directory ?string, command ?configpkg.Command, title ?string) ! {
+	mut pane := app.create_pane_with_options(if app.runtime.config.tab_inherit_working_directory {
 		parent
 	} else {
 		none
-	})!
+	}, working_directory, command, title)!
 	app.tabs << Tab{ id: pane.id, tree: datastruct.SplitTree.new[Pane](pane) }
 	app.select_pane(app.tabs.len - 1, datastruct.handle_root)
 }
@@ -76,18 +81,32 @@ fn (mut app App) focus_pane_id(id int) {
 	}
 }
 
+fn (tab &Tab) set_panes_visible(visible bool) {
+	mut iterator := tab.tree.iterator()
+	for {
+		entry := iterator.next() or { break }
+		mut pane := unsafe { entry.view }
+		pane.surface.occlusion_callback(visible) or { log.warn(err.msg()) }
+	}
+}
+
 fn (mut app App) select_pane(tab int, handle datastruct.Handle) {
 	if previous := app.active_pane() {
 		mut pane := unsafe { previous }
 		pane.surface.focus_callback(false) or { log.warn(err.msg()) }
 	}
-	$if macos {
-		if tab != app.active_tab {
+	if tab != app.active_tab && app.active_tab >= 0 && app.active_tab < app.tabs.len {
+		$if macos {
 			app.tabs[app.active_tab].release_presentation()
 		}
+		app.tabs[app.active_tab].set_panes_visible(false)
 	}
+	prev_tab := app.active_tab
 	app.active_tab = tab
 	app.tabs[tab].active = handle
+	if tab != prev_tab {
+		app.tabs[tab].set_panes_visible(true)
+	}
 	app.apply_focus()
 }
 
@@ -96,6 +115,9 @@ fn (mut app App) apply_focus() {
 		mut pane := unsafe { current }
 		set_window_title(pane.title)
 		pane.surface.focus_callback(app.focused) or { log.warn(err.msg()) }
+		app.sync_ime_cursor_rect()
+	} else {
+		ui.clear_ime_cursor_rect()
 	}
 	ui.request_refresh()
 }
@@ -173,7 +195,7 @@ fn (mut app App) close_pane(id int) {
 			}
 			mut pane := unsafe { entry.view }
 			app.destroy_pane(mut pane)
-			if app.tabs.len == 0 { quit_window() }
+			if app.tabs.len == 0 && !app.server_mode { quit_window() }
 			return
 		}
 	}

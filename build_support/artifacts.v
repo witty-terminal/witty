@@ -545,7 +545,7 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 	checked_process_env(d.cfg.root, args, environment, false) or {
 		if d.cfg.target.os == 'linux'
 			&& err.msg().split_into_lines().any(it.contains('unknown type name') && it.contains('_fn_ptr_')) {
-			return error('V omitted callback typedefs from generated C. Run `make patch-v` and then rebuild using the same V compiler (${d.cfg.compiler}). Set `V=/path/to/v/v` on both make commands if needed.\n${err}')
+			return error('V omitted callback typedefs from generated C. Update V (${d.cfg.compiler}) to the latest upstream revision and rebuild Witty.\n${err}')
 		}
 		return err
 	}

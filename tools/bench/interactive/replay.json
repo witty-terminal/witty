@@ -1,0 +1,114 @@
+{
+  "rounds": 4,
+  "workloads": {
+    "r2": {
+      "bytes_per_cycle": 304121,
+      "sha256": "80ab4b06c1cfa28c587e538d687267c19ea4953fa8b25955c127a3e3def133dc",
+      "terminals": {
+        "Ghostty": {
+          "p50_us": 337.9,
+          "p95_us": 635.3,
+          "cpu_ms": 2.161,
+          "burst_hz": 12611
+        },
+        "Witty": {
+          "p50_us": 284.7,
+          "p95_us": 627.0,
+          "cpu_ms": 2.422,
+          "burst_hz": 11602
+        }
+      }
+    },
+    "nvim": {
+      "bytes_per_cycle": 49177,
+      "sha256": "7a3ee55d20ddc88d30e4d436d8e7c88262d3a4f439502c1352727f977fc8d43e",
+      "terminals": {
+        "Ghostty": {
+          "p50_us": 199.7,
+          "p95_us": 413.0,
+          "cpu_ms": 1.849,
+          "burst_hz": 32073
+        },
+        "Witty": {
+          "p50_us": 155.0,
+          "p95_us": 390.8,
+          "cpu_ms": 5.625,
+          "burst_hz": 29339
+        }
+      }
+    },
+    "vim": {
+      "bytes_per_cycle": 49264,
+      "sha256": "292ada333055c7cc8b810a52ff8ce7b9b75347b827357b2cc45cebaa48a6f2bb",
+      "terminals": {
+        "Ghostty": {
+          "p50_us": 165.4,
+          "p95_us": 322.1,
+          "cpu_ms": 1.51,
+          "burst_hz": 57993
+        },
+        "Witty": {
+          "p50_us": 138.4,
+          "p95_us": 294.2,
+          "cpu_ms": 4.297,
+          "burst_hz": 55645
+        }
+      }
+    },
+    "less": {
+      "bytes_per_cycle": 61481,
+      "sha256": "9e7f26111e03694305d9850450fa0bffa21e7b9e850f926a3d78ce79d675ace6",
+      "terminals": {
+        "Ghostty": {
+          "p50_us": 223.2,
+          "p95_us": 475.3,
+          "cpu_ms": 1.849,
+          "burst_hz": 28382
+        },
+        "Witty": {
+          "p50_us": 232.2,
+          "p95_us": 609.2,
+          "cpu_ms": 4.427,
+          "burst_hz": 6784
+        }
+      }
+    },
+    "htop": {
+      "bytes_per_cycle": 7040,
+      "sha256": "032b00e2067d9eae424a4e219735a9d4af4dd878cb18000ba04d0600f660436b",
+      "terminals": {
+        "Ghostty": {
+          "p50_us": 135.7,
+          "p95_us": 263.8,
+          "cpu_ms": 1.016,
+          "burst_hz": 268194
+        },
+        "Witty": {
+          "p50_us": 169.6,
+          "p95_us": 248.2,
+          "cpu_ms": 2.5,
+          "burst_hz": 242974
+        }
+      }
+    },
+    "btop": {
+      "bytes_per_cycle": 257540,
+      "sha256": "51f32f5ff48697084921232a198b018e8e2e8640ecab817952ae603ed7a3d8c7",
+      "terminals": {
+        "Ghostty": {
+          "p50_us": 301.4,
+          "p95_us": 588.7,
+          "cpu_ms": 1.823,
+          "burst_hz": 13415
+        },
+        "Witty": {
+          "p50_us": 380.8,
+          "p95_us": 746.5,
+          "cpu_ms": 7.188,
+          "burst_hz": 9906
+        }
+      }
+    }
+  },
+  "witty_commit": "b75b35fb5a98fe3f414f13787e6434f044bd949b"
+}

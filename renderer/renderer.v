@@ -900,6 +900,7 @@ pub mut:
 	font_grid         &font.SharedGrid = unsafe { nil }
 	font_shaper       fontshaper.NativeShaper
 	font_shaper_cache font.ShaperCache
+	ascii_rows        AsciiRows
 
 	// Whether any custom shader pipelines were successfully initialized.
 	has_custom_shaders bool
@@ -1195,6 +1196,7 @@ pub fn (mut self Renderer) set_font_grid(grid &font.SharedGrid) {
 	font_shaper_cache := font.ShaperCache.init()
 	self.font_shaper_cache.deinit()
 	self.font_shaper_cache = font_shaper_cache
+	self.ascii_rows = AsciiRows{}
 
 	// Update cell size
 	self.size.cell = CellSize{
@@ -1721,6 +1723,7 @@ pub fn (mut self Renderer) change_config(config &DerivedConfig) ! {
 	font_shaper_cache := font.ShaperCache.init()
 	self.font_shaper_cache.deinit()
 	self.font_shaper_cache = font_shaper_cache
+	self.ascii_rows = AsciiRows{}
 
 	// Set our new minimum contrast
 	self.uniforms.min_contrast = config.min_contrast
@@ -2420,19 +2423,6 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 	} else {
 		?u16(none)
 	}
-	mut run_opts := font.RunOptions{
-		grid:         self.font_grid
-		render_cells: unsafe { row.cells[..cells_len] }
-		selection:    row.selection
-		cursor_x:     cursor_x
-	}
-	run_opts.apply_break_config(self.config.font_shaping_break.cursor())
-	mut run_iter := self.font_shaper.run_iterator(run_opts)
-	first_run := run_iter.next()!
-	mut shaper_run := first_run.get()
-	mut shaper_cells := []font.ShapeCell{}
-	mut has_shaper_cells := false
-	mut shaper_cells_i := 0
 	has_links := links.len > 0
 	preedit_on_row := if range := preedit_range { range.y == y } else { false }
 	preedit_start := if range := preedit_range { range.x[0] } else { u16(0) }
@@ -2458,6 +2448,29 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 		}
 	}
 
+	mut cache_slot := -1
+	if !has_selection && !has_highlights && !has_links && !preedit_on_row && cursor_x == none
+		&& cells_len == row.cells.len {
+		cache_slot = self.ascii_rows.lookup(row.cells, &state.colors)
+		if cache_slot >= 0 && self.ascii_rows.restore(cache_slot, mut self.cells, y, state.colors.background) {
+			return
+		}
+	}
+
+	mut run_opts := font.RunOptions{
+		grid:         self.font_grid
+		render_cells: unsafe { row.cells[..cells_len] }
+		selection:    row.selection
+		cursor_x:     cursor_x
+	}
+	run_opts.apply_break_config(self.config.font_shaping_break.cursor())
+	mut run_iter := self.font_shaper.run_iterator(run_opts)
+	run_iter.use_cache(mut self.font_shaper_cache)
+	first_run := run_iter.next()!
+	mut shaper_run := first_run.get()
+	mut shaper_cells := []font.ShapeCell{}
+	mut has_shaper_cells := false
+	mut shaper_cells_i := 0
 	// Share the 256-color palette across the row.
 	fg_opts := terminal.FgOpts{
 		default_color: state.colors.foreground
@@ -2602,6 +2615,7 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 					self.add_glyph(u16(x), y, fg, alpha, shape_cell.glyph_index,
 						run.font_index, shape_cell.x_offset, shape_cell.y_offset,
 						row.cells, cells_len) or {
+						cache_slot = -1
 						log.warn('error adding glyph to cell, will be invalid x=${x} y=${y}, err=${err}')
 					}
 					shaper_cells_i++
@@ -2615,6 +2629,9 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 				log.warn('error adding strikethrough to cell, will be invalid x=${x} y=${y}, err=${err}')
 			}
 		}
+	}
+	if cache_slot >= 0 {
+		self.ascii_rows.store(cache_slot, self.cells.fg_rows.lists[int(y) + 1])
 	}
 }
 
@@ -2804,7 +2821,7 @@ fn (mut self Renderer) add_glyph(x u16, y u16, color terminal.RGB, alpha u8, gly
 			if is_symbol(cp) { font.Constraint{ size: .fit } } else { font.Constraint{} }
 		}
 	}
-	render := self.font_grid.render_glyph(font_index, glyph_index, font.RenderOptions{
+	render := self.font_shaper_cache.render_glyph(mut self.font_grid, font_index, glyph_index, font.RenderOptions{
 		grid_metrics:     self.grid_metrics
 		thicken:          self.config.font_thicken
 		thicken_strength: self.config.font_thicken_strength

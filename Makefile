@@ -51,13 +51,9 @@ vinix:
 check-vinix:
 	"$(V)" -b c -path "$(CURDIR)|@vlib|@vmodules" run tools/build check-vinix "-Dtarget=$(VINIX_TARGET)"
 
-# Apply Witty's V patches to the checkout of the V in use, then rebuild it.
+# Compatibility target for older build instructions.
 patch-v:
-	@set -e; \
-	compiler=$$(command -v "$(V)") || { printf 'V executable not found: %s\n' "$(V)" >&2; exit 1; }; \
-	compiler=$$(readlink -f "$$compiler"); \
-	bash .github/scripts/patch-v.sh "$$(dirname "$$compiler")"
-	env -u VEXE $(MAKE) -C "$$(dirname "$$(readlink -f "$$(command -v "$(V)")")")"
+	@bash .github/scripts/patch-v.sh
 
 # Remove build caches and generated tool artifacts
 clean:
@@ -172,7 +168,7 @@ help:
 	@printf '  fastc        Fast incremental native macOS debug build\n'
 	@printf '  vinix        Build and install for Vinix (%s)\n' "$(VINIX_TARGET)"
 	@printf '  check-vinix  Verify Vinix build configuration\n'
-	@printf '  patch-v      Apply Witty patches to V and rebuild V\n'
+	@printf '  patch-v      Compatibility target (no V patches required)\n'
 	@printf '  clean        Remove .witty-build, v-out, and generated tool C files\n'
 	@printf '  doctor       Check V, C/C++ toolchain, pkg-config, OpenGL/Metal, and VERSION sync\n'
 

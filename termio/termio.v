@@ -1217,6 +1217,7 @@ fn (mut self Thread) thread_main_(mut io Termio) ! {
 	// so instead we use this code to name the thread instead.
 	$if macos || ios {
 		internal_os.set_thread_name('io')
+		internal_os.set_qos_class(.user_initiated) or {}
 	}
 
 	// Setup our crash metadata
