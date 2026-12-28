@@ -2224,7 +2224,7 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 				height: startup.height
 			}
 			self.size.set_padding(explicit, derived_config.window_padding_balance)
-		} else if !isnil(rt_surface.startup_size_fn) {
+		} else if app.first && !isnil(rt_surface.startup_size_fn) {
 			// Window has not mapped yet (pre-init) or compositor sizes it at
 			// creation: apply the clamped initial grid before spawning the PTY.
 			self.size.screen = rendererpkg.ScreenSize{

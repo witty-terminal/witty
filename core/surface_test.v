@@ -2359,3 +2359,38 @@ fn test_surface_finish_renderer_init_syncs_scale_and_size() ! {
 		assert surf.renderer_os_thread != none
 	}
 }
+
+fn secondary_startup_size_none(_ voidptr, _ apprt.InitialSize, _ apprt.SizeLimit) ?apprt.SurfaceSize {
+	return none
+}
+
+fn test_surface_init_io_secondary_surface_preserves_host_size() ! {
+	mut app := App.create()!
+	defer {
+		app.destroy()
+	}
+	app.first = false
+
+	mut cfg := Config.default_config()
+	cfg.window_width = 60
+	cfg.window_height = 12
+	cfg.command = configpkg.Command(configpkg.DirectCmd{
+		direct: ['/bin/sh', '-c', 'exit 0']
+	})
+	mut rt_app := apprt.RuntimeApp{
+		config:          cfg
+		actions_handled: true
+	}
+	mut rt_surface := apprt.RuntimeSurface{
+		content_scale:   apprt.ContentScale{ x: 1.0, y: 1.0 }
+		size:            apprt.SurfaceSize{ width: 1024, height: 768 }
+		startup_size_fn: secondary_startup_size_none
+	}
+	mut surf := Surface{}
+	surf.init_io_with_options(&cfg, mut app, &rt_app, &rt_surface, SurfaceInitOptions{})!
+	defer {
+		surf.deinit()
+	}
+	assert surf.size.screen.width == 1024
+	assert surf.size.screen.height == 768
+}
