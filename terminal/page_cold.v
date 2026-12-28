@@ -33,14 +33,28 @@ pub mut:
 	dirty        bool
 }
 
+struct ColdWarmBufEntry {
+mut:
+	ptr               &u8 = unsafe { nil }
+	fully_decommitted bool
+}
+
+struct ColdWarmAllocResult {
+mut:
+	ptr               &u8 = unsafe { nil }
+	from_pool         bool
+	fully_decommitted bool
+}
+
 @[heap; nocopy]
 pub struct ColdWarmCache {
 pub mut:
 	page_alloc       lib_allocator.Allocator
+	pool_page_size   uint
 	slots            [4]&PageNode
 	lru              [4]u64
 	rows_pool        [4][]RowData
-	warm_bufs        [4]&u8
+	warm_bufs        [4]ColdWarmBufEntry
 	warm_buf_count   int
 	pinned_node      voidptr = unsafe { nil }
 	cold_bytes_delta i64
@@ -61,23 +75,25 @@ pub mut:
 	rows     []RowData
 }
 
-fn ColdWarmCache.init(page_alloc lib_allocator.Allocator) &ColdWarmCache {
-	scratch_ptr := unsafe { &u8(malloc(cold_initial_scratch_cap)) }
-	decomp_ptr := unsafe { &u8(malloc(cold_initial_scratch_cap)) }
-	lz_hash_ptr := unsafe { &u32(malloc(cold_lz_hash_size * int(sizeof(u32)))) }
-	if isnil(scratch_ptr) || isnil(decomp_ptr) || isnil(lz_hash_ptr) {
-		panic('cold warm cache failed to allocate persistent C scratch buffers')
-	}
+fn ColdWarmCache.init(page_alloc lib_allocator.Allocator, pool_page_size uint) &ColdWarmCache {
 	return &ColdWarmCache{
-		page_alloc:   page_alloc
-		scratch_ptr:  scratch_ptr
-		scratch_cap:  cold_initial_scratch_cap
-		decomp_ptr:   decomp_ptr
-		decomp_cap:   cold_initial_scratch_cap
-		lz_hash_ptr:  lz_hash_ptr
-		grapheme_tmp: []u32{cap: 16}
-		style_remap:  []u16{len: 256}
-		hl_remap:     []u16{len: 256}
+		page_alloc:     page_alloc
+		pool_page_size: pool_page_size
+	}
+}
+
+@[inline]
+fn (self &ColdWarmCache) cached_buf_size() uint {
+	return if self.pool_page_size > 0 { self.pool_page_size } else { standard_page_size() }
+}
+
+fn (mut self ColdWarmCache) ensure_lz_hash() {
+	if !isnil(self.lz_hash_ptr) {
+		return
+	}
+	self.lz_hash_ptr = unsafe { &u32(malloc(cold_lz_hash_size * int(sizeof(u32)))) }
+	if isnil(self.lz_hash_ptr) {
+		panic('cold warm cache failed to allocate LZ hash table')
 	}
 }
 
@@ -104,6 +120,9 @@ fn (mut self ColdWarmCache) ensure_decomp_cap(needed uint) {
 	if needed <= self.decomp_cap {
 		return
 	}
+	if needed > uint(64 * 1024 * 1024) {
+		panic('cold warm cache invalid decomp request: needed=${needed} decomp_cap=${self.decomp_cap} scratch_cap=${self.scratch_cap}')
+	}
 	mut new_cap := self.decomp_cap
 	if new_cap == 0 {
 		new_cap = cold_initial_scratch_cap
@@ -119,26 +138,45 @@ fn (mut self ColdWarmCache) ensure_decomp_cap(needed uint) {
 	self.decomp_cap = new_cap
 }
 
-fn (mut self ColdWarmCache) alloc_warm_buffer(need_len uint, pooled bool) &u8 {
+fn (mut self ColdWarmCache) alloc_warm_buffer(need_len uint, pooled bool) ColdWarmAllocResult {
 	if pooled && self.warm_buf_count > 0 {
 		self.warm_buf_count--
-		buf := self.warm_bufs[self.warm_buf_count]
-		self.warm_bufs[self.warm_buf_count] = unsafe { nil }
-		return buf
+		entry := self.warm_bufs[self.warm_buf_count]
+		self.warm_bufs[self.warm_buf_count] = ColdWarmBufEntry{}
+		return ColdWarmAllocResult{
+			ptr:               entry.ptr
+			from_pool:         true
+			fully_decommitted: entry.fully_decommitted
+		}
 	}
 	buf := self.page_alloc.alloc_bytes(need_len, page_pool_alignment_log(), 0)
 	if isnil(buf) {
 		panic('cold warm cache failed to allocate warm page buffer (${need_len} bytes)')
 	}
-	return buf
+	return ColdWarmAllocResult{
+		ptr: buf
+	}
 }
 
 fn (mut self ColdWarmCache) free_or_cache_warm_buffer(buf &u8, mem_len uint) {
 	if isnil(buf) {
 		return
 	}
-	if mem_len == standard_page_size() && self.warm_buf_count < cold_warm_cache_cap {
-		self.warm_bufs[self.warm_buf_count] = unsafe { buf }
+	cached_sz := self.cached_buf_size()
+	if mem_len == cached_sz && self.warm_buf_count < cold_warm_cache_cap {
+		mut fully_decommitted := false
+		$if linux {
+			decommitted := page_pool_decommit(buf, mem_len)
+			fully_decommitted = decommitted == mem_len
+				&& voidptr(self.page_alloc.vtable) == voidptr(&page_pool_vtable)
+		} $else {
+			unsafe { vmemset(buf, 0, int(mem_len)) }
+			_ = page_pool_decommit(buf, mem_len)
+		}
+		self.warm_bufs[self.warm_buf_count] = ColdWarmBufEntry{
+			ptr:               unsafe { buf }
+			fully_decommitted: fully_decommitted
+		}
 		self.warm_buf_count++
 		return
 	}
@@ -153,13 +191,14 @@ fn (mut self ColdWarmCache) deinit() {
 		}
 		self.slots[i] = unsafe { nil }
 		self.lru[i] = 0
-		self.rows_pool[i] = []
+		free_unmanaged_rows(mut self.rows_pool[i])
 	}
+	cached_sz := self.cached_buf_size()
 	for i in 0 .. self.warm_buf_count {
-		buf := self.warm_bufs[i]
+		buf := self.warm_bufs[i].ptr
 		if !isnil(buf) {
-			self.page_alloc.free_bytes(buf, standard_page_size(), page_pool_alignment_log(), 0)
-			self.warm_bufs[i] = unsafe { nil }
+			self.page_alloc.free_bytes(buf, cached_sz, page_pool_alignment_log(), 0)
+			self.warm_bufs[i] = ColdWarmBufEntry{}
 		}
 	}
 	self.warm_buf_count = 0
@@ -200,9 +239,14 @@ fn (mut self ColdWarmCache) release_slot(idx int) {
 fn (mut self ColdWarmCache) detach_page_memory(mut node PageNode, slot_idx int) {
 	if !isnil(node.data.memory.data) {
 		if slot_idx >= 0 && slot_idx < cold_warm_cache_cap {
+			free_unmanaged_rows(mut self.rows_pool[slot_idx])
 			self.rows_pool[slot_idx] = node.data.rows
+		} else {
+			free_unmanaged_rows(mut node.data.rows)
 		}
 		self.free_or_cache_warm_buffer(node.data.memory.data, uint(node.data.memory.len))
+	} else {
+		free_unmanaged_rows(mut node.data.rows)
 	}
 	node.data.memory = []
 	node.data.rows = []
@@ -297,9 +341,10 @@ fn (mut self ColdWarmCache) warm_node(mut node PageNode) {
 	mut reused_rows := self.rows_pool[slot]
 	self.rows_pool[slot] = []
 
+	cached_sz := self.cached_buf_size()
 	layout := Page.layout(node.cold.capacity)
-	pooled := layout.total_size <= standard_page_size()
-	need_len := if pooled { standard_page_size() } else { layout.total_size }
+	pooled := layout.total_size <= cached_sz
+	need_len := if pooled { cached_sz } else { layout.total_size }
 
 	if !isnil(self.slots[slot]) {
 		mut victim := self.slots[slot]
@@ -324,11 +369,20 @@ fn (mut self ColdWarmCache) warm_node(mut node PageNode) {
 		self.slots[slot] = unsafe { nil }
 	}
 
+	mut needs_zero := true
 	if isnil(reused_buf) {
-		reused_buf = self.alloc_warm_buffer(need_len, pooled)
+		alloc_res := self.alloc_warm_buffer(need_len, pooled)
+		reused_buf = alloc_res.ptr
 		reused_len = need_len
+		$if linux {
+			if pooled && alloc_res.from_pool && alloc_res.fully_decommitted {
+				needs_zero = false
+			}
+		}
 	}
-	unsafe { vmemset(reused_buf, 0, int(reused_len)) }
+	if needs_zero {
+		unsafe { vmemset(reused_buf, 0, int(reused_len)) }
+	}
 
 	buf := OffsetBuf.init(reused_buf)
 	mut page := Page.init_buf_with_rows(buf, layout, mut reused_rows)
@@ -352,10 +406,11 @@ fn (mut self ColdWarmCache) archive_hot_node(mut node PageNode) ?ArchiveHotResul
 	node.cold = cold
 	node.warm_dirty = false
 
+	cached_sz := self.cached_buf_size()
 	old_mem := node.data.memory
 	mut recycled := ?&u8(none)
 	if !isnil(old_mem.data) {
-		if uint(old_mem.len) <= standard_page_size() {
+		if uint(old_mem.len) == cached_sz {
 			recycled = old_mem.data
 		} else {
 			self.page_alloc.free_bytes(old_mem.data, uint(old_mem.len),
@@ -417,6 +472,7 @@ fn cold_pack_row_flags(h &PageRowHeader) u16 {
 	v |= (u16(h.semantic_prompt) & 0x3) << 5
 	if h.kitty_virtual_placeholder { v |= 1 << 7 }
 	if h.dirty { v |= 1 << 8 }
+	if h.blank { v |= 1 << 9 }
 	return v
 }
 
@@ -596,8 +652,8 @@ fn (mut self ColdWarmCache) serialize_page(page &Page) uint {
 		for trimmed > 0 && row.cells[trimmed - 1].is_zero() {
 			trimmed--
 		}
-		if trimmed == 0 && row_flags == 0 {
-			pos = self.buf_write_u8(pos, u8(0x00))
+		if trimmed == 0 && (row_flags & u16(~(u16(1) << 9))) == 0 {
+			pos = self.buf_write_u8(pos, if (row_flags & (u16(1) << 9)) != 0 { u8(0x02) } else { u8(0x00) })
 			y++
 			continue
 		}
@@ -667,6 +723,7 @@ fn (mut self ColdWarmCache) serialize_page(page &Page) uint {
 fn (mut self ColdWarmCache) compress_page(page &Page, clamped_cols u16) !&ColdPageData {
 	raw_len := self.serialize_page(page)
 	self.ensure_decomp_cap(raw_len + 64)
+	self.ensure_lz_hash()
 	lz_len := uint(C.witty_lz4_compress_fast(self.scratch_ptr, u32(raw_len),
 		self.decomp_ptr, u32(self.decomp_cap), self.lz_hash_ptr))
 

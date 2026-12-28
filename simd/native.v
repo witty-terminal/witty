@@ -45,6 +45,17 @@ $if !js && !wasm32 && !no_simd ? {
 
 fn C.ghostty_simd_base64_max_length(&u8, uint) uint
 fn C.ghostty_simd_base64_decode(&u8, uint, &u8) uint
+
+@[noalloc]
 fn C.ghostty_simd_index_of(u8, &u8, uint) uint
+
+@[noalloc]
 fn C.ghostty_simd_codepoint_width(u32) i8
+
 fn C.ghostty_simd_decode_utf8_until_control_seq(&u8, uint, &u32, &uint) uint
+
+@[noalloc]
+fn C.witty_simd_scan_ascii_printable(&u8, uint) uint
+
+@[noalloc]
+fn C.witty_simd_scan_ascii_0x20_0x7f(&u8, uint) uint

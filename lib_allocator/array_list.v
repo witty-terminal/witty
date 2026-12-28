@@ -2,6 +2,7 @@ module lib_allocator
 
 // Source values are inline. V sum types contain GC pointers, so allocator-
 // owned containers must register their backing ranges with V's collector.
+@[inline]
 pub fn register_value_storage(ptr voidptr, bytes uint) {
 	if isnil(ptr) || bytes == 0 {
 		return
@@ -9,6 +10,7 @@ pub fn register_value_storage(ptr voidptr, bytes uint) {
 	$if gcboehm ? { C.GC_add_roots(ptr, unsafe { &u8(ptr) + bytes }) }
 }
 
+@[inline]
 pub fn unregister_value_storage(ptr voidptr, bytes uint) {
 	if isnil(ptr) || bytes == 0 {
 		return
@@ -67,7 +69,7 @@ pub fn (mut self ArrayList[T]) ensure_total_capacity(allocator Allocator, minimu
 		raw = allocator.alloc_bytes(capacity * sizeof(T), alignment_log[T](), 0)
 		if isnil(raw) { return error('OutOfMemory') }
 		if scanned { register_value_storage(raw, capacity * sizeof(T)) }
-		if self.items.len > 0 { unsafe { vmemcpy(raw, old, self.items.len * int(sizeof(T))) } }
+		if self.items.len > 0 { unsafe { C.witty_memcpy(raw, old, uint(self.items.len) * uint(sizeof(T))) } }
 		if self.capacity > 0 {
 			if scanned { unregister_value_storage(old, self.capacity * sizeof(T)) }
 			allocator.free_bytes(old, self.capacity * sizeof(T), alignment_log[T](), 0)
@@ -87,6 +89,7 @@ pub fn (mut self ArrayList[T]) append(allocator Allocator, value T) ! {
 	self.items[length] = value
 }
 
+@[inline]
 pub fn borrowed_array[T](data voidptr, len int, capacity int) []T {
 	mut view := []T{}
 	unsafe {

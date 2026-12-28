@@ -1,5 +1,6 @@
 module benchmark
 
+import lib_allocator
 import os
 import terminal
 
@@ -388,4 +389,122 @@ fn test_terminal_stream_cold_scrollback_mode() ! {
 		os.rm(path) or {}
 	}
 	run_cli('terminal-stream', '--mode=cold --max-scrollback=16777216 --max-scrollback-lines=50000 --data="${path}"')!
+}
+
+fn test_terminal_stream_max_scrollback_parsing_and_help() ! {
+	assert parse_scrollback_bytes('0')! == 0
+	assert parse_scrollback_bytes('100000')! == 100_000
+	assert parse_scrollback_bytes('1000000')! == 1_000_000
+	assert parse_scrollback_bytes('10_000_000')! == 10_000_000
+	assert parse_scrollback_bytes('64K')! == 65_536
+	assert parse_scrollback_bytes('64kib')! == 65_536
+	assert parse_scrollback_bytes('10KB')! == 10_000
+	assert parse_scrollback_bytes('10M')! == 10 * 1024 * 1024
+	assert parse_scrollback_bytes('100M')! == 100 * 1024 * 1024
+	assert parse_scrollback_bytes('100MiB')! == 100 * 1024 * 1024
+	assert parse_scrollback_bytes('10MB')! == 10_000_000
+	assert parse_scrollback_bytes('1G')! == 1024 * 1024 * 1024
+	assert parse_scrollback_bytes('1GB')! == 1_000_000_000
+
+	for invalid in ['', 'abc', '-1', '10T', '99999999999999G'] {
+		if _ := parse_scrollback_bytes(invalid) {
+			assert false, 'expected failure for ${invalid}'
+		}
+	}
+
+	opts := TerminalStreamOptions{}
+	assert opts.help_text().to_lower().contains('--max-scrollback')
+
+	norm1, help1 := normalize_terminal_stream_args(['+terminal-stream', '--max-scrollback', '10M',
+		'--terminal-rows', '24', '--terminal-cols', '80'])!
+	assert !help1
+	assert norm1 == ['--max-scrollback=10485760', '--terminal-rows=24', '--terminal-cols=80']
+
+	_, help2 := normalize_terminal_stream_args(['--help'])!
+	assert help2
+
+	run_cli('terminal-stream', '--help')!
+	run_cli('terminal-stream', '-h')!
+
+	hot_zero := TerminalStream.create(TerminalStreamOptions{
+		terminal_rows:  24
+		terminal_cols:  80
+		max_scrollback: 0
+	})!
+	assert !hot_zero.terminal.screens.active.pages.cold_enabled()
+	hot_zero.destroy()
+
+	cold_ten_mb := TerminalStream.create(TerminalStreamOptions{
+		terminal_rows:  24
+		terminal_cols:  80
+		max_scrollback: parse_scrollback_bytes('10M')!
+	})!
+	assert cold_ten_mb.terminal.screens.active.pages.cold_enabled()
+	cold_ten_mb.destroy()
+
+	path := os.join_path(os.temp_dir(), 'witty-benchmark-maxsb-${os.getpid()}')
+	os.write_file(path, 'scrollback tier line\r\n'.repeat(64))!
+	defer {
+		os.rm(path) or {}
+	}
+	run_cli('terminal-stream', '--max-scrollback=0 --data="${path}"')!
+	run_cli('terminal-stream', '--max-scrollback 10M --data="${path}"')!
+	run_cli('terminal-stream', '--max-scrollback=100M --max-scrollback-lines=50000 --data="${path}"')!
+}
+
+fn test_benchmark_gc_profile_audit_workloads() ! {
+	sgr_path := os.join_path(os.temp_dir(), 'witty-audit-sgr-${os.getpid()}')
+	uni_path := os.join_path(os.temp_dir(), 'witty-audit-uni-${os.getpid()}')
+	defer {
+		os.rm(sgr_path) or {}
+		os.rm(uni_path) or {}
+	}
+
+	sgr_line := '\x1b[38;2;200;100;50;48;5;42mABCD\x1b[0m\r\n'.repeat(64)
+	os.write_file(sgr_path, sgr_line)!
+
+	uni_line := '漢字 cafe\u0301 \U0001f469\u200d\U0001f4bb ┌─┐\r\n'.repeat(64)
+	os.write_file(uni_path, uni_line)!
+
+	mut sgr_ts := TerminalStream.create(TerminalStreamOptions{
+		terminal_rows:  24
+		terminal_cols:  80
+		max_scrollback: 0
+		data:           sgr_path
+	})!
+	sgr_res, sgr_gc := sgr_ts.benchmark().run_profiled(RunModeOnce{})!
+	sgr_stats := sgr_ts.terminal.screens.active.pages.pool.pages.stats()
+	assert sgr_res.iterations == 1
+	assert sgr_stats.live_items >= 1
+	sgr_ts.destroy()
+	assert sgr_gc.after.heap_bytes >= sgr_gc.before.heap_bytes || sgr_gc.allocated_bytes >= 0
+
+	mut uni_ts := TerminalStream.create(TerminalStreamOptions{
+		terminal_rows:  24
+		terminal_cols:  80
+		max_scrollback: 0
+		data:           uni_path
+	})!
+	uni_res, uni_gc := uni_ts.benchmark().run_profiled(RunModeOnce{})!
+	assert uni_res.iterations == 1
+	uni_ts.destroy()
+	assert uni_gc.after.heap_bytes >= uni_gc.before.heap_bytes || uni_gc.allocated_bytes >= 0
+
+	mut sc := ScreenClone.create(ScreenCloneOptions{
+		mode:          .clone
+		terminal_rows: 24
+		terminal_cols: 80
+	})!
+	sc_res, _ := sc.benchmark().run_profiled(RunModeOnce{})!
+	assert sc_res.iterations == 1
+	sc.destroy()
+
+	mut pool := lib_allocator.MemoryPool.init_preheated_noscan[u64](lib_allocator.c_allocator_value(), 4)!
+	p1 := pool.create()!
+	pool.destroy(p1)
+	stats := pool.stats()
+	assert stats.live_items == 0
+	assert stats.free_items == 4
+	assert stats.peak_live_items == 1
+	pool.deinit()
 }

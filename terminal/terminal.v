@@ -1719,6 +1719,7 @@ pub:
 	rows                 u16
 	max_scrollback       uint  = 10_000
 	max_scrollback_lines uint
+	compact_pages        bool
 	colors               Colors = terminal.colors_default
 
 	// The default mode state. When the terminal gets a reset, it
@@ -1914,7 +1915,16 @@ pub fn Terminal.init(opts Options) !Terminal {
 		cols:           u32(cols)
 		rows:           u32(rows)
 		max_scrollback: opts.max_scrollback
+		compact_pages:  opts.compact_pages
 	})!
+	mut init_node := screen_set.active.pages.pages.first
+	for {
+		n := init_node or { break }
+		for y in 0 .. int(n.data.size.rows) {
+			unsafe { n.data.rows[y].header.blank = true }
+		}
+		init_node = n.next
+	}
 	if opts.max_scrollback_lines > 0 {
 		screen_set.active.set_max_scrollback_lines(opts.max_scrollback_lines)
 	}
@@ -2261,6 +2271,7 @@ pub fn (mut self Terminal) print_ascii_run(run []u32) ! {
 		}
 
 		self.screens.active.cursor_mark_dirty()
+		row.header.blank = false
 		self.screens.active.cursor_right(u32(written))
 		self.previous_char = run[pos + written - 1]
 		pos += written
@@ -2386,6 +2397,7 @@ pub fn (mut self Terminal) print_ascii_bytes(run []u8) ! {
 		}
 
 		self.screens.active.cursor_mark_dirty()
+		row.header.blank = false
 		self.screens.active.cursor_right(u32(written))
 		self.previous_char = u32(run[pos + written - 1])
 		pos += written
@@ -2467,13 +2479,21 @@ fn (mut self Terminal) print_grapheme_cluster(c u32, right_limit u32) !bool {
 							return true
 						}
 						base := prev_cell.codepoint()
-						// Overwriting the last cell releases the cluster's stored codepoints.
-						mut suffix := if cps := self.screens.active.cursor.page_pin.node.data.lookup_grapheme(prev_cell) {
-							cps.clone()
-						} else {
-							[]u32{}
+						// Copy cluster suffix on stack before print_cell clears prev_cell.
+						mut suffix_buf := [32]u32{}
+						mut suffix_len := 0
+						mut suffix_heap := []u32{}
+						if cps := self.screens.active.cursor.page_pin.node.data.lookup_grapheme(prev_cell) {
+							if cps.len <= suffix_buf.len {
+								for i, cp in cps {
+									suffix_buf[i] = cp
+								}
+								suffix_len = cps.len
+							} else {
+								suffix_heap = cps.clone()
+							}
 						}
-						defer { unsafe { suffix.free() } }
+						defer { unsafe { suffix_heap.free() } }
 						row_wrap := right_limit == self.cols
 						if row_wrap {
 							self.screens.active.cursor.page_row.header.wrap = true
@@ -2482,8 +2502,14 @@ fn (mut self Terminal) print_grapheme_cluster(c u32, right_limit u32) !bool {
 						self.print_cell(0, if row_wrap { CellWide.spacer_head } else { CellWide.narrow })
 						self.print_wrap()!
 						self.print_cell(base, .wide)
-						for cp in suffix {
-							self.screens.active.append_grapheme(self.screens.active.cursor.page_cell, cp)!
+						if suffix_len > 0 {
+							for i in 0 .. suffix_len {
+								self.screens.active.append_grapheme(self.screens.active.cursor.page_cell, suffix_buf[i])!
+							}
+						} else {
+							for cp in suffix_heap {
+								self.screens.active.append_grapheme(self.screens.active.cursor.page_cell, cp)!
+							}
 						}
 					} else {
 						prev_cell.wide = .wide
@@ -2646,6 +2672,7 @@ fn (mut self Terminal) print_cell(unmapped_c u32, wide CellWide) {
 			has_hyperlink:    had_hyperlink
 		}
 	}
+	self.screens.active.cursor.page_row.header.blank = false
 
 	if style_changed {
 		mut page := &self.screens.active.cursor.page_pin.node.data
@@ -3919,6 +3946,10 @@ pub fn (mut self Terminal) insert_blanks(count uint) {
 	left := int(self.screens.active.cursor.x)
 	mut page := &self.screens.active.cursor.page_pin.node.data
 	mut row := self.screens.active.cursor.page_row
+	if row.header.blank && self.screens.active.cursor.style_id == default_style_id {
+		self.screens.active.cursor_mark_dirty()
+		return
+	}
 	row_idx := page.row_index(row)
 
 	// If our X is a wide spacer tail then we need to erase the
@@ -3992,6 +4023,11 @@ pub fn (mut self Terminal) delete_chars(count_req uint) {
 	left := int(self.screens.active.cursor.x)
 	mut page := &self.screens.active.cursor.page_pin.node.data
 	mut row := self.screens.active.cursor.page_row
+	if row.header.blank && self.screens.active.cursor.style_id == default_style_id {
+		self.screens.active.cursor_reset_wrap()
+		self.screens.active.cursor_mark_dirty()
+		return
+	}
 	row_idx := page.row_index(row)
 
 	// Remaining cols from our cursor to the right margin.
@@ -4033,6 +4069,12 @@ pub fn (mut self Terminal) delete_chars(count_req uint) {
 }
 
 pub fn (mut self Terminal) erase_chars(count_req uint) {
+	mut erow := self.screens.active.cursor.page_row
+	if erow.header.blank && self.screens.active.cursor.style_id == default_style_id {
+		self.screens.active.cursor_reset_wrap()
+		self.screens.active.cursor_mark_dirty()
+		return
+	}
 	remaining := uint(self.cols - self.screens.active.cursor.x)
 	mut count := if remaining < count_req { remaining } else { count_req }
 	if count < 1 {
@@ -4132,6 +4174,10 @@ pub fn (mut self Terminal) erase_line(mode EraseLine, protected_req bool) {
 	// Start of our cells
 	mut page := &self.screens.active.cursor.page_pin.node.data
 	mut row := self.screens.active.cursor.page_row
+	if row.header.blank && self.screens.active.cursor.style_id == default_style_id {
+		self.screens.active.cursor.pending_wrap = false
+		return
+	}
 	mut cells := unsafe { row.cells[int(start)..int(end)] }
 
 	// We respect protected attributes if explicitly requested (probably
@@ -4290,6 +4336,7 @@ pub fn (mut self Terminal) decaln() ! {
 			row.header.styled = true
 		}
 
+		row.header.blank = false
 		// We messed with the page so assert its integrity here.
 		page.assert_integrity()
 
@@ -4537,6 +4584,9 @@ pub fn (mut self Terminal) switch_screen(key ScreenKey) !SwitchScreenResult {
 			} else {
 				0
 			}
+			compact_pages:             (self.screens.get(.primary) or {
+				panic('primary screen must be initialized')
+			}).pages.compact_pages
 			// Inherit our Kitty image storage limit from the primary
 			// screen if we have to initialize.
 			kitty_image_storage_limit: (self.screens.get(.primary) or {

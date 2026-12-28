@@ -36,20 +36,24 @@ pub mut:
 	kitty Command
 }
 
+// deinit frees any resources held by the parsed APC command.
 pub fn (mut self ApcCommand) deinit() {
 	self.kitty.deinit()
 }
 
+// deinit resets the APC handler and releases active parser state.
 pub fn (mut self ApcHandler) deinit() {
 	apc_state_deinit(mut self.state)
 	self.state = ApcStateInactive{}
 }
 
+// start prepares the APC handler for a new incoming APC payload.
 pub fn (mut self ApcHandler) start() {
 	self.deinit()
 	self.state = ApcStateIdentify{}
 }
 
+// feed processes a single byte of an active APC payload.
 pub fn (mut self ApcHandler) feed(byte_val u8) {
 	if self.state is ApcStateInactive {
 		panic('ApcHandler.feed called while inactive')
@@ -83,6 +87,23 @@ pub fn (mut self ApcHandler) feed(byte_val u8) {
 	}
 }
 
+// feed_slice processes a contiguous chunk of APC payload bytes in bulk.
+pub fn (mut self ApcHandler) feed_slice(bytes []u8) {
+	if self.state is ApcStateInactive {
+		panic('ApcHandler.feed_slice called while inactive')
+	}
+	if self.state is ApcStateIgnore {
+		return
+	}
+	for b in bytes {
+		self.feed(b)
+		if self.state is ApcStateIgnore {
+			return
+		}
+	}
+}
+
+// end finalizes the active APC sequence and returns a parsed command if valid.
 pub fn (mut self ApcHandler) end() ?ApcCommand {
 	defer {
 		apc_state_deinit(mut self.state)

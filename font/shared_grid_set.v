@@ -244,110 +244,112 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 		})
 	}
 
-	// Bold variant with weight=700
-	c.add_pending_embedded(PendingEmbeddedFace{
-		kind:       .text_style
-		data:       embedded_variable
-		variations: [
-			Variation{
-				id:    VariationId{
-					value: u32(`w`) << 24 | u32(`g`) << 16 | u32(`h`) << 8 | u32(`t`)
+	$if !embedded_fonts_minimal ? {
+		// Bold variant with weight=700
+		c.add_pending_embedded(PendingEmbeddedFace{
+			kind:       .text_style
+			data:       embedded_variable
+			variations: [
+				Variation{
+					id:    VariationId{
+						value: u32(`w`) << 24 | u32(`g`) << 16 | u32(`h`) << 8 | u32(`t`)
+					}
+					value: 700
+				},
+			]
+			opts: AddOptions{
+				style:           .bold
+				fallback:        true
+				size_adjustment: embedded_text_adjustment
+			}
+		})
+
+		// Italic variant
+		c.add_pending_embedded(PendingEmbeddedFace{
+			kind: .text_style
+			data: embedded_variable_italic
+			opts: AddOptions{
+				style:           .italic
+				fallback:        true
+				size_adjustment: embedded_text_adjustment
+			}
+		})
+
+		// Bold-italic variant with weight=700
+		c.add_pending_embedded(PendingEmbeddedFace{
+			kind:       .text_style
+			data:       embedded_variable_italic
+			variations: [
+				Variation{
+					id:    VariationId{
+						value: u32(`w`) << 24 | u32(`g`) << 16 | u32(`h`) << 8 | u32(`t`)
+					}
+					value: 700
+				},
+			]
+			opts: AddOptions{
+				style:           .bold_italic
+				fallback:        true
+				size_adjustment: embedded_text_adjustment
+			}
+		})
+
+		// Nerd-font symbols fallback.
+		c.add_pending_embedded(PendingEmbeddedFace{
+			kind: .symbols
+			data: embedded_symbols_nerd_font
+			opts: AddOptions{
+				style:    .regular
+				fallback: true
+				// No size adjustment for the symbols font.
+				size_adjustment: .none_
+			}
+		})
+
+		// Prefer the platform emoji face on macOS. Other targets use the
+		// bundled color and text emoji faces.
+		mut add_embedded_emoji := true
+		$if macos {
+			if self.font_lib.backend.has_coretext() || self.font_lib.backend.has_fontconfig() {
+				add_embedded_emoji = false
+				mut disco := self.discover()!
+				emoji_value := disco.discover_first(Descriptor{
+					family: 'Apple Color Emoji'
+					size:   size.points
+				})!
+				if emoji_value.has_value {
+					mut deferred := emoji_value.face
+					c.add_deferred(deferred, AddOptions{
+						style:           .regular
+						fallback:        true
+						size_adjustment: .none_
+					}) or {
+						deferred.deinit()
+						return err
+					}
 				}
-				value: 700
-			},
-		]
-		opts: AddOptions{
-			style:           .bold
-			fallback:        true
-			size_adjustment: embedded_text_adjustment
+			}
 		}
-	})
-
-	// Italic variant
-	c.add_pending_embedded(PendingEmbeddedFace{
-		kind: .text_style
-		data: embedded_variable_italic
-		opts: AddOptions{
-			style:           .italic
-			fallback:        true
-			size_adjustment: embedded_text_adjustment
-		}
-	})
-
-	// Bold-italic variant with weight=700
-	c.add_pending_embedded(PendingEmbeddedFace{
-		kind:       .text_style
-		data:       embedded_variable_italic
-		variations: [
-			Variation{
-				id:    VariationId{
-					value: u32(`w`) << 24 | u32(`g`) << 16 | u32(`h`) << 8 | u32(`t`)
-				}
-				value: 700
-			},
-		]
-		opts: AddOptions{
-			style:           .bold_italic
-			fallback:        true
-			size_adjustment: embedded_text_adjustment
-		}
-	})
-
-	// Nerd-font symbols fallback.
-	c.add_pending_embedded(PendingEmbeddedFace{
-		kind: .symbols
-		data: embedded_symbols_nerd_font
-		opts: AddOptions{
-			style:    .regular
-			fallback: true
-			// No size adjustment for the symbols font.
-			size_adjustment: .none_
-		}
-	})
-
-	// Prefer the platform emoji face on macOS. Other targets use the
-	// bundled color and text emoji faces.
-	mut add_embedded_emoji := true
-	$if macos {
-		if self.font_lib.backend.has_coretext() || self.font_lib.backend.has_fontconfig() {
-			add_embedded_emoji = false
-			mut disco := self.discover()!
-			emoji_value := disco.discover_first(Descriptor{
-				family: 'Apple Color Emoji'
-				size:   size.points
-			})!
-			if emoji_value.has_value {
-				mut deferred := emoji_value.face
-				c.add_deferred(deferred, AddOptions{
+		if add_embedded_emoji {
+			c.add_pending_embedded(PendingEmbeddedFace{
+				kind: .emoji_color
+				data: embedded_emoji
+				opts: AddOptions{
 					style:           .regular
 					fallback:        true
 					size_adjustment: .none_
-				}) or {
-					deferred.deinit()
-					return err
 				}
-			}
+			})
+			c.add_pending_embedded(PendingEmbeddedFace{
+				kind: .emoji_text
+				data: embedded_emoji_text
+				opts: AddOptions{
+					style:           .regular
+					fallback:        true
+					size_adjustment: .none_
+				}
+			})
 		}
-	}
-	if add_embedded_emoji {
-		c.add_pending_embedded(PendingEmbeddedFace{
-			kind: .emoji_color
-			data: embedded_emoji
-			opts: AddOptions{
-				style:           .regular
-				fallback:        true
-				size_adjustment: .none_
-			}
-		})
-		c.add_pending_embedded(PendingEmbeddedFace{
-			kind: .emoji_text
-			data: embedded_emoji_text
-			opts: AddOptions{
-				style:           .regular
-				fallback:        true
-				size_adjustment: .none_
-			}
-		})
 	}
 	complete = true
 	return c

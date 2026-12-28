@@ -1,5 +1,6 @@
 module font
 
+import internal_hash
 import terminal
 
 fn test_font_style_and_presentation_storage() {
@@ -170,14 +171,14 @@ fn test_shared_grid_render_glyph_tripwire_rolls_back_cache() {
 	opts := RenderOptions{ grid_metrics: grid.metrics }
 	key := GlyphKey{value.index, glyph_index, opts}
 	hash := key.hash_key()
-	assert glyph_cache_get(grid.glyphs, hash, key) == none
+	assert glyph_cache_get(&grid.glyphs, hash, key) == none
 
 	mut tw := shared_grid_render_glyph_tripwire()
 	defer { tw.end(.reset) or {} }
 	tw.error_always(.get_presentation, error('tripwire render presentation'))
 	grid.render_glyph(value.index, glyph_index, opts) or {
 		assert err.msg() == 'tripwire render presentation'
-		assert glyph_cache_get(grid.glyphs, hash, key) == none
+		assert glyph_cache_get(&grid.glyphs, hash, key) == none
 		return
 	}
 	assert false, 'expected render tripwire failure'
@@ -253,15 +254,15 @@ fn test_codepoint_cache_handles_hash_collisions() {
 	second_key := CodepointKey{.bold, 65, Presentation.text}
 	first_value := CodepointValue{true, Index.init(.regular, 1)}
 	second_value := CodepointValue{true, Index.init(.bold, 2)}
-	mut cache := map[u64][]CodepointCacheEntry{}
+	mut cache := CodepointCache{}
 	collision := u64(7)
 	codepoint_cache_put(mut cache, collision, first_key, first_value)
 	codepoint_cache_put(mut cache, collision, second_key, second_value)
-	assert codepoint_cache_get(cache, collision, first_key) or { panic('missing first key') } == first_value
-	assert codepoint_cache_get(cache, collision, second_key) or { panic('missing second key') } == second_value
+	assert codepoint_cache_get(&cache, collision, first_key) or { panic('missing first key') } == first_value
+	assert codepoint_cache_get(&cache, collision, second_key) or { panic('missing second key') } == second_value
 	codepoint_cache_delete(mut cache, collision, first_key)
-	assert codepoint_cache_get(cache, collision, first_key) == none
-	assert codepoint_cache_get(cache, collision, second_key) or { panic('missing second key') } == second_value
+	assert codepoint_cache_get(&cache, collision, first_key) == none
+	assert codepoint_cache_get(&cache, collision, second_key) or { panic('missing second key') } == second_value
 }
 
 fn test_glyph_key_hash_matches_zig_source() {
@@ -288,10 +289,112 @@ fn test_glyph_cache_handles_hash_collisions() {
 	second_key := GlyphKey{Index.init(.bold, 2), 42, RenderOptions{ cell_width: 2 }}
 	first_value := RenderResult{Glyph{ atlas_x: 1 }, .text}
 	second_value := RenderResult{Glyph{ atlas_x: 2 }, .emoji}
-	mut cache := map[u64][]GlyphCacheEntry{}
+	mut cache := GlyphCache{}
 	collision := u64(9)
 	glyph_cache_put(mut cache, collision, first_key, first_value)
 	glyph_cache_put(mut cache, collision, second_key, second_value)
-	assert glyph_cache_get(cache, collision, first_key) or { panic('missing first key') } == first_value
-	assert glyph_cache_get(cache, collision, second_key) or { panic('missing second key') } == second_value
+	assert glyph_cache_get(&cache, collision, first_key) or { panic('missing first key') } == first_value
+	assert glyph_cache_get(&cache, collision, second_key) or { panic('missing second key') } == second_value
+}
+
+fn test_flat_caches_grow_and_rehash() {
+	mut cp_cache := CodepointCache{}
+	for cp := u32(0x20); cp < 0x100; cp++ {
+		key := CodepointKey{.regular, cp, none}
+		val := CodepointValue{true, Index.init(.regular, u16(cp & 7))}
+		cp_cache.put(internal_hash_test_cp(key), key.packed_key(), val)
+	}
+	assert cp_cache.len == 224
+	for cp := u32(0x20); cp < 0x100; cp += 2 {
+		key := CodepointKey{.regular, cp, none}
+		cp_cache.delete(internal_hash_test_cp(key), key.packed_key())
+	}
+	assert cp_cache.len == 112
+	for cp := u32(0x20); cp < 0x100; cp++ {
+		key := CodepointKey{.regular, cp, none}
+		got := cp_cache.get(internal_hash_test_cp(key), key.packed_key())
+		if cp % 2 == 0 {
+			assert got == none
+		} else {
+			v := got or { panic('missing odd cp') }
+			assert v.index.idx() == u8(cp & 7)
+		}
+	}
+
+	mut g_cache := GlyphCache{}
+	for g := u32(1); g <= 160; g++ {
+		key := GlyphKey{Index.init(.regular, 0), g, RenderOptions{}}
+		g_cache.put(key.hash_key(), key.packed_key(), RenderResult{Glyph{ atlas_x: g }, .text})
+	}
+	assert g_cache.len == 160
+	for g := u32(1); g <= 160; g++ {
+		key := GlyphKey{Index.init(.regular, 0), g, RenderOptions{}}
+		got := g_cache.get(key.hash_key(), key.packed_key()) or { panic('missing glyph') }
+		assert got.glyph.atlas_x == g
+	}
+}
+
+fn internal_hash_test_cp(k CodepointKey) u64 {
+	return internal_hash.int_u64(k.packed_key())
+}
+
+fn codepoint_cache_get(cache &CodepointCache, hash u64, key CodepointKey) ?CodepointValue {
+	return cache.get(hash, key.packed_key())
+}
+
+fn codepoint_cache_put(mut cache CodepointCache, hash u64, key CodepointKey, value CodepointValue) {
+	cache.put(hash, key.packed_key(), value)
+}
+
+fn codepoint_cache_delete(mut cache CodepointCache, hash u64, key CodepointKey) {
+	cache.delete(hash, key.packed_key())
+}
+
+fn glyph_cache_get(cache &GlyphCache, hash u64, key GlyphKey) ?RenderResult {
+	return cache.get(hash, key.packed_key())
+}
+
+fn glyph_cache_put(mut cache GlyphCache, hash u64, key GlyphKey, value RenderResult) {
+	cache.put(hash, key.packed_key(), value)
+}
+
+fn test_run_iterator_ascii_fast_path_and_trailing_blank_trim() ! {
+	mut grid := make_grid('normal')!
+	defer { grid.deinit() }
+	mut shaper := Shaper.init(ShaperOptions{})!
+	defer { shaper.deinit() }
+
+	// Row: "abfi cdé" followed by 40 trailing bg-only / empty cells.
+	text := [u32(`a`), `b`, `f`, `i`, ` `, `c`, `d`, 0x00e9]
+	mut cells := []terminal.RenderCell{len: 48}
+	for i, cp in text {
+		cells[i].raw = terminal.CellData.init(cp)
+	}
+	for i in text.len .. 24 {
+		cells[i].raw = terminal.CellData.from_color_payload(.bg_color_rgb, 0x00ff00)
+	}
+
+	// Pass 1 (cold ascii_cp cache) vs Pass 2 (warm ascii_cp fast path) must produce identical runs.
+	mut first_runs := []TextRun{}
+	mut it1 := shaper.run_iterator(RunOptions{ grid: &grid, render_cells: cells })
+	for {
+		r := (it1.next()!).get() or { break }
+		first_runs << r
+	}
+	mut second_runs := []TextRun{}
+	mut it2 := shaper.run_iterator(RunOptions{ grid: &grid, render_cells: cells })
+	for {
+		r := (it2.next()!).get() or { break }
+		second_runs << r
+	}
+	assert first_runs.len == 2
+	assert first_runs[0].offset == 0 && first_runs[0].cells == 3 // "abf" before "fi" break
+	assert first_runs[1].offset == 3 && first_runs[1].cells == 5 // "i cdé" (trimmed before trailing bg cells)
+	assert second_runs.len == first_runs.len
+	for i in 0 .. first_runs.len {
+		assert second_runs[i].offset == first_runs[i].offset
+		assert second_runs[i].cells == first_runs[i].cells
+		assert second_runs[i].hash == first_runs[i].hash
+		assert second_runs[i].font_index.int() == first_runs[i].font_index.int()
+	}
 }

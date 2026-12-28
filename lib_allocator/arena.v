@@ -260,9 +260,6 @@ pub fn (mut self ArenaAllocator) free_bytes(memory voidptr, memory_len uint) {
 }
 
 @[noalloc]
-fn C.witty_memfill(voidptr, int, uint)
-
-@[noalloc]
 pub fn (mut self ArenaAllocator) zero_payloads() {
 	mut it := self.first
 	for !isnil(it) {

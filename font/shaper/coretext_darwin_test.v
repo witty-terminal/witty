@@ -216,7 +216,7 @@ fn test_run_iterator() {
 	}
 }
 
-// test "run iterator: empty cells with background set"
+// test "run iterator: trailing bg-only cells trimmed, middle bg-only cells kept"
 fn test_run_iterator_empty_cells_with_bg() {
 	mut td := create_shaper() or { return }
 	defer { td.deinit() }
@@ -224,9 +224,14 @@ fn test_run_iterator_empty_cells_with_bg() {
 	for i in 1 .. 3 {
 		cells[i].raw = terminal.CellData.from_color_payload(.bg_color_rgb, u32(255) | (u32(0) << 8) | (u32(0) << 16))
 	}
-	result := td.shape_render_cells(cells, none, none) or { panic(err) }
-	assert result.runs.len == 1
-	assert result.glyphs[0].len == 3
+	trimmed := td.shape_render_cells(cells, none, none) or { panic(err) }
+	assert trimmed.runs.len == 1
+	assert trimmed.glyphs[0].len == 1
+
+	cells[3].raw = terminal.CellData.init(u32(`B`))
+	with_middle_bg := td.shape_render_cells(cells, none, none) or { panic(err) }
+	assert with_middle_bg.runs.len == 1
+	assert with_middle_bg.glyphs[0].len == 4
 }
 
 // test "shape"

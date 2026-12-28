@@ -96,6 +96,26 @@ pub mut:
 	data                 ?string
 }
 
+pub fn (self TerminalStreamOptions) help_text() string {
+	return [
+		'Usage: witty-bench +terminal-stream [OPTIONS]',
+		'',
+		'Options:',
+		'  --mode=<hot|cold>                 Scrollback tier mode (default: hot)',
+		'  --terminal-rows=<n>               Terminal height in rows (default: 80)',
+		'  --terminal-cols=<n>               Terminal width in columns (default: 120)',
+		'  --max-scrollback=<bytes>          Max scrollback memory (e.g. 0, 100000, 10M, 100M)',
+		'  --max-scrollback <bytes>          Space-separated alias for --max-scrollback=<bytes>',
+		'  --max-scrollback-lines=<n>        Max scrollback line budget (default: 0, unlimited)',
+		'  --data=<path>                     Input VT stream file path (or - for stdin)',
+		'  -h, --help                        Show this help and exit',
+	].join('\n')
+}
+
+pub fn (mut self TerminalStreamOptions) help() ! {
+	println(self.help_text())
+}
+
 pub struct TerminalParserOptions {
 pub mut:
 	data ?string
@@ -183,6 +203,17 @@ pub type Args = CliArgs | StringArgs
 // src/main_bench.zig and benchmark/cli.zig: detect one +action before
 // dispatching the existing options/implementation/once-mode lifecycle.
 pub fn main() ! {
+	for argument in os.args[1..] {
+		if argument.starts_with('+') {
+			break
+		}
+		if argument == '--help' || argument == '-h' {
+			println('Usage: witty-bench +<action> [OPTIONS]')
+			println('Actions: +codepoint-width, +grapheme-break, +screen-clone, +terminal-parser, +terminal-stream, +is-symbol, +osc-parser')
+			println('Run witty-bench +terminal-stream --help for stream options (--max-scrollback, etc.).')
+			return
+		}
+	}
 	mut selected := ?Action(none)
 	for argument in os.args {
 		if !argument.starts_with('+') { continue
@@ -642,7 +673,93 @@ pub mut:
 	terminal terminal.Terminal
 	stream   terminal.Stream[TerminalStreamHandler]
 mut:
-	data DataFile
+	data     DataFile
+	read_buf []u8
+}
+
+// parse_scrollback_bytes parses unsigned scrollback byte limits, supporting
+// plain integers (0, 100000, 1000000) and size suffixes (K, KB, KiB, M, MB, MiB, G, GB, GiB).
+pub fn parse_scrollback_bytes(raw string) !uint {
+	trimmed := raw.trim_space().replace('_', '')
+	if trimmed.len == 0 {
+		return error('invalid value')
+	}
+	mut split := 0
+	for split < trimmed.len && trimmed[split] >= `0` && trimmed[split] <= `9` {
+		split++
+	}
+	if split == 0 {
+		return error('invalid value')
+	}
+	num_str := trimmed[..split]
+	suffix := trimmed[split..].to_lower()
+	mult := match suffix {
+		'' { u64(1) }
+		'k', 'kib' { u64(1024) }
+		'kb' { u64(1000) }
+		'm', 'mib' { u64(1024 * 1024) }
+		'mb' { u64(1000 * 1000) }
+		'g', 'gib' { u64(1024 * 1024 * 1024) }
+		'gb' { u64(1000 * 1000 * 1000) }
+		else { return error('invalid value') }
+	}
+	mut base := u64(0)
+	max_uint := u64(~uint(0))
+	for ch in num_str.bytes() {
+		digit := u64(ch - `0`)
+		if base > (max_uint - digit) / 10 {
+			return error('max-scrollback overflow')
+		}
+		base = base * 10 + digit
+	}
+	if base > max_uint / mult {
+		return error('max-scrollback overflow')
+	}
+	return uint(base * mult)
+}
+
+// normalize_terminal_stream_args normalizes space-separated flags and human
+// byte suffixes for +terminal-stream before invoking cli_args.parse.
+pub fn normalize_terminal_stream_args(args []string) !([]string, bool) {
+	mut normalized := []string{cap: args.len}
+	mut i := 0
+	for i < args.len {
+		arg := args[i]
+		if arg == '--help' || arg == '-h' {
+			return normalized, true
+		}
+		if arg == '+terminal-stream' {
+			i++
+			continue
+		}
+		if arg.starts_with('--max-scrollback=') {
+			val := arg['--max-scrollback='.len..]
+			bytes := parse_scrollback_bytes(val)!
+			normalized << '--max-scrollback=${bytes}'
+			i++
+			continue
+		}
+		if arg == '--max-scrollback' {
+			if i + 1 >= args.len {
+				return error('value required')
+			}
+			bytes := parse_scrollback_bytes(args[i + 1])!
+			normalized << '--max-scrollback=${bytes}'
+			i += 2
+			continue
+		}
+		if arg in ['--mode', '--terminal-rows', '--terminal-cols', '--max-scrollback-lines', '--data'] {
+			if i + 1 >= args.len {
+				return error('value required')
+			}
+			normalized << '${arg}=${args[i + 1]}'
+			i += 2
+			continue
+		}
+		normalized << arg
+		i++
+	}
+	return normalized, false
 }
 
 // Create a TerminalStream benchmark instance with hot or cold scrollback limits.
@@ -665,6 +782,7 @@ pub fn TerminalStream.create(opts TerminalStreamOptions) !&TerminalStream {
 			max_scrollback:       eff_scrollback
 			max_scrollback_lines: eff_lines
 		})!
+		read_buf: []u8{len: 65536}
 	}
 	// The source's stream holds a pointer to the handler stored beside it;
 	// the V stream stores the handler value, which holds the same pointer.
@@ -693,7 +811,12 @@ pub fn (mut self TerminalStream) benchmark() Benchmark {
 
 fn run_terminal_stream(args []string) ! {
 	mut opts := TerminalStreamOptions{}
-	cli_args.parse(mut opts, args)!
+	normalized, help_requested := normalize_terminal_stream_args(args)!
+	if help_requested {
+		opts.help()!
+		return
+	}
+	cli_args.parse(mut opts, normalized)!
 	mut implementation := TerminalStream.create(opts)!
 	defer {
 		implementation.destroy()
@@ -719,13 +842,15 @@ fn terminal_stream_step(ptr voidptr) ! {
 		return
 	}
 
-	mut buf := []u8{len: 65536}
+	if self.read_buf.len < 65536 {
+		self.read_buf = []u8{len: 65536}
+	}
 	for {
-		n := self.data.read(mut buf)!
+		n := self.data.read(mut self.read_buf)!
 		if n == 0 {
 			break
 		}
-		self.stream.next_slice(buf[..n]) or {
+		self.stream.next_slice(self.read_buf[..n]) or {
 			// error processing data file chunk
 			return error('BenchmarkFailed')
 		}
@@ -801,6 +926,16 @@ pub fn (mut self TerminalStreamHandler) vt_cursor_right(value u16) {
 @[inline]
 pub fn (mut self TerminalStreamHandler) vt_cursor_pos(row u16, col u16) {
 	self.t.set_cursor_pos(row, col)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_set_attribute(attr terminal.SgrAttribute) ! {
+	match attr {
+		terminal.SgrUnknown {}
+		else {
+			self.t.set_attribute(attr) or {}
+		}
+	}
 }
 
 pub fn (mut self TerminalStreamHandler) vt(action terminal.ActionKey, value terminal.ActionValue) ! {
