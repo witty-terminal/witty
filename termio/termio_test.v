@@ -633,12 +633,13 @@ fn test_idle_compress_runtime_tick_and_timer_quiesces_safely() ! {
 	assert backed_off
 	assert tio.terminal.screens.active.pages.idle_stats().hot_pages == before.hot_pages
 
-	// Backdate last_pty_output_ns outside the 2 s window and run the Thread timer
-	// callback directly on writer.loop; it must progressively compress down to <= 2
-	// hot viewport pages and self-disarm (idle_compress_pending == 0).
-	stdatomic.store_i64(&tio.last_pty_output_ns, 1)
+	// Advance simulated monotonic time outside the 2 s window and run maybe_compress_idle_step
+	// directly; it must progressively compress down to <= 2 hot viewport pages and
+	// self-disarm (idle_compress_pending == 0).
+	base_out := stdatomic.load_i64(&tio.last_pty_output_ns)
+	idle_now := base_out + idle_compress_window_ns + 10_000_000
 	for _ in 0 .. 32 {
-		if !tio.maybe_compress_idle_step(i64(time.sys_mono_now()), idle_compress_window_ns, 1) {
+		if !tio.maybe_compress_idle_step(idle_now, idle_compress_window_ns, 1) {
 			break
 		}
 	}
@@ -647,11 +648,13 @@ fn test_idle_compress_runtime_tick_and_timer_quiesces_safely() ! {
 	assert after.cold_pages > before.cold_pages
 	assert stdatomic.load_i32(&tio.idle_compress_pending) == 0
 
-	// Arm the live Thread idle_compress timer for 1 ms after new activity and verify
-	// loop.run(.until_done) cleanly drains and disarms with zero wakeups left.
+	// Arm the live Thread idle_compress timer for 1 ms after new activity (backdated
+	// relative to current sys_mono_now so processes < 2 s old still drain immediately)
+	// and verify loop.run(.until_done) cleanly drains and disarms with zero wakeups left.
 	tio.process_output_batch('TERMIO_IDLE_AFTER_THAW\r\n'.bytes())
 	assert stdatomic.load_i32(&tio.idle_compress_pending) == 1
-	stdatomic.store_i64(&tio.last_pty_output_ns, 1)
+	stdatomic.store_i64(&tio.last_pty_output_ns,
+		i64(time.sys_mono_now()) - idle_compress_window_ns - 10_000_000)
 	writer.idle_compress.run(mut writer.loop, &writer.idle_compress_c, 1, cb,
 		termio_thread_idle_compress_callback)
 	writer.loop.run(.until_done)!

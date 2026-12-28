@@ -294,7 +294,7 @@ pub mut:
 
 	// Monotonic timestamp (ns) of the last processed PTY output batch and pending flag
 	// gating background idle LZ4 scrollback compression.
-	last_pty_output_ns    i64 = -1
+	last_pty_output_ns    i64 = pty_output_unset_ns
 	idle_compress_pending i32
 
 	// Startup-only input, cloned and escape-decoded from the full config.
@@ -902,7 +902,7 @@ pub fn (mut t Termio) maybe_compress_idle_step(now_ns i64, idle_window_ns i64, b
 		return false
 	}
 	last_out := stdatomic.load_i64(&t.last_pty_output_ns)
-	if last_out > 0 && (now_ns - last_out) < idle_window_ns {
+	if last_out != pty_output_unset_ns && (now_ns - last_out) < idle_window_ns {
 		return true
 	}
 	if t.compress_idle_tick(budget) > 0 {
@@ -1130,6 +1130,7 @@ const sync_reset_ms = 1000
 const selection_scroll_ms = 15
 
 // Progressive idle LZ4 scrollback compression timer interval and quiet window.
+const pty_output_unset_ns = min_i64
 const idle_compress_poll_ms = u64(1000)
 const idle_compress_window_ns = i64(2_000_000_000)
 
