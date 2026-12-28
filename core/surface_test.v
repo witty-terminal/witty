@@ -2394,3 +2394,99 @@ fn test_surface_init_io_secondary_surface_preserves_host_size() ! {
 	assert surf.size.screen.width == 1024
 	assert surf.size.screen.height == 768
 }
+
+fn test_input_avoids_stale_pre_echo_renders_across_100_keys_and_mods() ! {
+	mut runtime_app := apprt.RuntimeApp{}
+	mut runtime_surface := apprt.RuntimeSurface{
+		cursor_pos: apprt.CursorPos{ x: 6, y: 6 }
+	}
+	mut surf := make_test_surface()
+	surf.size = make_test_size()
+	surf.rt_app = &runtime_app
+	surf.rt_surface = &runtime_surface
+	surf.config.selection_clear_on_typing = true
+	surf.config.scroll_to_bottom_keystroke = true
+	defer {
+		surf.config.deinit()
+		surf.renderer_state.terminal_.deinit()
+		surf.renderer_state.mutex.destroy()
+		surf.renderer_thread.wakeup.deinit()
+		surf.renderer_thread.mailbox.destroy()
+	}
+
+	before := surf.queue_render_count
+	lock_and_side_mods := input.Mods.init(false, false, false, false, true, true, input.SideInfo.init(.right,
+		.left, .left, .left))
+	shift_mods := input.Mods.init(true, false, false, false, false, false, input.SideInfo.init(.left,
+		.left, .left, .left))
+	ctrl_mods := input.Mods.init(false, true, false, false, false, false, input.SideInfo.init(.left,
+		.left, .left, .left))
+
+	// Idle preedit clears and zero-width preedits must be silent no-ops.
+	surf.preedit_callback(none)!
+	surf.preedit_callback('')!
+	surf.preedit_callback(rune(0x0301).str())!
+	assert surf.queue_render_count == before
+	assert surf.renderer_state.terminal_.flags.int() & (u32(1) << 18) == 0
+
+	// 100 realistic keystrokes mixing lowercase, Shift transitions, Ctrl, and
+	// lock/side modifier bits must produce zero stale pre-echo renders.
+	for i in 0 .. 25 {
+		_ = i
+		assert surf.key_callback(KeyEvent{
+			action: .press
+			key:    .shift_left
+			mods:   shift_mods
+		})! == .ignored
+		assert surf.key_callback(KeyEvent{
+			action:              .press
+			key:                 .key_h
+			mods:                shift_mods
+			unshifted_codepoint: u32(`h`)
+			utf8:                'H'
+		})! == .consumed
+		assert surf.key_callback(KeyEvent{
+			action: .release
+			key:    .shift_left
+			mods:   input.Mods{}
+		})! == .ignored
+		assert surf.key_callback(KeyEvent{
+			action:              .press
+			key:                 .key_i
+			mods:                lock_and_side_mods
+			unshifted_codepoint: u32(`i`)
+			utf8:                'i'
+		})! == .consumed
+		assert surf.key_callback(KeyEvent{
+			action:              .press
+			key:                 .key_c
+			mods:                ctrl_mods
+			unshifted_codepoint: u32(`c`)
+		})! == .consumed
+	}
+	assert surf.io.messages.len == 75
+	assert surf.queue_render_count == before
+	assert surf.renderer_state.terminal_.flags.int() & (u32(1) << 17) == 0
+
+	// Sub-cell precision scroll without a full line delta must not queue a render;
+	// scroll_to_bottom when already at bottom is also a no-op.
+	surf.scroll_callback(0.0, 0.1, input.ScrollMods.init(true, .none_))!
+	surf.renderer_state.mutex.lock()
+	surf.scroll_to_bottom()!
+	surf.renderer_state.mutex.unlock()
+	assert surf.queue_render_count == before
+
+	// Active preedit transitions must still queue renders, then return to quiet.
+	surf.preedit_callback('a')!
+	assert surf.queue_render_count == before + 1
+	surf.preedit_callback(none)!
+	assert surf.queue_render_count == before + 2
+	surf.preedit_callback(none)!
+	assert surf.queue_render_count == before + 2
+
+	// Modifier changes over an active link hover must still dirty_clear + render.
+	surf.mouse.over_link = true
+	surf.mods_changed(shift_mods)
+	assert surf.renderer_state.terminal_.flags.int() & (u32(1) << 17) != 0
+	assert surf.queue_render_count == before + 3
+}

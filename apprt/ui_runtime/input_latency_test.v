@@ -404,3 +404,95 @@ fn test_dispatch_window_event_avoids_stale_pre_echo_renders() ! {
 		assert h.surf.queue_render_count == before
 	}
 }
+
+fn test_dispatch_window_event_100_keys_avoids_stale_pre_echo_frames() ! {
+	$if !vinix ? {
+		mut h := new_input_latency_harness()!
+		defer {
+			h.close()
+		}
+		before := h.surf.queue_render_count
+		mut expected_writes := 0
+		for _ in 0 .. 25 {
+			// Shift+A (shift press -> key_down -> char -> key_up -> shift release)
+			ev_shift_dn := gg.Event{
+				typ:       .key_down
+				key_code:  .left_shift
+				modifiers: u32(gg.Modifier.shift)
+			}
+			ev_a_dn := gg.Event{
+				typ:       .key_down
+				key_code:  .a
+				modifiers: u32(gg.Modifier.shift)
+			}
+			ev_a_ch := gg.Event{
+				typ:       .char
+				char_code: u32(`A`)
+				modifiers: u32(gg.Modifier.shift)
+			}
+			ev_a_up := gg.Event{
+				typ:       .key_up
+				key_code:  .a
+				modifiers: u32(gg.Modifier.shift)
+			}
+			ev_shift_up := gg.Event{
+				typ:      .key_up
+				key_code: .left_shift
+			}
+			assert dispatch_window_event(&ev_shift_dn)
+			assert dispatch_window_event(&ev_a_dn)
+			assert dispatch_window_event(&ev_a_ch)
+			assert (h.pop_written_bytes() or { '' }) == 'A'
+			expected_writes++
+			assert dispatch_window_event(&ev_a_up)
+			assert dispatch_window_event(&ev_shift_up)
+
+			// Lowercase 'b'
+			ev_b_dn := gg.Event{
+				typ:      .key_down
+				key_code: .b
+			}
+			ev_b_ch := gg.Event{
+				typ:       .char
+				char_code: u32(`b`)
+			}
+			ev_b_up := gg.Event{
+				typ:      .key_up
+				key_code: .b
+			}
+			assert dispatch_window_event(&ev_b_dn)
+			assert dispatch_window_event(&ev_b_ch)
+			assert (h.pop_written_bytes() or { '' }) == 'b'
+			expected_writes++
+			assert dispatch_window_event(&ev_b_up)
+
+			// Enter + Ctrl+C (immediate dispatch keys)
+			ev_enter := gg.Event{
+				typ:      .key_down
+				key_code: .enter
+			}
+			assert dispatch_window_event(&ev_enter)
+			assert (h.pop_written_bytes() or { '' }) == '\r'
+			expected_writes++
+
+			ev_ctrl_c := gg.Event{
+				typ:       .key_down
+				key_code:  .c
+				modifiers: u32(gg.Modifier.ctrl)
+			}
+			assert dispatch_window_event(&ev_ctrl_c)
+			assert (h.pop_written_bytes() or { '' }) == '\x03'
+			expected_writes++
+		}
+		assert expected_writes == 100
+		assert h.surf.queue_render_count == before
+
+		// Active preedit renders once on show and once on clear, while redundant clears stay 0.
+		h.app.update_preedit('かな')
+		assert h.surf.queue_render_count == before + 1
+		h.app.update_preedit(none)
+		assert h.surf.queue_render_count == before + 2
+		h.app.update_preedit(none)
+		assert h.surf.queue_render_count == before + 2
+	}
+}
