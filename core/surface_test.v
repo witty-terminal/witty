@@ -2244,3 +2244,88 @@ fn test_key_callback_avoids_stale_pre_echo_render_when_clean() ! {
 	assert surf.renderer_state.terminal_.screens.active.selection == none
 	assert surf.queue_render_count == before + 1
 }
+
+fn test_surface_init_io_preinit_and_abort_cleanup() ! {
+	mut app := App.create()!
+	defer {
+		app.destroy()
+	}
+	mut cfg := Config.default_config()
+	cfg.window_width = 80
+	cfg.window_height = 24
+	cfg.command = configpkg.Command(configpkg.DirectCmd{
+		direct: ['/bin/sh', '-c', 'exit 0']
+	})
+	mut rt_app := apprt.RuntimeApp{
+		config:          cfg
+		actions_handled: true
+	}
+	mut rt_surface := apprt.RuntimeSurface{
+		content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+		size:          apprt.SurfaceSize{ width: 800, height: 600 }
+	}
+	mut surf := Surface{}
+	surf.init_io_with_options(&cfg, mut app, &rt_app, &rt_surface, SurfaceInitOptions{})!
+	assert surf.has_preinit()
+	assert app.font_grid_set.count() == 1
+	assert surf.io_os_thread != none
+	assert surf.renderer_os_thread == none
+	win_size := surf.preinit_window_size() or {
+		assert false, 'expected preinit_window_size for configured grid'
+		apprt.InitialSize{}
+	}
+	assert win_size.width > 0 && win_size.height > 0
+
+	// Deinit without finish_renderer_init must stop io_os_thread and release grid cleanly.
+	surf.deinit()
+	assert !surf.has_preinit()
+	assert app.font_grid_set.count() == 0
+}
+
+fn test_surface_finish_renderer_init_syncs_scale_and_size() ! {
+	$if (linux || windows) && !vinix ? {
+		prev_renderer := os.getenv('WITTY_RENDERER')
+		os.setenv('WITTY_RENDERER', 'software', true)
+		defer {
+			if prev_renderer.len == 0 {
+				os.unsetenv('WITTY_RENDERER')
+			} else {
+				os.setenv('WITTY_RENDERER', prev_renderer, true)
+			}
+		}
+
+		mut app := App.create()!
+		defer {
+			app.destroy()
+		}
+		mut cfg := Config.default_config()
+		cfg.command = configpkg.Command(configpkg.DirectCmd{
+			direct: ['/bin/sh', '-c', 'sleep 0.2']
+		})
+		mut rt_app := apprt.RuntimeApp{
+			config:          cfg
+			actions_handled: true
+		}
+		mut rt_surface := apprt.RuntimeSurface{
+			content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+			size:          apprt.SurfaceSize{ width: 800, height: 600 }
+		}
+		mut surf := Surface{}
+		surf.init_io_with_options(&cfg, mut app, &rt_app, &rt_surface, SurfaceInitOptions{})!
+		assert surf.has_preinit()
+
+		// Simulate compositor scaling and resizing the window before finish_renderer_init.
+		rt_surface.content_scale = apprt.ContentScale{ x: 2.0, y: 2.0 }
+		rt_surface.size = apprt.SurfaceSize{ width: 1280, height: 720 }
+		surf.finish_renderer_init()!
+		defer {
+			surf.deinit()
+		}
+		assert !surf.has_preinit()
+		assert !app.first
+		assert surf.font_size.xdpi == 192
+		assert surf.size.screen.width == 1280
+		assert surf.size.screen.height == 720
+		assert surf.renderer_os_thread != none
+	}
+}
