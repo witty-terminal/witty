@@ -57,7 +57,7 @@ pub fn render_state_screenshot_png(state &renderer.RenderState, cfg &configpkg.C
 			}
 		}
 		load_opts := collection.load_options or { return error('missing font load options') }
-		collection.add(font.Face.init_mem(library, font.embedded_variable, load_opts.face_options())!, font.AddOptions{
+		collection.add(font.Face.init_mem(library, font.embedded_variable_bytes(), load_opts.face_options())!, font.AddOptions{
 			style:           .regular
 			fallback:        false
 			size_adjustment: .none_
