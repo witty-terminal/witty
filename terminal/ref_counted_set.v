@@ -267,18 +267,30 @@ pub fn (mut self RefCountedSet) add(value CellStyle) !u16 {
 	}
 
 	// If the item doesn't exist, we need an available ID.
+	mut new_id := self.next_id
 	if self.next_id >= u16(self.layout.cap) {
-		// Arbitrarily chosen, threshold for rehashing.
-		// If less than 90% of currently allocated IDs
-		// correspond to living items, we should rehash.
-		rehash_threshold := 0.9
-		if self.living < uint(f64(self.layout.cap) * rehash_threshold) {
-			return error('needs rehash')
+		// Reclaim dead slots in place once >= 10% of slots have ref_count == 0
+		// so churned styles/links do not force page-wide clones.
+		if self.living < uint(f64(self.layout.cap) * 0.9) {
+			mut dead_id := u16(0)
+			for i in 1 .. int(self.next_id) {
+				if self.items[i].meta.ref_count == 0 {
+					dead_id = u16(i)
+					break
+				}
+			}
+			if dead_id > 0 {
+				self.delete_item(dead_id)
+				new_id = dead_id
+			} else {
+				return error('needs rehash')
+			}
+		} else {
+			return error('out of memory')
 		}
-		return error('out of memory')
 	}
 
-	id := self.insert(value, self.next_id)
+	id := self.insert(value, new_id)
 	self.items[id].meta.ref_count += 1
 	assert self.items[id].meta.ref_count == 1
 	self.living += 1

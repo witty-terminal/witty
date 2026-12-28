@@ -55,4 +55,16 @@ fn test_generic_ref_set_independent_types_callback_and_relocation() {
 	assert *set.get(unsafe { &u8(base) }, first) == 100
 	assert *relocated.get(unsafe { &u8(copy) }, first) == 200
 	assert log.values == [u32(100), 100]
+
+	// Fill generic set to capacity, release >= 10% dead slots, and verify in-place reclaim.
+	mut cap_ids := []u8{}
+	cap_ids << first
+	for k in u32(1) .. u32(layout.cap - 1) {
+		cap_ids << relocated.add(unsafe { &u8(copy) }, 1000 + k)!
+	}
+	relocated.release(unsafe { &u8(copy) }, cap_ids[0])
+	relocated.release(unsafe { &u8(copy) }, cap_ids[1])
+	reclaimed := relocated.add(unsafe { &u8(copy) }, 9999)!
+	assert reclaimed == cap_ids[0]
+	assert *relocated.get(unsafe { &u8(copy) }, reclaimed) == 9999
 }

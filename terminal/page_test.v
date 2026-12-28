@@ -2649,3 +2649,48 @@ fn test_page_exact_row_capacity_hyperlink_map_for_many_cells() ! {
 		assert cloned.rows[0].cells[x].has_hyperlink
 	}
 }
+
+fn test_page_move_cells_styled_single_copy_preserves_refcounts_and_blank() ! {
+	mut page := Page.init(PageCapacity{
+		cols:   8
+		rows:   4
+		styles: 16
+	})!
+	defer { page.deinit() }
+	page.size.rows = 4
+
+	s1 := page.styles.add(CellStyle{
+		fg_color: StyleColorRgb{ rgb: RGB{ r: 10, g: 20, b: 30 } }
+	})!
+	page.styles.use_multiple(u16(s1), 3)
+	for x in 0 .. 4 {
+		page.rows[0].cells[x] = CellData{
+			content_tag: .codepoint
+			codepoint:   u32(`A` + x)
+			style_id:    s1
+		}
+	}
+	page.rows[0].header.styled = true
+	page.rows[0].header.blank = false
+	before_rc := page.styles.ref_count(u16(s1))
+	assert before_rc == 4
+
+	// Partial styled move (cross-row)
+	page.move_cells(0, 1, 1, 2, 2)
+	assert page.styles.ref_count(u16(s1)) == before_rc
+	assert page.rows[1].header.styled
+	assert !page.rows[1].header.blank
+	assert page.rows[1].cells[2].codepoint == u32(`B`)
+	assert page.rows[1].cells[3].codepoint == u32(`C`)
+	assert page.rows[1].cells[2].style_id == s1
+	assert page.rows[0].cells[1].is_zero()
+	assert page.rows[0].cells[2].is_zero()
+
+	// Full-row styled move clears source row to blank without losing refcounts.
+	page.move_cells(1, 0, 2, 0, 8)
+	assert page.styles.ref_count(u16(s1)) == before_rc
+	assert page.rows[2].header.styled
+	assert !page.rows[2].header.blank
+	assert page.rows[1].header.blank
+	assert !page.rows[1].header.styled
+}

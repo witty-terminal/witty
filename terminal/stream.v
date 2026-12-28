@@ -763,7 +763,39 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 			// Print runs are consumed synchronously before the next decode reuses self.cp_scratch.
 			decoded := lib_allocator.borrowed_array[u32](self.cp_scratch.data, res.decoded,
 				self.cp_scratch.cap)
-			if has_print_run && decoded.len >= 4 {
+			if stream_has_print_codepoint_run[H]() && decoded.len >= 4 {
+				mut idx := 0
+				for idx < decoded.len {
+					cp0 := decoded[idx]
+					if (cp0 >= 0x20 && cp0 <= 0x7e) || cp0 >= 0xa0 {
+						mut run_end := idx + 1
+						for run_end < decoded.len {
+							cp := decoded[run_end]
+							if !((cp >= 0x20 && cp <= 0x7e) || cp >= 0xa0) {
+								break
+							}
+							run_end++
+						}
+						if run_end - idx >= 2 {
+							self.dispatch_print_codepoint_run(lib_allocator.borrowed_array[u32](unsafe { &decoded[idx] },
+								run_end - idx, run_end - idx))!
+							idx = run_end
+							continue
+						}
+						for idx < run_end {
+							self.print(decoded[idx])!
+							idx++
+						}
+						continue
+					}
+					if cp0 <= 0xF {
+						self.execute(u8(cp0))!
+					} else {
+						self.print(cp0)!
+					}
+					idx++
+				}
+			} else if has_print_run && decoded.len >= 4 {
 				mut idx := 0
 				for idx < decoded.len {
 					cp := decoded[idx]
@@ -857,6 +889,16 @@ fn stream_has_print_run[H]() bool {
 }
 
 @[inline]
+fn stream_has_print_codepoint_run[H]() bool {
+	$for method in H.methods {
+		$if method.name == 'vt_print_codepoint_run' {
+			return true
+		}
+	}
+	return false
+}
+
+@[inline]
 fn stream_has_vt_raw[H]() bool {
 	$for method in H.methods {
 		$if method.name == 'vt_raw' {
@@ -881,6 +923,16 @@ fn (mut self Stream[H]) dispatch_print_run(run []u32) ! {
 	$for method in H.methods {
 		$if method.name == 'vt_print_run' {
 			self.handler.vt_print_run(run)!
+			return
+		}
+	}
+}
+
+@[inline]
+fn (mut self Stream[H]) dispatch_print_codepoint_run(run []u32) ! {
+	$for method in H.methods {
+		$if method.name == 'vt_print_codepoint_run' {
+			self.handler.vt_print_codepoint_run(run)!
 			return
 		}
 	}
@@ -1941,11 +1993,9 @@ fn (mut self Stream[H]) consume_until_ground(input []u8) !uint {
 					int(input.len) - int(offset), int(input.len) - int(offset))
 				safe_len := simd.scan_ascii_0x20_0x7f_len(rem)
 				if safe_len > 0 {
-					end := offset + uint(safe_len)
-					for idx := offset; idx < end; idx++ {
-						self.parser.osc_parser.next(input[idx])
-					}
-					offset = end
+					self.parser.osc_parser.next_slice(lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+						safe_len, safe_len))
+					offset += uint(safe_len)
 					continue
 				}
 			}

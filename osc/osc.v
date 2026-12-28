@@ -888,6 +888,33 @@ pub fn (mut self Parser) next(c u8) {
 	}
 }
 
+// next_slice processes a slice of OSC bytes, fast-forwarding writer payloads
+// via a single validation and memcpy after the command header is parsed.
+@[direct_array_access]
+pub fn (mut self Parser) next_slice(bytes []u8) {
+	if bytes.len == 0 || self.state == .invalid {
+		return
+	}
+	if self.writer != .none {
+		self.write_slice(bytes)
+		return
+	}
+	mut i := 0
+	for i < bytes.len {
+		self.next(bytes[i])
+		i++
+		if self.state == .invalid {
+			return
+		}
+		if self.writer != .none {
+			if i < bytes.len {
+				self.write_slice(unsafe { bytes[i..] })
+			}
+			return
+		}
+	}
+}
+
 // buffered returns the currently buffered data as a byte slice.
 pub fn (self &Parser) buffered() []u8 {
 	return self.buf
@@ -928,6 +955,61 @@ pub fn (mut self Parser) write_byte(b u8) {
 	}
 	unsafe { (&u8(self.allocated_buffer))[length] = b }
 	self.buf = lib_allocator.borrowed_array[u8](self.allocated_buffer, length + 1, int(self.allocated_capacity))
+}
+
+// write_slice appends a slice of bytes to the OSC buffer in one resize/copy pass.
+@[direct_array_access]
+fn (mut self Parser) write_slice(bytes []u8) {
+	if bytes.len == 0 {
+		return
+	}
+	if self.writer == .none {
+		self.state = .invalid
+		return
+	}
+	length := self.buf.len
+	new_len := length + bytes.len
+	is_clipboard := self.writer == .allocating && self.state == .s_52
+	security.validate_osc_payload(uint(new_len), is_clipboard) or {
+		self.state = .invalid
+		return
+	}
+	if self.writer == .fixed {
+		if new_len > max_buf {
+			self.state = .invalid
+			return
+		}
+		unsafe {
+			vmemcpy(&self.fixed[length], bytes.data, bytes.len)
+		}
+		self.buf = lib_allocator.borrowed_array[u8](&self.fixed[0], new_len, max_buf)
+		return
+	}
+	if uint(new_len) > self.allocated_capacity {
+		mut capacity := self.allocated_capacity
+		for capacity < uint(new_len) + 2 {
+			capacity += capacity / 2 + 64
+		}
+		mut raw := self.allocator.remap_bytes(self.allocated_buffer, self.allocated_capacity, 0,
+			capacity, 0)
+		if isnil(raw) {
+			raw = self.allocator.alloc_bytes(capacity, 0, 0)
+			if isnil(raw) {
+				self.state = .invalid
+				return
+			}
+			unsafe {
+				vmemcpy(raw, self.allocated_buffer, length)
+			}
+			self.allocator.free_bytes(self.allocated_buffer, self.allocated_capacity, 0, 0)
+		}
+		self.allocated_buffer = raw
+		self.allocated_capacity = capacity
+	}
+	unsafe {
+		vmemcpy(&u8(self.allocated_buffer) + length, bytes.data, bytes.len)
+	}
+	self.buf = lib_allocator.borrowed_array[u8](self.allocated_buffer, new_len, int(self.allocated_capacity))
 }
 
 // finish_zero_terminated mirrors parsers that append a sentinel byte before

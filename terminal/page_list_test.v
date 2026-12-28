@@ -7941,3 +7941,55 @@ fn test_page_list_split_preserves_hyperlinks() ! {
 	assert link.uri == 'https://example.com'
 	assert second_page.hyperlink_set.ref_count(link_id) == 1
 }
+
+fn test_page_list_resize_cols_multipage_styled_cjk_and_recycled_pages() ! {
+	mut s := PageList.init(40, 10, uint(1_000_000))!
+	defer { s.deinit() }
+
+	// Populate >=2 pages (cols=40 fits ~700-900 rows per 64 KiB page).
+	for i in 0 .. 1500 {
+		if i > 0 {
+			_ = s.grow()!
+		}
+		last := s.pages.last or { panic('missing last page') }
+		mut page := &last.data
+		y := page.size.rows - 1
+		sid := page.styles.add(CellStyle{
+			fg_color: StyleColorPalette{ index: u8((i % 7) + 1) }
+		}) or { panic(err) }
+		for x in 0 .. 10 {
+			page.rows[y].cells[x] = CellData{
+				content_tag: .codepoint
+				codepoint:   u32(`a` + (x % 26))
+				style_id:    u32(sid)
+			}
+		}
+		// Add a CJK wide + spacer_tail pair
+		page.rows[y].cells[10] = CellData{
+			content_tag: .codepoint
+			codepoint:   u32(0x65E5)
+			style_id:    u32(sid)
+			wide:        .wide
+		}
+		page.rows[y].cells[11] = CellData{
+			content_tag: .codepoint
+			codepoint:   0
+			style_id:    u32(sid)
+			wide:        .spacer_tail
+		}
+		page.styles.use_multiple(u16(sid), 11)
+		page.rows[y].header.styled = true
+		page.rows[y].header.blank = false
+	}
+
+	assert s.page_count >= 2
+	pin := s.track_pin(Pin{ node: s.pages.last or { panic('no last') }, y: 0, x: 10 })!
+	defer { s.untrack_pin(pin) }
+
+	s.resize(PageResizeOpts{ cols: 24, reflow: true })!
+	assert s.cols == 24
+	s.resize(PageResizeOpts{ cols: 50, reflow: true })!
+	assert s.cols == 50
+	assert pin.node.data.rows[pin.y].cells[pin.x].codepoint == u32(0x65E5)
+	assert pin.node.data.rows[pin.y].cells[pin.x].wide == .wide
+}

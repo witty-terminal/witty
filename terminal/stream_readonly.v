@@ -153,6 +153,12 @@ pub fn (mut self ReadonlyHandler) vt_print_run(run []u32) ! {
 	self.terminal.print_ascii_run(run)!
 }
 
+// vt_print_codepoint_run prints a contiguous slice of printable Unicode codepoints.
+@[inline]
+pub fn (mut self ReadonlyHandler) vt_print_codepoint_run(run []u32) ! {
+	self.terminal.print_codepoint_run(run)!
+}
+
 // vt_print_ascii_bytes prints a contiguous slice of printable ASCII bytes.
 @[inline]
 pub fn (mut self ReadonlyHandler) vt_print_ascii_bytes(run []u8) ! {

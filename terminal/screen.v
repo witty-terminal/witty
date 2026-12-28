@@ -2567,13 +2567,16 @@ pub fn (mut self Screen) cursor_down(n u32) {
 }
 
 // Move the cursor to some absolute horizontal position.
+@[inline]
 pub fn (mut self Screen) cursor_horizontal_absolute(x u32) {
 	assert x < u32(self.pages.cols)
 	defer { self.assert_integrity() }
 
+	if self.cursor.x == x {
+		return
+	}
 	self.cursor.page_pin.x = u16(x)
-	page_rac := self.cursor.page_pin.row_and_cell()
-	self.cursor.page_cell = page_rac.cell
+	self.cursor.page_cell = unsafe { &self.cursor.page_row.cells[int(x)] }
 	self.cursor.x = x
 }
 
