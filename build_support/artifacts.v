@@ -51,6 +51,7 @@ pub fn (d Driver) fastc_supports_noalloc() bool {
 // and libraries, use the C backend. WITTY_BACKEND=c selects the C backend too.
 pub fn (d Driver) app_backend() string {
 	if d.cfg.steps == ['fastc'] { return 'fastc' }
+	if d.cfg.lto != .none || d.cfg.pgo != .none { return 'c' }
 	backend_env := os.getenv('WITTY_BACKEND')
 	if backend_env == 'c' { return 'c' }
 	host := host_target()
@@ -153,7 +154,19 @@ fn (d Driver) v_backend_arguments(artifact Artifact, deps NativeDeps, backend st
 		}]
 	}
 	if !d.cfg.target.wasm() && !d.tinycc(backend) {
+		cc := d.cfg.target_tool('CC', 'clang')
 		for argument in d.cfg.sdk_arguments()! {
+			args << ['-cflags', compiler_argument(argument)]
+		}
+		if d.cfg.pgo == .generate {
+			os.mkdir_all(d.cfg.pgo_profile)!
+		}
+		lto_cflags, _ := lto_compile_and_link_flags(d.cfg.lto, cc, d.cfg.target.os)!
+		pgo_cflags, _ := pgo_compile_and_link_flags(d.cfg.pgo, d.cfg.pgo_profile, cc, d.cfg.target.os)!
+		for argument in lto_cflags {
+			args << ['-cflags', compiler_argument(argument)]
+		}
+		for argument in pgo_cflags {
 			args << ['-cflags', compiler_argument(argument)]
 		}
 	}
@@ -204,6 +217,15 @@ fn (d Driver) v_backend_arguments(artifact Artifact, deps NativeDeps, backend st
 					args << ['-cflags', '-fno-asynchronous-unwind-tables']
 				}
 			}
+		}
+		cc := d.cfg.target_tool('CC', 'clang')
+		_, lto_ldflags := lto_compile_and_link_flags(d.cfg.lto, cc, d.cfg.target.os)!
+		_, pgo_ldflags := pgo_compile_and_link_flags(d.cfg.pgo, d.cfg.pgo_profile, cc, d.cfg.target.os)!
+		for flag in lto_ldflags {
+			args << ['-ldflags', compiler_argument(flag)]
+		}
+		for flag in pgo_ldflags {
+			args << ['-ldflags', compiler_argument(flag)]
 		}
 	}
 	for archive in deps.archives {
@@ -467,7 +489,8 @@ pub fn (d Driver) build_library(deps NativeDeps, static_ bool) !string {
 		command << object
 		checked_process(d.cfg.root, command)!
 	} else {
-		checked_process(d.cfg.root, [d.cfg.target_tool('AR', 'ar'), 'rcs', archive, object])!
+		archiver := if d.cfg.lto != .none { d.lto_archiver() } else { d.cfg.target_tool('AR', 'ar') }
+		checked_process(d.cfg.root, [archiver, 'rcs', archive, object])!
 	}
 	return archive
 }
@@ -523,7 +546,7 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 			'-o', resource])!
 		args << ['-ldflags', '-Xlinker ' + compiler_argument(resource), '-ldflags',
 			'-Wl,--subsystem,windows', '-ldflags', '-static', '-ldflags', '-lwinpthread']
-		if d.cfg.mode == .release_fast {
+		if d.cfg.mode == .release_fast || d.cfg.lto != .none {
 			// V's -prod compiles with -flto. MinGW's GNU ld cannot read LLVM
 			// bitcode; LLVM's lld (LLVM MinGW's default linker) can.
 			args << ['-ldflags', '-fuse-ld=lld']
@@ -562,8 +585,13 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 // link_library links a shared library unless the previous link ran the same command and
 // none of its inputs changed since. It reports whether it linked.
 fn (d Driver) link_library(object string, output string, deps NativeDeps, vt bool) !bool {
-	mut command := [d.cfg.target_tool('CC', 'clang')]
+	cc_tool := d.cfg.target_tool('CC', 'clang')
+	mut command := [cc_tool]
 	command << d.cfg.sdk_arguments()!
+	_, lto_ldflags := lto_compile_and_link_flags(d.cfg.lto, cc_tool, d.cfg.target.os)!
+	_, pgo_ldflags := pgo_compile_and_link_flags(d.cfg.pgo, d.cfg.pgo_profile, cc_tool, d.cfg.target.os)!
+	command << lto_ldflags
+	command << pgo_ldflags
 	command << [if d.cfg.target.darwin() { '-dynamiclib' } else { '-shared' }, '-o', output, object]
 	mut vt_symbols := []string{}
 	mut inputs := [object]
@@ -620,9 +648,14 @@ fn (d Driver) link_library(object string, output string, deps NativeDeps, vt boo
 		// The manual shared link bypasses V's sync module C dependencies.
 		// Use an archive so backends that already emit TLS helpers don't duplicate them.
 		sync_dir := os.join_path(os.dir(os.real_path(d.cfg.compiler)), 'vlib', 'sync')
+		mut sync_args := d.cfg.sdk_arguments()!
+		sync_lto_cflags, _ := lto_compile_and_link_flags(d.cfg.lto, cc_tool, d.cfg.target.os)!
+		sync_pgo_cflags, _ := pgo_compile_and_link_flags(d.cfg.pgo, d.cfg.pgo_profile, cc_tool, d.cfg.target.os)!
+		sync_args << sync_lto_cflags
+		sync_args << sync_pgo_cflags
 		helper := d.compile_native('v-sync', sync_dir, ['thread_helper.c'], NativeCompileOptions{
-			compiler:  d.cfg.target_tool('CC', 'clang')
-			arguments: d.cfg.sdk_arguments()!
+			compiler:  cc_tool
+			arguments: sync_args
 		}, ['-fPIC'])!
 		command << [helper, '-Wl,-z,defs']
 		inputs << helper
@@ -707,9 +740,15 @@ fn (d Driver) runtime_archive() !string {
 	if d.cfg.target.darwin() { flags << '-DNO_MPROTECT_VDB=1' }
 	if d.cfg.target.os == 'windows' { flags << ['-DGC_NOT_DLL=1', '-DGC_WIN32_THREADS=1'] }
 	if d.cfg.target.os == 'freebsd' { flags << ['-DBUS_PAGE_FAULT=T_PAGEFLT', '-DUSE_MMAP'] }
+	cc_tool := d.cfg.target_tool('CC', 'clang')
+	mut args := d.cfg.sdk_arguments()!
+	lto_cflags, _ := lto_compile_and_link_flags(d.cfg.lto, cc_tool, d.cfg.target.os)!
+	pgo_cflags, _ := pgo_compile_and_link_flags(d.cfg.pgo, d.cfg.pgo_profile, cc_tool, d.cfg.target.os)!
+	args << lto_cflags
+	args << pgo_cflags
 	return d.compile_native('v-runtime-gc', root, ['gc.c'], NativeCompileOptions{
-		compiler:  d.cfg.target_tool('CC', 'clang')
-		arguments: d.cfg.sdk_arguments()!
+		compiler:  cc_tool
+		arguments: args
 	}, flags)
 }
 
