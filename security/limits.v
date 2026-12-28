@@ -13,6 +13,71 @@ pub const max_sixel_width = u32(4096)
 pub const max_sixel_height = u32(4096)
 pub const max_sixel_bytes = uint(64 * 1024 * 1024)
 
+pub const max_agent_snapshot_bytes = uint(4 * 1024 * 1024)
+pub const max_agent_scrollback_lines = u32(50_000)
+pub const max_agent_blocks = int(500)
+pub const max_mcp_ipc_payload_bytes = uint(1 * 1024 * 1024)
+pub const max_mcp_tool_name_len = 128
+
+pub struct AgentResourceLimits {
+pub:
+	max_snapshot_bytes    uint = max_agent_snapshot_bytes
+	max_scrollback_lines  u32  = max_agent_scrollback_lines
+	max_blocks            int  = max_agent_blocks
+	max_ipc_payload_bytes uint = max_mcp_ipc_payload_bytes
+}
+
+// validate_agent_snapshot_request enforces bounded scrollback line counts,
+// command block counts, and snapshot payload bytes for --agent, session, and
+// MCP queries.
+pub fn validate_agent_snapshot_request(scrollback_lines u32, block_count int, payload_bytes uint, limits AgentResourceLimits) ! {
+	line_cap := if limits.max_scrollback_lines > 0 && limits.max_scrollback_lines <= max_agent_scrollback_lines {
+		limits.max_scrollback_lines
+	} else {
+		max_agent_scrollback_lines
+	}
+	if scrollback_lines > line_cap {
+		return error('agent scrollback lines ${scrollback_lines} exceeds cap ${line_cap}')
+	}
+	block_cap := if limits.max_blocks > 0 && limits.max_blocks <= max_agent_blocks {
+		limits.max_blocks
+	} else {
+		max_agent_blocks
+	}
+	if block_count < 0 || block_count > block_cap {
+		return error('agent block count ${block_count} exceeds cap ${block_cap}')
+	}
+	byte_cap := if limits.max_snapshot_bytes > 0 && limits.max_snapshot_bytes <= max_agent_snapshot_bytes {
+		limits.max_snapshot_bytes
+	} else {
+		max_agent_snapshot_bytes
+	}
+	if payload_bytes > byte_cap {
+		return error('agent snapshot payload ${payload_bytes} exceeds cap ${byte_cap}')
+	}
+}
+
+// validate_mcp_payload enforces bounded IPC / JSON-RPC method names and
+// payload byte caps for headless session and MCP transport endpoints.
+pub fn validate_mcp_payload(method string, payload_bytes uint, limits AgentResourceLimits) ! {
+	if method.len == 0 || method.len > max_mcp_tool_name_len {
+		return error('invalid MCP method name length')
+	}
+	for ch in method.bytes() {
+		if ch == 0 || ch < 0x20 || ch == 0x7f {
+			return error('MCP method name contains control byte')
+		}
+	}
+	byte_cap := if limits.max_ipc_payload_bytes > 0 && limits.max_ipc_payload_bytes <= max_mcp_ipc_payload_bytes {
+		limits.max_ipc_payload_bytes
+	} else {
+		max_mcp_ipc_payload_bytes
+	}
+	if payload_bytes == 0 || payload_bytes > byte_cap {
+		return error('MCP IPC payload size ${payload_bytes} out of bounds (1..${byte_cap})')
+	}
+}
+
 pub enum KittyMedium as u8 {
 	direct
 	file

@@ -74,3 +74,37 @@ fn test_osc_apc_and_sixel_bounds() {
 		assert false, 'oversized Sixel dimension must fail'
 	}
 }
+
+fn test_agent_and_mcp_resource_caps() {
+	limits := AgentResourceLimits{}
+	validate_agent_snapshot_request(1000, 50, 64 * 1024, limits)!
+	validate_agent_snapshot_request(max_agent_scrollback_lines, max_agent_blocks,
+		max_agent_snapshot_bytes, limits)!
+
+	if _ := validate_agent_snapshot_request(max_agent_scrollback_lines + 1, 10, 1024, limits) {
+		assert false, 'oversized scrollback lines must fail'
+	}
+	if _ := validate_agent_snapshot_request(100, max_agent_blocks + 1, 1024, limits) {
+		assert false, 'oversized block count must fail'
+	}
+	if _ := validate_agent_snapshot_request(100, -1, 1024, limits) {
+		assert false, 'negative block count must fail'
+	}
+	if _ := validate_agent_snapshot_request(100, 10, max_agent_snapshot_bytes + 1, limits) {
+		assert false, 'oversized snapshot bytes must fail'
+	}
+
+	validate_mcp_payload('session/snapshot', 4096, limits)!
+	if _ := validate_mcp_payload('', 128, limits) {
+		assert false, 'empty MCP method must fail'
+	}
+	if _ := validate_mcp_payload('bad\x00method', 128, limits) {
+		assert false, 'NUL MCP method must fail'
+	}
+	if _ := validate_mcp_payload('session/snapshot', 0, limits) {
+		assert false, 'empty MCP payload must fail'
+	}
+	if _ := validate_mcp_payload('session/snapshot', max_mcp_ipc_payload_bytes + 1, limits) {
+		assert false, 'oversized MCP payload must fail'
+	}
+}

@@ -95,11 +95,12 @@ fn (self &PageOffsetMap[V]) count() uint {
 fn rotate_row_views(mut rows []RowData, reverse bool) {
 	if rows.len < 2 { return }
 	base := unsafe { &u8(uint(rows[0].cells.data) - uint(rows[0].header.cells_offset)) }
-	cols := rows[0].cells.len
 	mut headers := lib_allocator.borrowed_array[PageRowHeader](rows[0].header, rows.len, rows.len)
 	if reverse { fastmem.rotate_once_r(mut headers) } else { fastmem.rotate_once(mut headers) }
 	for mut row in rows {
-		row.cells = lib_allocator.borrowed_array[CellData](unsafe { base + row.header.cells_offset }, cols, cols)
+		// The row views all borrow equal-sized spans of the same page.
+		// Only the start address changes when their headers rotate.
+		unsafe { row.cells.data = base + row.header.cells_offset }
 	}
 }
 

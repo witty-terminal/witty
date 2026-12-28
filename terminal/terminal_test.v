@@ -698,6 +698,63 @@ fn test_insert_lines_simple() {
 	assert str == '\nABC\nDEF\nGHI'
 }
 
+fn test_reverse_index_then_linefeed_restores_alternate_screen() ! {
+	mut t := create_test_terminal(8, 4)!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	// Pagers prepend lines with RI and scroll forward again with LF.
+	stream.next_slice('\x1b[?1049hA\r\nB\r\nC\r\nD'.bytes())!
+	for _ in 0 .. 3 {
+		stream.next_slice('\x1b[H\x1bMX'.bytes())!
+		assert t.plain_string()! == 'X\nA\nB\nC'
+		stream.next_slice('\x1b[4;1H\nD'.bytes())!
+		assert t.plain_string()! == 'A\nB\nC\nD'
+	}
+}
+
+fn test_full_width_line_rotations_across_pages() ! {
+	mut t := create_test_terminal(512, 96)!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	mut expected := []string{}
+	for y in 0 .. 96 {
+		text := 'row ${y} e\u0301中'
+		stream.next_slice('\x1b[${y + 1};1H\x1b[1m${text}\x1b[0m'.bytes())!
+		expected << text
+	}
+	first := t.screens.active.pages.pin(active_point(0, 0)) or { panic('missing first row') }
+	last := t.screens.active.pages.pin(active_point(0, 95)) or { panic('missing last row') }
+	assert voidptr(first.node) != voidptr(last.node)
+	t.set_top_and_bottom_margin(2, 95)
+	t.set_cursor_pos(2, 1)
+	// Mix multi-line swaps with single-line rotations. The packed header
+	// for each row must stay at its original address after either operation.
+	header := active_row(&t, 1).header
+	for n in [3, 1, 1, 2, 1] {
+		t.insert_lines(uint(n))
+		for _ in 0 .. n {
+			expected.delete(94)
+			expected.insert(1, '')
+		}
+		assert voidptr(active_row(&t, 1).header) == voidptr(header)
+		assert t.plain_string()! == expected.join('\n')
+	}
+	for n in [1, 2, 1, 1] {
+		t.delete_lines(uint(n))
+		for _ in 0 .. n {
+			expected.delete(1)
+			expected.insert(94, '')
+		}
+		assert t.plain_string()! == expected.join('\n')
+	}
+	t.print_string('new')!
+	expected[1] = 'new'
+	assert t.plain_string()! == expected.join('\n')
+	assert cell_at(&t, 0, 5).has_styling()
+}
+
 fn test_insert_lines_zero() {
 	mut t := create_test_terminal(5, 5) or {
 		assert false

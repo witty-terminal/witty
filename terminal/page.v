@@ -911,8 +911,22 @@ pub fn (mut self StyleSet) use_multiple(id u32, n u16) {
 
 pub fn (mut self StyleSet) release(id u32) { self.set.release(self.base, u16(id)) }
 
-fn (mut self StyleSet) release_multiple(id u32, n u16) {
-	self.set.release_multiple(self.base, u16(id), n)
+fn (mut self StyleSet) release_cells(cells []CellData) {
+	// Release each contiguous style span once. The default style
+	// has no reference count, even on partially styled rows.
+	mut i := 0
+	for i < cells.len {
+		id := cells[i].style_id
+		i++
+		if id == default_style_id {
+			continue
+		}
+		start := i - 1
+		for i < cells.len && cells[i].style_id == id {
+			i++
+		}
+		self.set.release_multiple(self.base, u16(id), u16(i - start))
+	}
 }
 
 pub fn (self &StyleSet) get(id u32) CellStyle { return self.set.get(self.base, u16(id)).style() }
@@ -2092,12 +2106,9 @@ pub fn (mut self Page) clear_cells(row_idx uint, left uint, end uint) {
 		}
 	}
 
+	mut cleared := unsafe { row.cells[left..end] }
 	if row.header.styled {
-		for x in left .. end {
-			if row.cells[x].has_styling() {
-				self.styles.release(row.cells[x].style_id)
-			}
-		}
+		self.styles.release_cells(cleared)
 		if end - left >= cols {
 			row.header.styled = false
 		} else {
@@ -2120,9 +2131,10 @@ pub fn (mut self Page) clear_cells(row_idx uint, left uint, end uint) {
 		}
 	}
 
-	// Zero the cells.
-	for x in left .. end {
-		row.cells[x] = CellData{}
+	// The packed default cell is all zero bits. Keep the rest of the row
+	// intact when clearing only a range.
+	if cleared.len > 0 {
+		unsafe { cleared.reset() }
 	}
 }
 
