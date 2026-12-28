@@ -187,17 +187,16 @@ pub fn (d Driver) install_resources() ! {
 }
 
 pub fn desktop_executable_value(cfg Config) string {
-	if cfg.flatpak {
+	prefix := cfg.prefix.replace('\\', '/').trim_right('/')
+	if prefix == '' || cfg.flatpak || prefix == '/tmp' || prefix.starts_with('/tmp/')
+		|| prefix == '/var/tmp' || prefix.starts_with('/var/tmp/')
+		|| prefix.contains('/_temp/') || prefix.starts_with('_temp/')
+		|| prefix.ends_with('/_temp') || prefix.contains('/Temp/')
+		|| prefix.ends_with('/Temp') || prefix.ends_with('/stage')
+		|| prefix.ends_with('/stage/usr') {
 		return buildcfg.cli_command
 	}
-	normalized := cfg.prefix.replace('\\', '/').trim_right('/')
-	if normalized == '' || normalized.contains('/_temp/') || normalized.ends_with('/_temp')
-		|| normalized.starts_with('_temp/') || normalized == '/tmp' || normalized.starts_with('/tmp/')
-		|| normalized == '/var/tmp' || normalized.starts_with('/var/tmp/')
-		|| normalized.ends_with('/stage/usr') || normalized.ends_with('/stage') {
-		return buildcfg.cli_command
-	}
-	return os.join_path(cfg.prefix, 'bin', buildcfg.cli_command)
+	return '${prefix}/bin/${buildcfg.cli_command}'
 }
 
 fn (d Driver) install_linux_resources() ! {
