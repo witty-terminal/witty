@@ -10,6 +10,9 @@ pub fn (d Driver) install_benchmarks() ! {
 		mut command := selected.v_arguments(.exe, deps)!
 		command << ['-o', output, os.join_path(d.cfg.root, folder)]
 		checked_process(d.cfg.root, command)!
+		if selected.cfg.strip {
+			checked_process(d.cfg.root, [selected.cfg.target_tool('STRIP', 'strip'), output])!
+		}
 		d.install_file(output, 'bin/' + os.base(output))!
 	}
 }

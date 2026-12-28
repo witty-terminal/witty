@@ -7,7 +7,7 @@ VINIX_PREFIX ?= v-out/$(VINIX_TARGET)
 V_BIN := $(shell command -v "$(V)" 2>/dev/null)
 BUILD_TOOL := .witty-build/host/witty-build
 
-.PHONY: install debug release test check bench clean doctor help fastc vinix check-vinix patch-v
+.PHONY: install debug release test check bench pgo-bench clean doctor help fastc vinix check-vinix patch-v
 
 # Default target: build and install development Witty into $(PREFIX)
 install: $(BUILD_TOOL)
@@ -37,6 +37,15 @@ bench: $(BUILD_TOOL)
 		"$(PREFIX)/bin/witty-bench" $(BENCH_ARGS); \
 	else \
 		printf 'Built %s/bin/witty-bench and %s/bin/witty-gen. Pass BENCH_ARGS=... to execute.\n' "$(PREFIX)" "$(PREFIX)"; \
+	fi
+
+# Two-pass ThinLTO + Clang PGO benchmark build; pass BENCH_ARGS to run
+pgo-bench: $(BUILD_TOOL)
+	WITTY_BACKEND=c VEXE="$(V_BIN)" "$(BUILD_TOOL)" pgo -Doptimize=ReleaseFast -Dlto=thin -Demit-bench -Demit-exe=false --prefix "$(PREFIX)"
+	@if [ -n "$(BENCH_ARGS)" ]; then \
+		"$(PREFIX)/bin/witty-bench" $(BENCH_ARGS); \
+	else \
+		printf 'Built PGO+ThinLTO %s/bin/witty-bench and %s/bin/witty-gen. Pass BENCH_ARGS=... to execute.\n' "$(PREFIX)" "$(PREFIX)"; \
 	fi
 
 # Fast incremental native macOS debug build via FastC
@@ -165,6 +174,7 @@ help:
 	@printf '  test         Run the test suite (optional: TEST_FILTER=name)\n'
 	@printf '  check        Run V type checking against the repo\n'
 	@printf '  bench        Build benchmark tools (pass BENCH_ARGS=... to run)\n'
+	@printf '  pgo-bench    Two-pass ThinLTO + Clang PGO build of benchmark tools\n'
 	@printf '  fastc        Fast incremental native macOS debug build\n'
 	@printf '  vinix        Build and install for Vinix (%s)\n' "$(VINIX_TARGET)"
 	@printf '  check-vinix  Verify Vinix build configuration\n'
