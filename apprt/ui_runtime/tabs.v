@@ -96,9 +96,7 @@ fn (mut app App) select_pane(tab int, handle datastruct.Handle) {
 		pane.surface.focus_callback(false) or { log.warn(err.msg()) }
 	}
 	if tab != app.active_tab && app.active_tab >= 0 && app.active_tab < app.tabs.len {
-		$if macos {
-			app.tabs[app.active_tab].release_presentation()
-		}
+		app.tabs[app.active_tab].release_presentation()
 		app.tabs[app.active_tab].set_panes_visible(false)
 	}
 	prev_tab := app.active_tab
@@ -176,9 +174,13 @@ fn (mut app App) close_pane(id int) {
 			tree := tab.tree.remove(entry.handle)
 			app.tabs[i].tree.free()
 			if tree.is_empty() {
+				was_active := app.active_tab == i
 				app.tabs.delete(i)
 				if app.active_tab >= i {
 					app.active_tab = int(math.max(0, app.active_tab - 1))
+				}
+				if app.tabs.len > 0 && was_active {
+					app.tabs[app.active_tab].set_panes_visible(true)
 				}
 				app.apply_focus()
 			} else {
