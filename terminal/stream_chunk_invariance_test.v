@@ -4,6 +4,7 @@ import crypto.sha256
 import hash.fnv1a
 import osc
 import os
+import simd
 import strings
 
 struct InvarianceHandler {
@@ -656,7 +657,16 @@ fn simd_mode_label() string {
 	return 'no_simd'
 }
 
-fn find_first_divergent_offset(rows u16, cols u16, payload []u8, chunk_lens []int) !int {
+fn run_stream_chunks_with_fault(rows u16, cols u16, payload []u8, chunk_lens []int, fault_offset int) !StreamRunResult {
+	if fault_offset < 0 || fault_offset >= payload.len {
+		return run_stream_chunks(rows, cols, payload, chunk_lens)
+	}
+	mut mutated := payload.clone()
+	mutated[fault_offset] = mutated[fault_offset] ^ 0x01
+	return run_stream_chunks(rows, cols, mutated, chunk_lens)
+}
+
+fn find_first_divergent_offset_with_fault(rows u16, cols u16, payload []u8, chunk_lens []int, fault_offset int) !int {
 	mut pos := 0
 	for chunk_len in chunk_lens {
 		if pos >= payload.len {
@@ -665,7 +675,8 @@ fn find_first_divergent_offset(rows u16, cols u16, payload []u8, chunk_lens []in
 		next_pos := if pos + chunk_len < payload.len { pos + chunk_len } else { payload.len }
 		// Check prefix at chunk boundary next_pos vs bytewise prefix payload[..next_pos].
 		mut ref_res := run_stream_bytewise(rows, cols, payload[..next_pos])!
-		mut got_res := run_stream_chunks(rows, cols, payload[..next_pos], chunk_lens)!
+		mut got_res := run_stream_chunks_with_fault(rows, cols, payload[..next_pos],
+			chunk_lens, fault_offset)!
 		diffs := compare_terminal_states(&ref_res.term, ref_res.events, &got_res.term, got_res.events)!
 		ref_res.deinit()
 		got_res.deinit()
@@ -673,7 +684,8 @@ fn find_first_divergent_offset(rows u16, cols u16, payload []u8, chunk_lens []in
 			// Refine earliest offset inside [pos+1 .. next_pos] where prefix diverges.
 			for k in pos + 1 .. next_pos + 1 {
 				mut r_k := run_stream_bytewise(rows, cols, payload[..k])!
-				mut g_k := run_stream_chunks(rows, cols, payload[..k], chunk_lens)!
+				mut g_k := run_stream_chunks_with_fault(rows, cols, payload[..k], chunk_lens,
+					fault_offset)!
 				d_k := compare_terminal_states(&r_k.term, r_k.events, &g_k.term, g_k.events)!
 				r_k.deinit()
 				g_k.deinit()
@@ -686,6 +698,10 @@ fn find_first_divergent_offset(rows u16, cols u16, payload []u8, chunk_lens []in
 		pos = next_pos
 	}
 	return payload.len
+}
+
+fn find_first_divergent_offset(rows u16, cols u16, payload []u8, chunk_lens []int) !int {
+	return find_first_divergent_offset_with_fault(rows, cols, payload, chunk_lens, -1)
 }
 
 fn format_failure_fixture(name string, rows u16, cols u16, first_offset int, payload []u8, chunk_lens []int, diffs []string) string {
@@ -702,8 +718,7 @@ fn format_failure_fixture(name string, rows u16, cols u16, first_offset int, pay
 	return sb.str()
 }
 
-fn fail_with_invariance_fixture(name string, rows u16, cols u16, payload []u8, chunk_lens []int, diffs []string) ! {
-	first_offset := find_first_divergent_offset(rows, cols, payload, chunk_lens) or { 0 }
+fn write_invariance_failure_fixture(name string, rows u16, cols u16, first_offset int, payload []u8, chunk_lens []int, diffs []string) string {
 	fixture_text := format_failure_fixture(name, rows, cols, first_offset, payload, chunk_lens,
 		diffs)
 	mut safe_name := name.replace(' ', '_').replace('/', '_')
@@ -712,6 +727,15 @@ fn fail_with_invariance_fixture(name string, rows u16, cols u16, payload []u8, c
 	}
 	out_path := os.join_path(os.temp_dir(), 'witty_vt_invariance_failure_${safe_name}.txt')
 	os.write_file(out_path, fixture_text) or {}
+	return out_path
+}
+
+fn fail_with_invariance_fixture(name string, rows u16, cols u16, payload []u8, chunk_lens []int, diffs []string) ! {
+	first_offset := find_first_divergent_offset(rows, cols, payload, chunk_lens) or { 0 }
+	fixture_text := format_failure_fixture(name, rows, cols, first_offset, payload, chunk_lens,
+		diffs)
+	out_path := write_invariance_failure_fixture(name, rows, cols, first_offset, payload,
+		chunk_lens, diffs)
 	assert false, 'VT parser chunk invariance mismatch (fixture written to ${out_path}):\n${fixture_text}'
 }
 
@@ -843,17 +867,66 @@ fn boundary_cut_plan(total_len int, seed u64, base_sizes []int) []int {
 	return cuts
 }
 
+fn serialize_style_canonical(mut sb strings.Builder, st CellStyle) {
+	sb.write_string('${st.flags.int():x}:${st.fg_color}:${st.bg_color}:${st.underline_color}')
+}
+
+fn serialize_screen_canonical(mut sb strings.Builder, label string, s &Screen, rows u16, cols u16) ! {
+	sb.write_string('[${label}:')
+	sb.write_string('cur=${s.cursor.x},${s.cursor.y},${s.cursor.pending_wrap},${s.cursor.cursor_style},${s.cursor.is_protected},${s.cursor.semantic_content},${s.cursor.hyperlink_state},')
+	serialize_style_canonical(mut sb, s.cursor.style)
+	sb.write_string(';saved=${s.saved_cursor};prot=${s.protected_mode};cs=${s.charset};kbd=${s.kitty_keyboard};')
+	sb.write_string('dump=${s.dump_string_alloc(.screen)!};')
+	for y in u32(0) .. u32(rows) {
+		row_pin := s.pages.pin(Point.new(.active, Coordinate{
+			x: 0
+			y: y
+		})) or { continue }
+		rh := row_pin.row_and_cell().row.header
+		sb.write_string('r${y}:${u8(rh.wrap)},${u8(rh.styled)},${u8(rh.grapheme)},${u8(rh.hyperlink)},${u8(rh.semantic_prompt)}|')
+		for x in u16(0) .. cols {
+			cp_pin := s.pages.pin(Point.new(.active, Coordinate{
+				x: x
+				y: y
+			})) or { continue }
+			cell := cp_pin.row_and_cell().cell
+			sb.write_string('${x}=${u8(cell.content_tag)}:${cell.codepoint:x}:${u8(cell.wide)}:${u8(cell.is_protected)}:${u8(cell.has_hyperlink)}:${u8(cell.semantic_content)}:')
+			if cell.content_tag == .bg_color_palette {
+				sb.write_string('bp${cell.color_palette()}:')
+			} else if cell.content_tag == .bg_color_rgb {
+				sb.write_string('br${cell.color_rgb_r()},${cell.color_rgb_g()},${cell.color_rgb_b()}:')
+			}
+			serialize_style_canonical(mut sb, cp_pin.style(cell))
+			if cell.has_grapheme() {
+				g := cp_pin.grapheme(cell) or { []u32{} }
+				sb.write_string(':g${g}')
+			}
+			if cell.has_hyperlink {
+				hid := cp_pin.node.data.lookup_hyperlink(cell)
+				hl := if id := hid { cp_pin.node.data.hyperlink_set.get(id) } else { Hyperlink{} }
+				sb.write_string(':hl(${hl.id},${hl.uri})')
+			}
+			sb.write_u8(`;`)
+		}
+	}
+	sb.write_u8(`]`)
+}
+
 fn canonical_state_digest(res &StreamRunResult) !string {
 	primary := res.term.screens.get(.primary) or { return error('missing primary screen') }
-	mut sb := strings.new_builder(256)
+	mut sb := strings.new_builder(2048)
+	sb.write_string('dims=${res.term.rows}x${res.term.cols};')
 	sb.write_string('active=${res.term.screens.active_key};')
-	sb.write_string('modes=${res.term.modes.values.data}:${res.term.modes.saved.data};')
-	sb.write_string('cur=${primary.cursor.x},${primary.cursor.y},${primary.cursor.pending_wrap},${primary.cursor.is_protected};')
+	sb.write_string('modes=${res.term.modes.values.data}:${res.term.modes.saved.data}:${res.term.modes.default.data};')
+	sb.write_string('scroll=${res.term.scrolling_region.top},${res.term.scrolling_region.bottom},${res.term.scrolling_region.left},${res.term.scrolling_region.right};')
+	sb.write_string('colors=${res.term.colors};')
+	sb.write_string('mouse=${res.term.mouse_shape};status=${res.term.status_display};prev=${res.term.previous_char};')
+	sb.write_string('flags=${res.term.flags.mouse_event()},${res.term.flags.mouse_format()},${res.term.flags.mouse_shift_capture()},${res.term.flags.modify_other_keys_2()},${res.term.flags.dirty().int()};')
+	sb.write_string('tabstops=${res.term.tabstops.cols}:${res.term.tabstops.prealloc_stops}:${res.term.tabstops.dynamic_stops};')
 	sb.write_string('events=${res.events.join('|')};')
-	sb.write_string('dump=${primary.dump_string_alloc(.screen)!};')
+	serialize_screen_canonical(mut sb, 'primary', primary, res.term.rows, res.term.cols)!
 	if alt := res.term.screens.get(.alternate) {
-		sb.write_string('altcur=${alt.cursor.x},${alt.cursor.y};')
-		sb.write_string('altdump=${alt.dump_string_alloc(.screen)!};')
+		serialize_screen_canonical(mut sb, 'alternate', alt, res.term.rows, res.term.cols)!
 	}
 	raw := sb.str()
 	digest := sha256.sum(raw.bytes())
@@ -938,43 +1011,88 @@ fn test_unboxed_simd_vs_boxed_scalar_handler_parity() ! {
 }
 
 fn test_invariance_diagnostic_locator_and_fixture() ! {
-	// Verify diagnostic formatter & prefix divergence check against an intentionally truncated stream.
-	payload := 'Hello\x1b[31mWorld'.bytes()
-	mut full_res := run_stream_bytewise(4, 16, payload)!
-	mut bad_res := run_stream_chunks(4, 16, payload[..payload.len - 1], [payload.len - 1])!
-	diffs := compare_terminal_states(&full_res.term, full_res.events, &bad_res.term,
-		bad_res.events)!
-	full_res.deinit()
+	// Inject a synthetic divergence at byte offset 10 ('W' -> 'V') inside a multi-chunk stream
+	// and verify find_first_divergent_offset + fixture output pinpoint offset 10 accurately.
+	payload := 'Hello\x1b[31mWorld!'.bytes()
+	cuts := [4, 4, 4, 4]
+	fault_offset := 10
+	found := find_first_divergent_offset_with_fault(4, 16, payload, cuts, fault_offset)!
+	assert found == fault_offset
+
+	mut ref_res := run_stream_bytewise(4, 16, payload)!
+	mut bad_res := run_stream_chunks_with_fault(4, 16, payload, cuts, fault_offset)!
+	diffs := compare_terminal_states(&ref_res.term, ref_res.events, &bad_res.term, bad_res.events)!
+	ref_res.deinit()
 	bad_res.deinit()
 	assert diffs.len > 0
 
-	fixture := format_failure_fixture('diag_smoke', 4, 16, payload.len - 1, payload,
-		[5, 5, 6], diffs)
-	assert fixture.contains('first_divergent_offset=${payload.len - 1}')
-	assert fixture.contains('chunk_splits=[5, 5, 6]')
+	out_path := write_invariance_failure_fixture('diag_smoke_test', 4, 16, found, payload,
+		cuts, diffs)
+	defer {
+		os.rm(out_path) or {}
+	}
+	fixture := os.read_file(out_path)!
+	assert fixture.contains('first_divergent_offset=${fault_offset}')
+	assert fixture.contains('chunk_splits=${cuts}')
 	assert fixture.contains('bytes_hex=${payload.hex()}')
 	assert fixture.contains('minimal_replay_hex=')
 }
 
-fn test_optional_cross_mode_snapshot_parity() ! {
-	spec := os.getenv('WITTY_VT_SNAPSHOT_FILE')
-	if spec == '' {
-		return
+fn assert_simd_vs_scalar_primitives(payload []u8) {
+	offsets := [0, 1, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65]
+	mut simd_out := []u32{len: payload.len}
+	mut scalar_out := []u32{len: payload.len}
+	for off in offsets {
+		if off >= payload.len {
+			break
+		}
+		slice := payload[off..]
+		assert simd.scan_ascii_printable_len(slice) == simd.scan_ascii_printable_len_scalar(slice)
+		assert simd.scan_ascii_0x20_0x7f_len(slice) == simd.scan_ascii_0x20_0x7f_len_scalar(slice)
+		s_res := simd.utf8_decode_until_control_seq(slice, mut simd_out)
+		c_res := simd.utf8_decode_until_control_seq_scalar(slice, mut scalar_out)
+		assert s_res.consumed == c_res.consumed
+		assert s_res.decoded == c_res.decoded
+		assert simd_out[..int(s_res.decoded)] == scalar_out[..int(c_res.decoded)]
 	}
+}
+
+fn test_cross_mode_snapshot_parity() ! {
+	// Always verify in-process SIMD vs pure-V scalar primitives AND full canonical state
+	// digest parity (covering styles, colors, graphemes, hyperlinks, cursor, and modes).
 	mut lines := []string{}
 	for entry in build_short_corpus() {
-		mut res := run_stream_chunks(entry.rows, entry.cols, entry.payload, [entry.payload.len])!
-		digest := canonical_state_digest(&res)!
-		res.deinit()
-		lines << '${entry.name}=${digest}'
+		assert_simd_vs_scalar_primitives(entry.payload)
+		mut whole_res := run_stream_chunks(entry.rows, entry.cols, entry.payload, [entry.payload.len])!
+		mut byte_res := run_stream_bytewise(entry.rows, entry.cols, entry.payload)!
+		whole_digest := canonical_state_digest(&whole_res)!
+		byte_digest := canonical_state_digest(&byte_res)!
+		whole_res.deinit()
+		byte_res.deinit()
+		assert whole_digest == byte_digest, '${entry.name} canonical digest mismatch: ${whole_digest} != ${byte_digest}'
+		lines << '${entry.name}=${whole_digest}'
 	}
+
+	// Verify canonical_state_digest distinguishes pure SGR style changes on identical plain text.
+	mut sgr_a := run_stream_chunks(4, 16, '\x1b[31mABC'.bytes(), [8])!
+	mut sgr_b := run_stream_chunks(4, 16, '\x1b[32mABC'.bytes(), [8])!
+	assert canonical_state_digest(&sgr_a)! != canonical_state_digest(&sgr_b)!
+	sgr_a.deinit()
+	sgr_b.deinit()
+
 	long_payload := build_seeded_long_stream(u64(0x13579bdf2468ace1), 3072)
-	mut long_res := run_stream_chunks(24, 80, long_payload, [long_payload.len])!
-	long_digest := canonical_state_digest(&long_res)!
-	long_res.deinit()
+	assert_simd_vs_scalar_primitives(long_payload)
+	mut long_whole := run_stream_chunks(24, 80, long_payload, [long_payload.len])!
+	mut long_byte := run_stream_bytewise(24, 80, long_payload)!
+	long_digest := canonical_state_digest(&long_whole)!
+	long_byte_digest := canonical_state_digest(&long_byte)!
+	long_whole.deinit()
+	long_byte.deinit()
+	assert long_digest == long_byte_digest
 	lines << 'long_0=${long_digest}'
 	encoded := lines.join('\n') + '\n'
 
+	spec := os.getenv('WITTY_VT_SNAPSHOT_FILE')
 	if spec.starts_with('write:') {
 		path := spec.all_after('write:')
 		os.write_file(path, encoded)!
