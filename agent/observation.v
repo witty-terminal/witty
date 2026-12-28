@@ -56,6 +56,7 @@ pub:
 	schema_version      string = observation_schema_version
 	session_id          string
 	pid                 int
+	child_pid           int
 	alive               bool
 	has_child_exit_code bool
 	child_exit_code     int
@@ -94,6 +95,7 @@ pub struct SessionMetaSnapshot {
 pub:
 	session_id          string
 	pid                 int
+	child_pid           int
 	alive               bool
 	has_child_exit_code bool
 	child_exit_code     int
@@ -301,6 +303,7 @@ pub fn capture_observation_snapshot(term &terminal.Terminal, meta SessionMetaSna
 		schema_version:      observation_schema_version
 		session_id:          meta.session_id
 		pid:                 meta.pid
+		child_pid:           meta.child_pid
 		alive:               meta.alive
 		has_child_exit_code: meta.has_child_exit_code
 		child_exit_code:     meta.child_exit_code

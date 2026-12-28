@@ -101,5 +101,16 @@ fn test_cli_session_ipc_roundtrip_and_screenshot() {
 	doc := json2.decode[json2.Any](raw) or { panic(err) }
 	m := doc.as_map()
 	assert m['schema_version'] or { json2.Any('') }.str() == agent.observation_schema_version
+	assert (m['pid'] or { json2.Any(0) }).int() == os.getpid()
+	assert (m['child_pid'] or { json2.Any(0) }).int() > 0
 	assert !raw.contains('[INFO ')
+}
+
+fn test_help_output_exposes_agent_capabilities() {
+	h := help_output().to_lower()
+	assert h.contains('--headless')
+	assert h.contains('--agent')
+	assert h.contains('session')
+	assert h.contains('screen')
+	assert h.contains('--screenshot')
 }

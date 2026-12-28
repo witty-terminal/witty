@@ -6,6 +6,26 @@ import log
 import os
 import time
 
+$if !windows {
+	#include <unistd.h>
+
+	fn C.dup2(oldfd int, newfd int) int
+	fn C.setsid() int
+}
+
+fn detach_stdio_to_devnull() {
+	$if !windows {
+		_ = C.setsid()
+		mut devnull := os.open_file('/dev/null', 'r+') or { return }
+		_ = C.dup2(devnull.fd, 0)
+		_ = C.dup2(devnull.fd, 1)
+		_ = C.dup2(devnull.fd, 2)
+		if devnull.fd > 2 {
+			devnull.close()
+		}
+	}
+}
+
 pub struct SessionListResponse {
 pub:
 	schema_version string = agent.observation_schema_version
@@ -400,8 +420,8 @@ pub fn run_session_command(args []string) !int {
 fn spawn_detached_session(sid string, cols u16, rows u16, cwd string, scrollback u32, term_name string, agent_flag bool, command []string) !int {
 	valid_sid := agent.validate_session_id(sid)!
 	exe := os.executable()
-	mut child_args := ['--headless', '--session=${valid_sid}', '--cols=${cols}', '--rows=${rows}',
-		'--scrollback-limit=${scrollback}']
+	mut child_args := ['--headless', '--detach-worker', '--session=${valid_sid}', '--cols=${cols}',
+		'--rows=${rows}', '--scrollback-limit=${scrollback}']
 	if agent_flag {
 		child_args << '--agent'
 	}
@@ -422,7 +442,8 @@ fn spawn_detached_session(sid string, cols u16, rows u16, cwd string, scrollback
 		proc.close()
 		return error('failed to spawn detached headless session')
 	}
-	// Wait briefly until the Unix domain socket accepts inspect.
+	// Wait briefly until the detached worker closes inherited stdio pipes and
+	// accepts inspect on its Unix domain socket.
 	deadline := time.sys_mono_now() + 2_000_000_000
 	for time.sys_mono_now() < deadline {
 		if resp := agent.send_session_rpc(valid_sid, agent.SessionRpcRequest{ op: 'inspect' }) {
@@ -430,6 +451,9 @@ fn spawn_detached_session(sid string, cols u16, rows u16, cwd string, scrollback
 				println(json2.encode(info, escape_unicode: true, time_as_unix: true))
 				return 0
 			}
+		}
+		if !proc.is_alive() {
+			return error('detached session ${valid_sid} exited before socket became ready')
 		}
 		time.sleep(15 * time.millisecond)
 	}
@@ -545,6 +569,10 @@ pub fn run_mcp_command(args []string) !int {
 fn run_headless_entrypoint(args []string, screenshot_path string, settle_delay f64, exit_on_eof bool, _renderer_mode string) !int {
 	configure_agent_logging()
 	parsed := parse_cli_flags(args)
+	detached_worker := parsed.bool_flags['detach-worker']
+	if detached_worker {
+		detach_stdio_to_devnull()
+	}
 	agent_mode := parsed.bool_flags['agent']
 	cols := u16((parsed.flags['cols'] or { '80' }).int())
 	rows := u16((parsed.flags['rows'] or { '24' }).int())
@@ -597,7 +625,7 @@ fn run_headless_entrypoint(args []string, screenshot_path string, settle_delay f
 		defer {
 			srv.stop()
 		}
-		if agent_mode || parsed.bool_flags['json'] {
+		if !detached_worker && (agent_mode || parsed.bool_flags['json']) {
 			println(json2.encode(sess.inspect(), escape_unicode: true, time_as_unix: true))
 		}
 		for srv.running {

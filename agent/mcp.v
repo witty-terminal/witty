@@ -314,6 +314,7 @@ fn (mut m McpServer) call_tool_inner(name string, args map[string]json2.Any) !st
 				entries << SessionListEntry{
 					session_id:       info.session_id
 					pid:              info.pid
+					child_pid:        info.child_pid
 					alive:            info.alive
 					sequence:         info.sequence
 					cols:             info.dimensions.cols

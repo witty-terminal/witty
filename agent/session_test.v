@@ -229,6 +229,9 @@ fn test_session_ipc_0600_uid_and_roundtrip() {
 	ins := resize_resp.inspect or { panic('missing inspect') }
 	assert ins.dimensions.cols == 90
 	assert ins.dimensions.rows == 30
+	assert ins.pid == os.getpid()
+	assert ins.child_pid > 0
+	assert ins.child_pid != ins.pid
 }
 
 fn test_mcp_server_stdio_jsonrpc_roundtrip() {

@@ -69,6 +69,7 @@ pub:
 	schema_version      string = observation_schema_version
 	session_id          string
 	pid                 int
+	child_pid           int
 	alive               bool
 	has_child_exit_code bool
 	child_exit_code     int
@@ -110,6 +111,7 @@ pub struct SessionListEntry {
 pub:
 	session_id       string
 	pid              int
+	child_pid        int
 	alive            bool
 	sequence         u64
 	cols             u16
@@ -541,7 +543,8 @@ fn (mut s HeadlessSession) record_current_frame_locked() {
 fn (s &HeadlessSession) meta_locked() SessionMetaSnapshot {
 	return SessionMetaSnapshot{
 		session_id:          s.session_id
-		pid:                 s.child_pid_locked()
+		pid:                 os.getpid()
+		child_pid:           s.child_pid_locked()
 		alive:               s.alive
 		has_child_exit_code: s.has_child_exit_code
 		child_exit_code:     s.child_exit_code
@@ -826,7 +829,8 @@ pub fn (mut s HeadlessSession) inspect() SessionInspectInfo {
 	return SessionInspectInfo{
 		schema_version:      observation_schema_version
 		session_id:          s.session_id
-		pid:                 s.child_pid_locked()
+		pid:                 os.getpid()
+		child_pid:           s.child_pid_locked()
 		alive:               s.alive
 		has_child_exit_code: s.has_child_exit_code
 		child_exit_code:     s.child_exit_code
@@ -1184,6 +1188,7 @@ pub fn list_live_sessions() []SessionListEntry {
 				out << SessionListEntry{
 					session_id:       info.session_id
 					pid:              info.pid
+					child_pid:        info.child_pid
 					alive:            info.alive
 					sequence:         info.sequence
 					cols:             info.dimensions.cols
