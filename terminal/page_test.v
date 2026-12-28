@@ -1949,8 +1949,19 @@ fn test_page_clear_cells() ! {
 
 	assert page.grapheme_count() == uint(page.size.cols)
 
+	// Clearing a span releases just its references, even when the same
+	// style continues on both sides of the cleared region.
+	page.clear_cells(0, 2, 8)
+	assert page.styles.ref_count(id) == 4
+	assert page.grapheme_count() == 4
+	assert page.rows[0].cells[1].style_id == id
+	assert page.rows[0].cells[2].is_zero()
+	assert page.rows[0].cells[7].is_zero()
+	assert page.rows[0].cells[8].style_id == id
+
 	// Clear all cells.
 	page.clear_cells(0, 0, page.size.cols)
+	assert page.styles.ref_count(id) == 0
 
 	// All cells should be blank.
 	for x in 0 .. int(page.size.cols) {
