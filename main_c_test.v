@@ -15,8 +15,12 @@ fn test_ghostty_info_exposes_stable_version_bytes() {
 
 fn test_build_mode_c_layout_and_ordinals() {
 	assert sizeof(BuildMode) == 4
-	assert [BuildMode.debug, .release_safe, .release_fast, .release_small].map(i32(it)) == [i32(0),
-		1, 2, 3]
+	assert [BuildMode.debug, .release_safe, .release_fast, .release_small].map(i32(it)) == [
+		i32(0),
+		1,
+		2,
+		3,
+	]
 }
 
 fn test_ghostty_string_owns_c_string() {
@@ -131,9 +135,9 @@ fn test_config_c_api_gets_enum_color_duration_and_packed_values() {
 
 	mut color := configpkg.CConfigColor{}
 	assert ghostty_config_get(mut config, voidptr(&color), 'background')
-	assert color.r == 0x28
-	assert color.g == 0x2c
-	assert color.b == 0x34
+	assert color.r == 0x11
+	assert color.g == 0x13
+	assert color.b == 0x1a
 
 	mut duration_ms := uint(0)
 	assert ghostty_config_get(mut config, voidptr(&duration_ms), 'undo-timeout')
@@ -165,11 +169,11 @@ fn test_config_c_api_gets_enum_color_duration_and_packed_values() {
 	config.notify_on_command_finish_action = configpkg.NotifyOnCommandFinishAction.init(false,
 		true)
 	for key, expected in {
-		'shell-integration-features':     u32(0b101010)
-		'split-preserve-zoom':            u32(0b1)
-		'app-notifications':              u32(0b10)
-		'bell-features':                  u32(0b10101)
-		'scroll-to-bottom':               u32(0b10)
+		'shell-integration-features':      u32(0b101010)
+		'split-preserve-zoom':             u32(0b1)
+		'app-notifications':               u32(0b10)
+		'bell-features':                   u32(0b10101)
+		'scroll-to-bottom':                u32(0b10)
 		'notify-on-command-finish-action': u32(0b10)
 	} {
 		assert ghostty_config_get(mut config, voidptr(&feature_bits), key)
@@ -189,9 +193,9 @@ fn test_config_c_api_gets_composite_values() {
 
 	mut palette := configpkg.CConfigPalette{}
 	assert ghostty_config_get(mut config, voidptr(&palette), 'palette')
-	assert palette.colors[0].r == 0x1d
-	assert palette.colors[1].r == 0xcc
-	assert palette.colors[15].b == 0xea
+	assert palette.colors[0].r == 0x1b
+	assert palette.colors[1].r == 0xf0
+	assert palette.colors[15].b == 0xfc
 
 	config.quick_terminal_size.parse_cli('72%,480px')!
 	mut quick_size := configpkg.CConfigQuickTerminalSize{}
@@ -277,20 +281,20 @@ fn test_embedded_surface_config_defaults_and_conversion() {
 	}) == none
 	assert surface_options_from_c(&SurfaceConfigC{
 		platform_tag: 1
-		platform: voidptr(1)
+		platform:     voidptr(1)
 		scale_factor: 2.0
-		context: 3
+		context:      3
 	}) == none
 
 	env := [EnvVarC{ key: c'WITTY_C_ABI', value: c'ok' }]
 	converted := surface_options_from_c(&SurfaceConfigC{
-		platform_tag: 1
-		platform: voidptr(1)
-		scale_factor: 2.0
-		env_vars: &env[0]
+		platform_tag:  1
+		platform:      voidptr(1)
+		scale_factor:  2.0
+		env_vars:      &env[0]
 		env_var_count: 1
 		initial_input: c'hello'
-		context: 2
+		context:       2
 	}) or { panic('valid surface config was rejected') }
 	assert converted.platform_tag == 1
 	assert converted.scale_factor == 2.0
@@ -334,9 +338,9 @@ fn test_embedded_input_key_conversion_rejects_invalid_action() {
 	assert input_key_from_c(InputKeyC{ action: -1 }) == none
 	assert input_key_from_c(InputKeyC{ action: 3 }) == none
 	key := input_key_from_c(InputKeyC{
-		action: 1
-		mods: 3
-		text: c'x'
+		action:              1
+		mods:                3
+		text:                c'x'
 		unshifted_codepoint: u32(`X`)
 	}) or { panic('valid key was rejected') }
 	assert key.action == .press
