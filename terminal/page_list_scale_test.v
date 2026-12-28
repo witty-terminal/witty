@@ -927,7 +927,8 @@ fn test_idle_lz4_scrollback_compression_progressive_budget_and_rss() ! {
 	assert pl.cold_cache.warm_buf_count == 0
 
 	// Subsequent no-op idle call compresses 0 pages.
-	assert pl.compress_idle_step(4) == 0
+	noop_compressed := pl.compress_idle_step(4)
+	assert noop_compressed == 0
 
 	// Active rows must remain uncompressed and directly intact.
 	assert scale_read_row_ascii(&pl, pl.total_rows - 1, 10) == 'L000099999'
@@ -952,7 +953,8 @@ fn test_idle_lz4_compression_with_scrollback_thaw_pin_and_reflow() ! {
 	}
 	pl.pause_integrity_checks(false)
 
-	assert pl.compress_idle() > 0
+	idle_compressed := pl.compress_idle()
+	assert idle_compressed > 0
 	assert pl.idle_stats().hot_pages <= 2
 
 	// Scroll to row 5 (warms page 0 into cold_cache LRU and sets viewport = .pin).
@@ -969,7 +971,8 @@ fn test_idle_lz4_compression_with_scrollback_thaw_pin_and_reflow() ! {
 	_ = p_other.row_and_cell()
 	assert pl.idle_stats().warm_cached_slots >= 2
 
-	assert pl.compress_idle_step(4) >= 1
+	step_compressed := pl.compress_idle_step(4)
+	assert step_compressed >= 1
 	assert pl.idle_stats().warm_cached_slots == 1
 	assert scale_read_row_ascii(&pl, 5, 22) == 'IDLE_LZ4_ROW_0005_KEEP'
 	p_blank := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: 0 })) or {

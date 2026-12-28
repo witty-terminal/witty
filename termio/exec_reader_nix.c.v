@@ -91,12 +91,16 @@ fn reader_consumer_main(ring voidptr, io &Termio) {
 		C.witty_pty_ring_consume_end_n(ring, slots_consumed)
 
 		if total_bytes > 0 {
-			if C.witty_atomic_load_i32(&tio.termios_quiesced) != 0
-				&& C.witty_atomic_exchange_i32(&tio.termios_quiesced, 0) != 0 {
-				tio.mailbox.notify()
-			}
 			more := C.witty_pty_ring_has_more(ring) != 0
 			now := i64(time.sys_mono_now())
+			mut notify_writer := tio.mark_pty_output_activity(now)
+			if C.witty_atomic_load_i32(&tio.termios_quiesced) != 0
+				&& C.witty_atomic_exchange_i32(&tio.termios_quiesced, 0) != 0 {
+				notify_writer = true
+			}
+			if notify_writer {
+				tio.mailbox.notify()
+			}
 			mut sent_wakeup := false
 			// Wake immediately when the ring drains (sub-ms interactive latency)
 			// or when the coalescing window has elapsed during sustained floods.
