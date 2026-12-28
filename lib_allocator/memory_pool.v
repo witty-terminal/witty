@@ -97,6 +97,7 @@ pub fn (mut pool RawMemoryPool) reset(mode ArenaResetMode) bool {
 	return ok
 }
 
+@[inline]
 pub fn (mut pool RawMemoryPool) create() !voidptr {
 	mut ptr := pool.free_list
 	if !isnil(ptr) {
@@ -113,7 +114,7 @@ pub fn (mut pool RawMemoryPool) create() !voidptr {
 	if pool.live_items > pool.peak_live_items {
 		pool.peak_live_items = pool.live_items
 	}
-	if buildcfg.runtime_safety { unsafe { vmemset(ptr, 0xaa, int(pool.item_size)) } }
+	if buildcfg.runtime_safety { unsafe { C.witty_memfill(ptr, 0xaa, pool.item_size) } }
 	return ptr
 }
 
@@ -124,13 +125,24 @@ fn (pool &RawMemoryPool) can_decommit_free_items() bool {
 }
 
 @[noalloc]
+pub fn (pool &RawMemoryPool) decommit_enabled() bool {
+	return pool.can_decommit_free_items()
+}
+
+@[inline; noalloc]
 pub fn (mut pool RawMemoryPool) destroy(ptr voidptr) {
+	_ = pool.destroy_and_decommit_bytes(ptr)
+}
+
+@[inline; noalloc]
+pub fn (mut pool RawMemoryPool) destroy_and_decommit_bytes(ptr voidptr) uint {
 	if buildcfg.runtime_safety { unsafe { C.witty_memfill(ptr, 0xaa, pool.item_size) } }
 	if pool.live_items > 0 {
 		pool.live_items--
 	}
+	mut decommitted := uint(0)
 	if pool.can_decommit_free_items() && pool.free_items >= raw_pool_hot_free_cap {
-		decommitted := C.witty_decommit_interior_pages(ptr, pool.item_size)
+		decommitted = C.witty_decommit_interior_pages(ptr, pool.item_size)
 		if decommitted > 0 {
 			pool.decommitted_bytes_total = pool.decommitted_bytes_total + u64(decommitted)
 			pool.decommit_count++
@@ -144,6 +156,7 @@ pub fn (mut pool RawMemoryPool) destroy(ptr voidptr) {
 	}
 	pool.free_list = node
 	pool.free_items++
+	return decommitted
 }
 
 // trim decommits OS interior pages for pooled free items beyond max_hot_free
@@ -226,10 +239,12 @@ pub fn MemoryPool.init_preheated_noscan[T](allocator Allocator, initial_size uin
 	}
 }
 
+@[inline]
 pub fn (mut pool MemoryPool[T]) create() !&T {
 	return unsafe { &T(pool.raw.create()!) }
 }
 
+@[inline]
 pub fn (mut pool MemoryPool[T]) destroy(ptr &T) {
 	pool.raw.destroy(ptr)
 }

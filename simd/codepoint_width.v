@@ -2,9 +2,9 @@ module simd
 
 import unicode
 
-// codepoint_width is the scalar fallback from Ghostty's
-// src/simd/codepoint_width.zig. Witty does not link the optional Highway C++
-// backend, so the pinned source selects this exact uucode table path.
+// codepoint_width returns the display column width of a Unicode codepoint
+// without per-codepoint FFI overhead, matching unicode.get(cp).width() across
+// all 0..0x10FFFF codepoints.
 @[inline]
 pub fn codepoint_width(cp u32) i8 {
 	if cp >= 0x20 && cp <= 0x7e {
@@ -15,9 +15,6 @@ pub fn codepoint_width(cp u32) i8 {
 	}
 	if cp <= 0x2ff {
 		return 1
-	}
-	$if !js && !wasm32 && !no_simd ? {
-		return C.ghostty_simd_codepoint_width(cp)
 	}
 	if cp > 0x1fffff {
 		return 1

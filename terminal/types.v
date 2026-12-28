@@ -184,9 +184,16 @@ pub mut:
 	semantic_prompt           SemanticPromptType
 	kitty_virtual_placeholder bool
 	dirty                     bool
+	blank                     bool
 }
 
 pub type PageRowHeader = C.WittyPageRow
+
+@[inline]
+pub fn (mut self PageRowHeader) mark_written() {
+	self.dirty = true
+	self.blank = false
+}
 
 // A transient view. Authoritative row flags and offsets live in packed page
 // memory; cells borrows the block addressed by that row's offset.

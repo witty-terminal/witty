@@ -13,6 +13,7 @@ fn test_page_caller_buffer_and_memcpy_relocation_own_all_storage() ! {
 	defer { allocator.free_bytes(backing, layout.total_size, alignment, 0) }
 	unsafe { vmemset(backing, 0, int(layout.total_size)) }
 	mut source := Page.init_buf(OffsetBuf.init(unsafe { &u8(backing) }), layout)
+	defer { free_unmanaged_rows(mut source.rows) }
 	source.rows[0].cells[0] = CellData.init(u32(`A`))
 	source.rows[0].cells[0].wide = .wide
 	source.rows[0].cells[0].is_protected = true
@@ -37,6 +38,7 @@ fn test_page_caller_buffer_and_memcpy_relocation_own_all_storage() ! {
 	assert !isnil(clone_backing)
 	defer { allocator.free_bytes(clone_backing, layout.total_size, alignment, 0) }
 	mut clone := source.clone_buf(lib_allocator.borrowed_array[u8](clone_backing, int(layout.total_size), int(layout.total_size)))
+	defer { free_unmanaged_rows(mut clone.rows) }
 	assert clone.memory.data != source.memory.data
 	assert clone.memory == source.memory
 	// Modify all old storage. No cloned descriptor may keep the old base.

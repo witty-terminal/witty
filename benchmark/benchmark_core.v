@@ -2,6 +2,40 @@ module benchmark
 
 import time
 
+// GcStats captures a point-in-time GC snapshot for allocation audits.
+pub struct GcStats {
+pub:
+	gc_no       u64
+	heap_bytes  u64
+	free_bytes  u64
+	total_bytes u64
+}
+
+// GcDelta reports GC activity across a benchmark run.
+pub struct GcDelta {
+pub:
+	before          GcStats
+	after           GcStats
+	gc_cycles       u64
+	allocated_bytes u64
+	heap_growth     i64
+}
+
+// gc_stats_snapshot reads current GC counters without allocating heap objects.
+pub fn gc_stats_snapshot() GcStats {
+	usage := gc_heap_usage()
+	mut gc_no := u64(0)
+	$if gcboehm ? {
+		gc_no = u64(C.GC_get_gc_no())
+	}
+	return GcStats{
+		gc_no:       gc_no
+		heap_bytes:  u64(usage.heap_size)
+		free_bytes:  u64(usage.free_bytes)
+		total_bytes: u64(usage.total_bytes)
+	}
+}
+
 // BenchmarkStepFn is one measured invocation of a benchmark implementation.
 pub type BenchmarkStepFn = fn (voidptr) !
 
@@ -108,4 +142,23 @@ pub fn (self Benchmark) run(mode RunMode) !RunResult {
 		}
 	}
 	panic('unreachable benchmark loop exit')
+}
+
+// run_profiled executes the benchmark identically to run() and returns Boehm GC deltas.
+pub fn (self Benchmark) run_profiled(mode RunMode) !(RunResult, GcDelta) {
+	before := gc_stats_snapshot()
+	result := self.run(mode)!
+	after := gc_stats_snapshot()
+	delta := GcDelta{
+		before:          before
+		after:           after
+		gc_cycles:       if after.gc_no >= before.gc_no { after.gc_no - before.gc_no } else { 0 }
+		allocated_bytes: if after.total_bytes >= before.total_bytes {
+			after.total_bytes - before.total_bytes
+		} else {
+			0
+		}
+		heap_growth:     i64(after.heap_bytes) - i64(before.heap_bytes)
+	}
+	return result, delta
 }

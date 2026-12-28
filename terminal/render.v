@@ -513,6 +513,17 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 				}
 			}
 		}
+		if row.header.blank && !row.managed_memory() {
+			for x in 0 .. page_cells.len {
+				mut rcell := &rendered.cells[x]
+				rcell.raw = CellData{}
+				rcell.style = CellStyle{}
+				if rcell.grapheme.len > 0 {
+					rcell.grapheme.clear()
+				}
+			}
+			continue
+		}
 		// The two slices now have identical lengths. Plain rows need no
 		// style lookups or per-cell content tag checks.
 		if !row.managed_memory() {

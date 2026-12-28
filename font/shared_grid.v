@@ -33,16 +33,46 @@ const codepoint_l1_size = 512
 const glyph_l1_size = 512
 
 struct CodepointL1Entry {
-	valid bool
-	hash  u64
-	key   CodepointKey
-	value CodepointValue
+	valid      bool
+	packed_key u64
+	value      CodepointValue
 }
 
 struct GlyphL1Entry {
 	valid      bool
 	packed_key u64
 	value      RenderResult
+}
+
+const cache_empty_key = u64(0)
+const cache_tombstone_key = u64(1)
+const cache_occupied_bit = u64(1) << 63
+
+struct CodepointCacheSlot {
+mut:
+	key   u64
+	value CodepointValue
+}
+
+pub struct CodepointCache {
+mut:
+	slots      []CodepointCacheSlot
+	tombstones int
+pub mut:
+	len int
+}
+
+struct GlyphCacheSlot {
+mut:
+	key   u64
+	value RenderResult
+}
+
+pub struct GlyphCache {
+mut:
+	slots []GlyphCacheSlot
+pub mut:
+	len int
 }
 
 // SharedGrid is a font grid shared across surfaces. It contains
@@ -53,14 +83,13 @@ pub mut:
 	// Direct-mapped L1 caches avoid V map hashing on repeated ASCII/glyph hits.
 	cp_l1    [512]CodepointL1Entry
 	glyph_l1 [512]GlyphL1Entry
+	// Lock-protected O(1) ASCII fast table (4 styles x 128 ASCII codepoints).
+	ascii_cp [4][128]CodepointValue
 
-	// Cache for codepoints to font indexes in a group. V maps cannot use this
-	// struct key directly, so each source hash points to a collision-safe bucket.
-	codepoints map[u64][]CodepointCacheEntry
-
-	// Cache for glyph renders into the atlas. As above, retain the complete key
-	// in each bucket so equal hashes never alias unrelated glyphs.
-	glyphs map[u64][]GlyphCacheEntry
+	// Flat open-addressed L2 caches keyed by collision-free packed u64 keys,
+	// eliminating per-entry slice allocations.
+	codepoints CodepointCache
+	glyphs     GlyphCache
 
 	// The texture atlas to store renders in. The Glyph data in the glyphs
 	// cache is dependent on the atlas matching.
@@ -168,8 +197,8 @@ pub fn SharedGrid.init(resolver CodepointResolver) !SharedGrid {
 
 // Deinit. Assumes no concurrent access so no lock is taken.
 pub fn (mut self SharedGrid) deinit() {
-	self.codepoints = map[u64][]CodepointCacheEntry{}
-	self.glyphs = map[u64][]GlyphCacheEntry{}
+	self.codepoints = CodepointCache{}
+	self.glyphs = GlyphCache{}
 	self.atlas_grayscale.deinit()
 	self.atlas_color.deinit()
 	self.resolver.deinit()
@@ -217,18 +246,26 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 		codepoint:    cp
 		presentation: p
 	}
-	h := key.hash_key()
+	packed := key.packed_key()
+	h := internal_hash.int_u64(packed)
 
 	// Fast path: the L1 or L2 cache has the value. This is almost always true
 	// and only requires a read lock.
 	l1_idx := int(h & u64(codepoint_l1_size - 1))
 	self.lock.rlock()
+	if cp < 128 && p == none {
+		ac := self.ascii_cp[int(style)][cp]
+		if ac.has_value {
+			self.lock.runlock()
+			return ac
+		}
+	}
 	l1 := self.cp_l1[l1_idx]
-	if l1.valid && l1.hash == h && codepoint_key_equal(l1.key, key) {
+	if l1.valid && l1.packed_key == packed {
 		self.lock.runlock()
 		return l1.value
 	}
-	if value := codepoint_cache_get(self.codepoints, h, key) {
+	if value := self.codepoints.get(h, packed) {
 		self.lock.runlock()
 		return value
 	}
@@ -240,12 +277,14 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 
 	// Another thread may have filled the cache while we waited for the write
 	// lock, so check again before performing discovery or loading a face.
-	if value := codepoint_cache_get(self.codepoints, h, key) {
+	if value := self.codepoints.get(h, packed) {
 		self.cp_l1[l1_idx] = CodepointL1Entry{
-			valid: true
-			hash:  h
-			key:   key
-			value: value
+			valid:      true
+			packed_key: packed
+			value:      value
+		}
+		if cp < 128 && p == none && value.has_value {
+			self.ascii_cp[int(style)][cp] = value
 		}
 		return value
 	}
@@ -258,12 +297,11 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 			has_value: true
 			index:     idx
 		}
-		codepoint_cache_put(mut self.codepoints, h, key, result)
+		self.codepoints.put(h, packed, result)
 		self.cp_l1[l1_idx] = CodepointL1Entry{
-			valid: true
-			hash:  h
-			key:   key
-			value: result
+			valid:      true
+			packed_key: packed
+			value:      result
 		}
 
 		// If the font is a sprite font then we don't need to preload
@@ -273,12 +311,15 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 			// failed to load it in the future anyways so we want to undo all
 			// the caching we did.
 			self.resolver.collection.get_face(idx) or {
-				codepoint_cache_delete(mut self.codepoints, h, key)
+				self.codepoints.delete(h, packed)
 				self.cp_l1[l1_idx] = CodepointL1Entry{}
 				return err
 			}
 		}
 
+		if cp < 128 && p == none {
+			self.ascii_cp[int(style)][cp] = result
+		}
 		return result
 	}
 
@@ -286,12 +327,11 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 	result := CodepointValue{
 		has_value: false
 	}
-	codepoint_cache_put(mut self.codepoints, h, key, result)
+	self.codepoints.put(h, packed, result)
 	self.cp_l1[l1_idx] = CodepointL1Entry{
-		valid: true
-		hash:  h
-		key:   key
-		value: result
+		valid:      true
+		packed_key: packed
+		value:      result
 	}
 	return result
 }
@@ -383,7 +423,7 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 		self.lock.runlock()
 		return l1.value
 	}
-	if value := glyph_cache_get(self.glyphs, h, key) {
+	if value := self.glyphs.get(h, packed) {
 		self.lock.runlock()
 		return value
 	}
@@ -394,7 +434,7 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 	defer { self.lock.unlock() }
 
 	// Check again in case another thread beat us to it.
-	if value := glyph_cache_get(self.glyphs, h, key) {
+	if value := self.glyphs.get(h, packed) {
 		self.glyph_l1[l1_idx] = GlyphL1Entry{
 			valid:      true
 			packed_key: packed
@@ -450,7 +490,7 @@ pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts Ren
 		glyph:        glyph
 		presentation: p
 	}
-	glyph_cache_put(mut self.glyphs, h, key, result)
+	self.glyphs.put(h, packed, result)
 	self.glyph_l1[l1_idx] = GlyphL1Entry{
 		valid:      true
 		packed_key: packed
@@ -471,65 +511,114 @@ struct CodepointKey {
 	presentation ?Presentation
 }
 
-struct CodepointCacheEntry {
-	key   CodepointKey
-	value CodepointValue
+// packed_key packs CodepointKey losslessly into 36 bits (32-bit codepoint,
+// 2-bit style, 2-bit presentation presence/tag), keeping bit 63 clear for
+// the flat cache occupied sentinel.
+fn (k CodepointKey) packed_key() u64 {
+	pres := if p := k.presentation {
+		u64(u8(p) + 1)
+	} else {
+		u64(0)
+	}
+	return u64(k.codepoint) | (u64(u8(k.style)) << 32) | (pres << 34)
 }
 
-fn codepoint_key_equal(a CodepointKey, b CodepointKey) bool {
-	if a.style != b.style || a.codepoint != b.codepoint {
-		return false
+fn (c &CodepointCache) get(hash u64, packed u64) ?CodepointValue {
+	if c.len == 0 || c.slots.len == 0 {
+		return none
 	}
-	if ap := a.presentation {
-		if bp := b.presentation {
-			return ap == bp
+	target := packed | cache_occupied_bit
+	mask := u64(c.slots.len - 1)
+	mut idx := int(hash & mask)
+	for {
+		slot := c.slots[idx]
+		if slot.key == target {
+			return slot.value
 		}
-		return false
-	}
-	if _ := b.presentation {
-		return false
-	}
-	return true
-}
-
-fn codepoint_cache_get(cache map[u64][]CodepointCacheEntry, hash u64, key CodepointKey) ?CodepointValue {
-	bucket := cache[hash] or { return none }
-	for entry in bucket {
-		if codepoint_key_equal(entry.key, key) {
-			return entry.value
+		if slot.key == cache_empty_key {
+			return none
 		}
+		idx = (idx + 1) & int(mask)
 	}
 	return none
 }
 
-fn codepoint_cache_put(mut cache map[u64][]CodepointCacheEntry, hash u64, key CodepointKey, value CodepointValue) {
-	mut bucket := cache[hash]
-	for index, entry in bucket {
-		if codepoint_key_equal(entry.key, key) {
-			bucket[index] = CodepointCacheEntry{key, value}
-			cache[hash] = bucket
-			return
+fn (mut c CodepointCache) rehash(new_cap int) {
+	old_slots := c.slots
+	c.slots = []CodepointCacheSlot{len: new_cap}
+	c.tombstones = 0
+	mask := u64(new_cap - 1)
+	for slot in old_slots {
+		if (slot.key & cache_occupied_bit) != 0 {
+			packed := slot.key & ~cache_occupied_bit
+			h := internal_hash.int_u64(packed)
+			mut idx := int(h & mask)
+			for c.slots[idx].key != cache_empty_key {
+				idx = (idx + 1) & int(mask)
+			}
+			c.slots[idx] = slot
 		}
 	}
-	bucket << CodepointCacheEntry{key, value}
-	cache[hash] = bucket
 }
 
-fn codepoint_cache_delete(mut cache map[u64][]CodepointCacheEntry, hash u64, key CodepointKey) {
-	if hash !in cache {
-		return
+fn (mut c CodepointCache) put(hash u64, packed u64, value CodepointValue) {
+	if c.slots.len == 0 {
+		c.rehash(64)
+	} else if (c.len + c.tombstones + 1) * 10 >= c.slots.len * 7 {
+		new_cap := if (c.len + 1) * 2 >= c.slots.len { c.slots.len * 2 } else { c.slots.len }
+		c.rehash(new_cap)
 	}
-	mut bucket := cache[hash]
-	for index, entry in bucket {
-		if codepoint_key_equal(entry.key, key) {
-			bucket.delete(index)
-			if bucket.len == 0 {
-				cache.delete(hash)
-			} else {
-				cache[hash] = bucket
-			}
+	target := packed | cache_occupied_bit
+	mask := u64(c.slots.len - 1)
+	mut idx := int(hash & mask)
+	mut first_tombstone := -1
+	for {
+		k := c.slots[idx].key
+		if k == target {
+			c.slots[idx].value = value
 			return
 		}
+		if k == cache_empty_key {
+			dest := if first_tombstone >= 0 {
+				c.tombstones--
+				first_tombstone
+			} else {
+				idx
+			}
+			c.slots[dest] = CodepointCacheSlot{
+				key:   target
+				value: value
+			}
+			c.len++
+			return
+		}
+		if k == cache_tombstone_key && first_tombstone < 0 {
+			first_tombstone = idx
+		}
+		idx = (idx + 1) & int(mask)
+	}
+}
+
+fn (mut c CodepointCache) delete(hash u64, packed u64) {
+	if c.len == 0 || c.slots.len == 0 {
+		return
+	}
+	target := packed | cache_occupied_bit
+	mask := u64(c.slots.len - 1)
+	mut idx := int(hash & mask)
+	for {
+		k := c.slots[idx].key
+		if k == target {
+			c.slots[idx].key = cache_tombstone_key
+			c.slots[idx].value = CodepointValue{}
+			c.len--
+			c.tombstones++
+			return
+		}
+		if k == cache_empty_key {
+			return
+		}
+		idx = (idx + 1) & int(mask)
 	}
 }
 
@@ -582,11 +671,6 @@ struct GlyphKey {
 	opts  RenderOptions
 }
 
-struct GlyphCacheEntry {
-	key   GlyphKey
-	value RenderResult
-}
-
 fn (k GlyphKey) packed_key() u64 {
 	cell_width := k.opts.cell_width or { u8(0) }
 	assert cell_width <= 3
@@ -600,31 +684,68 @@ fn (k GlyphKey) packed_key() u64 {
 	return u64(k.index.int()) | (u64(k.glyph) << 16) | (u64(packed_opts) << 48)
 }
 
-fn glyph_key_equal(a GlyphKey, b GlyphKey) bool {
-	return a.glyph == b.glyph && a.packed_key() == b.packed_key()
-}
-
-fn glyph_cache_get(cache map[u64][]GlyphCacheEntry, hash u64, key GlyphKey) ?RenderResult {
-	bucket := cache[hash] or { return none }
-	for entry in bucket {
-		if glyph_key_equal(entry.key, key) {
-			return entry.value
+fn (c &GlyphCache) get(hash u64, packed u64) ?RenderResult {
+	if c.len == 0 || c.slots.len == 0 {
+		return none
+	}
+	target := packed | cache_occupied_bit
+	mask := u64(c.slots.len - 1)
+	mut idx := int(hash & mask)
+	for {
+		slot := c.slots[idx]
+		if slot.key == target {
+			return slot.value
 		}
+		if slot.key == cache_empty_key {
+			return none
+		}
+		idx = (idx + 1) & int(mask)
 	}
 	return none
 }
 
-fn glyph_cache_put(mut cache map[u64][]GlyphCacheEntry, hash u64, key GlyphKey, value RenderResult) {
-	mut bucket := cache[hash]
-	for index, entry in bucket {
-		if glyph_key_equal(entry.key, key) {
-			bucket[index] = GlyphCacheEntry{key, value}
-			cache[hash] = bucket
-			return
+fn (mut c GlyphCache) rehash(new_cap int) {
+	old_slots := c.slots
+	c.slots = []GlyphCacheSlot{len: new_cap}
+	mask := u64(new_cap - 1)
+	for slot in old_slots {
+		if (slot.key & cache_occupied_bit) != 0 {
+			packed := slot.key & ~cache_occupied_bit
+			h := internal_hash.int_u64(packed)
+			mut idx := int(h & mask)
+			for c.slots[idx].key != cache_empty_key {
+				idx = (idx + 1) & int(mask)
+			}
+			c.slots[idx] = slot
 		}
 	}
-	bucket << GlyphCacheEntry{key, value}
-	cache[hash] = bucket
+}
+
+fn (mut c GlyphCache) put(hash u64, packed u64, value RenderResult) {
+	if c.slots.len == 0 {
+		c.rehash(64)
+	} else if (c.len + 1) * 10 >= c.slots.len * 7 {
+		c.rehash(c.slots.len * 2)
+	}
+	target := packed | cache_occupied_bit
+	mask := u64(c.slots.len - 1)
+	mut idx := int(hash & mask)
+	for {
+		k := c.slots[idx].key
+		if k == target {
+			c.slots[idx].value = value
+			return
+		}
+		if k == cache_empty_key {
+			c.slots[idx] = GlyphCacheSlot{
+				key:   target
+				value: value
+			}
+			c.len++
+			return
+		}
+		idx = (idx + 1) & int(mask)
+	}
 }
 
 // hash_key reproduces GlyphKey.Context.hash: bit-cast the packed 64-bit key,

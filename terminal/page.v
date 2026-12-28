@@ -881,6 +881,18 @@ const std_capacity = PageCapacity{
 // Number of pages to preheat the pool with.
 const page_preheat = 1
 
+fn compact_capacity(cols u16, rows u16) PageCapacity {
+	target_rows := if rows > 48 { rows } else { u16(48) }
+	return PageCapacity{
+		cols:            cols
+		rows:            target_rows
+		styles:          16
+		hyperlink_bytes: 0
+		grapheme_bytes:  256
+		string_bytes:    0
+	}
+}
+
 // StyleSet is the page-facing specialization of Ghostty's bounded,
 // reference-counted style set. The adapter keeps Page's u32 style-ID API
 // while the underlying implementation uses the canonical u16 StyleId.
@@ -977,6 +989,7 @@ pub enum IntegrityError {
 	invalid_spacer_tail_location
 	invalid_spacer_head_location
 	unwrapped_spacer_head
+	non_blank_marked_blank
 }
 
 enum PageCloneError {
@@ -1325,6 +1338,38 @@ pub mut:
 	pause_integrity_checks uint
 }
 
+fn alloc_unmanaged_rows(count uint) []RowData {
+	if count == 0 {
+		return []RowData{}
+	}
+	ptr := unsafe { C.calloc(count, sizeof(RowData)) }
+	if isnil(ptr) {
+		panic('OutOfMemory allocating Page rows')
+	}
+	return lib_allocator.borrowed_array[RowData](unsafe { &RowData(ptr) }, int(count),
+		int(count))
+}
+
+fn ensure_unmanaged_rows(mut rows []RowData, needed uint) []RowData {
+	if needed == 0 {
+		free_unmanaged_rows(mut rows)
+		return rows
+	}
+	if !isnil(rows.data) && rows.cap >= int(needed) {
+		return lib_allocator.borrowed_array[RowData](unsafe { &RowData(rows.data) },
+			int(needed), rows.cap)
+	}
+	free_unmanaged_rows(mut rows)
+	return alloc_unmanaged_rows(needed)
+}
+
+fn free_unmanaged_rows(mut rows []RowData) {
+	if !isnil(rows.data) {
+		unsafe { C.free(rows.data) }
+	}
+	rows = []RowData{}
+}
+
 // Initialize a new page, allocating the required backing memory.
 // The size of the initialized page defaults to the full capacity.
 pub fn Page.init(cap PageCapacity) !Page {
@@ -1336,7 +1381,7 @@ pub fn Page.init(cap PageCapacity) !Page {
 }
 
 pub fn Page.init_buf(buf OffsetBuf, layout PageLayout) Page {
-	mut rows := []RowData{len: int(layout.capacity.rows)}
+	mut rows := alloc_unmanaged_rows(uint(layout.capacity.rows))
 	return Page.init_buf_with_rows(buf, layout, mut rows)
 }
 
@@ -1345,15 +1390,7 @@ fn Page.init_buf_with_rows(buf OffsetBuf, layout PageLayout, mut rows []RowData)
 	assert sizeof(CellData) == 8 && sizeof(PageRowHeader) == 8
 	assert sizeof(GenericRefSetItem[StoredStyle, u16, u16]) == page_style_item_size
 	cap := layout.capacity
-	if rows.len != int(cap.rows) {
-		if rows.len > int(cap.rows) {
-			rows = rows[..int(cap.rows)]
-		} else {
-			for _ in rows.len .. int(cap.rows) {
-				rows << RowData{}
-			}
-		}
-	}
+	rows = ensure_unmanaged_rows(mut rows, uint(cap.rows))
 	mut headers := lib_allocator.borrowed_array[PageRowHeader](buf.member(layout.rows_start).ptr(buf.base), int(cap.rows), int(cap.rows))
 	for y in 0 .. int(cap.rows) {
 		offset := buf.member(layout.cells_start + uint(y) * uint(cap.cols) * sizeof(CellData))
@@ -1374,6 +1411,7 @@ fn Page.init_buf_with_rows(buf OffsetBuf, layout PageLayout, mut rows []RowData)
 }
 
 pub fn (mut self Page) deinit() {
+	free_unmanaged_rows(mut self.rows)
 	C.witty_page_munmap(self.memory.data, uint(self.memory.len))
 	self = Page{}
 }
@@ -1424,6 +1462,20 @@ pub fn (self &Page) verify_integrity() ?IntegrityError {
 			break
 		}
 		row := self.rows[y]
+		if row.header.blank {
+			if row.header.styled || row.header.grapheme || row.header.hyperlink
+				|| row.header.kitty_virtual_placeholder {
+				return IntegrityError.non_blank_marked_blank
+			}
+			for x in 0 .. int(self.size.cols) {
+				if x < row.cells.len && !row.cells[x].is_zero() {
+					return IntegrityError.non_blank_marked_blank
+				}
+			}
+			if total_graphemes == 0 && total_hyperlinks == 0 {
+				continue
+			}
+		}
 		graphemes_start := graphemes_seen
 
 		for x in 0 .. int(self.size.cols) {
@@ -1585,7 +1637,7 @@ fn (mut self Page) rebind_views() {
 	base := unsafe { &u8(self.memory.data) }
 	layout := Page.layout(self.capacity)
 	mut headers := lib_allocator.borrowed_array[PageRowHeader](unsafe { base + layout.rows_start }, int(self.capacity.rows), int(self.capacity.rows))
-	self.rows = []RowData{len: int(self.capacity.rows)}
+	self.rows = alloc_unmanaged_rows(uint(self.capacity.rows))
 	for y in 0 .. self.rows.len {
 		self.rows[y] = RowData{ header: unsafe { &headers[y] }, cells: lib_allocator.borrowed_array[CellData](unsafe { base + headers[y].cells_offset }, int(self.capacity.cols), int(self.capacity.cols)) }
 	}
@@ -1755,6 +1807,20 @@ fn (mut self Page) try_clone_partial_row_from(other &Page, dst_row_idx uint, src
 	src_row := other.rows[src_row_idx]
 	mut dst_row := &self.rows[dst_row_idx]
 
+	full_row := x_start == 0 && x_end == uint(self.size.cols) && uint(other.size.cols) <= uint(self.size.cols)
+	if src_row.header.blank {
+		if !dst_row.header.blank {
+			self.clear_cells(dst_row_idx, x_start, x_end)
+		}
+		if full_row {
+			mut header := *src_row.header
+			header.cells_offset = dst_row.header.cells_offset
+			header.blank = true
+			unsafe { *dst_row.header = header }
+		}
+		return none
+	}
+
 	// If our destination has styles or graphemes then we need to
 	// clear some state.
 	if dst_row.managed_memory() {
@@ -1772,12 +1838,77 @@ fn (mut self Page) try_clone_partial_row_from(other &Page, dst_row_idx uint, src
 			header.styled = dst_row.header.styled
 			header.dirty = header.dirty || dst_row.header.dirty
 		}
+		header.blank = false
 		header.cells_offset = dst_row.header.cells_offset
 		unsafe { *dst_row.header = header }
 	}
 
 	// Copy cells.
 	same_page := unsafe { voidptr(other) == voidptr(&self) }
+	if !src_row.header.grapheme && !src_row.header.hyperlink && !src_row.header.kitty_virtual_placeholder {
+		count := int(x_end - x_start)
+		if count > 0 {
+			if !src_row.header.styled {
+				unsafe {
+					vmemcpy(&dst_row.cells[int(x_start)], &src_row.cells[int(x_start)],
+						count * int(sizeof(CellData)))
+				}
+			} else {
+				mut last_src_sid := default_style_id
+				mut last_dst_sid := default_style_id
+				mut xi := int(x_start)
+				end_i := int(x_end)
+				for xi < end_i {
+					src_sid := src_row.cells[xi].style_id
+					mut run := 1
+					for xi + run < end_i && src_row.cells[xi + run].style_id == src_sid {
+						run++
+					}
+					mut dst_sid := default_style_id
+					if src_sid != default_style_id {
+						if same_page {
+							dst_sid = src_sid
+							self.styles.use_multiple(dst_sid, u16(run))
+						} else if src_sid == last_src_sid && last_src_sid != default_style_id {
+							dst_sid = last_dst_sid
+							self.styles.use_multiple(dst_sid, u16(run))
+						} else {
+							src_style := other.styles.get(src_sid)
+							dst_sid = self.styles.add_with_id(src_style, src_sid) or {
+								return .style_set_out_of_memory
+							}
+							if run > 1 {
+								self.styles.use_multiple(dst_sid, u16(run - 1))
+							}
+							last_src_sid = src_sid
+							last_dst_sid = dst_sid
+						}
+						dst_row.header.styled = true
+					}
+					unsafe {
+						vmemcpy(&dst_row.cells[xi], &src_row.cells[xi],
+							run * int(sizeof(CellData)))
+					}
+					if dst_sid != src_sid {
+						for k in 0 .. run {
+							dst_row.cells[xi + k].style_id = dst_sid
+						}
+					}
+					xi += run
+				}
+			}
+		}
+		if self.size.cols > other.size.cols {
+			last_idx := int(other.size.cols) - 1
+			if last_idx >= 0 && last_idx < dst_row.cells.len {
+				if dst_row.cells[last_idx].wide == .spacer_head {
+					dst_row.cells[last_idx].wide = .narrow
+				}
+			}
+		}
+		return none
+	}
+
 	for xi in x_start .. x_end {
 		src_cell := src_row.cells[xi]
 		dst_row.cells[xi] = CellData{
@@ -1943,6 +2074,11 @@ pub fn (mut self Page) move_cells(src_row_idx uint, src_left uint, dst_row_idx u
 	mut src_row := &self.rows[src_row_idx]
 	mut dst_row := &self.rows[dst_row_idx]
 
+	if src_row.header.blank {
+		return
+	}
+	dst_row.header.blank = false
+
 	// If src has no managed memory, this is very fast.
 	if !src_row.managed_memory() {
 		for i in 0 .. len {
@@ -1997,6 +2133,7 @@ pub fn (mut self Page) move_cells(src_row_idx uint, src_left uint, dst_row_idx u
 		src_row.header.hyperlink = false
 		src_row.header.styled = false
 		src_row.header.kitty_virtual_placeholder = false
+		src_row.header.blank = true
 	}
 }
 
@@ -2007,6 +2144,9 @@ pub fn (mut self Page) swap_cells(row_idx uint, src_x uint, dst_x uint) {
 	assert src_x < uint(self.size.cols)
 	assert dst_x < uint(self.size.cols)
 	mut row := &self.rows[row_idx]
+	if row.header.blank {
+		return
+	}
 
 	// Graphemes are keyed by cell, so we do have to move them.
 	src_has_grapheme := row.cells[src_x].has_grapheme()
@@ -2069,6 +2209,9 @@ pub fn (mut self Page) clear_cells(row_idx uint, left uint, end uint) {
 	assert left <= end
 	assert end <= uint(self.size.cols)
 	mut row := &self.rows[row_idx]
+	if row.header.blank {
+		return
+	}
 	cols := uint(self.size.cols)
 
 	// If we have managed memory (styles, graphemes, or hyperlinks)
@@ -2135,6 +2278,10 @@ pub fn (mut self Page) clear_cells(row_idx uint, left uint, end uint) {
 	// intact when clearing only a range.
 	if cleared.len > 0 {
 		unsafe { cleared.reset() }
+	}
+	if left == 0 && end >= cols && !row.header.styled && !row.header.grapheme
+		&& !row.header.hyperlink && !row.header.kitty_virtual_placeholder {
+		row.header.blank = true
 	}
 }
 
@@ -2224,6 +2371,7 @@ pub fn (mut self Page) set_hyperlink(row_idx uint, col_idx uint, id HyperlinkId)
 	}
 	self.rows[row_idx].cells[col_idx].has_hyperlink = true
 	self.rows[row_idx].header.hyperlink = true
+	self.rows[row_idx].header.blank = false
 }
 
 // Move the hyperlink from one cell to another. This can't fail
@@ -2284,6 +2432,7 @@ pub fn (mut self Page) set_graphemes(row_idx uint, col_idx uint, cps []u32) ! {
 
 	cell.content_tag = .codepoint_grapheme
 	row.header.grapheme = true
+	row.header.blank = false
 }
 
 // Append a codepoint to the given cell as a grapheme.
@@ -2311,6 +2460,7 @@ pub fn (mut self Page) append_grapheme(row_idx uint, col_idx uint, cp u32) ! {
 		self.write_grapheme_codepoint(offset, 0, cp)
 		cell.content_tag = .codepoint_grapheme
 		row.header.grapheme = true
+		row.header.blank = false
 		return
 	}
 

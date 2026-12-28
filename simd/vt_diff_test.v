@@ -297,3 +297,62 @@ fn test_base64_differential_roundtrip_and_invalid() {
 		assert decoded == raw
 	}
 }
+
+fn ref_scan_ascii_printable_len(input []u8) int {
+	for i, b in input {
+		if b < 0x20 || b > 0x7e {
+			return i
+		}
+	}
+	return input.len
+}
+
+fn ref_scan_ascii_0x20_0x7f_len(input []u8) int {
+	for i, b in input {
+		if b < 0x20 || b >= 0x80 {
+			return i
+		}
+	}
+	return input.len
+}
+
+fn test_scan_ascii_bitmask_differential_boundaries() {
+	stop_bytes := [u8(0x00), 0x07, 0x0a, 0x18, 0x1a, 0x1b, 0x1f, 0x7f, 0x80, 0x9c, 0xff]
+	mut backing := []u8{len: 200, init: u8(`A`)}
+	for align in [0, 1, 7, 15, 16, 17, 31] {
+		for len in [0, 1, 2, 7, 15, 16, 17, 31, 32, 33, 63, 64, 65, 96, 129] {
+			mut slice := unsafe { backing[align..align + len] }
+			for k in 0 .. len {
+				slice[k] = u8(` ` + (k % 0x5f))
+			}
+			assert scan_ascii_printable_len(slice) == ref_scan_ascii_printable_len(slice)
+			assert scan_ascii_0x20_0x7f_len(slice) == ref_scan_ascii_0x20_0x7f_len(slice)
+			if len == 0 {
+				continue
+			}
+			mut positions := [0, 1, len - 1]
+			if len > 16 {
+				positions << 15
+				positions << 16
+				positions << 17
+			}
+			if len > 32 {
+				positions << 31
+				positions << 32
+				positions << 33
+			}
+			for pos in positions {
+				if pos >= len {
+					continue
+				}
+				orig := slice[pos]
+				for sb in stop_bytes {
+					slice[pos] = sb
+					assert scan_ascii_printable_len(slice) == ref_scan_ascii_printable_len(slice)
+					assert scan_ascii_0x20_0x7f_len(slice) == ref_scan_ascii_0x20_0x7f_len(slice)
+				}
+				slice[pos] = orig
+			}
+		}
+	}
+}

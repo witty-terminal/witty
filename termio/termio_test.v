@@ -556,3 +556,45 @@ fn test_process_output_notifies_renderer_wakeup() ! {
 	loop.run(.no_wait)!
 	assert probe.count == 1
 }
+
+fn test_thread_drain_mailbox_skips_stale_wakeup_for_writes_and_focus() ! {
+	mut probe := TermioWakeupProbe{}
+	mut loop := xev.Loop.init(xev.Options{})!
+	defer {
+		loop.deinit()
+	}
+	mut wakeup := xev.Async.init()!
+	defer {
+		wakeup.deinit()
+	}
+	c := &xev.Completion{}
+	wakeup.wait(mut loop, c, &probe, termio_wakeup_probe)
+
+	mut tio := Termio{}
+	tio.init(TermioOpts{
+		...make_termio_opts()
+		renderer_wakeup: wakeup
+	})!
+	defer { tio.deinit() }
+	mut writer := Thread.init()!
+	defer { writer.deinit() }
+	mut cb := termio_test_callback_data(mut writer, mut tio)
+	cb.data.backend.exec.exited = true
+
+	// Keystroke writes, focus toggles, and mode flags must not push stale frames.
+	tio.mailbox.spsc.queue.push(Message(WriteSmall.from_slice('abc'.bytes())), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'xyz' }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageLinefeedMode{ value: true }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageFocused{ value: false }), datastruct.blocking_queue_instant)
+	writer.drain_mailbox(mut cb)!
+	loop.run(.no_wait)!
+	assert probe.count == 0
+
+	// Viewport scroll directly changes rendered state and must wake the renderer.
+	tio.mailbox.spsc.queue.push(Message(MessageScrollViewport{
+		scroll: terminal.scroll_viewport_top
+	}), datastruct.blocking_queue_instant)
+	writer.drain_mailbox(mut cb)!
+	loop.run(.no_wait)!
+	assert probe.count == 1
+}

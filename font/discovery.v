@@ -446,11 +446,16 @@ fn (fd &FontconfigDiscovery) ensure_fonts_loaded() !fontconfig.Config {
 	state.lock.lock()
 	defer { state.lock.unlock() }
 	if !state.config_loaded {
-		state.fc_config = fontconfig.init_load_config()
+		state.fc_config = fontconfig.Config.reference_current()
 		if isnil(state.fc_config.cval()) {
-			return error('fontconfig: FcInitLoadConfig failed')
+			return error('fontconfig: FcConfigReference failed')
 		}
 		state.config_loaded = true
+		state.fonts_loaded = true
+		unsafe {
+			mut mutable_fd := &FontconfigDiscovery(fd)
+			mutable_fd.fc_config = state.fc_config
+		}
 	}
 	if !state.fonts_loaded {
 		if !state.fc_config.build_fonts() {

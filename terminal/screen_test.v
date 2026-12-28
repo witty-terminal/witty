@@ -5689,6 +5689,9 @@ fn witty_set_active_cell(s &Screen, x int, y int, cell CellData) {
 	p := must_pin(s, active_pt(x, y))
 	mut page := &p.node.data
 	page.rows[int(p.y)].cells[int(p.x)] = cell
+	if !cell.is_zero() {
+		unsafe { page.rows[int(p.y)].header.blank = false }
+	}
 }
 
 // Helper for the Witty-only tests: the page row at active y.
