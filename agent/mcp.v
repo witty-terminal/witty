@@ -2,6 +2,7 @@ module agent
 
 import json2
 import os
+import security
 
 pub const mcp_protocol_version = '2024-11-05'
 pub const max_mcp_message_bytes = 1024 * 1024
@@ -216,6 +217,9 @@ pub fn (mut m McpServer) handle_jsonrpc(raw_json string) ?string {
 	}
 	if !has_id {
 		return none
+	}
+	security.validate_mcp_payload(method, uint(raw_json.len), security.AgentResourceLimits{}) or {
+		return mcp_error_response(id_val, -32600, err.msg())
 	}
 
 	params := if p := obj['params'] { p.as_map() } else { map[string]json2.Any{} }

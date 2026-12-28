@@ -3,6 +3,7 @@ module agent
 import apprt
 import json2
 import os
+import terminal
 
 fn test_resolve_agent_term_honest_fallback() {
 	tmp := os.join_path(os.temp_dir(), 'witty_w33_terminfo_${os.getpid()}')
@@ -129,6 +130,12 @@ fn test_headless_session_echo_diff_osc133_and_screenshot() {
 	assert s0.schema_version == observation_schema_version
 	assert s0.dimensions.cols == 80
 	assert s0.dimensions.rows == 12
+	// Minimal agent sessions use compact_pages: true (PR #47 on master).
+	sess.renderer_state.mutex.lock()
+	if prim := sess.io.terminal.screens.get(terminal.ScreenKey.primary) {
+		assert prim.pages.compact_pages
+	}
+	sess.renderer_state.mutex.unlock()
 	// No OSC 133 emitted yet -> must report unknown honestly.
 	assert !s0.command.has_osc133
 	assert s0.command.status == 'unknown'

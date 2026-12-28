@@ -1,6 +1,7 @@
 module main
 
 $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
+	import apprt
 	import apprt.ui_runtime
 	import cli
 	import core
@@ -30,6 +31,7 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 		mut screenshot := ScreenshotLaunch{}
 		mut args := if os.args.len > 1 { os.args[1..] } else { []string{} }
 		is_terminal_exec := internal_os.parse_terminal_exec(os.args) != none
+		mut server_mode := false
 		// xdg-terminal-exec supplies a command in argv, including its own flags.
 		if !is_terminal_exec {
 			screenshot, args = parse_screenshot_launch(args) or {
@@ -46,15 +48,27 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 				}
 				exit(code)
 			}
+			server_mode = cli.has_server_flag(args)
+			if server_mode {
+				args = cli.strip_server_flag_before_exec(args)
+			} else if cli.is_client_launch_invocation(args) {
+				ipc_args := cli.client_launch_args_for_ipc(args)
+				attached := apprt.try_client_new_window_argv(ipc_args) or {
+					desktop_startup_error('Witty: ${err.msg()}')
+				}
+				if attached {
+					exit(0)
+				}
+				if args.len > 0 && args[0] == 'client' {
+					args = ipc_args.clone()
+				}
+			}
 			if screenshot.path != '' {
 				mut argv := [os.args[0]]
 				argv << args
 				internal_os.set_process_args(argv)
 			}
 		}
-		// Integration hook for Agent 11 (work/w32-wayland):
-		//   1. Client fast-path before global_state.init_args: apprt.try_client_new_window_argv(args)
-		//   2. Server daemon path after core.App.create: ui_runtime.run_server(mut app, '')
 		detected := global_state.detect_action(args) or {
 			desktop_startup_error(startup_error_message(err))
 		}
@@ -78,8 +92,14 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 			app.destroy()
 		}
 
-		ui_runtime.run(mut app, screenshot.path, screenshot.delay) or {
-			desktop_startup_error('Witty: ${err}')
+		if server_mode {
+			ui_runtime.run_server(mut app, '') or {
+				desktop_startup_error('Witty: ${err}')
+			}
+		} else {
+			ui_runtime.run(mut app, screenshot.path, screenshot.delay) or {
+				desktop_startup_error('Witty: ${err}')
+			}
 		}
 	}
 } $else $if (linux || macos || windows) && !app_runtime_none ?&& !test {

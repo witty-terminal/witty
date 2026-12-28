@@ -9,7 +9,9 @@ import json2
 import osc
 import os
 import renderer
+import security
 import sync
+import terminal
 import termio
 import time
 import xev
@@ -155,20 +157,18 @@ pub:
 }
 
 pub fn validate_session_id(raw string) !string {
-	if raw.len == 0 || raw.len > max_session_id_len {
+	valid := security.validate_ipc_identifier(raw)!
+	if valid.len > max_session_id_len {
 		return error('session id must be 1..${max_session_id_len} characters')
 	}
-	if raw == '.' || raw == '..' || raw.contains('..') {
-		return error('session id cannot contain path traversal')
-	}
-	for ch in raw.bytes() {
-		valid := (ch >= `a` && ch <= `z`) || (ch >= `A` && ch <= `Z`)
+	for ch in valid.bytes() {
+		allowed := (ch >= `a` && ch <= `z`) || (ch >= `A` && ch <= `Z`)
 			|| (ch >= `0` && ch <= `9`) || ch in [`_`, `-`, `.`]
-		if !valid {
+		if !allowed {
 			return error('session id contains invalid character')
 		}
 	}
-	return raw
+	return valid
 }
 
 pub fn generate_session_id() string {
@@ -483,6 +483,34 @@ pub fn HeadlessSession.start(cfg HeadlessConfig) !&HeadlessSession {
 	})!
 	io_owned = true
 
+	// Re-initialize the primary ScreenSet with compact_pages: true (PR #47) on
+	// minimal --agent/--headless sessions while honoring explicit --scrollback.
+	if cfg.agent_mode || cfg.scrollback_limit == 0
+		|| cfg.scrollback_limit <= default_agent_scrollback_limit {
+		mut compact_term := terminal.Terminal.init(terminal.Options{
+			cols:           cols
+			rows:           rows
+			max_scrollback: uint(session.config.scrollback_limit)
+			compact_pages:  true
+			colors:         session.io.terminal.colors
+			default_modes:  session.io.terminal.modes.default
+		})!
+		compact_term.modes = session.io.terminal.modes
+		compact_term.screens.active.cursor.cursor_style = session.io.terminal.screens.active.cursor.cursor_style
+		compact_term.width_px = session.io.terminal.width_px
+		compact_term.height_px = session.io.terminal.height_px
+		for key in [terminal.ScreenKey.primary, .alternate] {
+			if mut screen := compact_term.screens.get(key) {
+				screen.kitty_images.set_limit(mut screen, uint(session.io.config.image_storage_limit))
+			}
+		}
+		if cfg.working_directory.len > 0 {
+			compact_term.set_pwd(cfg.working_directory) or {}
+		}
+		session.io.terminal.deinit()
+		session.io.terminal = compact_term
+	}
+
 	session.renderer_wakeup.wait(mut session.loop, &session.wakeup_c, &session.wakeup_seen,
 		headless_wakeup_cb)
 
@@ -771,6 +799,8 @@ fn (mut s HeadlessSession) snapshot_locked(opts SnapshotOptions) !ObservationSna
 		return err
 	}
 	s.renderer_state.mutex.unlock()
+	security.validate_agent_snapshot_request(u32(snap.lines.len), s.block_tracker.block_count(),
+		uint(snap.text.len + snap.ansi.len), security.AgentResourceLimits{})!
 	if !opts.region.active && !opts.redact {
 		s.history.record(&snap)
 	}
@@ -971,7 +1001,7 @@ pub fn start_session_ipc_server(mut session HeadlessSession) !&SessionIpcServer 
 		return error('Unix session IPC is unsupported on Windows')
 	} $else {
 		sock_path := session_socket_path(session.session_id)!
-		fd := apprt.listen_secure_ipc_socket(sock_path)!
+		fd := security.listen_authenticated_unix_socket(sock_path)!
 		session.mu.lock()
 		session.socket_path = sock_path
 		session.mu.unlock()
@@ -1010,7 +1040,7 @@ pub fn (mut srv SessionIpcServer) stop() {
 fn session_ipc_accept_loop(mut srv SessionIpcServer) {
 	$if !windows {
 		for srv.running && srv.server_fd >= 0 {
-			client_fd := apprt.accept_secure_ipc_client(srv.server_fd) or {
+			client_fd, _ := security.accept_authenticated_unix_client(srv.server_fd) or {
 				if !srv.running {
 					break
 				}
@@ -1033,6 +1063,14 @@ fn handle_session_rpc_client(mut srv SessionIpcServer, client_fd int) {
 	}
 	req := json2.decode[SessionRpcRequest](raw_line) or {
 		resp := SessionRpcResponse{ ok: false, error: 'invalid JSON request: ${err}' }
+		write_fd_line_bounded(client_fd, json2.encode(resp,
+			escape_unicode: true
+			time_as_unix:   true
+		)) or {}
+		return
+	}
+	security.validate_mcp_payload('session.' + req.op, uint(raw_line.len), security.AgentResourceLimits{}) or {
+		resp := SessionRpcResponse{ ok: false, error: err.msg() }
 		write_fd_line_bounded(client_fd, json2.encode(resp,
 			escape_unicode: true
 			time_as_unix:   true
@@ -1132,11 +1170,12 @@ pub fn send_session_rpc(session_id string, req SessionRpcRequest) !SessionRpcRes
 		return error('Unix session IPC is unsupported on Windows')
 	} $else {
 		sock_path := session_socket_path(session_id)!
-		fd := apprt.connect_secure_ipc_socket(sock_path)!
+		fd, _ := security.connect_authenticated_unix_socket(sock_path)!
 		defer {
 			os.fd_close(fd)
 		}
 		encoded := json2.encode(req, escape_unicode: true, time_as_unix: true)
+		security.validate_mcp_payload('session.' + req.op, uint(encoded.len), security.AgentResourceLimits{})!
 		if encoded.len + 1 > max_rpc_request_bytes {
 			return error('session RPC request exceeds ${max_rpc_request_bytes} bytes')
 		}
@@ -1155,7 +1194,7 @@ pub fn list_live_sessions() []SessionListEntry {
 	if !os.is_dir(dir) {
 		return []
 	}
-	apprt.verify_secure_ipc_dir(dir) or { return [] }
+	security.verify_ipc_dir_permissions(dir) or { return [] }
 	names := os.ls(dir) or { return [] }
 	mut out := []SessionListEntry{}
 	for name in names {
@@ -1163,8 +1202,8 @@ pub fn list_live_sessions() []SessionListEntry {
 			continue
 		}
 		sock_path := os.join_path(dir, name)
-		apprt.verify_secure_ipc_socket_path(sock_path) or { continue }
-		fd := apprt.connect_secure_ipc_socket(sock_path) or {
+		security.verify_ipc_socket_permissions(sock_path) or { continue }
+		fd, _ := security.connect_authenticated_unix_socket(sock_path) or {
 			// Stale dead socket owned by current user: reap safely.
 			os.rm(sock_path) or {}
 			continue

@@ -79,10 +79,82 @@ pub fn is_headless_or_agent_invocation(args []string, screenshot_path string, re
 			return true
 		}
 	}
-	if screenshot_path != '' && renderer_mode == 'software' && !has_gui_display_env() {
+	if screenshot_path != ''
+		&& (renderer_mode == 'software' || (renderer_mode != 'opengl' && !has_gui_display_env())) {
 		return true
 	}
 	return false
+}
+
+// is_client_launch_invocation reports whether argv targets single-instance
+// client attachment (`witty client ...` or `witty +new-window ...`).
+pub fn is_client_launch_invocation(args []string) bool {
+	if args.len == 0 {
+		return false
+	}
+	for i, arg in args {
+		if arg == '-e' || arg == '--' {
+			break
+		}
+		if i == 0 && arg == 'client' {
+			return true
+		}
+		if arg == '+new-window' {
+			return true
+		}
+	}
+	return false
+}
+
+// client_launch_args_for_ipc returns argv normalized for `apprt.try_client_new_window_argv`,
+// stripping the leading `client` subcommand or `+new-window` action token before `-e`.
+pub fn client_launch_args_for_ipc(args []string) []string {
+	mut out := []string{cap: args.len}
+	mut after_exec := false
+	for i, arg in args {
+		if !after_exec && (arg == '-e' || arg == '--') {
+			after_exec = true
+			out << arg
+			continue
+		}
+		if !after_exec && ((i == 0 && arg == 'client') || arg == '+new-window') {
+			continue
+		}
+		out << arg
+	}
+	return out
+}
+
+// has_server_flag reports whether `--server` is present before `-e` / `--`.
+pub fn has_server_flag(args []string) bool {
+	for arg in args {
+		if arg == '-e' || arg == '--' {
+			break
+		}
+		if arg == '--server' {
+			return true
+		}
+	}
+	return false
+}
+
+// strip_server_flag_before_exec removes `--server` before `-e` / `--` so
+// `global_state.detect_action` and `state.init_args` see clean config flags.
+pub fn strip_server_flag_before_exec(args []string) []string {
+	mut out := []string{cap: args.len}
+	mut after_exec := false
+	for arg in args {
+		if !after_exec && (arg == '-e' || arg == '--') {
+			after_exec = true
+			out << arg
+			continue
+		}
+		if !after_exec && arg == '--server' {
+			continue
+		}
+		out << arg
+	}
+	return out
 }
 
 fn detect_subcommand(args []string) string {

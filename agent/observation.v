@@ -1,6 +1,8 @@
 module agent
 
 import json2
+import os
+import security
 import strings
 import terminal
 
@@ -519,7 +521,11 @@ pub fn (h &ObservationHistory) diff_since(current &ObservationSnapshot, since_se
 }
 
 pub fn format_observation_json(snap &ObservationSnapshot) string {
-	return json2.encode(*snap, escape_unicode: true, time_as_unix: true)
+	raw := json2.encode(*snap, escape_unicode: true, time_as_unix: true)
+	if snap.redacted {
+		return security.redact_agent_json_text(raw, os.home_dir())
+	}
+	return raw
 }
 
 pub fn format_diff_json(diff &ObservationDiff) string {

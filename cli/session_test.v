@@ -14,6 +14,37 @@ fn test_is_headless_or_agent_invocation() {
 	// Flags after `-e` belong to the guest command, not Witty itself.
 	assert !is_headless_or_agent_invocation(['-e', 'tool', '--agent'], '', 'auto')
 	assert !is_headless_or_agent_invocation(['-e', 'echo', 'session'], '', 'auto')
+	assert is_headless_or_agent_invocation(['--screenshot=/tmp/s.png'], '/tmp/s.png',
+		'software')
+	assert !is_headless_or_agent_invocation(['--server', '--class=com.example.witty'], '',
+		'auto')
+}
+
+fn test_server_and_client_dispatch_helpers() {
+	assert has_server_flag(['--server', '--class=com.example.witty'])
+	assert !has_server_flag(['--class=com.example.witty'])
+	assert !has_server_flag(['-e', 'echo', '--server'])
+	assert strip_server_flag_before_exec(['--class=main', '--server', '-e', 'tool', '--server']) == [
+		'--class=main',
+		'-e',
+		'tool',
+		'--server',
+	]
+
+	assert is_client_launch_invocation(['client', '--working-directory=/tmp'])
+	assert is_client_launch_invocation(['+new-window', '-e', 'sh'])
+	assert !is_client_launch_invocation(['--class=standalone'])
+	assert !is_client_launch_invocation(['-e', 'client'])
+
+	assert client_launch_args_for_ipc(['client', '--class=c1', '--title=hi', '-e', 'sh']) == [
+		'--class=c1',
+		'--title=hi',
+		'-e',
+		'sh',
+	]
+	assert client_launch_args_for_ipc(['+new-window', '--working-directory=/tmp']) == [
+		'--working-directory=/tmp',
+	]
 }
 
 fn test_parse_cli_flags_and_subcommands() {
