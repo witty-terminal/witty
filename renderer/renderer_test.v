@@ -111,14 +111,14 @@ fn test_renderer_emits_health_transitions_and_dirty_scrollbar() {
 
 	// Metal's offscreen API reports zero size without a view. OpenGL queries
 	// GL_VIEWPORT and needs a configured runtime context for a draw attempt.
-	$if renderer_metal ? || ((macos || ios) && !renderer_opengl ?) {
-	// A zero-sized renderer exits before GPU work, but the source renderer's
-	// deferred scrollbar delivery still runs for that draw attempt.
-	render.draw_frame(false)!
-	assert capture.scrollbar_events.len == 1
-	assert capture.scrollbar_events[0].eql(render.scrollbar)
-	assert capture.scrollbar_timeouts == [.instant]
-	assert !render.scrollbar_dirty
+	$if renderer_metal ?|| ((macos || ios) && !renderer_opengl ?) {
+		// A zero-sized renderer exits before GPU work, but the source renderer's
+		// deferred scrollbar delivery still runs for that draw attempt.
+		render.draw_frame(false)!
+		assert capture.scrollbar_events.len == 1
+		assert capture.scrollbar_events[0].eql(render.scrollbar)
+		assert capture.scrollbar_timeouts == [.instant]
+		assert !render.scrollbar_dirty
 	}
 }
 
@@ -806,8 +806,8 @@ fn test_resize_refreshes_terminal_projection_and_padding() ! {
 	mut render := Renderer{}
 	render.cells.resize(GridSize{ columns: 8, rows: 4 })!
 	render.set_screen_size(Size{
-		screen: ScreenSize{ width: 90, height: 72 }
-		cell:   CellSize{ width: 10, height: 16 }
+		screen:  ScreenSize{ width: 90, height: 72 }
+		cell:    CellSize{ width: 10, height: 16 }
 		padding: Padding{ top: 2, right: 3, bottom: 4, left: 5 }
 	})
 	assert render.cells_rebuilt
@@ -936,162 +936,161 @@ fn test_balance_padding_modes() {
 
 // Verify the production row path shapes codepoints, rasterizes their glyphs,
 // and emits foreground cells backed by the shared font atlases.
-$if renderer_metal ? || ((macos || ios) && !renderer_opengl ?) {
-fn test_rebuild_row_shapes_and_renders_text() ! {
-	// The OpenGL renderer creates its frame buffers and shaders during init,
-	// so it needs a current GL context, which the Linux window runtime supplies. Metal
-	// needs no context, so this test runs on macOS only.
-	$if !macos {
-		return
-	}
-	mut library := font.Library.init()!
-	defer { library.deinit() }
-
-	mut collection := font.Collection.init()
-	collection.load_options = font.LoadOptions{
-		library: library
-		size:    font.DesiredSize{
-			points: 12
-			xdpi:   96
-			ydpi:   96
+$if renderer_metal ?|| ((macos || ios) && !renderer_opengl ?) {
+	fn test_rebuild_row_shapes_and_renders_text() ! {
+		// The OpenGL renderer creates its frame buffers and shaders during init,
+		// so it needs a current GL context, which the Linux window runtime supplies. Metal
+		// needs no context, so this test runs on macOS only.
+		$if !macos {
+			return
 		}
-	}
-	load_opts := collection.load_options or { return error('missing font load options') }
-	collection.add(font.Face.init_mem(library, font.embedded_regular, load_opts.face_options())!, font.AddOptions{
-		style:           .regular
-		fallback:        false
-		size_adjustment: .none_
-	})!
+		mut library := font.Library.init()!
+		defer { library.deinit() }
 
-	mut grid := font.SharedGrid.init(font.CodepointResolver{
-		collection: collection
-	})!
-	defer { grid.deinit() }
-
-	mut render := Renderer.init(RendererOpts{
-		font_grid: &grid
-		config:    DerivedConfig{}
-		size:      Size{
-			screen: ScreenSize{
-				width:  300
-				height: 100
-			}
-			cell:   CellSize{
-				width:  grid.metrics.cell_width
-				height: grid.metrics.cell_height
+		mut collection := font.Collection.init()
+		collection.load_options = font.LoadOptions{
+			library: library
+			size:    font.DesiredSize{
+				points: 12
+				xdpi:   96
+				ydpi:   96
 			}
 		}
-	})!
-	defer { render.deinit() }
+		load_opts := collection.load_options or { return error('missing font load options') }
+		collection.add(font.Face.init_mem(library, font.embedded_regular, load_opts.face_options())!, font.AddOptions{
+			style:           .regular
+			fallback:        false
+			size_adjustment: .none_
+		})!
 
-	// The renderer loop owns CVDisplayLink lifecycle. Its callback only queues
-	// draw-now work onto the renderer thread; it never renders on CoreVideo's
-	// callback thread.
-	mut render_thread := RendererThread{}
-	render.loop_enter(&render_thread)!
-	assert render.has_vsync()
-	render.loop_exit()
-	assert !render.has_vsync()
-	render.cells.resize(GridSize{ columns: 3, rows: 1 })!
+		mut grid := font.SharedGrid.init(font.CodepointResolver{
+			collection: collection
+		})!
+		defer { grid.deinit() }
 
-	row := terminal.RenderRow{
-		cells: [
-			terminal.RenderCell{
-				raw: terminal.CellData.init(u32(`A`))
-			},
-			terminal.RenderCell{
-				raw: terminal.CellData.init(u32(`B`))
-			},
-			terminal.RenderCell{
-				raw: terminal.CellData.init(u32(`C`))
-			},
-		]
+		mut render := Renderer.init(RendererOpts{
+			font_grid: &grid
+			config:    DerivedConfig{}
+			size:      Size{
+				screen: ScreenSize{
+					width:  300
+					height: 100
+				}
+				cell:   CellSize{
+					width:  grid.metrics.cell_width
+					height: grid.metrics.cell_height
+				}
+			}
+		})!
+		defer { render.deinit() }
+
+		// The renderer loop owns CVDisplayLink lifecycle. Its callback only queues
+		// draw-now work onto the renderer thread; it never renders on CoreVideo's
+		// callback thread.
+		mut render_thread := RendererThread{}
+		render.loop_enter(&render_thread)!
+		assert render.has_vsync()
+		render.loop_exit()
+		assert !render.has_vsync()
+		render.cells.resize(GridSize{ columns: 3, rows: 1 })!
+
+		row := terminal.RenderRow{
+			cells: [
+				terminal.RenderCell{
+					raw: terminal.CellData.init(u32(`A`))
+				},
+				terminal.RenderCell{
+					raw: terminal.CellData.init(u32(`B`))
+				},
+				terminal.RenderCell{
+					raw: terminal.CellData.init(u32(`C`))
+				},
+			]
+		}
+		links := terminal.CellSet{}
+		render.rebuild_row(0, &row, none, &links)!
+
+		assert render.cells.fg_rows.lists[1].len == 3
+		for cell in render.cells.fg_rows.lists[1] {
+			assert cell.glyph_size[0] > 0
+			assert cell.glyph_size[1] > 0
+		}
+		assert grid.glyphs.len == 3
+
+		// Runs completely covered by preedit are not shaped or cached.
+		cache_count := render.font_shaper_cache.count()
+		preedit_row := terminal.RenderRow{
+			cells: [
+				terminal.RenderCell{ raw: terminal.CellData.init(u32(`D`)) },
+				terminal.RenderCell{ raw: terminal.CellData.init(u32(`E`)) },
+				terminal.RenderCell{ raw: terminal.CellData.init(u32(`F`)) },
+			]
+		}
+		// Rebuild twice: a shaped run would be cached on its second shape.
+		for _ in 0 .. 2 {
+			render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 2]! }, &links)!
+		}
+		assert render.font_shaper_cache.count() == cache_count
+		assert grid.glyphs.len == 3
+
+		// Leaving preedit in the middle of a run advances the shared cell position.
+		// The cache stores a run only when it is shaped again, so the first shape
+		// of the remaining cells is not cached and the second one is.
+		render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 0]! }, &links)!
+		assert render.font_shaper_cache.count() == cache_count
+		assert grid.glyphs.len == 5
+		render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 0]! }, &links)!
+		assert render.font_shaper_cache.count() == cache_count + 1
+		assert grid.glyphs.len == 5
+
+		// Exercise the complete off-screen Metal frame path with the exact cells
+		// produced above. This compiles/binds all resources, draws the background
+		// and glyph instances, commits the command buffer, and waits for the GPU.
+		render.uniforms.grid_size = [u16(3), 1]!
+		render.uniforms.bools.use_display_p3 = true
+		render.uniforms.bg_color = [u8(30), 60, 90, 255]!
+		render.update_screen_size_uniforms()
+		render.cells_rebuilt = true
+		render.draw_frame(true)!
+		assert render.health == .healthy
+		// Ghostty initializes the swap-chain index to zero and nextFrame advances
+		// before returning, so the first Metal frame uses slot one.
+		assert render.frame_index == 1
+		assert render.frames[1].target.width == 300
+		assert render.frames[1].target.height == 100
+		mut background_pixel := []u8{len: 4}
+		macos.metal_texture_get_bytes(render.frames[1].target.texture, mut background_pixel, 4,
+			299, 99, 1, 1)
+		assert background_pixel == [u8(90), 60, 30, 255]
+
+		path := os.join_path(os.temp_dir(), 'witty-terminal-frame-${os.getpid()}.png')
+		defer { os.rm(path) or {} }
+		render.screenshot_png(path)!
+		png := wuffs_png.decode(os.read_bytes(path)!)!
+		assert png.width == 300
+		assert png.height == 100
+		channels := png.data.len / int(png.width * png.height)
+		assert channels in [3, 4]
+		last_pixel := png.data[png.data.len - channels..]
+		assert last_pixel[..3] == [u8(30), 60, 90]
+
+		// Keep the composing row intact when the renderer updates a clean frame.
+		render.terminal_state.rows = 1
+		render.terminal_state.cols = 3
+		render.terminal_state.row_data = [preedit_row]
+		render.terminal_state.cursor.viewport = terminal.ViewportPoint{ x: 1 }
+		render.terminal_state.dirty = .full
+		preedit := RenderPreedit{ codepoints: [RenderPreeditCodepoint{ codepoint: u32(`x`) }] }
+		render.rebuild_cells(preedit, none, &links)!
+		// Two surrounding glyphs, one composing glyph and its underline.
+		assert render.cells.fg_rows.lists[1].len == 4
+		bg := unsafe { *(&CellBg(render.cells.bg_cell(0, 1))) }
+		assert bg == CellBg([u8(0), 0, 0, 0]!)
+
+		render.terminal_state.dirty = .false_
+		render.rebuild_cells(preedit, none, &links)!
+		assert render.cells.fg_rows.lists[1].len == 4
 	}
-	links := terminal.CellSet{}
-	render.rebuild_row(0, &row, none, &links)!
-
-	assert render.cells.fg_rows.lists[1].len == 3
-	for cell in render.cells.fg_rows.lists[1] {
-		assert cell.glyph_size[0] > 0
-		assert cell.glyph_size[1] > 0
-	}
-	assert grid.glyphs.len == 3
-
-	// Runs completely covered by preedit are not shaped or cached.
-	cache_count := render.font_shaper_cache.count()
-	preedit_row := terminal.RenderRow{
-		cells: [
-			terminal.RenderCell{ raw: terminal.CellData.init(u32(`D`)) },
-			terminal.RenderCell{ raw: terminal.CellData.init(u32(`E`)) },
-			terminal.RenderCell{ raw: terminal.CellData.init(u32(`F`)) },
-		]
-	}
-	// Rebuild twice: a shaped run would be cached on its second shape.
-	for _ in 0 .. 2 {
-		render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 2]! }, &links)!
-	}
-	assert render.font_shaper_cache.count() == cache_count
-	assert grid.glyphs.len == 3
-
-	// Leaving preedit in the middle of a run advances the shared cell position.
-	// The cache stores a run only when it is shaped again, so the first shape
-	// of the remaining cells is not cached and the second one is.
-	render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 0]! }, &links)!
-	assert render.font_shaper_cache.count() == cache_count
-	assert grid.glyphs.len == 5
-	render.rebuild_row(0, &preedit_row, PreeditRange{ y: 0, x: [u16(0), 0]! }, &links)!
-	assert render.font_shaper_cache.count() == cache_count + 1
-	assert grid.glyphs.len == 5
-
-	// Exercise the complete off-screen Metal frame path with the exact cells
-	// produced above. This compiles/binds all resources, draws the background
-	// and glyph instances, commits the command buffer, and waits for the GPU.
-	render.uniforms.grid_size = [u16(3), 1]!
-	render.uniforms.bools.use_display_p3 = true
-	render.uniforms.bg_color = [u8(30), 60, 90, 255]!
-	render.update_screen_size_uniforms()
-	render.cells_rebuilt = true
-	render.draw_frame(true)!
-	assert render.health == .healthy
-	// Ghostty initializes the swap-chain index to zero and nextFrame advances
-	// before returning, so the first Metal frame uses slot one.
-	assert render.frame_index == 1
-	assert render.frames[1].target.width == 300
-	assert render.frames[1].target.height == 100
-	mut background_pixel := []u8{len: 4}
-	macos.metal_texture_get_bytes(render.frames[1].target.texture, mut background_pixel, 4,
-		299, 99, 1, 1)
-	assert background_pixel == [u8(90), 60, 30, 255]
-
-	path := os.join_path(os.temp_dir(), 'witty-terminal-frame-${os.getpid()}.png')
-	defer { os.rm(path) or {} }
-	render.screenshot_png(path)!
-	png := wuffs_png.decode(os.read_bytes(path)!)!
-	assert png.width == 300
-	assert png.height == 100
-	channels := png.data.len / int(png.width * png.height)
-	assert channels in [3, 4]
-	last_pixel := png.data[png.data.len - channels..]
-	assert last_pixel[..3] == [u8(30), 60, 90]
-
-	// Keep the composing row intact when the renderer updates a clean frame.
-	render.terminal_state.rows = 1
-	render.terminal_state.cols = 3
-	render.terminal_state.row_data = [preedit_row]
-	render.terminal_state.cursor.viewport = terminal.ViewportPoint{ x: 1 }
-	render.terminal_state.dirty = .full
-	preedit := RenderPreedit{ codepoints: [RenderPreeditCodepoint{ codepoint: u32(`x`) }] }
-	render.rebuild_cells(preedit, none, &links)!
-	// Two surrounding glyphs, one composing glyph and its underline.
-	assert render.cells.fg_rows.lists[1].len == 4
-	bg := unsafe { *(&CellBg(render.cells.bg_cell(0, 1))) }
-	assert bg == CellBg([u8(0), 0, 0, 0]!)
-
-	render.terminal_state.dirty = .false_
-	render.rebuild_cells(preedit, none, &links)!
-	assert render.cells.fg_rows.lists[1].len == 4
-}
-
 }
 
 fn test_background_color_alpha_uses_native_glass_material() {
@@ -1196,7 +1195,7 @@ fn test_software_fallback_framebuffer_lifecycle() ! {
 }
 
 struct MockInspectorOverlayHost {
-	bridge   InspectorOverlayBridge
+	bridge InspectorOverlayBridge
 mut:
 	features []OverlayFeature
 }
@@ -1308,7 +1307,7 @@ fn test_background_opacity_preserves_translucent_alpha_in_uniforms_and_software(
 	render.update_frame(&state, false)!
 	assert render.uniforms.bg_color[3] == 128
 
-	$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+	$if !vinix ?&& !renderer_software ?&& (renderer_opengl ?|| (!renderer_metal ?&& !macos && !ios)) {
 		packed := gl_uniforms(render.uniforms)
 		assert packed.bg_color[3] == 128
 	}
@@ -1391,6 +1390,7 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 
 	mut cfg := configpkg.Config.default_config()
 	cfg.background_opacity = 0.5
+	cfg.cursor_color = none
 	cw := grid.metrics.cell_width
 	ch := grid.metrics.cell_height
 	sw := cw * 4
