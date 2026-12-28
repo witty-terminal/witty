@@ -2044,11 +2044,34 @@ pub mut:
 
 	pressed_key          ?KeyEvent
 	last_binding_trigger u64
+
+	preinit ?SurfacePreinit
+}
+
+struct SurfacePreinit {
+mut:
+	title            ?string
+	size_limits      apprt.SizeLimit
+	initial_size     ?apprt.InitialSize
+	content_scale    apprt.ContentScale
+	renderer_config  rendererpkg.DerivedConfig
+	has_renderer_cfg bool
 }
 
 // has_terminal returns true if the terminal pointer is initialized.
 fn (self &Surface) has_terminal() bool {
 	return unsafe { self.renderer_state.terminal_ != nil }
+}
+
+// has_preinit reports whether CPU/PTY startup has run and is awaiting finish_renderer_init.
+pub fn (self &Surface) has_preinit() bool {
+	return self.preinit != none
+}
+
+// preinit_window_size returns the initial logical window size computed during pre-init.
+pub fn (self &Surface) preinit_window_size() ?apprt.InitialSize {
+	pre := self.preinit or { return none }
+	return pre.initial_size
 }
 
 // ---- Surface methods ----
@@ -2066,6 +2089,21 @@ pub fn (mut self Surface) init(config_original &Config, mut app App, rt_app &app
 
 // init_with_options applies launch options after resolving conditional config.
 pub fn (mut self Surface) init_with_options(config_original &Config, mut app App, rt_app &apprt.RuntimeApp, rt_surface &apprt.RuntimeSurface, options SurfaceInitOptions) ! {
+	self.init_io_with_options(config_original, mut app, rt_app, rt_surface, options)!
+	mut finish_ok := false
+	defer {
+		if !finish_ok {
+			self.deinit()
+		}
+	}
+	self.finish_renderer_init()!
+	finish_ok = true
+}
+
+// init_io_with_options initializes surface config, font grid, terminal state,
+// and spawns the PTY/shell IO thread without requiring an active GPU/GL context.
+// Call finish_renderer_init() once the window graphics context is ready.
+pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app App, rt_app &apprt.RuntimeApp, rt_surface &apprt.RuntimeSurface, options SurfaceInitOptions) ! {
 	crash.set_dimensions_reader(crash_surface_dimensions)
 	// V has no errdefer. Each source errdefer is a reached defer that runs
 	// only while this flag is false, i.e. when initialization fails.
@@ -2147,6 +2185,12 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 	self.font_grid_key = font_grid_key
 	self.font_grid = font_grid
 	self.font_metrics = font_grid.metrics
+	defer {
+		if !init_ok && self.font_grid != unsafe { nil } {
+			app.font_grid_set.deref(self.font_grid_key)
+			self.font_grid = unsafe { nil }
+		}
+	}
 
 	// Build our size struct which has all the sizes we need.
 	surface_size := rt_surface.get_size()!
@@ -2180,6 +2224,14 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 				height: startup.height
 			}
 			self.size.set_padding(explicit, derived_config.window_padding_balance)
+		} else if app.first && !isnil(rt_surface.startup_size_fn) {
+			// Window has not mapped yet (pre-init) or compositor sizes it at
+			// creation: apply the clamped initial grid before spawning the PTY.
+			self.size.screen = rendererpkg.ScreenSize{
+				width:  u32(math.min(65535, math.max(math.round(f64(requested.width) * content_scale.x), size_limits.min_width)))
+				height: u32(math.min(65535, math.max(math.round(f64(requested.height) * content_scale.y), size_limits.min_height)))
+			}
+			self.size.set_padding(explicit, derived_config.window_padding_balance)
 		}
 	}
 
@@ -2190,6 +2242,7 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 	defer {
 		if !init_ok {
 			self.renderer_state.mutex.destroy()
+			self.renderer_state.mutex = unsafe { nil }
 		}
 	}
 
@@ -2305,22 +2358,120 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 		}
 	}
 
+	// Derive renderer config and initial title before freeing temporary config_.
+	mut renderer_config := rendererpkg.DerivedConfig.init(config)!
+	mut renderer_cfg_owned := false
+	defer {
+		if !init_ok && !renderer_cfg_owned {
+			renderer_config.deinit()
+		}
+	}
+	initial_title := if title := options.title { ?string(title) } else { surface_initial_title(config, command) }
+
+	self.preinit = SurfacePreinit{
+		title:            initial_title
+		size_limits:      size_limits
+		initial_size:     initial_size
+		content_scale:    content_scale
+		renderer_config:  renderer_config
+		has_renderer_cfg: true
+	}
+	renderer_cfg_owned = true
+	init_ok = true
+}
+
+// finish_renderer_init completes GPU/renderer initialization for a surface
+// whose CPU and PTY threads were already started by init_io_with_options.
+pub fn (mut self Surface) finish_renderer_init() ! {
+	mut pre := self.preinit or { return error('surface IO was not initialized') }
+	mut finish_ok := false
+
+	// Re-sync live content scale and window bounds in case the display/compositor
+	// chose a different scale or geometry while opening the window.
+	content_scale := self.rt_surface.get_content_scale()!
+	if content_scale != pre.content_scale {
+		pre.content_scale = content_scale
+		x_dpi := content_scale.x * default_dpi
+		y_dpi := content_scale.y * default_dpi
+		new_font_size := DesiredSize{
+			points: self.config.original_font_size
+			xdpi:   u16(x_dpi)
+			ydpi:   u16(y_dpi)
+		}
+		if !desired_font_size_equal(new_font_size, self.font_size) {
+			new_key, new_grid := self.app.font_grid_set.ref(&self.config.font, new_font_size)!
+			old_key := self.font_grid_key
+			self.font_size = new_font_size
+			self.font_grid_key = new_key
+			self.font_grid = new_grid
+			self.font_metrics = new_grid.metrics
+			self.app.font_grid_set.deref(old_key)
+			font_cell_size := new_grid.cell_size()
+			self.size.cell = rendererpkg.CellSize{
+				width:  font_cell_size.width
+				height: font_cell_size.height
+			}
+		}
+		explicit := self.config.scaled_padding(x_dpi, y_dpi)
+		self.size.set_padding(explicit, self.config.window_padding_balance)
+		pre.size_limits = apprt.SizeLimit{
+			min_width:  self.size.cell.width * min_window_width_cells
+			min_height: self.size.cell.height * min_window_height_cells
+		}
+		pre.initial_size = if self.config.window_height > 0 && self.config.window_width > 0 {
+			?apprt.InitialSize(self.config.initial_window_size(self.size, content_scale))
+		} else {
+			none
+		}
+	}
+
+	surface_size := self.rt_surface.get_size()!
+	if surface_size.width > 0 && surface_size.height > 0 {
+		self.size.screen = rendererpkg.ScreenSize{
+			width:  surface_size.width
+			height: surface_size.height
+		}
+		x_dpi := pre.content_scale.x * default_dpi
+		y_dpi := pre.content_scale.y * default_dpi
+		self.size.set_padding(self.config.scaled_padding(x_dpi, y_dpi), self.config.window_padding_balance)
+	}
+	if requested := pre.initial_size {
+		if startup := self.rt_surface.startup_size(requested, pre.size_limits) {
+			self.size.screen = rendererpkg.ScreenSize{
+				width:  startup.width
+				height: startup.height
+			}
+			x_dpi := pre.content_scale.x * default_dpi
+			y_dpi := pre.content_scale.y * default_dpi
+			self.size.set_padding(self.config.scaled_padding(x_dpi, y_dpi), self.config.window_padding_balance)
+		}
+	}
+
+	renderer_config := pre.renderer_config
+	self.preinit = SurfacePreinit{
+		...pre
+		has_renderer_cfg: false
+	}
+
 	// Create our terminal grid with the initial size
-	renderer_config := rendererpkg.DerivedConfig.init(config)!
 	self.renderer = Renderer.init(rendererpkg.RendererOpts{
-		metal_view:      rt_surface.renderer_view
-		metal_shares_gg: rt_surface.renderer_shares_gg
-		content_scale:   f64(content_scale.x)
-		font_grid:       font_grid
+		metal_view:      self.rt_surface.renderer_view
+		metal_shares_gg: self.rt_surface.renderer_shares_gg
+		content_scale:   f64(pre.content_scale.x)
+		font_grid:       self.font_grid
 		config:          renderer_config
 		size:            self.size
 		surface_mailbox: rendererpkg.SurfaceMailbox{
 			user_data: voidptr(&self)
 			push_fn:   renderer_surface_event_push
 		}
-	})!
+	}) or {
+		mut rc := renderer_config
+		rc.deinit()
+		return err
+	}
 	defer {
-		if !init_ok {
+		if !finish_ok {
 			self.renderer.deinit()
 		}
 	}
@@ -2338,7 +2489,7 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 	self.rt_app.perform_action(
 		apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
 		.size_limit,
-		apprt.ActionValue(size_limits),
+		apprt.ActionValue(pre.size_limits),
 	)!
 
 	// Call our size callback which handles all our retina setup
@@ -2353,7 +2504,7 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 	self.renderer_os_thread = spawn render_thread.thread_main()
 
 	// Send the initial window size once the renderer is ready.
-	if requested := initial_size {
+	if requested := pre.initial_size {
 		self.report_initial_window_size(requested) or {
 			log.warn('unable to set initial window size: ${err}')
 		}
@@ -2361,8 +2512,7 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 
 	// Set the configured title, the complete xdg-terminal-exec command, or the
 	// argv[0] of a directly supplied command, in that priority order.
-	initial_title := if title := options.title { ?string(title) } else { surface_initial_title(config, command) }
-	if title := initial_title {
+	if title := pre.title {
 		self.rt_app.perform_action(
 			apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
 			.set_title,
@@ -2371,8 +2521,10 @@ pub fn (mut self Surface) init_with_options(config_original &Config, mut app App
 	}
 
 	// We are no longer the first surface
+	mut app := unsafe { self.app }
 	app.first = false
-	init_ok = true
+	self.preinit = none
+	finish_ok = true
 }
 
 fn app_mailbox_targets_surface(msg AppMailboxMessage, target &Surface) bool {
@@ -2445,32 +2597,45 @@ pub fn (mut self Surface) deinit() {
 		self.search = none
 	}
 
-	// Stop rendering thread
-	self.renderer_thread.stop.notify() or {
-		log.error('error notifying renderer thread to stop, may stall err=${err}')
+	if mut pre := self.preinit {
+		if pre.has_renderer_cfg {
+			pre.renderer_config.deinit()
+		}
+		self.preinit = none
 	}
-	renderer_thr := self.renderer_os_thread or { panic('renderer thread was never started') }
-	renderer_thr.wait()
-	self.renderer_os_thread = none
 
-	// We need to become the active rendering thread again
-	self.renderer.thread_enter() or { panic(err) }
+	// Stop rendering thread if finish_renderer_init already started it.
+	if renderer_thr := self.renderer_os_thread {
+		self.renderer_thread.stop.notify() or {
+			log.error('error notifying renderer thread to stop, may stall err=${err}')
+		}
+		renderer_thr.wait()
+		self.renderer_os_thread = none
+
+		// We need to become the active rendering thread again
+		self.renderer.thread_enter() or { panic(err) }
+		self.renderer.deinit()
+	}
 
 	// Stop our IO thread
-	self.io_thread.impl.stop.notify() or {
-		log.error('error notifying io thread to stop, may stall err=${err}')
+	if io_thr := self.io_os_thread {
+		self.io_thread.impl.stop.notify() or {
+			log.error('error notifying io thread to stop, may stall err=${err}')
+		}
+		io_thr.wait()
+		self.io_os_thread = none
+		prune_aborted_surface_mailbox(self.app, &self)
 	}
-	io_thr := self.io_os_thread or { panic('io thread was never started') }
-	io_thr.wait()
-	self.io_os_thread = none
 
 	// No thread can access shared renderer/terminal state after both joins.
 	self.renderer_thread.deinit()
-	self.renderer.deinit()
 	self.io_thread.deinit()
 	self.io.deinit()
 	self.renderer_state.terminal_ = unsafe { nil }
-	self.renderer_state.mutex.destroy()
+	if self.renderer_state.mutex != unsafe { nil } {
+		self.renderer_state.mutex.destroy()
+		self.renderer_state.mutex = unsafe { nil }
+	}
 
 	// Clean up inspector
 	if mut insp := self.inspector {
@@ -2486,8 +2651,10 @@ pub fn (mut self Surface) deinit() {
 	self.keyboard.table_stack.clear()
 
 	// Release font grid
-	self.app.font_grid_set.deref(self.font_grid_key)
-	self.font_grid = unsafe { nil }
+	if self.font_grid != unsafe { nil } {
+		self.app.font_grid_set.deref(self.font_grid_key)
+		self.font_grid = unsafe { nil }
+	}
 
 	// Clean up config
 	self.config.deinit()

@@ -22,6 +22,7 @@ mut:
 	ready                 bool
 	started               bool
 	initializing          &Pane = unsafe { nil }
+	preinit_pane          &Pane = unsafe { nil }
 	screenshot            string
 	screenshot_delay      f64
 	capture_size          apprt.SurfaceSize
@@ -118,6 +119,7 @@ fn run_with_server_mode(mut terminal core.App, path string, delay f64, server_mo
 	app.runtime.user_data = app
 	g_app = app
 	defer {
+		app.cleanup_preinit_pane()
 		app.stop_ipc_server()
 		stop_reload_signal()
 		g_app = unsafe { nil }
@@ -126,6 +128,13 @@ fn run_with_server_mode(mut terminal core.App, path string, delay f64, server_mo
 	if path == '' {
 		app.start_ipc_server(app.runtime.config.class or { default_window_class() }, ui.request_refresh) or {
 			log.warn('single-instance IPC socket unavailable: ${err}')
+		}
+	}
+	$if !vinix ? {
+		// Pre-spawn Tab 0's font grid, terminal, and shell PTY before opening
+		// the GUI window so shell initialization overlaps with EGL/GL setup.
+		app.precreate_initial_pane() or {
+			log.warn('early pane pre-initialization skipped: ${err}')
 		}
 	}
 	run_window(mut app)
@@ -162,7 +171,7 @@ fn window_ready(_ voidptr) {
 	identify_window_with_instance(app.runtime.config.class or { default_window_class() },
 		app.runtime.config.x11_instance_name or { 'witty' })
 	configure_window_background(&app.runtime.config)
-	app.new_tab(none) or {
+	app.attach_initial_tab() or {
 		app.failure = err
 		quit_window()
 		return
@@ -196,6 +205,7 @@ fn window_cleanup() {
 	mut app := g_app
 	app.stop_ipc_server()
 	app.ready = false
+	app.cleanup_preinit_pane()
 	$if macos {
 		stop_window_presentation()
 	}
@@ -219,6 +229,9 @@ fn capture_timeout() {
 }
 
 fn wakeup(_ voidptr) {
+	if g_app == unsafe { nil } || !g_app.ready {
+		return
+	}
 	ui.request_refresh()
 }
 

@@ -574,6 +574,30 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ?|| ( !renderer_metal ?
 			assert abs_diff_u8(shot_native.rgba[0], 40) <= 1
 			assert abs_diff_u8(shot_native.rgba[1], 44) <= 1
 			assert abs_diff_u8(shot_native.rgba[2], 52) <= 1
+
+			// Verify hidden surface releases large transient GPU buffers and rebuilds
+			// cleanly on reveal without losing shaders or rendering state.
+			render.set_surface_visible(false)
+			assert !render.surface_visible
+			assert render.release_hidden_gpu_resources
+			render.trim_hidden_gpu_resources()
+			assert !render.release_hidden_gpu_resources
+			assert render.api.last_target == none
+			for frame_slot in render.frames {
+				assert frame_slot.target.fbo == 0
+				assert frame_slot.cells.id == 0
+				assert frame_slot.cells_bg.id == 0
+			}
+
+			render.set_surface_visible(true)
+			assert render.surface_visible
+			render.update_frame(&state, false)!
+			render.draw_frame(true)!
+			shot_revealed := render.screenshot_frame()!
+			assert shot_revealed.rgba[3] == 255
+			assert abs_diff_u8(shot_revealed.rgba[0], 40) <= 1
+			assert abs_diff_u8(shot_revealed.rgba[1], 44) <= 1
+			assert abs_diff_u8(shot_revealed.rgba[2], 52) <= 1
 		}
 	}
 }

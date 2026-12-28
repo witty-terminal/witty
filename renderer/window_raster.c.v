@@ -10,6 +10,7 @@ $if !wasm32 && !renderer_webgl ? {
 		grayscale        voidptr
 		color            voidptr
 		dirty_rows       voidptr
+		dirty_spans      voidptr
 		dirty_rows_count uint
 		bg_count         uint
 		stride           uint

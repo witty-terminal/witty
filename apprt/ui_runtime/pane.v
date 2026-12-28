@@ -45,20 +45,14 @@ fn (mut pane Pane) unref() {}
 
 fn (pane &Pane) eql(other &Pane) bool { return pane.id == other.id }
 
-fn (mut app App) create_pane(parent ?&Pane) !&Pane {
-	return app.create_pane_with_options(parent, none, none, none)
-}
-
-fn (mut app App) create_pane_with_options(parent ?&Pane, working_directory ?string, command ?configpkg.Command, title ?string) !&Pane {
-	defer { restore_ui_state() }
+fn (mut app App) alloc_pane(scale f32, size apprt.SurfaceSize, title ?string) &Pane {
 	app.next_id++
-	scale := f32(initial_window_scale())
-	frame := ui.bounds()
 	mut pane := &Pane{
 		id:      app.next_id
 		surface: &core.Surface{}
 		host:    &apprt.RuntimeSurface{
 			content_scale:         apprt.ContentScale{ x: scale, y: scale }
+			size:                  size
 			renderer_shares_gg:    $if macos { true } $else { false }
 			close_fn:              close_surface
 			set_clipboard_fn:      set_clipboard
@@ -69,9 +63,85 @@ fn (mut app App) create_pane_with_options(parent ?&Pane, working_directory ?stri
 	}
 	pane.host.user_data = pane
 	pane.surface_ref = &core.SurfaceRef{ id: pane.id, core_surface: pane.surface, rt_app: app.runtime }
-	// Actions during initialization can set the title before the pane is mounted.
+	if title_override := title {
+		if title_override.len > 0 {
+			pane.title = title_override
+		}
+	}
+	return pane
+}
+
+fn (mut app App) precreate_initial_pane() ! {
+	if !isnil(app.preinit_pane) {
+		return
+	}
+	mut pane := app.alloc_pane(1.0, apprt.SurfaceSize{ width: 800, height: 600 }, none)
 	app.initializing = pane
 	defer { app.initializing = unsafe { nil } }
+	pane.surface.init_io_with_options(&app.runtime.config, mut app.core, app.runtime, pane.host,
+		core.SurfaceInitOptions{})!
+	pane.host.size = apprt.SurfaceSize{
+		width:  pane.surface.size.screen.width
+		height: pane.surface.size.screen.height
+	}
+	app.preinit_pane = pane
+}
+
+fn (mut app App) cleanup_preinit_pane() {
+	if isnil(app.preinit_pane) {
+		return
+	}
+	mut pane := app.preinit_pane
+	app.preinit_pane = unsafe { nil }
+	pane.surface.deinit()
+}
+
+fn (mut app App) attach_initial_tab() ! {
+	if isnil(app.preinit_pane) {
+		app.new_tab(none)!
+		return
+	}
+	defer { restore_ui_state() }
+	mut pane := app.preinit_pane
+	app.preinit_pane = unsafe { nil }
+	mut attached := false
+	defer {
+		if !attached {
+			pane.surface.deinit()
+		}
+	}
+	app.initializing = pane
+	defer { app.initializing = unsafe { nil } }
+	scale := f32(initial_window_scale())
+	frame := ui.bounds()
+	config := app.runtime.config
+	pane.host.content_scale = apprt.ContentScale{ x: scale, y: scale }
+	use_layout_size := $if macos {
+		app.tabs.len > 0 || config.window_width == 0 || config.window_height == 0
+	} $else {
+		true
+	}
+	pane.host.size = if use_layout_size {
+		size_in_pixels(frame, f64(scale))
+	} else {
+		apprt.SurfaceSize{}
+	}
+	pane.surface.finish_renderer_init()!
+	pane.enable_presentation()
+	app.core.add_surface(pane.surface_ref)
+	attached = true
+	app.tabs << Tab{ id: pane.id, tree: datastruct.SplitTree.new[Pane](pane) }
+	app.select_pane(app.tabs.len - 1, datastruct.handle_root)
+}
+
+fn (mut app App) create_pane(parent ?&Pane) !&Pane {
+	return app.create_pane_with_options(parent, none, none, none)
+}
+
+fn (mut app App) create_pane_with_options(parent ?&Pane, working_directory ?string, command ?configpkg.Command, title ?string) !&Pane {
+	defer { restore_ui_state() }
+	scale := f32(initial_window_scale())
+	frame := ui.bounds()
 	mut config := app.runtime.config
 	// A configured initial grid on macOS is sized from the runtime's
 	// bootstrap viewport, like the embedded terminal.
@@ -80,19 +150,20 @@ fn (mut app App) create_pane_with_options(parent ?&Pane, working_directory ?stri
 	} $else {
 		true
 	}
-	if use_layout_size {
-		pane.host.size = size_in_pixels(frame, f64(scale))
+	initial_host_size := if use_layout_size {
+		size_in_pixels(frame, f64(scale))
+	} else {
+		apprt.SurfaceSize{}
 	}
+	mut pane := app.alloc_pane(scale, initial_host_size, title)
+	// Actions during initialization can set the title before the pane is mounted.
+	app.initializing = pane
+	defer { app.initializing = unsafe { nil } }
 	if wd := working_directory {
 		config.working_directory = wd
 	} else if old := parent {
 		if pwd := old.surface.pwd() {
 			config.working_directory = pwd
-		}
-	}
-	if title_override := title {
-		if title_override.len > 0 {
-			pane.title = title_override
 		}
 	}
 	pane.surface.init_with_options(&config, mut app.core, app.runtime, pane.host, core.SurfaceInitOptions{

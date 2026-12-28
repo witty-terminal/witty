@@ -158,6 +158,24 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		return result
 	}
 
+	fn (mut self Renderer) release_opengl_transient_resources_locked() {
+		if self.frames.len > 0 && self.frame_sema != unsafe { nil } {
+			// Wait for in-flight frames to drain before releasing slot buffers, then
+			// restore permits so the swap chain remains reusable on surface reveal.
+			for _ in 0 .. self.frames.len {
+				self.frame_sema.wait()
+			}
+			for _ in 0 .. self.frames.len {
+				self.frame_sema.post()
+			}
+		}
+		for mut frame in self.frames {
+			frame.release_transient()
+		}
+		self.api.release_output_target()
+		self.release_hidden_gpu_resources = false
+	}
+
 	fn (mut self Renderer) deinit_opengl_swap_chain() {
 		if self.swap_chain_defunct {
 			return
@@ -170,6 +188,12 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 	}
 
 	fn (mut self Renderer) draw_frame_opengl(sync_ bool) ! {
+		if !self.surface_visible {
+			if !self.software_fallback && self.release_hidden_gpu_resources {
+				self.release_opengl_transient_resources_locked()
+			}
+			return
+		}
 		if self.software_fallback {
 			sw_w := self.size.screen.width
 			sw_h := self.size.screen.height
@@ -225,6 +249,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			_ = frame_state.fence.client_wait(true, 1_000_000_000)
 			frame_state.fence.destroy()
 		}
+		frame_state.ensure_initialized(&self.api, self.has_custom_shaders)!
 
 		if self.reinitialize_shaders {
 			self.reinitialize_shaders = false

@@ -2,7 +2,32 @@ module renderer
 
 import sync
 import terminal
+import time
 import input
+
+$if linux {
+	#include <sys/syscall.h>
+}
+
+const state_atomic_relaxed = 0
+const state_atomic_acquire = 2
+const state_atomic_release = 3
+
+fn C.__atomic_load(ptr voidptr, ret voidptr, order int)
+fn C.__atomic_fetch_add(ptr voidptr, val u64, order int) u64
+fn C.__atomic_fetch_sub(ptr voidptr, val u64, order int) u64
+
+$if macos || ios {
+	@[c_extern]
+	fn C.__ulock_wait2(operation u32, addr voidptr, value u64, timeout_ns u64, value2 u64) int
+	@[c_extern]
+	fn C.__ulock_wake(operation u32, addr voidptr, wake_value u64) int
+}
+
+struct StateFutexTimespec {
+	tv_sec  i64
+	tv_nsec i64
+}
 
 pub type InspectorOverlayFeaturesFn = fn (voidptr) []OverlayFeature
 
@@ -62,6 +87,94 @@ pub mut:
 	// Mouse state. This only contains state relevant to what renderers
 	// need about the mouse.
 	mouse RenderMouse
+
+mut:
+	// Demand-handoff atomics prevent PTY/IO bursts from starving the renderer
+	// on unfair OS mutexes. `demand_raw` counts waiting render updates and
+	// `handoff_gen_raw` advances on unlock_demand() to wake yielding IO batches.
+	demand_raw      u32
+	handoff_gen_raw u32
+}
+
+pub fn (self &RenderState) has_demand() bool {
+	mut d := u32(0)
+	C.__atomic_load(&self.demand_raw, &d, state_atomic_relaxed)
+	return d != 0
+}
+
+// lock_demand registers renderer demand before acquiring state.mutex so a busy
+// PTY reader yields between batches instead of re-acquiring ahead of the frame.
+pub fn (mut self RenderState) lock_demand() {
+	C.__atomic_fetch_add(&self.demand_raw, u64(1), state_atomic_relaxed)
+	if self.mutex != unsafe { nil } {
+		self.mutex.lock()
+	}
+}
+
+// unlock_demand clears demand, advances handoff_gen, releases state.mutex, and
+// wakes any IO thread waiting in yield_to_demand().
+pub fn (mut self RenderState) unlock_demand() {
+	C.__atomic_fetch_sub(&self.demand_raw, u64(1), state_atomic_relaxed)
+	C.__atomic_fetch_add(&self.handoff_gen_raw, u64(1), state_atomic_release)
+	if self.mutex != unsafe { nil } {
+		self.mutex.unlock()
+	}
+	state_futex_wake_all(&self.handoff_gen_raw)
+}
+
+// yield_to_demand lets the IO parser pause briefly (<= 1ms) after unlocking
+// state.mutex when the renderer is waiting on lock_demand(). Fast path is a
+// single relaxed atomic load when uncontended.
+pub fn (mut self RenderState) yield_to_demand() {
+	mut d := u32(0)
+	C.__atomic_load(&self.demand_raw, &d, state_atomic_relaxed)
+	if d == 0 {
+		return
+	}
+	mut gen := u32(0)
+	C.__atomic_load(&self.handoff_gen_raw, &gen, state_atomic_acquire)
+	state_futex_wait_1ms(&self.handoff_gen_raw, gen, &self.demand_raw)
+}
+
+fn state_futex_wait_1ms(gen_ptr &u32, expect u32, demand_ptr &u32) {
+	$if linux {
+		ts := StateFutexTimespec{
+			tv_sec:  0
+			tv_nsec: 1_000_000
+		}
+		unsafe {
+			_ = C.syscall(C.SYS_futex, voidptr(gen_ptr), voidptr(uint(0 | 128)),
+				voidptr(uint(expect)), voidptr(&ts))
+		}
+	} $else $if macos || ios {
+		// UL_COMPARE_AND_WAIT (1) | ULF_NO_ERRNO (0x01000000)
+		_ = C.__ulock_wait2(u32(1 | 0x01000000), voidptr(gen_ptr), u64(expect), 1_000_000, 0)
+	} $else {
+		for _ in 0 .. 20 {
+			mut d := u32(0)
+			mut cur := u32(0)
+			C.__atomic_load(demand_ptr, &d, state_atomic_relaxed)
+			C.__atomic_load(gen_ptr, &cur, state_atomic_acquire)
+			if d == 0 || cur != expect {
+				return
+			}
+			time.sleep(50 * time.microsecond)
+		}
+	}
+}
+
+fn state_futex_wake_all(gen_ptr &u32) {
+	$if linux {
+		unsafe {
+			_ = C.syscall(C.SYS_futex, voidptr(gen_ptr), voidptr(uint(1 | 128)),
+				voidptr(uint(max_i32)))
+		}
+	} $else $if macos || ios {
+		// UL_COMPARE_AND_WAIT (1) | ULF_WAKE_ALL (0x100) | ULF_NO_ERRNO (0x01000000)
+		_ = C.__ulock_wake(u32(1 | 0x100 | 0x01000000), voidptr(gen_ptr), 0)
+	} $else {
+		_ = gen_ptr
+	}
 }
 
 // Mouse state relevant to rendering.
