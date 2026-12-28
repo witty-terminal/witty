@@ -32,8 +32,7 @@ fn test_action_boolean_options_accept_explicit_false() {
 	assert !keybinds.default_
 	assert !keybinds.docs
 	assert !keybinds.plain
-	show_config := parse_show_config_options(['--default=false', '--changes-only=false',
-		'--docs=false'])!
+	show_config := parse_show_config_options(['--default=false', '--changes-only=false', '--docs=false'])!
 	assert !show_config.default_
 	assert !show_config.changes_only
 	assert !show_config.docs
@@ -197,7 +196,7 @@ const default_font_size_line = $if macos { 'font-size = 13.0\n' } $else { 'font-
 fn test_show_config_changes_only_and_full_default() {
 	full := show_config_output(['--default'])!
 	assert full.contains(default_font_size_line)
-	assert full.contains('background = #282c34\n')
+	assert full.contains('background = #11131a\n')
 	assert full.contains('palette = 255=#eeeeee\n')
 	assert full.contains('keybind = ')
 

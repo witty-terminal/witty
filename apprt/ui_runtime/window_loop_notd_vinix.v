@@ -27,15 +27,7 @@ pub fn effective_window_title(config &configpkg.Config) string {
 }
 
 pub fn effective_window_alpha(config &configpkg.Config) bool {
-	if config.background_opacity < 1.0 {
-		return true
-	}
-	$if linux {
-		if os.getenv('WAYLAND_DISPLAY').len > 0 {
-			return true
-		}
-	}
-	return false
+	return config.background_opacity < 1.0
 }
 
 fn run_window(mut app App) {

@@ -470,7 +470,7 @@ fn test_wayland_alpha_and_fractional_scale_readiness() {
 	assert !effective_window_alpha(&cfg)
 	$if linux {
 		os.setenv('WAYLAND_DISPLAY', 'wayland-1', true)
-		assert effective_window_alpha(&cfg)
+		assert !effective_window_alpha(&cfg)
 	}
 
 	os.unsetenv('WAYLAND_DISPLAY')

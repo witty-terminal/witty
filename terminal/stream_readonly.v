@@ -369,6 +369,9 @@ pub fn (mut self ReadonlyHandler) vt_set_attribute(attr SgrAttribute) ! {
 // vt_set_attributes applies a batch of SGR attributes and updates the page style map once.
 @[direct_array_access]
 pub fn (mut self ReadonlyHandler) vt_set_attributes(attrs []SgrAttribute) ! {
+	if attrs.len == 0 {
+		return
+	}
 	mut screen := self.terminal.screens.active
 	old_style := screen.cursor.style
 	mut applied := false
@@ -520,7 +523,7 @@ pub fn (mut self ReadonlyHandler) vt_set_attributes(attrs []SgrAttribute) ! {
 			}
 		}
 	}
-	if !applied {
+	if !applied || screen.cursor.style.eql(&old_style) {
 		return
 	}
 	screen.manual_style_update() or {
@@ -909,7 +912,9 @@ pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 		// currently support it in the readonly stream.
 		.apc_start, .apc_end, .apc_put {}
 		// Have no terminal-modifying effect
-		.bell, .enquiry, .request_mode, .request_mode_unknown, .size_report, .xtversion, .device_attributes, .device_status, .kitty_keyboard_query, .window_title, .report_pwd, .show_desktop_notification, .progress_report, .clipboard_contents, .title_push, .title_pop {
+		.bell, .enquiry, .request_mode, .request_mode_unknown, .size_report, .xtversion,
+		.device_attributes, .device_status, .kitty_keyboard_query, .window_title, .report_pwd,
+		.show_desktop_notification, .progress_report, .clipboard_contents, .title_push, .title_pop {
 		}
 	}
 }

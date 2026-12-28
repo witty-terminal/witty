@@ -6,7 +6,9 @@ import datastruct
 import os
 import renderer
 import sync
+import sync.stdatomic
 import terminal
+import time
 import xev
 
 // Variants are wrapped in Message explicitly before push: through the
@@ -597,4 +599,80 @@ fn test_thread_drain_mailbox_skips_stale_wakeup_for_writes_and_focus() ! {
 	writer.drain_mailbox(mut cb)!
 	loop.run(.no_wait)!
 	assert probe.count == 1
+}
+
+fn test_idle_compress_runtime_tick_and_timer_quiesces_safely() ! {
+	mut tio := Termio{}
+	mut cfg := configpkg.Config{
+		scrollback_limit: 64 * 1024 * 1024
+	}
+	tio.init(TermioOpts{
+		...make_termio_opts()
+		full_config: &cfg
+	})!
+	defer { tio.deinit() }
+	mut writer := Thread.init()!
+	defer { writer.deinit() }
+	mut cb := termio_test_callback_data(mut writer, mut tio)
+
+	// Emit enough lines to populate > hot_pages_limit pages cleanly via process_output_batch.
+	mut lines := []string{cap: 4500}
+	for i in 0 .. 4500 {
+		lines << 'TERMIO_IDLE_LINE_${i:05} worker=07 ok\r\n'
+	}
+	tio.process_output_batch(lines.join('').bytes())
+	assert stdatomic.load_i32(&tio.idle_compress_pending) == 1
+
+	before := tio.terminal.screens.active.pages.idle_stats()
+	assert before.hot_pages >= 5
+
+	// During an active burst (< idle_compress_window_ns), idle compression backs off
+	// without touching hot pages.
+	active_now := stdatomic.load_i64(&tio.last_pty_output_ns) + 100_000_000
+	backed_off := tio.maybe_compress_idle_step(active_now, idle_compress_window_ns, 1)
+	assert backed_off
+	assert tio.terminal.screens.active.pages.idle_stats().hot_pages == before.hot_pages
+
+	// Advance simulated monotonic time outside the 2 s window and run maybe_compress_idle_step
+	// directly; it must progressively compress down to <= 2 hot viewport pages and
+	// self-disarm (idle_compress_pending == 0).
+	base_out := stdatomic.load_i64(&tio.last_pty_output_ns)
+	idle_now := base_out + idle_compress_window_ns + 10_000_000
+	for _ in 0 .. 32 {
+		if !tio.maybe_compress_idle_step(idle_now, idle_compress_window_ns, 1) {
+			break
+		}
+	}
+	after := tio.terminal.screens.active.pages.idle_stats()
+	assert after.hot_pages <= 2
+	assert after.cold_pages > before.cold_pages
+	assert stdatomic.load_i32(&tio.idle_compress_pending) == 0
+
+	// Arm the live Thread idle_compress timer for 1 ms after new activity (backdated
+	// relative to current sys_mono_now so processes < 2 s old still drain immediately)
+	// and verify loop.run(.until_done) cleanly drains and disarms with zero wakeups left.
+	tio.process_output_batch('TERMIO_IDLE_AFTER_THAW\r\n'.bytes())
+	assert stdatomic.load_i32(&tio.idle_compress_pending) == 1
+	stdatomic.store_i64(&tio.last_pty_output_ns,
+		i64(time.sys_mono_now()) - idle_compress_window_ns - 10_000_000)
+	writer.idle_compress.run(mut writer.loop, &writer.idle_compress_c, 1, cb,
+		termio_thread_idle_compress_callback)
+	writer.loop.run(.until_done)!
+	assert writer.idle_compress_c.state() == .dead
+	assert stdatomic.load_i32(&tio.idle_compress_pending) == 0
+
+	// Both active screen and thawed compressed scrollback reads remain 100% intact.
+	tio.terminal.screens.active.pages.assert_integrity()
+	p0 := tio.terminal.screens.active.pages.pin(terminal.Point.new(.screen, terminal.Coordinate{
+		x: 0
+		y: 0
+	})) or { return error('missing compressed scrollback line 0') }
+	cells0 := p0.cells(.all)
+	mut head0 := []u8{cap: 22}
+	for x in 0 .. 22 {
+		head0 << u8(cells0[x].codepoint)
+	}
+	assert head0.bytestr() == 'TERMIO_IDLE_LINE_00000'
+	plain := tio.terminal.plain_string()!
+	assert plain.contains('TERMIO_IDLE_AFTER_THAW')
 }

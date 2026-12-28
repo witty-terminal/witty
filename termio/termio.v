@@ -179,6 +179,7 @@ import log
 import os
 import renderer
 import sync
+import sync.stdatomic
 import terminal
 import time
 import xev
@@ -290,6 +291,11 @@ pub mut:
 	// Non-zero when the POSIX termios idle timer has quiesced to 0 wakeups/s
 	// and should be re-armed once new PTY output or input arrives.
 	termios_quiesced i32
+
+	// Monotonic timestamp (ns) of the last processed PTY output batch and pending flag
+	// gating background idle LZ4 scrollback compression.
+	last_pty_output_ns    i64 = pty_output_unset_ns
+	idle_compress_pending i32
 
 	// Startup-only input, cloned and escape-decoded from the full config.
 	// This is discarded after the one allowed subprocess start attempt.
@@ -843,6 +849,9 @@ pub fn (mut t Termio) process_output(buf []u8) {
 		t.renderer_state.mutex.unlock()
 	}
 	t.process_output_locked(buf, true)
+	if t.mark_pty_output_activity(i64(time.sys_mono_now())) && !isnil(t.mailbox.spsc.queue) {
+		t.mailbox.notify()
+	}
 }
 
 pub const vt_lock_slice_bytes = 524288
@@ -853,7 +862,57 @@ pub fn (mut t Termio) process_output_batch(buf []u8) {
 	if buf.len == 0 {
 		return
 	}
+	if t.mark_pty_output_activity(i64(time.sys_mono_now())) && !isnil(t.mailbox.spsc.queue) {
+		t.mailbox.notify()
+	}
 	t.process_output_chunked(buf, true)
+}
+
+@[inline]
+fn (mut t Termio) mark_pty_output_activity(now_ns i64) bool {
+	stdatomic.store_i64(&t.last_pty_output_ns, now_ns)
+	return stdatomic.swap_i32(&t.idle_compress_pending, 1) == 0
+}
+
+// compress_idle_tick executes one budgeted idle LZ4 scrollback compression and
+// OS/warm-buffer trimming pass across initialized screens under renderer_state.mutex.
+pub fn (mut t Termio) compress_idle_tick(budget uint) uint {
+	if isnil(t.renderer_state) || isnil(t.renderer_state.mutex) {
+		return 0
+	}
+	t.renderer_state.mutex.lock()
+	defer {
+		t.renderer_state.mutex.unlock()
+	}
+	mut total := uint(0)
+	if mut primary := t.terminal.screens.get(.primary) {
+		total += primary.pages.compress_idle_step(budget)
+	}
+	if mut alt := t.terminal.screens.get(.alternate) {
+		total += alt.pages.compress_idle_step(budget)
+	}
+	return total
+}
+
+// maybe_compress_idle_step runs one budgeted idle scrollback compression step once
+// PTY output has been quiet for `idle_window_ns`. Returns true while backoff or
+// remaining compressible scrollback requires another tick, and false once quiesced.
+pub fn (mut t Termio) maybe_compress_idle_step(now_ns i64, idle_window_ns i64, budget uint) bool {
+	if stdatomic.load_i32(&t.idle_compress_pending) == 0 {
+		return false
+	}
+	last_out := stdatomic.load_i64(&t.last_pty_output_ns)
+	if last_out != pty_output_unset_ns && (now_ns - last_out) < idle_window_ns {
+		return true
+	}
+	if t.compress_idle_tick(budget) > 0 {
+		return true
+	}
+	if stdatomic.load_i64(&t.last_pty_output_ns) != last_out {
+		return true
+	}
+	stdatomic.store_i32(&t.idle_compress_pending, 0)
+	return false
 }
 
 // process_output_chunked processes buf in bounded critical sections when the
@@ -1070,6 +1129,11 @@ const sync_reset_ms = 1000
 // The number of milliseconds between each movement during selection scrolling.
 const selection_scroll_ms = 15
 
+// Progressive idle LZ4 scrollback compression timer interval and quiet window.
+const pty_output_unset_ns = min_i64
+const idle_compress_poll_ms = u64(1000)
+const idle_compress_window_ns = i64(2_000_000_000)
+
 // Represents the "writer" thread for terminal IO. The reader side is
 // handled by the Termio struct itself and dependent on the underlying
 // implementation (i.e. if its a pty, manual, etc.).
@@ -1112,6 +1176,10 @@ pub mut:
 	sync_reset          xev.Timer
 	sync_reset_c        xev.Completion
 	sync_reset_cancel_c xev.Completion
+
+	// Periodic idle timer for progressive LZ4 scrollback compression.
+	idle_compress   xev.Timer
+	idle_compress_c xev.Completion
 
 	flags ThreadFlags
 }
@@ -1163,13 +1231,22 @@ pub fn Thread.init() !Thread {
 		}
 	}
 
+	// Periodic timer for budgeted idle scrollback compression.
+	idle_compress_h := xev.Timer.init()!
+	defer {
+		if !init_ok {
+			idle_compress_h.deinit()
+		}
+	}
+
 	init_ok = true
 	return Thread{
-		loop:       loop
-		stop:       stop_h
-		scroll:     scroll_h
-		coalesce:   coalesce_h
-		sync_reset: sync_reset_h
+		loop:          loop
+		stop:          stop_h
+		scroll:        scroll_h
+		coalesce:      coalesce_h
+		sync_reset:    sync_reset_h
+		idle_compress: idle_compress_h
 	}
 }
 
@@ -1179,6 +1256,7 @@ pub fn (mut self Thread) deinit() {
 	self.scroll.deinit()
 	self.coalesce.deinit()
 	self.sync_reset.deinit()
+	self.idle_compress.deinit()
 	self.stop.deinit()
 	self.loop.deinit()
 }
@@ -1442,8 +1520,46 @@ fn termio_thread_wakeup_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r 
 	mut cb := unsafe { &CallbackData(cb_) }
 	cb.self_.drain_mailbox(mut cb) or { log.error('error draining mailbox err=${err}') }
 	cb.io.backend.exec.rearm_termios_if_quiesced(mut cb.data)
+	if stdatomic.load_i32(&cb.io.idle_compress_pending) != 0 {
+		cb.self_.ensure_idle_compress_timer(mut cb)
+	}
 
 	return .rearm
+}
+
+fn (mut self Thread) ensure_idle_compress_timer(mut cb CallbackData) {
+	if self.idle_compress_c.state() == .active || self.loop.stopped() {
+		return
+	}
+	self.idle_compress.run(mut self.loop, &self.idle_compress_c, idle_compress_poll_ms,
+		cb, termio_thread_idle_compress_callback)
+}
+
+fn termio_thread_idle_compress_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+	if err := r {
+		match err {
+			.canceled {
+				return .disarm
+			}
+			else {
+				log.warn('error during idle compress callback err=${err}')
+				return .disarm
+			}
+		}
+	}
+	if cb_ == unsafe { nil } {
+		return .disarm
+	}
+	mut cb := unsafe { &CallbackData(cb_) }
+	if cb.self_.flags.drain() || cb.self_.loop.stopped() {
+		return .disarm
+	}
+	now_ns := i64(time.sys_mono_now())
+	if cb.io.maybe_compress_idle_step(now_ns, idle_compress_window_ns, 1) {
+		cb.self_.idle_compress.run(mut cb.self_.loop, &cb.self_.idle_compress_c,
+			idle_compress_poll_ms, cb, termio_thread_idle_compress_callback)
+	}
+	return .disarm
 }
 
 fn termio_thread_stop_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {

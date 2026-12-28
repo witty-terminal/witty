@@ -1,6 +1,7 @@
 module font
 
 import log
+import unicode
 
 // --- Original Ghostty Comments Start: src/font/Collection.zig
 //
@@ -774,6 +775,7 @@ pub struct PendingEmbeddedFace {
 pub:
 	kind       PendingEmbeddedKind = .text_style
 	data       []u8
+	data_fn    fn () []u8 = unsafe { nil }
 	variations []Variation
 	opts       AddOptions
 }
@@ -934,7 +936,8 @@ pub fn (mut self Collection) ensure_embedded_fallbacks() ! {
 }
 
 fn (mut self Collection) materialize_pending_embedded(item PendingEmbeddedFace, lo LoadOptions) ! {
-	face := Face.init_mem(lo.library, item.data, lo.face_options())!
+	bytes := if item.data_fn != unsafe { nil } { item.data_fn() } else { item.data }
+	face := Face.init_mem(lo.library, bytes, lo.face_options())!
 	idx := self.add(face, item.opts)!
 	if item.variations.len > 0 {
 		mut loaded := self.get_face(idx)!
@@ -969,10 +972,26 @@ fn is_low_emoji_candidate(cp u32) bool {
 		|| (cp >= 0x0030 && cp <= 0x0039)
 }
 
+fn is_symbols_nerd_font_candidate(cp u32) bool {
+	return get_constraint(cp) != none || (cp >= 0x23fb && cp <= 0x27bf)
+		|| (cp >= 0xe000 && cp <= 0xf8ff) || (cp >= 0xf0000 && cp <= 0xfffff)
+}
+
+fn is_emoji_fallback_candidate(cp u32) bool {
+	if is_low_emoji_candidate(cp) || is_emoji_presentation(cp) {
+		return true
+	}
+	if cp > 0x1fffff {
+		return false
+	}
+	props := unicode.get(cp)
+	return props.emoji_vs_base() || props.grapheme_break() == .extended_pictographic
+}
+
 // ensure_embedded_fallbacks_for lazily materializes only the embedded fallback
 // faces relevant to the missed (cp, style, p_mode) lookup so normal ASCII,
-// bold, and italic terminal text never pays to parse multi-megabyte emoji or
-// symbol fonts.
+// bold, italic, and non-emoji/non-symbol Unicode misses (such as CJK or Arabic)
+// never pay to decompress or parse multi-megabyte symbol or emoji fonts.
 pub fn (mut self Collection) ensure_embedded_fallbacks_for(cp u32, style Style, p_mode PresentationMode) ! {
 	if self.pending_embedded.len == 0 {
 		return
@@ -998,12 +1017,15 @@ pub fn (mut self Collection) ensure_embedded_fallbacks_for(cp u32, style Style, 
 	if cp < 0x2000 && !is_low_emoji_candidate(cp) {
 		return
 	}
-	if wants_text && cp >= 0x2000 {
+	if wants_text && is_symbols_nerd_font_candidate(cp) {
 		if self.materialize_pending_kind(.symbols, none)! {
 			if self.get_index(cp, style, p_mode) != none {
 				return
 			}
 		}
+	}
+	if !is_emoji_fallback_candidate(cp) {
+		return
 	}
 	if wants_emoji {
 		if self.materialize_pending_kind(.emoji_color, none)! {
@@ -1014,6 +1036,28 @@ pub fn (mut self Collection) ensure_embedded_fallbacks_for(cp u32, style Style, 
 	}
 	if wants_text {
 		_ = self.materialize_pending_kind(.emoji_text, none)!
+	}
+}
+
+// load_deferred_style materializes any deferred primary style entries whose
+// discovery source did not carry an in-memory charset (such as warm TSV cache
+// entries for bold, italic, or bold_italic), so startup only parses regular.
+pub fn (mut self Collection) load_deferred_style(style Style) {
+	list := self.faces_for(style)
+	for item in list {
+		mut entry := item.get_entry()
+		if entry.fallback {
+			continue
+		}
+		match entry.face {
+			DeferredFace {
+				if isnil(entry.face.fontconfig_pattern) && isnil(entry.face.coretext.ct_font)
+					&& entry.face.codepoints.len == 0 && entry.face.path.len > 0 {
+					_ = self.get_face_from_entry(mut entry) or { continue }
+				}
+			}
+			Face {}
+		}
 	}
 }
 
@@ -1080,7 +1124,7 @@ fn (mut self Collection) get_face_from_entry(mut entry Entry) !&Face {
 
 	// Calculate the scale factor for this entry now that we have a loaded face.
 	if adjustment := entry.scale_factor.adjustment() {
-		factor := self.scale_factor(face.get_metrics(), adjustment)
+		factor := self.scale_factor(face.get_scale_metrics(), adjustment)
 		entry.scale_factor = EntryScaleFactor(EntryScale{
 			scale: factor
 		})
@@ -1374,14 +1418,15 @@ fn (mut self Collection) scale_factor(face_metrics FaceMetrics, adjustment SizeA
 		return 1.0
 	}
 
-	// If we haven't calculated our primary face metrics yet, do so now.
-	if self.primary_face_metrics == none {
-		// If we can't load the primary face, just use 1.0.
+	// If we haven't calculated our primary face metrics yet, measure only
+	// the scale-relevant metrics without running the 95-glyph ASCII loop.
+	mut primary_metrics := FaceMetrics{}
+	if pm := self.primary_face_metrics {
+		primary_metrics = pm
+	} else {
 		mut primary_face := self.get_face(Index{}) or { return 1.0 }
-		self.primary_face_metrics = primary_face.get_metrics()
+		primary_metrics = primary_face.get_scale_metrics()
 	}
-
-	primary_metrics := self.primary_face_metrics or { return 1.0 }
 
 	// We normalize the metrics values which are expressed in px to instead
 	// be in ems, so that it doesn't matter what size the faces actually are.

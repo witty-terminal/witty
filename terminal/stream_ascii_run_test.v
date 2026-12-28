@@ -121,3 +121,48 @@ fn test_print_ascii_word_boundaries() ! {
 			prefix + '\r123456789' + prefix + '中abcdefgh' + prefix + '\nend').bytes())!
 	}
 }
+
+struct ShortSpanRecorder {
+mut:
+	lengths []int
+}
+
+pub fn (mut h ShortSpanRecorder) vt(action ActionKey, _ ActionValue) ! {
+	assert action != .print
+}
+
+pub fn (mut h ShortSpanRecorder) vt_print(_ ActionPrint) ! {
+	assert false, 'printable runs should reach the ASCII byte handler'
+}
+
+pub fn (mut h ShortSpanRecorder) vt_print_ascii_bytes(run []u8) ! {
+	h.lengths << run.len
+}
+
+pub fn (mut h ShortSpanRecorder) deinit() {}
+
+fn test_short_colored_spans_use_byte_handler() ! {
+	mut stream := Stream.init[ShortSpanRecorder](ShortSpanRecorder{})
+	defer { stream.deinit() }
+	stream.next_slice('|\x1b[32m->\x1b[0mcmp\x1b[1mjump'.bytes())!
+	assert stream.handler.lengths == [1, 2, 3, 4]
+}
+
+fn test_clear_sparse_styles_across_default_cell_groups() ! {
+	mut t := Terminal.init(Options{ rows: 2, cols: 24 })!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	for gap in 0 .. 14 {
+		stream.next_slice(('\x1b[H\x1b[32mA\x1b[0m' + ' '.repeat(gap) +
+			'\x1b[31mBB\x1b[0m   \x1b[32mC\x1b[0m').bytes())!
+		page := &t.screens.active.cursor.page_pin.node.data
+		assert page.styles.count() == 2
+		// Clear everything after A, including the second green span.
+		stream.next_slice('\x1b[1;2H\x1b[K'.bytes())!
+		assert page.styles.count() == 1
+		assert page.styles.ref_count(page.styles.live_ids()[0]) == 1
+		stream.next_slice('\x1b[2J'.bytes())!
+		assert page.styles.count() == 0
+	}
+}

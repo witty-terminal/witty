@@ -140,12 +140,14 @@ pub:
 // ============================================================
 
 // Returns true if the style is equal to another style.
+@[inline]
 pub fn (self &CellStyle) eql(other &CellStyle) bool {
 	return self.flags.int() == other.flags.int()
 		&& self.fg_color.eql(other.fg_color) && self.bg_color.eql(other.bg_color)
 		&& self.underline_color.eql(other.underline_color)
 }
 
+@[inline]
 pub fn (self StyleColor) tag() ColorType {
 	return match self {
 		StyleColorNone { .none }
@@ -154,6 +156,7 @@ pub fn (self StyleColor) tag() ColorType {
 	}
 }
 
+@[inline]
 pub fn (self StyleColor) eql(other StyleColor) bool {
 	return match self {
 		StyleColorNone { other is StyleColorNone }
@@ -262,6 +265,7 @@ pub fn (self &CellStyle) underline_color(palette [256]RGB) ?RGB {
 // its two u64 halves, and applies an integer hash. Constructing those halves
 // explicitly preserves the same field layout without relying on V struct
 // padding or inactive tagged-union storage.
+@[inline]
 pub fn (self &CellStyle) hash() u64 {
 	return store_style(*self).hash()
 }
@@ -270,14 +274,15 @@ pub fn (self &CellStyle) hash() u64 {
 // instead of expanding them into sum types and immediately packing them again.
 @[inline]
 fn (self &StoredStyle) hash() u64 {
-	low := u64(self.fg_color.tag) | (u64(self.bg_color.tag) << 8)
-		| (u64(self.underline_color.tag) << 16) | (u64(self.fg_color.payload) << 24)
-		| (u64(self.bg_color.payload & 0xffff) << 48)
-	high := u64(self.bg_color.payload >> 16) | (u64(self.underline_color.payload) << 8)
-		| (u64(self.flags) << 32)
+	low := u64(self.fg_color.tag) | (u64(self.bg_color.tag) << 8) |
+		(u64(self.underline_color.tag) << 16) | (u64(self.fg_color.payload) << 24) |
+		(u64(self.bg_color.payload & 0xffff) << 48)
+	high := u64(self.bg_color.payload >> 16) | (u64(self.underline_color.payload) << 8) |
+		(u64(self.flags) << 32)
 	return internal_hash.int_u64(low ^ high)
 }
 
+@[inline]
 fn (self StyleColor) data() u64 {
 	return match self {
 		StyleColorNone { u64(0) }

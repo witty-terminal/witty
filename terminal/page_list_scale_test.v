@@ -881,3 +881,149 @@ fn test_cold_warm_cache_injected_dirty_allocator_and_partial_decommit() ! {
 	pl.deinit()
 	assert alloc_state.live_bytes == 0
 }
+
+fn test_idle_lz4_scrollback_compression_progressive_budget_and_rss() ! {
+	mut pl := PageList.init(80, 24, uint(64 * 1024 * 1024))!
+	defer { pl.deinit() }
+	pl.set_max_lines(100_000)
+
+	// Feed 100,000 dense lines so cold archiving reaches steady-state hot window (6 hot pages).
+	pl.pause_integrity_checks(true)
+	for line := u64(24); line < 100_000; line++ {
+		_ = pl.grow()!
+		scale_write_dense_line(mut pl, line)
+	}
+	pl.pause_integrity_checks(false)
+	pl.assert_integrity()
+
+	before_stats := pl.idle_stats()
+	assert before_stats.hot_pages >= 4
+	assert before_stats.cold_pages > 150
+	before_mem := pl.memory_bytes()
+
+	// Step 1: budget == 1 compresses at most 1 aged hot scrollback page per tick.
+	step1 := pl.compress_idle_step(1)
+	assert step1 == 1
+	mid_stats := pl.idle_stats()
+	assert mid_stats.hot_pages == before_stats.hot_pages - 1
+	assert mid_stats.cold_pages == before_stats.cold_pages + 1
+
+	// Step 2: drain remaining aged scrollback pages down to only the active viewport pages.
+	t0 := time.ticks()
+	step_rest := pl.compress_idle()
+	idle_ms := time.ticks() - t0
+	_ = idle_ms
+	assert step_rest >= 3
+
+	after_stats := pl.idle_stats()
+	assert after_stats.hot_pages <= 2
+	assert after_stats.warm_cached_slots == 0
+	assert after_stats.hot_bytes < before_stats.hot_bytes / 2
+	after_mem := pl.memory_bytes()
+	assert after_mem < before_mem
+	assert isnil(pl.cold_cache.scratch_ptr)
+	assert isnil(pl.cold_cache.decomp_ptr)
+	assert isnil(pl.cold_cache.lz_hash_ptr)
+	assert pl.cold_cache.warm_buf_count == 0
+
+	// Subsequent no-op idle call compresses 0 pages.
+	noop_compressed := pl.compress_idle_step(4)
+	assert noop_compressed == 0
+
+	// Active rows must remain uncompressed and directly intact.
+	assert scale_read_row_ascii(&pl, pl.total_rows - 1, 10) == 'L000099999'
+	assert scale_read_row_ascii(&pl, pl.total_rows - 24, 10) == 'L000099976'
+	pl.assert_integrity()
+}
+
+fn test_idle_lz4_compression_with_scrollback_thaw_pin_and_reflow() ! {
+	mut pl := PageList.init(80, 24, uint(32 * 1024 * 1024))!
+	defer { pl.deinit() }
+	pl.set_max_lines(20_000)
+
+	// Mark row 0 as blank (preserved across LZ4 roundtrip via WittyPageRow.blank:1),
+	// write recognizable scrollback content on row 5, and grow past multiple pages.
+	mut first := pl.pages.first or { return error('missing first') }
+	first.data.rows[0].header.blank = true
+	scale_write_row_ascii(mut pl, 5, 'IDLE_LZ4_ROW_0005_KEEP')
+	pl.pause_integrity_checks(true)
+	for line := u64(24); line < 4_000; line++ {
+		_ = pl.grow()!
+		scale_write_dense_line(mut pl, line)
+	}
+	pl.pause_integrity_checks(false)
+
+	idle_compressed := pl.compress_idle()
+	assert idle_compressed > 0
+	assert pl.idle_stats().hot_pages <= 2
+
+	// Scroll to row 5 (warms page 0 into cold_cache LRU and sets viewport = .pin).
+	pl.scroll(PageScrollRow{ n: 5 })
+	assert pl.viewport == .pin
+	vp_pin := pl.get_top_left(.viewport)
+	_ = vp_pin.row_and_cell()
+	assert pl.idle_stats().warm_cached_slots >= 1
+
+	// Also warm page 1 in another slot so idle sweep evicts the non-pinned slot ONLY.
+	p_other := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: 600 })) or {
+		return error('missing y=600 pin')
+	}
+	_ = p_other.row_and_cell()
+	assert pl.idle_stats().warm_cached_slots >= 2
+
+	step_compressed := pl.compress_idle_step(4)
+	assert step_compressed >= 1
+	assert pl.idle_stats().warm_cached_slots == 1
+	assert scale_read_row_ascii(&pl, 5, 22) == 'IDLE_LZ4_ROW_0005_KEEP'
+	p_blank := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: 0 })) or {
+		return error('missing row 0')
+	}
+	assert p_blank.row_data().header.blank
+
+	// Unscroll to active and compress again: cached warm slot detaches and returns to cold.
+	pl.scroll(PageScrollActive{})
+	_ = pl.compress_idle()
+	assert pl.idle_stats().warm_cached_slots == 0
+
+	// Resize reflow works cleanly across idle-compressed pages.
+	pl.resize(PageResizeOpts{ cols: u16(30), reflow: true })!
+	pl.resize(PageResizeOpts{ cols: u16(100), reflow: true })!
+	assert scale_read_row_ascii(&pl, 5, 22) == 'IDLE_LZ4_ROW_0005_KEEP'
+	p_after := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: 0 })) or {
+		return error('missing row 0 after reflow')
+	}
+	assert p_after.cells(.all)[0].is_zero()
+	pl.assert_integrity()
+}
+
+fn test_idle_lz4_compression_compact_and_low_budget_without_leaks() ! {
+	vtable := lib_allocator.VTable{
+		alloc:   dirty_test_alloc
+		resize:  dirty_test_resize
+		remap:   dirty_test_remap
+		free_fn: dirty_test_free
+	}
+	mut alloc_state := DirtyAllocState{}
+	dirty_alloc := lib_allocator.Allocator{
+		ctx:    &alloc_state
+		vtable: &vtable
+	}
+	// Low byte budget (4 MiB < 8 * standard_page_size()) with compact_pages: true:
+	// compress_idle() still compresses aged scrollback pages cleanly and leaks 0 bytes.
+	mut pl := PageList.init_alloc_opts(lib_allocator.c_allocator_value(), dirty_alloc,
+		80, 24, uint(4 * 1024 * 1024), true)!
+	for line := u64(24); line < 1_000; line++ {
+		_ = pl.grow()!
+		scale_write_dense_line(mut pl, line)
+	}
+	before_hot := pl.idle_stats().hot_pages
+	assert before_hot > 2
+	compressed := pl.compress_idle()
+	assert compressed >= before_hot - 2
+	assert pl.idle_stats().hot_pages <= 2
+	assert pl.idle_stats().cold_pages >= compressed
+	assert scale_read_row_ascii(&pl, 0, 10) == 'L000000000' || scale_read_row_ascii(&pl, 50, 10) == 'L000000050'
+	pl.assert_integrity()
+	pl.deinit()
+	assert alloc_state.live_bytes == 0
+}

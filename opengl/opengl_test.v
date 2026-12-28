@@ -116,3 +116,17 @@ fn compile_buffer_binding_generics(binding BufferBinding, data []u32) ! {
 	binding.attribute[[4]f32](0, 4, 1)!
 	pixel_store(u32(C.GL_UNPACK_ALIGNMENT), u32(4))!
 }
+
+fn test_get_string_and_info_logged_are_safe_when_unloaded() {
+	unload()
+	assert get_string(gl_vendor) == ''
+	assert get_string(gl_renderer) == ''
+	assert get_string(gl_version) == ''
+	first := mark_info_logged()
+	second := mark_info_logged()
+	if first {
+		assert !second
+	} else {
+		assert !second
+	}
+}

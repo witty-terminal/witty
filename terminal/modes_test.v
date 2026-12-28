@@ -231,3 +231,14 @@ fn test_win32_input_mode_9001_and_packed_capacity() {
 	state.reset()
 	assert !state.get(.win32_input_mode)
 }
+
+fn test_mode_mask_o1_parity_with_mode_entries() {
+	mut seen := u64(0)
+	for i, entry in mode_entries {
+		expected := u64(1) << i
+		assert mode_mask(entry.mode) == expected
+		assert (seen & expected) == 0
+		seen |= expected
+	}
+	assert seen == (u64(1) << mode_entries.len) - 1
+}

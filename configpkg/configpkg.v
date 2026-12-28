@@ -3757,33 +3757,33 @@ const config_template = $embed_file('config-template').to_string()
 // Config represents the full ghostty configuration.
 pub struct Config {
 pub mut:
-	font_size                      f32 = default_font_size
-	abnormal_command_exit_runtime  u32 = 250
+	font_size                      f32             = default_font_size
+	abnormal_command_exit_runtime  u32             = 250
 	clipboard_read                 ClipboardAccess = .ask
 	clipboard_write                ClipboardAccess = .allow
-	clipboard_trim_trailing_spaces bool = true
-	clipboard_paste_protection     bool = true
-	clipboard_paste_bracketed_safe bool = true
+	clipboard_trim_trailing_spaces bool            = true
+	clipboard_paste_protection     bool            = true
+	clipboard_paste_bracketed_safe bool            = true
 	clipboard_codepoint_map        RepeatableClipboardCodepointMap
-	copy_on_select                 CopyOnSelect = .true_
+	copy_on_select                 CopyOnSelect        = .true_
 	confirm_close_surface          ConfirmCloseSurface = .true_
-	cursor_click_to_move           bool = true
-	desktop_notifications          bool = true
+	cursor_click_to_move           bool                = true
+	desktop_notifications          bool                = true
 	bell_features                  BellFeatures
 	bell_audio_path                ?Path
 	bell_audio_volume              f64 = 0.5
 	app_notifications              AppNotifications
 	mouse_hide_while_typing        bool
-	mouse_reporting                bool = true
+	mouse_reporting                bool              = true
 	mouse_shift_capture            MouseShiftCapture = .false_
 	selection_clear_on_copy        bool
 	selection_clear_on_typing      bool = true
 	selection_word_chars           SelectionWordChars
 	vt_kam_allowed                 bool
 	wait_after_command             bool
-	window_padding_x               WindowPadding = WindowPadding{2, 2}
-	window_padding_y               WindowPadding = WindowPadding{2, 2}
-	window_padding_balance         WindowPaddingBalance
+	window_padding_x               WindowPadding        = WindowPadding{12, 12}
+	window_padding_y               WindowPadding        = WindowPadding{10, 10}
+	window_padding_balance         WindowPaddingBalance = .true_
 	window_height                  u32
 	window_width                   u32
 	title                          ?string
@@ -3793,7 +3793,7 @@ pub mut:
 	working_directory              ?string
 	env                            RepeatableStringMap
 	input                          RepeatableReadableIO
-	term                           string = 'xterm-witty'
+	term                           string           = 'xterm-witty'
 	shell_integration              ShellIntegration = .detect
 	shell_integration_features     ShellIntegrationFeatures
 	link_previews                  LinkPreviews = .true_
@@ -3802,27 +3802,33 @@ pub mut:
 	font_thicken               bool
 	font_thicken_strength      u8 = 255
 	font_shaping_break         FontShapingBreak
-	cursor_color               ?TerminalColor
+	cursor_color               ?TerminalColor = TerminalColorColor{
+		color: ColorRGB{ r: 0x9d, g: 0x7d, b: 0xff }
+	}
 	cursor_opacity             f64 = 1.0
 	cursor_text                ?TerminalColor
 	background_opacity         f64 = 1.0
 	background_opacity_cells   bool
-	minimum_contrast           f64 = 1.0
+	minimum_contrast           f64                = 1.0
 	window_padding_color       WindowPaddingColor = .background
-	window_vsync               bool = true
-	window_colorspace          WindowColorspace = .srgb
-	alpha_blending             AlphaBlending = .native
-	background_blur            BackgroundBlur = BackgroundBlurFalse{}
+	window_vsync               bool               = true
+	window_colorspace          WindowColorspace   = .srgb
+	alpha_blending             AlphaBlending      = .native
+	background_blur            BackgroundBlur     = BackgroundBlurFalse{}
 	custom_shader              RepeatablePath
 	background_image           ?Path
-	background_image_opacity   f32 = 1.0
+	background_image_opacity   f32                     = 1.0
 	background_image_position  BackgroundImagePosition = .center
-	background_image_fit       BackgroundImageFit = .contain
+	background_image_fit       BackgroundImageFit      = .contain
 	background_image_repeat    bool
 	faint_opacity              f64 = 0.5
 	bold_color                 ?BoldColor
-	selection_background       ?TerminalColor
-	selection_foreground       ?TerminalColor
+	selection_background       ?TerminalColor = TerminalColorColor{
+		color: ColorRGB{ r: 0x2d, g: 0x35, b: 0x52 }
+	}
+	selection_foreground       ?TerminalColor = TerminalColorColor{
+		color: ColorRGB{ r: 0xf4, g: 0xf6, b: 0xfc }
+	}
 	search_background          TerminalColor = TerminalColorColor{ color: ColorRGB{ r: 0xff, g: 0xe0, b: 0x82 } }
 	search_foreground          TerminalColor = TerminalColorColor{ color: ColorRGB{ r: 0, g: 0, b: 0 } }
 	search_selected_background TerminalColor = TerminalColorColor{ color: ColorRGB{ r: 0xf2, g: 0xa5, b: 0x7e } }
@@ -3937,9 +3943,9 @@ pub mut:
 	window_show_tab_bar WindowShowTabBar = .auto
 	// Controls when, where, and for how long the terminal grid size is shown
 	// during a surface resize.
-	resize_overlay          ResizeOverlay = .after_first
+	resize_overlay          ResizeOverlay         = .after_first
 	resize_overlay_position ResizeOverlayPosition = .center
-	resize_overlay_duration Duration = Duration{ duration: 750 * 1_000_000 }
+	resize_overlay_duration Duration              = Duration{ duration: 750 * 1_000_000 }
 	// Whether the mouse follows focus.
 	focus_follows_mouse bool
 	// Whether a new terminal inherits the working directory of the previous one.
@@ -3961,11 +3967,11 @@ pub mut:
 	quick_terminal_size     QuickTerminalSize
 	// Platform-specific quick-terminal presentation behavior.
 	quick_terminal_screen             QuickTerminalScreen = .main
-	quick_terminal_animation_duration f64 = 0.2
+	quick_terminal_animation_duration f64                 = 0.2
 	// Automatically hide a quick terminal when it loses focus. Witty defaults
 	// this on for macOS and off for Linux/BSD.
-	quick_terminal_autohide               bool = default_quick_terminal_autohide
-	quick_terminal_space_behavior         QuickTerminalSpaceBehavior = .move
+	quick_terminal_autohide               bool                               = default_quick_terminal_autohide
+	quick_terminal_space_behavior         QuickTerminalSpaceBehavior         = .move
 	quick_terminal_keyboard_interactivity QuickTerminalKeyboardInteractivity = .on_demand
 	// How long recently closed terminal operations remain undoable (macOS only).
 	undo_timeout Duration = Duration{ duration: 5_000_000_000 }
@@ -3990,23 +3996,23 @@ pub mut:
 	// The multiplier applied to the scroll distance with the mouse wheel.
 	mouse_scroll_multiplier MouseScrollMultiplier
 	// Theme color fields used by list-themes preview
-	foreground  ColorRGB = ColorRGB{ r: 0xff, g: 0xff, b: 0xff }
-	background  ColorRGB = ColorRGB{ r: 0x28, g: 0x2C, b: 0x34 }
-	palette     Palette = Palette.default_palette()
+	foreground  ColorRGB = ColorRGB{ r: 0xea, g: 0xee, b: 0xf7 }
+	background  ColorRGB = ColorRGB{ r: 0x11, g: 0x13, b: 0x1a }
+	palette     Palette  = Palette.default_palette()
 	diagnostics []Diagnostic
 	// macOS window, keyboard, security, icon, and automation behavior.
-	macos_non_native_fullscreen NonNativeFullscreen = .false_
-	macos_window_buttons        MacWindowButtons = .visible
-	macos_titlebar_style        MacTitlebarStyle = .transparent
+	macos_non_native_fullscreen NonNativeFullscreen  = .false_
+	macos_window_buttons        MacWindowButtons     = .visible
+	macos_titlebar_style        MacTitlebarStyle     = .transparent
 	macos_titlebar_proxy_icon   MacTitlebarProxyIcon = .visible
 	// Controls the windowing behavior when dropping a file onto the macOS dock
 	// icon. Defaults to `new-tab`.
 	macos_dock_drop_behavior      MacOSDockDropBehavior = .new_tab
 	macos_option_as_alt           ?inputpkg.OptionAsAlt
-	macos_window_shadow           bool = true
-	macos_hidden                  MacHidden = .never
-	macos_auto_secure_input       bool = true
-	macos_secure_input_indication bool = true
+	macos_window_shadow           bool       = true
+	macos_hidden                  MacHidden  = .never
+	macos_auto_secure_input       bool       = true
+	macos_secure_input_indication bool       = true
 	macos_icon                    MacAppIcon = .official
 	macos_custom_icon             ?string
 	macos_icon_frame              MacAppIconFrame = .aluminum
@@ -4136,7 +4142,7 @@ pub fn (mut c ColorList) parse_cli(input ?string) ! {
 
 pub fn (c ColorList) clone() ColorList {
 	return ColorList{
-		colors: c.colors.clone()
+		colors:   c.colors.clone()
 		colors_c: c.colors_c.clone()
 	}
 }
@@ -4149,7 +4155,7 @@ pub fn (c ColorList) cval() CConfigColorList {
 		} else {
 			unsafe { &CConfigColor(c.colors_c.data) }
 		}
-		len: uint(c.colors_c.len)
+		len:    uint(c.colors_c.len)
 	}
 }
 
@@ -4257,7 +4263,7 @@ pub fn (k Keybinds) clone() Keybinds {
 		tables[name] = s.clone()
 	}
 	return Keybinds{
-		set: k.set.clone()
+		set:    k.set.clone()
 		tables: tables
 	}
 }
@@ -4390,11 +4396,11 @@ pub fn (mut k Keybinds) init() {
 
 	// keybinds for opening and reloading config
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`,`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`,`) }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods.init(true, false, false, false, false, false, inputpkg.SideInfo{}))
 	}, inputpkg.ActionReloadConfig{})
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`,`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`,`) }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods{})
 	}, inputpkg.ActionOpenConfig{})
 
@@ -4409,43 +4415,43 @@ pub fn (mut k Keybinds) init() {
 	// On macOS we default to super for copy/paste.
 	copy_mods := inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 	k.set.put_flags(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`c`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`c`) }
 		mods: copy_mods
 	}, inputpkg.ActionCopyToClipboard{ value: .mixed }, inputpkg.Flags.init(true, false, false, true))
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`v`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`v`) }
 		mods: copy_mods
 	}, inputpkg.ActionPasteFromClipboard{})
 
 	// Font size
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`=`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`=`) }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods{})
 	}, inputpkg.ActionIncreaseFontSize{ value: 1 })
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`+`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`+`) }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods{})
 	}, inputpkg.ActionIncreaseFontSize{ value: 1 })
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`-`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`-`) }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods{})
 	}, inputpkg.ActionDecreaseFontSize{ value: 1 })
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`0`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`0`) }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods{})
 	}, inputpkg.ActionResetFontSize{})
 
 	// Write the visible screen to a temporary file.
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`j`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`j`) }
 		mods: inputpkg.Mods.init(true, true, false, true, false, false, inputpkg.SideInfo{})
 	}, inputpkg.ActionWriteScreenFile{ value: inputpkg.WriteScreen{ action: .copy, emit: .plain } })
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`j`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`j`) }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods.init(true, false, false, false, false, false, inputpkg.SideInfo{}))
 	}, inputpkg.ActionWriteScreenFile{ value: inputpkg.WriteScreen{ action: .paste, emit: .plain } })
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`j`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`j`) }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods.init(true, false, true, false, false, false, inputpkg.SideInfo{}))
 	}, inputpkg.ActionWriteScreenFile{ value: inputpkg.WriteScreen{ action: .open, emit: .plain } })
 
@@ -4456,45 +4462,45 @@ pub fn (mut k Keybinds) init() {
 		.home, .end_]
 	for i, key in selection_keys {
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: key }
+			key:  inputpkg.TriggerKeyPhysical{ key: key }
 			mods: inputpkg.Mods.init(true, false, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionAdjustSelection{ value: selection_actions[i] }, inputpkg.Flags.init(true, false, false, true))
 	}
 
 	// Tabs common to all platforms.
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyPhysical{ key: .tab }
+		key:  inputpkg.TriggerKeyPhysical{ key: .tab }
 		mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 	}, inputpkg.ActionPreviousTab{})
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyPhysical{ key: .tab }
+		key:  inputpkg.TriggerKeyPhysical{ key: .tab }
 		mods: inputpkg.Mods.init(false, true, false, false, false, false, inputpkg.SideInfo{})
 	}, inputpkg.ActionNextTab{})
 
 	$if !macos {
 		// Non-Darwin windowing.
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`n`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`n`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionNewWindow{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionCloseSurface{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`q`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`q`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionQuit{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .f4 }
+			key:  inputpkg.TriggerKeyPhysical{ key: .f4 }
 			mods: inputpkg.Mods.init(false, false, true, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionCloseWindow{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`t`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`t`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionNewTab{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionCloseTab{ value: .this })
 		for item in [
@@ -4507,26 +4513,26 @@ pub fn (mut k Keybinds) init() {
 				inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 			}
 			k.set.put_flags(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyPhysical{ key: item[0] }
+				key:  inputpkg.TriggerKeyPhysical{ key: item[0] }
 				mods: mods
 			}, inputpkg.ActionPreviousTab{}, inputpkg.Flags.init(true, false, false, true))
 			k.set.put_flags(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyPhysical{ key: item[1] }
+				key:  inputpkg.TriggerKeyPhysical{ key: item[1] }
 				mods: mods
 			}, inputpkg.ActionNextTab{}, inputpkg.Flags.init(true, false, false, true))
 		}
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`o`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`o`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionNewSplit{ value: .right })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`e`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`e`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionNewSplit{ value: .down })
 		for direction, rune_ in [inputpkg.SplitFocusDirection.previous, .next] {
 			key := if direction == 0 { `[` } else { `]` }
 			k.set.put_flags(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyUnicode{ codepoint: u32(key) }
+				key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(key) }
 				mods: inputpkg.Mods.init(false, true, false, true, false, false, inputpkg.SideInfo{})
 			}, inputpkg.ActionGotoSplit{ value: rune_ }, inputpkg.Flags.init(true, false, false, true))
 		}
@@ -4534,14 +4540,14 @@ pub fn (mut k Keybinds) init() {
 		focus_dirs := [inputpkg.SplitFocusDirection.up, .down, .left, .right]
 		for i, key in focus_keys {
 			k.set.put_flags(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyPhysical{ key: key }
+				key:  inputpkg.TriggerKeyPhysical{ key: key }
 				mods: inputpkg.Mods.init(false, true, true, false, false, false, inputpkg.SideInfo{})
 			}, inputpkg.ActionGotoSplit{ value: focus_dirs[i] }, inputpkg.Flags.init(true, false, false, true))
 		}
 		resize_dirs := [inputpkg.SplitResizeDirection.up, .down, .left, .right]
 		for i, key in focus_keys {
 			k.set.put_flags(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyPhysical{ key: key }
+				key:  inputpkg.TriggerKeyPhysical{ key: key }
 				mods: inputpkg.Mods.init(true, true, false, true, false, false, inputpkg.SideInfo{})
 			}, inputpkg.ActionResizeSplit{ value: inputpkg.SplitResizeParameter{ direction: resize_dirs[i], amount: 10 } }, inputpkg.Flags.init(true, false, false, true))
 		}
@@ -4551,35 +4557,35 @@ pub fn (mut k Keybinds) init() {
 			inputpkg.ActionScrollPageDown{}]
 		for i, key in viewport_keys {
 			k.set.put(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyPhysical{ key: key }
+				key:  inputpkg.TriggerKeyPhysical{ key: key }
 				mods: inputpkg.Mods.init(true, false, false, false, false, false, inputpkg.SideInfo{})
 			}, viewport_actions[i])
 		}
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .page_up }
+			key:  inputpkg.TriggerKeyPhysical{ key: .page_up }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionJumpToPrompt{ value: -1 })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .page_down }
+			key:  inputpkg.TriggerKeyPhysical{ key: .page_down }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionJumpToPrompt{ value: 1 })
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`f`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`f`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionStartSearch{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put_flags(inputpkg.Trigger{
 			key: inputpkg.TriggerKeyPhysical{ key: .escape }
 		}, inputpkg.ActionEndSearch{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`i`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`i`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionInspector{ value: .toggle })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`a`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`a`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionSelectAll{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .insert }
+			key:  inputpkg.TriggerKeyPhysical{ key: .insert }
 			mods: inputpkg.Mods.init(true, false, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionPasteFromSelection{})
 	}
@@ -4593,57 +4599,57 @@ pub fn (mut k Keybinds) init() {
 		performable := $if macos { false } $else { true }
 		flags := inputpkg.Flags.init(true, false, false, performable)
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: key }
+			key:  inputpkg.TriggerKeyPhysical{ key: key }
 			mods: index_mods
 		}, inputpkg.ActionGotoTab{ value: uint(u64(i + 1)) }, flags)
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`1`) + u32(i) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`1`) + u32(i) }
 			mods: index_mods
 		}, inputpkg.ActionGotoTab{ value: uint(u64(i + 1)) }, flags)
 	}
 	last_tab_performable := $if macos { false } $else { true }
 	k.set.put_flags(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`9`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`9`) }
 		mods: index_mods
 	}, inputpkg.ActionLastTab{}, inputpkg.Flags.init(true, false, false, last_tab_performable))
 
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyPhysical{ key: .enter }
+		key:  inputpkg.TriggerKeyPhysical{ key: .enter }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods{})
 	}, inputpkg.ActionToggleFullscreen{})
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyPhysical{ key: .enter }
+		key:  inputpkg.TriggerKeyPhysical{ key: .enter }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods.init(true, false, false, false, false, false, inputpkg.SideInfo{}))
 	}, inputpkg.ActionToggleSplitZoom{})
 	k.set.put(inputpkg.Trigger{
-		key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`p`) }
+		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`p`) }
 		mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods.init(true, false, false, false, false, false, inputpkg.SideInfo{}))
 	}, inputpkg.ActionToggleCommandPalette{})
 
 	$if macos {
 		// Darwin application and editing bindings.
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`q`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`q`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionQuit{})
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`k`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`k`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionClearScreen{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`a`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`a`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionSelectAll{})
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`t`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`t`) }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionUndo{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`z`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`z`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionUndo{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`z`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`z`) }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionRedo{}, inputpkg.Flags.init(true, false, false, true))
 
@@ -4653,66 +4659,66 @@ pub fn (mut k Keybinds) init() {
 			inputpkg.ActionScrollPageDown{}]
 		for i, key in viewport_keys {
 			k.set.put(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyPhysical{ key: key }
+				key:  inputpkg.TriggerKeyPhysical{ key: key }
 				mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 			}, viewport_actions[i])
 		}
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`j`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`j`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionScrollToSelection{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .arrow_up }
+			key:  inputpkg.TriggerKeyPhysical{ key: .arrow_up }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionJumpToPrompt{ value: -1 })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .arrow_down }
+			key:  inputpkg.TriggerKeyPhysical{ key: .arrow_down }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionJumpToPrompt{ value: 1 })
 
 		window_keys := [u32(`n`), u32(`w`), u32(`t`)]
-		window_actions := [inputpkg.Action(inputpkg.ActionNewWindow{}),
-			inputpkg.ActionCloseSurface{}, inputpkg.ActionNewTab{}]
+		window_actions := [inputpkg.Action(inputpkg.ActionNewWindow{}), inputpkg.ActionCloseSurface{},
+			inputpkg.ActionNewTab{}]
 		for i, key in window_keys {
 			k.set.put(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyUnicode{ codepoint: key }
+				key:  inputpkg.TriggerKeyUnicode{ codepoint: key }
 				mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 			}, window_actions[i])
 		}
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
 			mods: inputpkg.Mods.init(false, false, true, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionCloseTab{ value: .this })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionCloseWindow{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`w`) }
 			mods: inputpkg.Mods.init(true, false, true, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionCloseAllWindows{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`[`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`[`) }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionPreviousTab{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`]`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`]`) }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionNextTab{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`d`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`d`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionNewSplit{ value: .right })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`d`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`d`) }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionNewSplit{ value: .down })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`[`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`[`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionGotoSplit{ value: .previous })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`]`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`]`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionGotoSplit{ value: .next })
 		arrow_keys := [inputpkg.Key.arrow_up, .arrow_down, .arrow_left, .arrow_right]
@@ -4720,82 +4726,82 @@ pub fn (mut k Keybinds) init() {
 		resize_dirs := [inputpkg.SplitResizeDirection.up, .down, .left, .right]
 		for i, key in arrow_keys {
 			k.set.put(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyPhysical{ key: key }
+				key:  inputpkg.TriggerKeyPhysical{ key: key }
 				mods: inputpkg.Mods.init(false, false, true, true, false, false, inputpkg.SideInfo{})
 			}, inputpkg.ActionGotoSplit{ value: focus_dirs[i] })
 			k.set.put(inputpkg.Trigger{
-				key: inputpkg.TriggerKeyPhysical{ key: key }
+				key:  inputpkg.TriggerKeyPhysical{ key: key }
 				mods: inputpkg.Mods.init(false, true, false, true, false, false, inputpkg.SideInfo{})
 			}, inputpkg.ActionResizeSplit{ value: inputpkg.SplitResizeParameter{ direction: resize_dirs[i], amount: 10 } })
 		}
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`=`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`=`) }
 			mods: inputpkg.Mods.init(false, true, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionEqualizeSplits{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .arrow_up }
+			key:  inputpkg.TriggerKeyPhysical{ key: .arrow_up }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionJumpToPrompt{ value: -1 })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .arrow_down }
+			key:  inputpkg.TriggerKeyPhysical{ key: .arrow_down }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionJumpToPrompt{ value: 1 })
 
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`f`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`f`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionStartSearch{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`e`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`e`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionSearchSelection{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`f`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`f`) }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionEndSearch{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put_flags(inputpkg.Trigger{
 			key: inputpkg.TriggerKeyPhysical{ key: .escape }
 		}, inputpkg.ActionEndSearch{}, inputpkg.Flags.init(true, false, false, true))
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`g`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`g`) }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionNavigateSearch{ value: .next }, inputpkg.Flags.init(true, false, false, true))
 		k.set.put_flags(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`g`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`g`) }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionNavigateSearch{ value: .previous }, inputpkg.Flags.init(true, false, false, true))
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`i`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`i`) }
 			mods: inputpkg.Mods.init(false, false, true, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionInspector{ value: .toggle })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`f`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`f`) }
 			mods: inputpkg.Mods.init(false, true, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionToggleFullscreen{})
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyUnicode{ codepoint: u32(`v`) }
+			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`v`) }
 			mods: inputpkg.Mods.init(true, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionPasteFromSelection{})
 
 		// Natural text editing keys use legacy sequences on macOS.
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .arrow_right }
+			key:  inputpkg.TriggerKeyPhysical{ key: .arrow_right }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionText{ value: '\x05' })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .arrow_left }
+			key:  inputpkg.TriggerKeyPhysical{ key: .arrow_left }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionText{ value: '\x01' })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .backspace }
+			key:  inputpkg.TriggerKeyPhysical{ key: .backspace }
 			mods: inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionText{ value: '\x15' })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .arrow_left }
+			key:  inputpkg.TriggerKeyPhysical{ key: .arrow_left }
 			mods: inputpkg.Mods.init(false, false, true, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionEsc{ value: 'b' })
 		k.set.put(inputpkg.Trigger{
-			key: inputpkg.TriggerKeyPhysical{ key: .arrow_right }
+			key:  inputpkg.TriggerKeyPhysical{ key: .arrow_right }
 			mods: inputpkg.Mods.init(false, false, true, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionEsc{ value: 'f' })
 	}
@@ -4970,7 +4976,9 @@ pub:
 
 // TerminalColor is Config.TerminalColor. Only the explicit-color arm carries
 // an RGB value; the two cell-relative arms are payload-free.
-pub type TerminalColor = TerminalColorCellBackground | TerminalColorCellForeground | TerminalColorColor
+pub type TerminalColor = TerminalColorCellBackground
+	| TerminalColorCellForeground
+	| TerminalColorColor
 
 pub fn TerminalColor.parse_cli(input_ ?string) !TerminalColor {
 	input := input_ or { return perr(ParseError.value_required) }
@@ -5046,7 +5054,11 @@ pub:
 pub struct BackgroundBlurTrue {}
 
 // BackgroundBlur is Config.BackgroundBlur. Only the radius arm carries data.
-pub type BackgroundBlur = BackgroundBlurFalse | BackgroundBlurMacosGlassClear | BackgroundBlurMacosGlassRegular | BackgroundBlurRadius | BackgroundBlurTrue
+pub type BackgroundBlur = BackgroundBlurFalse
+	| BackgroundBlurMacosGlassClear
+	| BackgroundBlurMacosGlassRegular
+	| BackgroundBlurRadius
+	| BackgroundBlurTrue
 
 // parse_cli translates BackgroundBlur.parseCLI. The receiver is only changed
 // after a value has parsed successfully, as with the tagged union assignment in
@@ -5472,8 +5484,8 @@ pub fn (mut r RepeatableCommand) parse_cli(input ?string) ! {
 	}
 	action := inputpkg.Action.parse(action_text) or { return error('invalid value') }
 	command := inputpkg.Command{
-		action: action
-		title: title
+		action:      action
+		title:       title
 		description: description
 	}
 	r.items << command
@@ -5482,7 +5494,7 @@ pub fn (mut r RepeatableCommand) parse_cli(input ?string) ! {
 
 pub fn (r RepeatableCommand) clone() RepeatableCommand {
 	return RepeatableCommand{
-		items: clone_commands(r.items)
+		items:   clone_commands(r.items)
 		items_c: r.items_c.clone()
 	}
 }
@@ -5507,7 +5519,7 @@ pub fn (r RepeatableCommand) cval() CConfigCommandList {
 		} else {
 			unsafe { &inputpkg.CCommand(r.items_c.data) }
 		}
-		len: uint(r.items_c.len)
+		len:      uint(r.items_c.len)
 	}
 }
 
@@ -5816,7 +5828,7 @@ pub fn (mut r RepeatableFontVariation) parse_cli(input ?string) ! {
 	}
 	parsed := zig_fmt.parse_f64(axis_value) or { return perr(ParseError.invalid_value) }
 	r.list << font.Variation{
-		id: font.VariationId.init(id)
+		id:    font.VariationId.init(id)
 		value: parsed
 	}
 }
@@ -5861,9 +5873,9 @@ pub fn (mut m RepeatableCodepointMap) parse_cli(input ?string) ! {
 		}
 		range_ := next.range
 		m.map.add(font.CodepointMapEntry{
-			range: range_
+			range:      range_
 			descriptor: font.Descriptor{
-				family: family
+				family:    family
 				monospace: false
 			}
 		})
@@ -5944,7 +5956,7 @@ pub fn (m ClipboardCodepointMap) clone() ClipboardCodepointMap {
 		}
 		list << terminal.CodepointMap{
 			range_start: entry.range_start
-			range_end: entry.range_end
+			range_end:   entry.range_end
 			replacement: replacement
 		}
 	}
@@ -6001,7 +6013,7 @@ pub fn (mut m RepeatableClipboardCodepointMap) parse_cli(value ?string) ! {
 		range_ := next.range
 		m.map.add(terminal.CodepointMap{
 			range_start: range_[0]
-			range_end: range_[1]
+			range_end:   range_[1]
 			replacement: replacement
 		})
 	}
@@ -6204,12 +6216,12 @@ pub fn (c Command) arg_iterator() ArgIterator {
 		ShellCmd {
 			return ShellArgIterator{
 				shell_str: c.shell
-				pos: 0
+				pos:       0
 			}
 		}
 		DirectCmd {
 			return DirectArgIterator{
-				args: c.direct
+				args:  c.direct
 				index: 0
 			}
 		}
@@ -6389,7 +6401,7 @@ pub fn (mut m RepeatableStringMap) parse_cli(input ?string) ! {
 			m.entries.delete(i)
 		} else {
 			m.entries[i] = StringMapEntry{
-				key: key
+				key:   key
 				value: val
 			}
 		}
@@ -6397,7 +6409,7 @@ pub fn (mut m RepeatableStringMap) parse_cli(input ?string) ! {
 	}
 	if val.len > 0 {
 		m.entries << StringMapEntry{
-			key: key
+			key:   key
 			value: val
 		}
 	}
@@ -6446,7 +6458,7 @@ pub fn (m RepeatableStringMap) format_entry() []string {
 pub fn (m RepeatableStringMap) iterator() RepeatableStringMapIterator {
 	return RepeatableStringMapIterator{
 		entries: m.entries
-		idx: 0
+		idx:     0
 	}
 }
 
@@ -7089,10 +7101,34 @@ pub mut:
 	value [256]ColorRGB
 }
 
+// default_ansi_palette is Witty's default 16-color ANSI palette, paired with
+// deep slate-obsidian background (#11131a) and off-white foreground (#eaeef7).
+pub const default_ansi_palette = [
+	ColorRGB{ r: 0x1b, g: 0x1f, b: 0x2c }, // 0: black
+	ColorRGB{ r: 0xf0, g: 0x71, b: 0x78 }, // 1: red
+	ColorRGB{ r: 0x7f, g: 0xd8, b: 0x8f }, // 2: green
+	ColorRGB{ r: 0xe5, g: 0xc0, b: 0x7b }, // 3: yellow
+	ColorRGB{ r: 0x7a, g: 0xa2, b: 0xf7 }, // 4: blue
+	ColorRGB{ r: 0xb7, g: 0x94, b: 0xf4 }, // 5: magenta
+	ColorRGB{ r: 0x5c, g: 0xcf, b: 0xe6 }, // 6: cyan
+	ColorRGB{ r: 0xc8, g: 0xd0, b: 0xe0 }, // 7: white
+	ColorRGB{ r: 0x77, g: 0x81, b: 0xa1 }, // 8: bright black
+	ColorRGB{ r: 0xff, g: 0x8b, b: 0x92 }, // 9: bright red
+	ColorRGB{ r: 0x9b, g: 0xe6, b: 0xa8 }, // 10: bright green
+	ColorRGB{ r: 0xff, g: 0xd4, b: 0x8a }, // 11: bright yellow
+	ColorRGB{ r: 0x98, g: 0xb8, b: 0xff }, // 12: bright blue
+	ColorRGB{ r: 0xcb, g: 0xb0, b: 0xff }, // 13: bright magenta
+	ColorRGB{ r: 0x7e, g: 0xe3, b: 0xf5 }, // 14: bright cyan
+	ColorRGB{ r: 0xf4, g: 0xf6, b: 0xfc }, // 15: bright white
+]!
+
 // default_palette returns Witty's canonical 256-color palette.
 pub fn Palette.default_palette() Palette {
 	mut p := Palette{}
-	for i in 0 .. 256 {
+	for i in 0 .. 16 {
+		p.value[i] = default_ansi_palette[i]
+	}
+	for i in 16 .. 256 {
 		color := terminal.default_palette[i]
 		p.value[i] = ColorRGB{color.r, color.g, color.b}
 	}
@@ -7187,7 +7223,7 @@ mut:
 
 fn ReplayIterator.new(steps []ReplayStep, mut config Config) ReplayIterator {
 	return ReplayIterator{
-		steps: steps
+		steps:  steps
 		config: unsafe { &config }
 	}
 }
@@ -7400,8 +7436,8 @@ fn (mut c Config) load_iter_internal[T](mut iter T, overwrite_font_families bool
 		if !arg.starts_with('--') {
 			c.diagnostics << Diagnostic{
 				location: location
-				key: arg
-				message: 'invalid field'
+				key:      arg
+				message:  'invalid field'
 			}
 			continue
 		}
@@ -7455,7 +7491,7 @@ fn (mut c Config) apply_command_tail(command_args []string, location diagnostics
 	if command_args.len == 0 {
 		c.diagnostics << Diagnostic{
 			location: location
-			message: 'missing command after -e'
+			message:  'missing command after -e'
 		}
 		return
 	}
@@ -7487,17 +7523,15 @@ fn is_font_family_key(key string) bool {
 }
 
 fn is_boolean_config_key(key string) bool {
-	return key in ['font-thicken', 'background-opacity-cells', 'background-image-repeat',
-		'window-vsync', 'clipboard-trim-trailing-spaces', 'clipboard-paste-protection',
-		'clipboard-paste-bracketed-safe', 'cursor-click-to-move', 'desktop-notifications',
-		'mouse-hide-while-typing', 'mouse-reporting', 'selection-clear-on-copy',
-		'selection-clear-on-typing', 'vt-kam-allowed', 'wait-after-command', 'window-padding-balance',
-		'title-report', 'link-url', 'maximize', 'fullscreen', 'focus-follows-mouse',
-		'window-inherit-working-directory', 'tab-inherit-working-directory',
+	return key in ['font-thicken', 'background-opacity-cells', 'background-image-repeat', 'window-vsync',
+		'clipboard-trim-trailing-spaces', 'clipboard-paste-protection', 'clipboard-paste-bracketed-safe',
+		'cursor-click-to-move', 'desktop-notifications', 'mouse-hide-while-typing', 'mouse-reporting',
+		'selection-clear-on-copy', 'selection-clear-on-typing', 'vt-kam-allowed', 'wait-after-command',
+		'window-padding-balance', 'title-report', 'link-url', 'maximize', 'fullscreen',
+		'focus-follows-mouse', 'window-inherit-working-directory', 'tab-inherit-working-directory',
 		'split-inherit-working-directory', 'window-inherit-font-size', 'window-step-resize',
 		'initial-window', 'quick-terminal-autohide', 'quit-after-last-window-closed',
-		'config-default-files', 'linux-cgroup-hard-fail',
-		'macos-window-shadow',
+		'config-default-files', 'linux-cgroup-hard-fail', 'macos-window-shadow',
 		'macos-auto-secure-input', 'macos-secure-input-indication', 'cursor-style-blink']
 }
 
@@ -7685,8 +7719,8 @@ fn (mut c Config) contextualize_diagnostics(start int, key string, value string,
 		}
 		c.diagnostics[i] = Diagnostic{
 			location: location.clone()
-			key: key
-			message: message
+			key:      key
+			message:  message
 		}
 	}
 }
@@ -8069,7 +8103,11 @@ fn (mut c Config) apply_kv(key string, value string) {
 				return
 			}
 		}
-		'adjust-cell-width', 'adjust-cell-height', 'adjust-font-baseline', 'adjust-underline-position', 'adjust-underline-thickness', 'adjust-strikethrough-position', 'adjust-strikethrough-thickness', 'adjust-overline-position', 'adjust-overline-thickness', 'adjust-cursor-thickness', 'adjust-cursor-height', 'adjust-box-thickness', 'adjust-icon-height' {
+		'adjust-cell-width', 'adjust-cell-height', 'adjust-font-baseline',
+		'adjust-underline-position', 'adjust-underline-thickness', 'adjust-strikethrough-position',
+		'adjust-strikethrough-thickness', 'adjust-overline-position', 'adjust-overline-thickness',
+		'adjust-cursor-thickness', 'adjust-cursor-height', 'adjust-box-thickness',
+		'adjust-icon-height' {
 			mut parsed := ?font.MetricsModifier(none)
 			if value.len > 0 {
 				parsed = metric_modifier_parse_cli(value) or {
@@ -8321,7 +8359,16 @@ fn (mut c Config) apply_kv(key string, value string) {
 				return
 			}
 		}
-		'font-thicken', 'background-opacity-cells', 'background-image-repeat', 'window-vsync', 'clipboard-trim-trailing-spaces', 'clipboard-paste-protection', 'clipboard-paste-bracketed-safe', 'cursor-click-to-move', 'desktop-notifications', 'mouse-hide-while-typing', 'mouse-reporting', 'selection-clear-on-copy', 'selection-clear-on-typing', 'vt-kam-allowed', 'wait-after-command', 'title-report', 'link-url', 'maximize', 'fullscreen', 'focus-follows-mouse', 'window-inherit-working-directory', 'tab-inherit-working-directory', 'split-inherit-working-directory', 'window-inherit-font-size', 'window-step-resize', 'initial-window', 'quick-terminal-autohide', 'quit-after-last-window-closed', 'config-default-files', 'linux-cgroup-hard-fail', '_xdg-terminal-exec' {
+		'font-thicken', 'background-opacity-cells', 'background-image-repeat', 'window-vsync',
+		'clipboard-trim-trailing-spaces', 'clipboard-paste-protection',
+		'clipboard-paste-bracketed-safe', 'cursor-click-to-move', 'desktop-notifications',
+		'mouse-hide-while-typing', 'mouse-reporting', 'selection-clear-on-copy',
+		'selection-clear-on-typing', 'vt-kam-allowed', 'wait-after-command', 'title-report',
+		'link-url', 'maximize', 'fullscreen', 'focus-follows-mouse',
+		'window-inherit-working-directory', 'tab-inherit-working-directory',
+		'split-inherit-working-directory', 'window-inherit-font-size', 'window-step-resize',
+		'initial-window', 'quick-terminal-autohide', 'quit-after-last-window-closed',
+		'config-default-files', 'linux-cgroup-hard-fail', '_xdg-terminal-exec' {
 			parsed := c.parse_config_bool(key, value) or { return }
 			match key {
 				'font-thicken' {
@@ -9910,8 +9957,8 @@ pub fn Config.default_config() Config {
 	result.selection_word_chars = SelectionWordChars.defaults()
 	result.link = RepeatableLink{
 		links: [inputpkg.Link{
-			regex: default_url_pattern
-			action: .open
+			regex:     default_url_pattern
+			action:    .open
 			highlight: inputpkg.LinkHighlightHoverMods{
 				mods: inputpkg.ctrl_or_super_mods(inputpkg.Mods{})
 			}
@@ -10406,13 +10453,13 @@ pub fn window_padding_parse_cli(input ?string) !WindowPadding {
 		left := parse_u32(left_str) or { return perr(ParseError.invalid_value) }
 		right := parse_u32(right_str) or { return perr(ParseError.invalid_value) }
 		return WindowPadding{
-			top_left: left
+			top_left:     left
 			bottom_right: right
 		}
 	}
 	value := parse_u32(in_val.trim(' \t')) or { return perr(ParseError.invalid_value) }
 	return WindowPadding{
-		top_left: value
+		top_left:     value
 		bottom_right: value
 	}
 }
@@ -10492,7 +10539,7 @@ pub fn (mut m MouseScrollMultiplier) parse_cli(input ?string) ! {
 	if bare := parse_float(in_val) {
 		m = MouseScrollMultiplier{
 			precision: bare
-			discrete: bare
+			discrete:  bare
 		}
 		return
 	}
@@ -10501,7 +10548,7 @@ pub fn (mut m MouseScrollMultiplier) parse_cli(input ?string) ! {
 	// entry or unknown key is an error.
 	mut result := MouseScrollMultiplier{
 		precision: m.precision
-		discrete: m.discrete
+		discrete:  m.discrete
 	}
 	parts := in_val.split(',')
 	for part in parts {
@@ -10616,7 +10663,7 @@ pub mut:
 
 pub fn (q QuickTerminalSize) clone() QuickTerminalSize {
 	return QuickTerminalSize{
-		primary: q.primary
+		primary:   q.primary
 		secondary: q.secondary
 	}
 }
@@ -10661,25 +10708,25 @@ pub fn (q QuickTerminalSize) calculate(position QuickTerminalPosition, dims Quic
 	match position {
 		.left, .right {
 			return QuickTerminalDimensions{
-				width: if p := q.primary { p.to_pixels(dims.width) } else { u32(400) }
+				width:  if p := q.primary { p.to_pixels(dims.width) } else { u32(400) }
 				height: if s := q.secondary { s.to_pixels(dims.height) } else { dims.height }
 			}
 		}
 		.top, .bottom {
 			return QuickTerminalDimensions{
-				width: if s := q.secondary { s.to_pixels(dims.width) } else { dims.width }
+				width:  if s := q.secondary { s.to_pixels(dims.width) } else { dims.width }
 				height: if p := q.primary { p.to_pixels(dims.height) } else { u32(400) }
 			}
 		}
 		.center {
 			if dims.width >= dims.height {
 				return QuickTerminalDimensions{
-					width: if p := q.primary { p.to_pixels(dims.width) } else { u32(800) }
+					width:  if p := q.primary { p.to_pixels(dims.width) } else { u32(800) }
 					height: if s := q.secondary { s.to_pixels(dims.height) } else { u32(400) }
 				}
 			} else {
 				return QuickTerminalDimensions{
-					width: if s := q.secondary { s.to_pixels(dims.width) } else { u32(400) }
+					width:  if s := q.secondary { s.to_pixels(dims.width) } else { u32(400) }
 					height: if p := q.primary { p.to_pixels(dims.height) } else { u32(800) }
 				}
 			}
@@ -10814,7 +10861,7 @@ pub fn (mut t ThemePair) parse_cli(input ?string) ! {
 pub fn (t ThemePair) clone() ThemePair {
 	return ThemePair{
 		light: t.light.clone()
-		dark: t.dark.clone()
+		dark:  t.dark.clone()
 	}
 }
 
@@ -10850,7 +10897,7 @@ pub fn theme_pair_parse_cli(input ?string) !ThemePair {
 	trimmed := in_val.trim(' \t')
 	return ThemePair{
 		light: trimmed
-		dark: trimmed
+		dark:  trimmed
 	}
 }
 

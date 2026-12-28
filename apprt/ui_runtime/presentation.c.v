@@ -13,10 +13,11 @@ $if (linux || windows) && !vinix ? {
 
 	struct PanePresentation {
 	mut:
-		sw_image    gfx.Image
-		sw_width    u32
-		sw_height   u32
-		sw_uploaded bool
+		sw_image     gfx.Image
+		sw_width     u32
+		sw_height    u32
+		sw_uploaded  bool
+		sw_frame_gen u64
 	}
 
 	fn (mut pane Pane) destroy_presentation() {
@@ -30,6 +31,7 @@ $if (linux || windows) && !vinix ? {
 		pane.presentation.sw_width = 0
 		pane.presentation.sw_height = 0
 		pane.presentation.sw_uploaded = false
+		pane.presentation.sw_frame_gen = 0
 	}
 
 	fn initial_window_scale() f64 {
@@ -97,13 +99,19 @@ $if (linux || windows) && !vinix ? {
 		if size.width == 0 || size.height == 0 {
 			return false
 		}
+		_, cur_w, cur_h, cur_has_frame, cur_gen := pane.surface.renderer.software_framebuffer_state()
 		needs_initial := !pane.presentation.sw_uploaded
+			|| !cur_has_frame
+			|| cur_w != size.width
+			|| cur_h != size.height
 			|| pane.presentation.sw_width != size.width
 			|| pane.presentation.sw_height != size.height
-		drawn := pane.surface.renderer.draw_software_framebuffer(size.width, size.height,
-			force || needs_initial)
-		rgba, w, h := pane.surface.renderer.software_framebuffer_rgba()
-		if w == 0 || h == 0 || rgba.len < int(w) * int(h) * 4 {
+		if force || needs_initial || cur_gen == pane.presentation.sw_frame_gen {
+			_ = pane.surface.renderer.draw_software_framebuffer(size.width, size.height,
+				force || needs_initial)
+		}
+		rgba, w, h, has_frame, frame_gen := pane.surface.renderer.software_framebuffer_state()
+		if !has_frame || w == 0 || h == 0 || rgba.len < int(w) * int(h) * 4 {
 			return false
 		}
 		if !gfx.is_valid() {
@@ -127,8 +135,9 @@ $if (linux || windows) && !vinix ? {
 			pane.presentation.sw_width = w
 			pane.presentation.sw_height = h
 			pane.presentation.sw_uploaded = false
+			pane.presentation.sw_frame_gen = 0
 		}
-		if drawn || !pane.presentation.sw_uploaded {
+		if !pane.presentation.sw_uploaded || pane.presentation.sw_frame_gen != frame_gen {
 			mut img_data := gfx.ImageData{}
 			img_data.subimage[0][0] = gfx.Range{
 				ptr:  unsafe { &rgba[0] }
@@ -136,6 +145,7 @@ $if (linux || windows) && !vinix ? {
 			}
 			gfx.update_image(pane.presentation.sw_image, &img_data)
 			pane.presentation.sw_uploaded = true
+			pane.presentation.sw_frame_gen = frame_gen
 		}
 		ui.set_surface_image(pane.element_id(), pane.presentation.sw_image.id, int(w), int(h))
 		return true

@@ -20,7 +20,7 @@ fn C.witty_lz4_decompress_fast(src &u8, src_len u32, dst &u8, raw_len u32) u32
 const hot_pages_limit = 6
 const cold_warm_cache_cap = 4
 const cold_lz_hash_size = 8192
-const cold_initial_scratch_cap = 524288
+const cold_initial_scratch_cap = 65536
 
 pub struct ColdPageData {
 pub mut:
@@ -221,6 +221,70 @@ fn (mut self ColdWarmCache) deinit() {
 	self.grapheme_tmp = []
 	self.style_remap = []
 	self.hl_remap = []
+}
+
+fn (self &ColdWarmCache) active_warm_slots() uint {
+	mut count := uint(0)
+	for i in 0 .. cold_warm_cache_cap {
+		if !isnil(self.slots[i]) {
+			count++
+		}
+	}
+	return count
+}
+
+fn (mut self ColdWarmCache) release_idle_slots(keep_node voidptr, budget uint) uint {
+	if budget == 0 {
+		return 0
+	}
+	mut released := uint(0)
+	for i in 0 .. cold_warm_cache_cap {
+		node := self.slots[i]
+		if isnil(node) {
+			continue
+		}
+		if (!isnil(keep_node) && voidptr(node) == keep_node)
+			|| (!isnil(self.pinned_node) && voidptr(node) == self.pinned_node) {
+			continue
+		}
+		self.release_slot(i)
+		released++
+		if released >= budget {
+			break
+		}
+	}
+	return released
+}
+
+fn (mut self ColdWarmCache) trim_idle() {
+	cached_sz := self.cached_buf_size()
+	for i in 0 .. self.warm_buf_count {
+		buf := self.warm_bufs[i].ptr
+		if !isnil(buf) {
+			self.page_alloc.free_bytes(buf, cached_sz, page_pool_alignment_log(), 0)
+			self.warm_bufs[i] = ColdWarmBufEntry{}
+		}
+	}
+	self.warm_buf_count = 0
+	for i in 0 .. cold_warm_cache_cap {
+		if isnil(self.slots[i]) {
+			free_unmanaged_rows(mut self.rows_pool[i])
+		}
+	}
+	if !isnil(self.scratch_ptr) {
+		unsafe { free(self.scratch_ptr) }
+		self.scratch_ptr = unsafe { nil }
+		self.scratch_cap = 0
+	}
+	if !isnil(self.decomp_ptr) {
+		unsafe { free(self.decomp_ptr) }
+		self.decomp_ptr = unsafe { nil }
+		self.decomp_cap = 0
+	}
+	if !isnil(self.lz_hash_ptr) {
+		unsafe { free(self.lz_hash_ptr) }
+		self.lz_hash_ptr = unsafe { nil }
+	}
 }
 
 fn (mut self ColdWarmCache) release_slot(idx int) {
