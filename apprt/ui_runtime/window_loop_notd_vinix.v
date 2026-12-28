@@ -54,7 +54,11 @@ fn run_window(mut app App) {
 	mut width, mut height := 800, 600
 	$if windows || linux {
 		if path == '' && !config.fullscreen && config.window_width > 0 && config.window_height > 0 {
-			if size := app.core.initial_window_size(&config) {
+			if !isnil(app.preinit_pane) {
+				if size := app.preinit_pane.surface.preinit_window_size() {
+					width, height = int(size.width), int(size.height)
+				}
+			} else if size := app.core.initial_window_size(&config) {
 				width, height = int(size.width), int(size.height)
 			} else {
 				log.warn('Unable to calculate initial window size: ${err}')
@@ -131,9 +135,16 @@ fn detect_runtime_renderer_fallback(mut app App) {
 	_ = app
 }
 
-fn set_window_title(title string) { gg.set_window_title(title) }
+fn set_window_title(title string) {
+	if sapp.isvalid() {
+		gg.set_window_title(title)
+	}
+}
 
 fn toggle_fullscreen() bool {
+	if !sapp.isvalid() {
+		return false
+	}
 	sapp.toggle_fullscreen()
 	return true
 }
@@ -152,7 +163,11 @@ fn (mut pane Pane) set_mouse_shape(shape terminal.MouseShape) {
 	}
 }
 
-fn set_mouse_visible(visible bool) { sapp.show_mouse(visible) }
+fn set_mouse_visible(visible bool) {
+	if sapp.isvalid() {
+		sapp.show_mouse(visible)
+	}
+}
 
 fn render_pane(id string, _ ui.Rect, scale f64, _ f64) {
 	mut app := g_app
@@ -223,4 +238,8 @@ fn pane_element(mut pane Pane, frame ui.Rect) ui.Element {
 
 fn default_arrow_cursor() PaneCursor { return PaneCursor{ shape: .arrow } }
 
-fn update_mouse_cursor(cursor PaneCursor) { sapp.set_mouse_cursor(cursor.shape) }
+fn update_mouse_cursor(cursor PaneCursor) {
+	if sapp.isvalid() {
+		sapp.set_mouse_cursor(cursor.shape)
+	}
+}
