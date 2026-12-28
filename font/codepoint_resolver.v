@@ -31,9 +31,9 @@ pub mut:
 // init_fill creates a StyleStatus with all styles set to the given value.
 pub fn StyleStatus.init_fill(val bool) StyleStatus {
 	return StyleStatus{
-		regular: val
-		bold: val
-		italic: val
+		regular:     val
+		bold:        val
+		italic:      val
 		bold_italic: val
 	}
 }
@@ -121,7 +121,7 @@ fn (mut dc DescriptorCache) put(desc Descriptor, idx ?Index) {
 	if i := idx {
 		dc.entries[key] = DescriptorCacheEntry{
 			has_index: true
-			index: i
+			index:     i
 		}
 	} else {
 		dc.entries[key] = DescriptorCacheEntry{
@@ -169,7 +169,20 @@ pub const default_fallback_adjustment = SizeAdjustment.ic_width
 // commit. Adjacent ranges are coalesced without changing membership.
 fn is_emoji_presentation(cp u32) bool {
 	return match cp {
-		0x231a...0x231b, 0x23e9...0x23ec, 0x23f0, 0x23f3, 0x25fd...0x25fe, 0x2614...0x2615, 0x2648...0x2653, 0x267f, 0x2693, 0x26a1, 0x26aa...0x26ab, 0x26bd...0x26be, 0x26c4...0x26c5, 0x26ce, 0x26d4, 0x26ea, 0x26f2...0x26f3, 0x26f5, 0x26fa, 0x26fd, 0x2705, 0x270a...0x270b, 0x2728, 0x274c, 0x274e, 0x2753...0x2755, 0x2757, 0x2795...0x2797, 0x27b0, 0x27bf, 0x2b1b...0x2b1c, 0x2b50, 0x2b55, 0x1f004, 0x1f0cf, 0x1f18e, 0x1f191...0x1f19a, 0x1f1e6...0x1f1ff, 0x1f201, 0x1f21a, 0x1f22f, 0x1f232...0x1f236, 0x1f238...0x1f23a, 0x1f250...0x1f251, 0x1f300...0x1f320, 0x1f32d...0x1f335, 0x1f337...0x1f37c, 0x1f37e...0x1f393, 0x1f3a0...0x1f3ca, 0x1f3cf...0x1f3d3, 0x1f3e0...0x1f3f0, 0x1f3f4, 0x1f3f8...0x1f43e, 0x1f440, 0x1f442...0x1f4fc, 0x1f4ff...0x1f53d, 0x1f54b...0x1f54e, 0x1f550...0x1f567, 0x1f57a, 0x1f595...0x1f596, 0x1f5a4, 0x1f5fb...0x1f64f, 0x1f680...0x1f6c5, 0x1f6cc, 0x1f6d0...0x1f6d2, 0x1f6d5...0x1f6d7, 0x1f6dc...0x1f6df, 0x1f6eb...0x1f6ec, 0x1f6f4...0x1f6fc, 0x1f7e0...0x1f7eb, 0x1f7f0, 0x1f90c...0x1f93a, 0x1f93c...0x1f945, 0x1f947...0x1f9ff, 0x1fa70...0x1fa7c, 0x1fa80...0x1fa89, 0x1fa8f...0x1fac6, 0x1face...0x1fadc, 0x1fadf...0x1fae9, 0x1faf0...0x1faf8 {
+		0x231a...0x231b, 0x23e9...0x23ec, 0x23f0, 0x23f3, 0x25fd...0x25fe, 0x2614...0x2615,
+		0x2648...0x2653, 0x267f, 0x2693, 0x26a1, 0x26aa...0x26ab, 0x26bd...0x26be, 0x26c4...0x26c5,
+		0x26ce, 0x26d4, 0x26ea, 0x26f2...0x26f3, 0x26f5, 0x26fa, 0x26fd, 0x2705, 0x270a...0x270b,
+		0x2728, 0x274c, 0x274e, 0x2753...0x2755, 0x2757, 0x2795...0x2797, 0x27b0, 0x27bf,
+		0x2b1b...0x2b1c, 0x2b50, 0x2b55, 0x1f004, 0x1f0cf, 0x1f18e, 0x1f191...0x1f19a,
+		0x1f1e6...0x1f1ff, 0x1f201, 0x1f21a, 0x1f22f, 0x1f232...0x1f236, 0x1f238...0x1f23a,
+		0x1f250...0x1f251, 0x1f300...0x1f320, 0x1f32d...0x1f335, 0x1f337...0x1f37c,
+		0x1f37e...0x1f393, 0x1f3a0...0x1f3ca, 0x1f3cf...0x1f3d3, 0x1f3e0...0x1f3f0, 0x1f3f4,
+		0x1f3f8...0x1f43e, 0x1f440, 0x1f442...0x1f4fc, 0x1f4ff...0x1f53d, 0x1f54b...0x1f54e,
+		0x1f550...0x1f567, 0x1f57a, 0x1f595...0x1f596, 0x1f5a4, 0x1f5fb...0x1f64f,
+		0x1f680...0x1f6c5, 0x1f6cc, 0x1f6d0...0x1f6d2, 0x1f6d5...0x1f6d7, 0x1f6dc...0x1f6df,
+		0x1f6eb...0x1f6ec, 0x1f6f4...0x1f6fc, 0x1f7e0...0x1f7eb, 0x1f7f0, 0x1f90c...0x1f93a,
+		0x1f93c...0x1f945, 0x1f947...0x1f9ff, 0x1fa70...0x1fa7c, 0x1fa80...0x1fa89,
+		0x1fa8f...0x1fac6, 0x1face...0x1fadc, 0x1fadf...0x1fae9, 0x1faf0...0x1faf8 {
 			true
 		}
 		else {
@@ -181,6 +194,8 @@ fn is_emoji_presentation(cp u32) bool {
 // ============================================================
 // CodepointResolver
 // ============================================================
+
+pub type DiscoverInitFn = fn (voidptr) !&Discover
 
 // CodepointResolver maps codepoints to fonts. It wraps a Collection
 // and adds support for codepoint overrides, font discovery fallback,
@@ -197,8 +212,11 @@ pub mut:
 	styles StyleStatus = StyleStatus.init_fill(true)
 
 	// If discovery is available, we'll look up fonts where we can't find
-	// the codepoint. This can be set after initialization.
-	discover &Discover = unsafe { nil }
+	// the codepoint. This can be set after initialization or lazily loaded
+	// via discover_fn when fallback or deferred style lookup needs it.
+	discover     &Discover      = unsafe { nil }
+	discover_fn  DiscoverInitFn = unsafe { nil }
+	discover_ctx voidptr        = unsafe { nil }
 
 	// A map of codepoints to font requests for codepoint-level overrides.
 	// The memory associated with the map is owned by the caller and is not
@@ -300,8 +318,10 @@ pub fn (mut self CodepointResolver) get_index(cp u32, style Style, p ?Presentati
 		PresentationMode.default_(if is_emoji_presentation(cp) { .emoji } else { .text })
 	}
 
-	// Materialize TSV-deferred styled primary faces lazily on first styled lookup.
+	// Materialize deferred styled discovery + synthetic completion, plus any
+	// TSV-deferred styled primary faces, lazily on first non-regular lookup.
 	if style != .regular {
+		self.ensure_style(style)
 		self.collection.load_deferred_style(style)
 	}
 
@@ -321,6 +341,15 @@ pub fn (mut self CodepointResolver) get_index(cp u32, style Style, p ?Presentati
 		}
 	}
 
+	// On macOS, lazily resolve Apple Color Emoji on first emoji fallback miss.
+	if style == .regular && self.collection.pending_platform_emoji != none
+		&& is_emoji_fallback_candidate(cp) {
+		self.ensure_platform_emoji()
+		if value := self.collection.get_index(cp, .regular, p_mode) {
+			return value
+		}
+	}
+
 	// If we're not a regular font style, try looking for a regular font
 	// that will satisfy this request. Blindly looking for unmatched styled
 	// fonts to satisfy one codepoint results in some ugly rendering.
@@ -331,74 +360,76 @@ pub fn (mut self CodepointResolver) get_index(cp u32, style Style, p ?Presentati
 	}
 
 	// If we are regular, try looking for a fallback using discovery.
-	if style == .regular && self.discover != unsafe { nil } {
-		log.debug('searching for a fallback font for cp=${cp:X}')
-		if load_opts := self.collection.load_options {
-			desc := Descriptor{
-				codepoint: cp
-				size: load_opts.size.points
-				bold: style == .bold || style == .bold_italic
-				italic: style == .italic || style == .bold_italic
-				monospace: false
-			}
-			if cached_fb := self.discover.discover_fallback_cached(desc) {
-				if cached_fb.has_value {
-					mut cached_deferred := cached_fb.face
-					if face := cached_deferred.load(load_opts.library, load_opts.face_options()) {
-						entry_check := Entry{
-							face:     EntryFace(face)
+	if style == .regular {
+		if disco := self.ensure_discover() {
+			log.debug('searching for a fallback font for cp=${cp:X}')
+			if load_opts := self.collection.load_options {
+				desc := Descriptor{
+					codepoint: cp
+					size:      load_opts.size.points
+					bold:      style == .bold || style == .bold_italic
+					italic:    style == .italic || style == .bold_italic
+					monospace: false
+				}
+				if cached_fb := disco.discover_fallback_cached(desc) {
+					if cached_fb.has_value {
+						mut cached_deferred := cached_fb.face
+						if face := cached_deferred.load(load_opts.library, load_opts.face_options()) {
+							entry_check := Entry{
+								face:     EntryFace(face)
+								fallback: true
+							}
+							if entry_check.has_codepoint(cp, p_mode) {
+								if idx := self.collection.add(face, AddOptions{
+									style:           style
+									fallback:        true
+									size_adjustment: default_fallback_adjustment
+								}) {
+									cached_deferred.deinit()
+									return idx
+								}
+							}
+							mut owned_face := face
+							owned_face.deinit()
+						}
+						cached_deferred.deinit()
+					}
+				}
+				if mut it := disco.discover_fallback(mut self.collection, desc) {
+					defer { it.deinit() }
+					for {
+						value := it.next() or {
+							log.warn('fallback search failed with error err=${err}')
+							break
+						}
+						if !value.has_value {
+							break
+						}
+						mut deferred := value.face
+						face := Entry{
+							face:     EntryFace(deferred)
 							fallback: true
 						}
-						if entry_check.has_codepoint(cp, p_mode) {
-							if idx := self.collection.add(face, AddOptions{
-								style:           style
-								fallback:        true
-								size_adjustment: default_fallback_adjustment
-							}) {
-								cached_deferred.deinit()
-								return idx
-							}
+						if !face.has_codepoint(cp, p_mode) {
+							deferred.deinit()
+							continue
 						}
-						mut owned_face := face
-						owned_face.deinit()
+						mut name_buf := []u8{len: 256}
+						name := deferred.name(mut name_buf) or { '<error>' }
+						log.info('found codepoint 0x${cp:X} in fallback face=${name}')
+						disco.record_fallback_cache(desc, &deferred)
+						idx := self.collection.add_deferred(deferred, AddOptions{
+							style:           style
+							fallback:        true
+							size_adjustment: default_fallback_adjustment
+						}) or {
+							deferred.deinit()
+							break
+						}
+						return idx
 					}
-					cached_deferred.deinit()
+					log.debug('no fallback face found for cp=${cp:X}')
 				}
-			}
-			if mut it := self.discover.discover_fallback(mut self.collection, desc) {
-				defer { it.deinit() }
-				for {
-					value := it.next() or {
-						log.warn('fallback search failed with error err=${err}')
-						break
-					}
-					if !value.has_value {
-						break
-					}
-					mut deferred := value.face
-					face := Entry{
-						face: EntryFace(deferred)
-						fallback: true
-					}
-					if !face.has_codepoint(cp, p_mode) {
-						deferred.deinit()
-						continue
-					}
-					mut name_buf := []u8{len: 256}
-					name := deferred.name(mut name_buf) or { '<error>' }
-					log.info('found codepoint 0x${cp:X} in fallback face=${name}')
-					self.discover.record_fallback_cache(desc, &deferred)
-					idx := self.collection.add_deferred(deferred, AddOptions{
-						style: style
-						fallback: true
-						size_adjustment: default_fallback_adjustment
-					}) or {
-						deferred.deinit()
-						break
-					}
-					return idx
-				}
-				log.debug('no fallback face found for cp=${cp:X}')
 			}
 		}
 	}
@@ -414,6 +445,73 @@ pub fn (mut self CodepointResolver) get_index(cp u32, style Style, p ?Presentati
 	return self.collection.get_index(cp, .regular, PresentationMode.any())
 }
 
+fn (mut self CodepointResolver) ensure_discover() ?&Discover {
+	if self.discover != unsafe { nil } {
+		return self.discover
+	}
+	if self.discover_fn != unsafe { nil } {
+		disco := self.discover_fn(self.discover_ctx) or {
+			log.warn('lazy font discovery initialization failed err=${err}')
+			return none
+		}
+		self.discover = disco
+		return disco
+	}
+	return none
+}
+
+fn (mut self CodepointResolver) ensure_platform_emoji() {
+	desc := self.collection.pending_platform_emoji or { return }
+	self.collection.pending_platform_emoji = none
+	disco := self.ensure_discover() or { return }
+	emoji_value := disco.discover_first(desc) or {
+		log.warn('platform emoji discovery failed err=${err}')
+		return
+	}
+	if emoji_value.has_value {
+		mut deferred := emoji_value.face
+		_ = self.collection.add_deferred(deferred, AddOptions{
+			style:           .regular
+			fallback:        true
+			size_adjustment: .none_
+		}) or {
+			deferred.deinit()
+			return
+		}
+	}
+}
+
+fn (mut self CodepointResolver) ensure_style(style Style) {
+	if style == .regular || !self.collection.pending_style_discovery.pending[int(style)] {
+		return
+	}
+	self.collection.pending_style_discovery.pending[int(style)] = false
+	descs := self.collection.pending_style_discovery.descriptors[int(style)].clone()
+	self.collection.pending_style_discovery.descriptors[int(style)] = []
+	if descs.len > 0 {
+		if disco := self.ensure_discover() {
+			discover_style_descriptors(mut self.collection, disco, style, descs) or {
+				log.warn('lazy font style discovery failed style=${style} err=${err}')
+			}
+		}
+	}
+
+	if self.collection.has_primary_style(style) {
+		return
+	}
+	if self.collection.pending_style_discovery.used_embedded_primary
+		|| !self.collection.pending_style_discovery.has_synthetic {
+		return
+	}
+	if style == .bold_italic && self.collection.pending_style_discovery.synthetic.bold_italic() {
+		self.ensure_style(.bold)
+		self.ensure_style(.italic)
+	}
+	self.collection.complete_style(style, self.collection.pending_style_discovery.synthetic) or {
+		log.warn('lazy synthetic style completion failed style=${style} err=${err}')
+	}
+}
+
 // get_index_codepoint_override checks if the codepoint is in the map of
 // codepoint overrides, finds the override font, and returns it.
 struct IndexOverrideResult {
@@ -421,10 +519,6 @@ struct IndexOverrideResult {
 }
 
 fn (mut self CodepointResolver) get_index_codepoint_override(cp u32) !IndexOverrideResult {
-	if self.discover == unsafe { nil } {
-		return IndexOverrideResult{}
-	}
-
 	// Get our codepoint map. If we have no map set then we have no
 	// codepoint overrides and we're done.
 	cmap := self.codepoint_map or { return IndexOverrideResult{} }
@@ -456,8 +550,10 @@ fn (mut self CodepointResolver) get_index_codepoint_override(cp u32) !IndexOverr
 		return IndexOverrideResult{}
 	}
 
+	disco := self.ensure_discover() or { return IndexOverrideResult{} }
+
 	// Slow path: discover the requested descriptor and retain the first result.
-	mut it := self.discover.discover(desc)!
+	mut it := disco.discover(desc)!
 	defer { it.deinit() }
 	value := it.next()!
 	if !value.has_value {
@@ -468,8 +564,8 @@ fn (mut self CodepointResolver) get_index_codepoint_override(cp u32) !IndexOverr
 	deferred := value.face
 
 	idx := self.collection.add_deferred(deferred, AddOptions{
-		style: .regular
-		fallback: false
+		style:           .regular
+		fallback:        false
 		size_adjustment: default_fallback_adjustment
 	})!
 	self.descriptor_cache.put(desc, idx)

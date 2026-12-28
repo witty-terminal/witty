@@ -687,7 +687,7 @@ pub fn (mut self LoadOptions) deinit() {
 // face_options returns the FaceOptions derived from these load options.
 pub fn (self &LoadOptions) face_options() FaceOptions {
 	return FaceOptions{
-		size: self.size
+		size:                self.size
 		freetype_load_flags: self.freetype_load_flags
 	}
 }
@@ -752,9 +752,11 @@ pub fn (style FontSyntheticStyle) int_val() u8 {
 
 // format_entry preserves Config.FontSyntheticStyle's packed-field order.
 pub fn (s FontSyntheticStyle) format_entry() string {
-	return [if s.bold() { 'bold' } else { 'no-bold' },
-		if s.italic() { 'italic' } else { 'no-italic' },
-		if s.bold_italic() { 'bold-italic' } else { 'no-bold-italic' }].join(',')
+	return [if s.bold() { 'bold' } else { 'no-bold' }, if s.italic() {
+		'italic'
+	} else {
+		'no-italic'
+	}, if s.bold_italic() { 'bold-italic' } else { 'no-bold-italic' }].join(',')
 }
 
 // ============================================================
@@ -780,6 +782,19 @@ pub:
 	opts       AddOptions
 }
 
+// PendingStyleDiscovery holds configured per-style descriptors and synthetic
+// completion state so non-regular styles (.bold, .italic, .bold_italic)
+// avoid eager Fontconfig/CoreText queries and synthetic face creation at startup.
+pub struct PendingStyleDiscovery {
+pub mut:
+	descriptors           [4][]Descriptor
+	pending               [4]bool
+	synthesized           [4]bool
+	synthetic             FontSyntheticStyle
+	has_synthetic         bool
+	used_embedded_primary bool
+}
+
 // Collection is a list of faces of different styles, ordered by priority.
 pub struct Collection {
 pub mut:
@@ -790,6 +805,10 @@ pub mut:
 	bold_italic_faces []&EntryOrAlias
 	// Deferred embedded fallback faces materialized on first fallback lookup.
 	pending_embedded []PendingEmbeddedFace
+	// Deferred per-style family discovery and synthetic fallback completion.
+	pending_style_discovery PendingStyleDiscovery
+	// Deferred platform emoji descriptor (e.g. Apple Color Emoji on macOS).
+	pending_platform_emoji ?Descriptor
 	// The metric modifiers to use for this collection.
 	// Call update_metrics() to recompute after making changes.
 	metric_modifiers MetricsModifierSet
@@ -830,6 +849,8 @@ pub fn (mut self Collection) deinit() {
 	self.italic_faces = []
 	self.bold_italic_faces = []
 	self.pending_embedded = []
+	self.pending_style_discovery = PendingStyleDiscovery{}
+	self.pending_platform_emoji = none
 
 	if mut lo := self.load_options {
 		lo.deinit()
@@ -898,8 +919,8 @@ pub fn (mut self Collection) add(face Face, opts AddOptions) !Index {
 	}
 
 	self.append_face(opts.style, EntryOrAlias.new_entry(Entry{
-		face: EntryFace(owned_face)
-		fallback: opts.fallback
+		face:         EntryFace(owned_face)
+		fallback:     opts.fallback
 		scale_factor: EntryScaleFactor(EntryScale{
 			scale: scale_factor
 		})
@@ -1076,8 +1097,8 @@ pub fn (mut self Collection) add_deferred(face DeferredFace, opts AddOptions) !I
 	}
 
 	self.append_face(opts.style, EntryOrAlias.new_entry(Entry{
-		face: EntryFace(face)
-		fallback: opts.fallback
+		face:         EntryFace(face)
+		fallback:     opts.fallback
 		scale_factor: EntryScaleFactor(EntryScaleAdjustment{
 			adjustment: opts.size_adjustment
 		})
@@ -1183,6 +1204,145 @@ pub fn (self &Collection) has_codepoint(index Index, cp u32, p_mode Presentation
 	return list[int(index.idx())].get_const_entry().has_codepoint(cp, p_mode)
 }
 
+// has_pending_style_discovery returns true if the given style still has
+// deferred family discovery or synthetic completion waiting for first use.
+pub fn (self &Collection) has_pending_style_discovery(style Style) bool {
+	return self.pending_style_discovery.pending[int(style)]
+}
+
+fn (self &Collection) has_primary_style(style Style) bool {
+	for item in self.faces_for(style) {
+		if !item.get_const_entry().fallback {
+			return true
+		}
+	}
+	return false
+}
+
+fn (mut self Collection) find_regular_text_entry() !&Entry {
+	for i, item in self.regular_faces {
+		mut entry := item.get_entry()
+		face := self.get_face_from_entry(mut entry) or {
+			log.warn('error loading regular entry=${i} err=${err}')
+			continue
+		}
+
+		// We want a normal text font (not color-only).
+		// For mixed color/non-color fonts, accept if it has basic ASCII.
+		if !face.has_color() || face.glyph_id(u32(`A`)) != none {
+			return entry
+		}
+	}
+	return error('default unavailable')
+}
+
+fn (mut self Collection) complete_italic_from(regular_entry &Entry, synthetic_config FontSyntheticStyle) {
+	if self.has_primary_style(.italic) || self.italic_faces.len > 0 {
+		return
+	}
+	if !synthetic_config.italic() {
+		log.info('italic style not available and synthetic italic disabled')
+		self.italic_faces << EntryOrAlias.new_alias(regular_entry)
+		self.pending_style_discovery.synthesized[int(Style.italic)] = true
+	} else if synthetic := self.synthetic_italic(regular_entry) {
+		log.info('synthetic italic face created')
+		self.italic_faces << EntryOrAlias.new_entry(Entry{
+			face:     EntryFace(synthetic)
+			fallback: false
+		})
+		self.pending_style_discovery.synthesized[int(Style.italic)] = true
+	} else {
+		log.warn('failed to create synthetic italic, italic style will not be available err=${err}')
+		self.italic_faces << EntryOrAlias.new_alias(regular_entry)
+		self.pending_style_discovery.synthesized[int(Style.italic)] = true
+	}
+}
+
+fn (mut self Collection) complete_bold_from(regular_entry &Entry, synthetic_config FontSyntheticStyle) {
+	if self.has_primary_style(.bold) || self.bold_faces.len > 0 {
+		return
+	}
+	if !synthetic_config.bold() {
+		log.info('bold style not available and synthetic bold disabled')
+		self.bold_faces << EntryOrAlias.new_alias(regular_entry)
+		self.pending_style_discovery.synthesized[int(Style.bold)] = true
+	} else if synthetic := self.synthetic_bold(regular_entry) {
+		log.info('synthetic bold face created')
+		self.bold_faces << EntryOrAlias.new_entry(Entry{
+			face:     EntryFace(synthetic)
+			fallback: false
+		})
+		self.pending_style_discovery.synthesized[int(Style.bold)] = true
+	} else {
+		log.warn('failed to create synthetic bold, bold style will not be available err=${err}')
+		self.bold_faces << EntryOrAlias.new_alias(regular_entry)
+		self.pending_style_discovery.synthesized[int(Style.bold)] = true
+	}
+}
+
+fn (mut self Collection) complete_bold_italic_from(regular_entry &Entry, synthetic_config FontSyntheticStyle) {
+	if self.has_primary_style(.bold_italic) || self.bold_italic_faces.len > 0 {
+		return
+	}
+	if !synthetic_config.bold_italic() {
+		log.info('bold italic style not available and synthetic bold italic disabled')
+		self.bold_italic_faces << EntryOrAlias.new_alias(regular_entry)
+		self.pending_style_discovery.synthesized[int(Style.bold_italic)] = true
+		return
+	}
+
+	// Prefer to synthesize on top of a real bold face if available.
+	if self.bold_faces.len > 0 && !self.pending_style_discovery.synthesized[int(Style.bold)]
+		&& !self.bold_faces[0].get_const_entry().fallback {
+		mut bold_base := self.bold_faces[0].get_entry()
+		if synthetic := self.synthetic_italic(bold_base) {
+			log.info('synthetic bold italic face created from bold')
+			self.bold_italic_faces << EntryOrAlias.new_entry(Entry{
+				face:     EntryFace(synthetic)
+				fallback: false
+			})
+			self.pending_style_discovery.synthesized[int(Style.bold_italic)] = true
+			return
+		}
+	}
+
+	if self.italic_faces.len > 0 {
+		mut italic_base := self.italic_faces[0].get_entry()
+		if synthetic := self.synthetic_bold(italic_base) {
+			log.info('synthetic bold italic face created from italic')
+			self.bold_italic_faces << EntryOrAlias.new_entry(Entry{
+				face:     EntryFace(synthetic)
+				fallback: false
+			})
+			self.pending_style_discovery.synthesized[int(Style.bold_italic)] = true
+			return
+		}
+
+		log.warn('bold italic style not available, using italic font')
+		self.bold_italic_faces << EntryOrAlias.new_alias(italic_base)
+		self.pending_style_discovery.synthesized[int(Style.bold_italic)] = true
+		return
+	}
+
+	self.bold_italic_faces << EntryOrAlias.new_alias(regular_entry)
+	self.pending_style_discovery.synthesized[int(Style.bold_italic)] = true
+}
+
+// complete_style completes a single missing non-regular style on demand from
+// the primary regular text face, preserving complete_styles precedence.
+pub fn (mut self Collection) complete_style(style Style, synthetic_config FontSyntheticStyle) ! {
+	if style == .regular || self.regular_faces.len == 0 || self.has_primary_style(style) {
+		return
+	}
+	regular_entry := self.find_regular_text_entry()!
+	match style {
+		.regular {}
+		.italic { self.complete_italic_from(regular_entry, synthetic_config) }
+		.bold { self.complete_bold_from(regular_entry, synthetic_config) }
+		.bold_italic { self.complete_bold_italic_from(regular_entry, synthetic_config) }
+	}
+}
+
 // complete_styles ensures we have an option for all styles in the collection,
 // such as italic and bold by synthesizing them if necessary from the
 // first regular face that has text glyphs.
@@ -1197,111 +1357,16 @@ pub fn (mut self Collection) complete_styles(synthetic_config FontSyntheticStyle
 		return
 	}
 
-	// Find the first regular face that has non-colorized text glyphs.
 	if self.regular_faces.len == 0 {
 		return
 	}
 
-	mut regular_entry := &Entry(unsafe { nil })
-	for i, item in self.regular_faces {
-		mut entry := item.get_entry()
-		face := self.get_face_from_entry(mut entry) or {
-			log.warn('error loading regular entry=${i} err=${err}')
-			continue
-		}
+	// Find the first regular face that has non-colorized text glyphs.
+	regular_entry := self.find_regular_text_entry()!
 
-		// We want a normal text font (not color-only).
-		// For mixed color/non-color fonts, accept if it has basic ASCII.
-		if !face.has_color() || face.glyph_id(u32(`A`)) != none {
-			regular_entry = entry
-			break
-		}
-	}
-
-	if regular_entry == unsafe { nil } {
-		// No regular text face found.
-		return error('default unavailable')
-	}
-
-	// --- Italic ---
-	// If we don't have italic, attempt to create a synthetic italic face.
-	// If we can't create a synthetic italic face, we'll just use the regular
-	// face for italic.
-	have_italic := self.italic_faces.len > 0
-	if !have_italic {
-		if !synthetic_config.italic() {
-			log.info('italic style not available and synthetic italic disabled')
-			self.italic_faces << EntryOrAlias.new_alias(regular_entry)
-		} else if synthetic := self.synthetic_italic(regular_entry) {
-			log.info('synthetic italic face created')
-			self.italic_faces << EntryOrAlias.new_entry(Entry{
-				face: EntryFace(synthetic)
-				fallback: false
-			})
-		} else {
-			log.warn('failed to create synthetic italic, italic style will not be available err=${err}')
-			self.italic_faces << EntryOrAlias.new_alias(regular_entry)
-		}
-	}
-
-	// --- Bold ---
-	// If we don't have bold, use the regular font (or a synthetic bold).
-	have_bold := self.bold_faces.len > 0
-	if !have_bold {
-		if !synthetic_config.bold() {
-			log.info('bold style not available and synthetic bold disabled')
-			self.bold_faces << EntryOrAlias.new_alias(regular_entry)
-		} else if synthetic := self.synthetic_bold(regular_entry) {
-			log.info('synthetic bold face created')
-			self.bold_faces << EntryOrAlias.new_entry(Entry{
-				face: EntryFace(synthetic)
-				fallback: false
-			})
-		} else {
-			log.warn('failed to create synthetic bold, bold style will not be available err=${err}')
-			self.bold_faces << EntryOrAlias.new_alias(regular_entry)
-		}
-	}
-
-	// --- Bold Italic ---
-	// If we don't have bold italic, we attempt to synthesize a bold variant
-	// of the italic font. If we can't do that, we'll use the italic font.
-	if self.bold_italic_faces.len == 0 {
-		if !synthetic_config.bold_italic() {
-			log.info('bold italic style not available and synthetic bold italic disabled')
-			self.bold_italic_faces << EntryOrAlias.new_alias(regular_entry)
-			return
-		}
-
-		// Prefer to synthesize on top of the face we already had. If we have
-		// bold then we try to synthesize italic on top of bold.
-		if have_bold {
-			mut bold_base := self.bold_faces[0].get_entry()
-			if synthetic := self.synthetic_italic(bold_base) {
-				log.info('synthetic bold italic face created from bold')
-				self.bold_italic_faces << EntryOrAlias.new_entry(Entry{
-					face: EntryFace(synthetic)
-					fallback: false
-				})
-				return
-			}
-			// If synthesizing italic failed, then we try to synthesize bold
-			// on whatever italic font we have.
-		}
-
-		mut italic_base := self.italic_faces[0].get_entry()
-		if synthetic := self.synthetic_bold(italic_base) {
-			log.info('synthetic bold italic face created from italic')
-			self.bold_italic_faces << EntryOrAlias.new_entry(Entry{
-				face: EntryFace(synthetic)
-				fallback: false
-			})
-			return
-		}
-
-		log.warn('bold italic style not available, using italic font')
-		self.bold_italic_faces << EntryOrAlias.new_alias(italic_base)
-	}
+	self.complete_italic_from(regular_entry, synthetic_config)
+	self.complete_bold_from(regular_entry, synthetic_config)
+	self.complete_bold_italic_from(regular_entry, synthetic_config)
 }
 
 // synthetic_bold creates a synthetic bold font face from the given entry.
