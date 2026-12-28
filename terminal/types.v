@@ -27,7 +27,7 @@ pub enum CellWide as u8 {
 // some other behaviors.
 pub enum ContentTag as u8 {
 	// A single codepoint, could be zero to be empty cell.
-	codepoint          = 0
+	codepoint = 0
 	// A codepoint that is part of a multi-codepoint grapheme cluster.
 	// The codepoint field is active, but also expect more
 	// codepoints in the graphemes data.
@@ -35,8 +35,8 @@ pub enum ContentTag as u8 {
 	// The cell has no text but only a background color. This is an
 	// optimization so that cells with only backgrounds don't take up
 	// style map space and also don't require a style map lookup.
-	bg_color_palette   = 2
-	bg_color_rgb       = 3
+	bg_color_palette = 2
+	bg_color_rgb     = 3
 }
 
 // SemanticContent describes what the cell content semantically represents.
@@ -68,13 +68,25 @@ pub type CellData = C.WittyPageCell
 fn C.witty_cell_content(&CellData) u32
 fn C.witty_cell_set_content(&CellData, u32)
 
-pub fn (self CellData) color_palette() u8 { return u8(C.witty_cell_content(&self)) }
+@[inline]
+pub fn (self CellData) color_palette() u8 {
+	return u8(C.witty_cell_content(&self))
+}
 
-pub fn (self CellData) color_rgb_r() u8 { return u8(C.witty_cell_content(&self)) }
+@[inline]
+pub fn (self CellData) color_rgb_r() u8 {
+	return u8(C.witty_cell_content(&self))
+}
 
-pub fn (self CellData) color_rgb_g() u8 { return u8(C.witty_cell_content(&self) >> 8) }
+@[inline]
+pub fn (self CellData) color_rgb_g() u8 {
+	return u8(C.witty_cell_content(&self) >> 8)
+}
 
-pub fn (self CellData) color_rgb_b() u8 { return u8(C.witty_cell_content(&self) >> 16) }
+@[inline]
+pub fn (self CellData) color_rgb_b() u8 {
+	return u8(C.witty_cell_content(&self) >> 16)
+}
 
 // Initialize the active palette/RGB union member without overlapping V
 // designated initializers overwriting a different packed union member.
@@ -95,6 +107,7 @@ pub fn CellData.init(cp u32) CellData {
 }
 
 // Returns true if this cell represents all zeroes.
+@[inline; noalloc]
 pub fn (self &CellData) is_zero() bool {
 	return unsafe { *(&u64(self)) == 0 }
 }
@@ -104,6 +117,7 @@ pub fn (self &CellData) is_zero() bool {
 // Cases this returns false:
 //   - Cell text is blank
 //   - Cell is styled but only with a background color and no text
+@[inline; noalloc]
 pub fn (self &CellData) has_text() bool {
 	return match self.content_tag {
 		.codepoint, .codepoint_grapheme { self.codepoint != 0 }
@@ -112,6 +126,7 @@ pub fn (self &CellData) has_text() bool {
 }
 
 // Returns the codepoint for this cell, or 0 for bg-only cells.
+@[inline; noalloc]
 pub fn (self &CellData) codepoint() u32 {
 	return match self.content_tag {
 		.codepoint, .codepoint_grapheme { self.codepoint }
@@ -120,11 +135,13 @@ pub fn (self &CellData) codepoint() u32 {
 }
 
 // Returns true if this cell has multi-codepoint grapheme data.
+@[inline; noalloc]
 pub fn (self &CellData) has_grapheme() bool {
 	return self.content_tag == .codepoint_grapheme
 }
 
 // The width in grid cells that this cell takes up.
+@[inline; noalloc]
 pub fn (self &CellData) grid_width() int {
 	return match self.wide {
 		.narrow, .spacer_head, .spacer_tail { 1 }
@@ -133,11 +150,13 @@ pub fn (self &CellData) grid_width() int {
 }
 
 // Returns true if the cell has a non-default style.
+@[inline; noalloc]
 pub fn (self &CellData) has_styling() bool {
 	return self.style_id != default_style_id
 }
 
 // Returns true if the cell has no text or styling.
+@[inline; noalloc]
 pub fn (self &CellData) is_empty() bool {
 	return match self.content_tag {
 		// Textual cells are empty if they have no text and are narrow.

@@ -216,8 +216,9 @@ pub fn main() ! {
 	}
 	mut selected := ?Action(none)
 	for argument in os.args {
-		if !argument.starts_with('+') { continue
-		 }
+		if !argument.starts_with('+') {
+			continue
+		}
 		if _ := selected { return error('MultipleActions') }
 		selected = parse_action(argument[1..]) or {
 			return error('InvalidAction')
@@ -929,6 +930,124 @@ pub fn (mut self TerminalStreamHandler) vt_cursor_pos(row u16, col u16) {
 }
 
 @[inline]
+pub fn (mut self TerminalStreamHandler) vt_cursor_col(col u16) {
+	self.t.set_cursor_pos(uint(self.t.screens.active.cursor.y) + 1, col)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_cursor_row(row u16) {
+	self.t.set_cursor_pos(row, uint(self.t.screens.active.cursor.x) + 1)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_erase_line(mode terminal.EraseLine, protected bool) {
+	self.t.erase_line(mode, protected)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_erase_display(mode terminal.EraseDisplay, protected bool) ! {
+	self.t.erase_display(mode, protected)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_scroll_up(count uint) ! {
+	self.t.scroll_up(count)!
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_scroll_down(count uint) ! {
+	self.t.scroll_down(count)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_erase_chars(count uint) {
+	self.t.erase_chars(count)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_delete_chars(count uint) {
+	self.t.delete_chars(count)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_insert_lines(count uint) {
+	self.t.insert_lines(count)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_delete_lines(count uint) {
+	self.t.delete_lines(count)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_insert_blanks(count uint) {
+	self.t.insert_blanks(count)
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_index() ! {
+	self.t.index()!
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_reverse_index() ! {
+	self.t.reverse_index()
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_next_line() ! {
+	self.t.index()!
+	self.t.carriage_return()
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_apc_start() {}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_apc_put(byte_val u8) {
+	_ = byte_val
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_apc_put_slice(bytes []u8) {
+	_ = bytes
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_apc_end() ! {}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_dcs_put(byte_val u8) ! {
+	_ = byte_val
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_dcs_put_slice(bytes []u8) ! {
+	_ = bytes
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_start_hyperlink(uri string, id string) ! {
+	id_opt := if id == '' { ?string(none) } else { ?string(id) }
+	self.t.screens.active.start_hyperlink(uri, id_opt)!
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_end_hyperlink() ! {
+	self.t.screens.active.end_hyperlink()
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_window_title(title string) ! {
+	_ = title
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_report_pwd(url string) ! {
+	_ = url
+}
+
+@[inline]
 pub fn (mut self TerminalStreamHandler) vt_set_attribute(attr terminal.SgrAttribute) ! {
 	match attr {
 		terminal.SgrUnknown {}
@@ -936,6 +1055,14 @@ pub fn (mut self TerminalStreamHandler) vt_set_attribute(attr terminal.SgrAttrib
 			self.t.set_attribute(attr) or {}
 		}
 	}
+}
+
+@[inline]
+pub fn (mut self TerminalStreamHandler) vt_set_attributes(attrs []terminal.SgrAttribute) ! {
+	if self.readonly.terminal == unsafe { nil } && self.t != unsafe { nil } {
+		self.readonly.terminal = self.t
+	}
+	self.readonly.vt_set_attributes(attrs)!
 }
 
 pub fn (mut self TerminalStreamHandler) vt(action terminal.ActionKey, value terminal.ActionValue) ! {

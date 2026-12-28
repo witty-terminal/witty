@@ -53,11 +53,20 @@ fn test_page_pause_integrity_checks_is_nested() ! {
 
 // Test that CellData is zero by default.
 fn test_cell_is_zero_by_default() ! {
+	assert sizeof(CellData) == 8
 	cell := CellData.init(0)
 	assert cell.is_zero()
 	// The zero value should be output type for semantic content.
 	// This is very important for our assumptions elsewhere.
 	assert cell.semantic_content == .output
+
+	assert !(CellData{ codepoint: `A` }).is_zero()
+	assert !(CellData{ style_id: 1 }).is_zero()
+	assert !(CellData{ wide: .wide }).is_zero()
+	assert !(CellData{ is_protected: true }).is_zero()
+	assert !(CellData{ has_hyperlink: true }).is_zero()
+	assert !(CellData{ semantic_content: .prompt }).is_zero()
+	assert !(CellData.from_color_payload(.bg_color_palette, 0)).is_zero()
 }
 
 // Test reading and writing cells.

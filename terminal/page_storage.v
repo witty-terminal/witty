@@ -23,10 +23,29 @@ mut:
 	flags           u16
 }
 
+@[inline]
 fn store_color(color StyleColor) StoredStyleColor {
-	return StoredStyleColor{ payload: u32(color.data()), tag: u8(color.tag()) }
+	return match color {
+		StyleColorNone {
+			StoredStyleColor{}
+		}
+		StyleColorPalette {
+			StoredStyleColor{
+				payload: u32((color as StyleColorPalette).index)
+				tag:     1
+			}
+		}
+		StyleColorRgb {
+			rgb := (color as StyleColorRgb).rgb
+			StoredStyleColor{
+				payload: u32(rgb.r) | (u32(rgb.g) << 8) | (u32(rgb.b) << 16)
+				tag:     2
+			}
+		}
+	}
 }
 
+@[inline]
 fn (color StoredStyleColor) color() StyleColor {
 	return match color.tag {
 		1 { StyleColor(StyleColorPalette{ index: u8(color.payload) }) }
@@ -37,23 +56,51 @@ fn (color StoredStyleColor) color() StyleColor {
 	}
 }
 
+@[inline]
 fn store_style(style CellStyle) StoredStyle {
-	return StoredStyle{ fg_color: store_color(style.fg_color), bg_color: store_color(style.bg_color), underline_color: store_color(style.underline_color), flags: style.flags.int() }
+	return StoredStyle{
+		fg_color:        store_color(style.fg_color)
+		bg_color:        store_color(style.bg_color)
+		underline_color: store_color(style.underline_color)
+		flags:           style.flags.int()
+	}
 }
 
+@[inline]
 fn (style StoredStyle) style() CellStyle {
-	return CellStyle{ fg_color: style.fg_color.color(), bg_color: style.bg_color.color(), underline_color: style.underline_color.color(), flags: StyleFlags{ value: style.flags } }
+	return CellStyle{
+		fg_color:        style.fg_color.color()
+		bg_color:        style.bg_color.color()
+		underline_color: style.underline_color.color()
+		flags:           StyleFlags{
+			value: style.flags
+		}
+	}
 }
 
 struct StoredStyleContext {}
 
-fn (_ StoredStyleContext) hash(value StoredStyle) u64 { return value.hash() }
+@[inline]
+fn (_ StoredStyleContext) hash(value StoredStyle) u64 {
+	return value.hash()
+}
 
-fn (_ StoredStyleContext) eql(a StoredStyle, b StoredStyle) bool {
-	return a.flags == b.flags && a.fg_color.tag == b.fg_color.tag
-		&& a.fg_color.payload == b.fg_color.payload && a.bg_color.tag == b.bg_color.tag
-		&& a.bg_color.payload == b.bg_color.payload && a.underline_color.tag == b.underline_color.tag
+@[inline; noalloc]
+fn stored_style_eql(a &StoredStyle, b &StoredStyle) bool {
+	return a.flags == b.flags && a.fg_color.payload == b.fg_color.payload
+		&& a.fg_color.tag == b.fg_color.tag && a.bg_color.payload == b.bg_color.payload
+		&& a.bg_color.tag == b.bg_color.tag
 		&& a.underline_color.payload == b.underline_color.payload
+		&& a.underline_color.tag == b.underline_color.tag
+}
+
+@[inline; noalloc]
+fn (_ StoredStyleContext) eql(a StoredStyle, b StoredStyle) bool {
+	return a.flags == b.flags && a.fg_color.payload == b.fg_color.payload
+		&& a.fg_color.tag == b.fg_color.tag && a.bg_color.payload == b.bg_color.payload
+		&& a.bg_color.tag == b.bg_color.tag
+		&& a.underline_color.payload == b.underline_color.payload
+		&& a.underline_color.tag == b.underline_color.tag
 }
 
 // Page map descriptors contain the source offset map and a transient true-base
