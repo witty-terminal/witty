@@ -215,7 +215,7 @@ fn test_coretext_variable_font_variation() {
 				points: 12
 			}
 		}
-		mut face := CoreTextFace.init(Library{}, embedded_variable, opts) or { panic(err) }
+		mut face := CoreTextFace.init(Library{}, embedded_variable_bytes(), opts) or { panic(err) }
 		defer { face.deinit() }
 		face.set_variations([Variation{
 			id: VariationId.init('wght')

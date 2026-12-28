@@ -1,5 +1,7 @@
 module font
 
+import fontconfig
+
 // Tests for SharedGridSet.
 // Translated from ghostty/src/font/SharedGridSet.zig tests.
 
@@ -286,4 +288,60 @@ fn test_gridset_key_ignores_freetype_flags_without_freetype_backend() ! {
 	mut second := Key.init(&DerivedConfig{ freetype_load_flags: FreetypeLoadFlags.init(false, true, true, false, false) }, DesiredSize{ points: 12 })!
 	defer { second.deinit() }
 	assert (first.hashcode() != second.hashcode()) == Backend.selected_().has_freetype()
+}
+
+fn test_deferred_tsv_bold_face_loads_lazily_on_first_lookup() ! {
+	if Backend.selected_() != .fontconfig_freetype {
+		return
+	}
+	mut lib := Library.init_backend(.freetype)!
+	defer { lib.deinit() }
+	mut c := Collection.init()
+	defer { c.deinit() }
+	c.load_options = LoadOptions{
+		library: lib
+		size:    DesiredSize{ points: 12, xdpi: 96, ydpi: 96 }
+	}
+	lo := c.load_options or { return error('missing load options') }
+	_ = c.add(Face.init_mem(lib, embedded_regular, lo.face_options())!, AddOptions{
+		style:           .regular
+		size_adjustment: .none_
+	})!
+
+	// Simulate a warm TSV primary cache deferred bold face (path != '', no FcPattern).
+	mut disco := FontconfigDiscovery.init()
+	defer { disco.deinit() }
+	first_val := disco.discover_first(Descriptor{ family: 'monospace', size: 12 })!
+	if !first_val.has_value {
+		return
+	}
+	mut deferred := first_val.face
+	defer { deferred.deinit() }
+	mut path := deferred.path
+	if !isnil(deferred.fontconfig_pattern) {
+		path = (deferred.fontconfig_pattern.get(.file, 0)! as fontconfig.ValueString).value
+	}
+	if path.len == 0 {
+		return
+	}
+	tsv_deferred := DeferredFace{
+		path: path
+	}
+	bold_idx := c.add_deferred(tsv_deferred, AddOptions{
+		style:           .bold
+		size_adjustment: .none_
+	})!
+	// Must remain unloaded until first styled lookup.
+	mut bold_entry := c.get_entry(bold_idx)!
+	assert bold_entry.get_loaded() == none
+
+	mut resolver := CodepointResolver{
+		collection: c
+	}
+	resolved := resolver.get_index(u32(`A`), .bold, none) or {
+		return error('expected lazy bold resolution')
+	}
+	assert resolved.int() == bold_idx.int()
+	mut loaded_entry := resolver.collection.get_entry(bold_idx)!
+	assert loaded_entry.get_loaded() != none
 }

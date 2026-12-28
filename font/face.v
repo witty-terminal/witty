@@ -1384,17 +1384,19 @@ pub fn (self Face) has_color() bool {
 pub fn (self &Face) is_color_glyph(glyph_id u32) bool {
 	if self.backend == .web_canvas { return self.web_canvas.presentation == .emoji }
 	if !self.backend.has_freetype() { return self.coretext.is_color_glyph(glyph_id) }
+	if !self.face.has_color() {
+		return false
+	}
 	assert !isnil(self.ft_mutex)
 	self.ft_mutex.lock()
 	defer {
 		self.ft_mutex.unlock()
 	}
 	// Load the glyph and see what pixel mode it renders with.
-	// All modes other than BGRA are non-color.
-	// If the glyph fails to load, just return false.
+	// Bitmap-only color fonts populate pixel_mode without invoking FT_Render_Glyph.
 	mut flags := freetype.LoadFlags{}
-	flags.set_render(true)
-	flags.set_color(self.face.has_color())
+	flags.set_render(self.face.is_scalable())
+	flags.set_color(true)
 	// NO_SVG set to true because we don't currently support rendering
 	// SVG glyphs under FreeType, since that requires bundling another
 	// dependency to handle rendering the SVG.
@@ -1523,9 +1525,11 @@ pub fn (self Face) render_glyph(mut atlas Atlas, glyph_index u32, opts RenderOpt
 	}
 
 	mut bitmap := freetype.Bitmap{}
-	freetype.bitmap_init(mut bitmap)
+	mut owns_bitmap := false
 	defer {
-		freetype.bitmap_done(self.lib.lib, mut bitmap)
+		if owns_bitmap {
+			freetype.bitmap_done(self.lib.lib, mut bitmap)
+		}
 	}
 	mut bitmap_left := glyph.bitmap_left
 	mut bitmap_top := glyph.bitmap_top
@@ -1535,22 +1539,34 @@ pub fn (self Face) render_glyph(mut atlas Atlas, glyph_index u32, opts RenderOpt
 			scale_x := width / rect.width
 			scale_y := height / rect.height
 			skew := if self.synthetic.italic() { math.tan(12.0 * math.pi / 180.0) } else { 0.0 }
-			point_count := freetype.outline_points_len(&glyph.outline)
-			for i in 0 .. point_count {
-				point := freetype.outline_point(&glyph.outline, i)
-				mut px := freetype.f26dot6_to_f64(point.x)
-				mut py := freetype.f26dot6_to_f64(point.y)
-				px = (px - rect.x) * scale_x + x
-				py = (py - rect.y) * scale_y + y - cell_baseline
-				px += py * skew
-				freetype.outline_set_point(mut glyph.outline, i, freetype.OutlinePoint{
-					x: i64(math.round(px * 64.0))
-					y: i64(math.round(py * 64.0))
-				})
+			needs_outline_xform := opts.constraint.does_anything() || self.synthetic.italic()
+				|| metrics.face_width < cell_width || math.abs(width - rect.width) > 1e-6
+				|| math.abs(height - rect.height) > 1e-6
+			if needs_outline_xform {
+				point_count := freetype.outline_points_len(&glyph.outline)
+				for i in 0 .. point_count {
+					point := freetype.outline_point(&glyph.outline, i)
+					mut px := freetype.f26dot6_to_f64(point.x)
+					mut py := freetype.f26dot6_to_f64(point.y)
+					px = (px - rect.x) * scale_x + x
+					py = (py - rect.y) * scale_y + y - cell_baseline
+					px += py * skew
+					freetype.outline_set_point(mut glyph.outline, i, freetype.OutlinePoint{
+						x: i64(math.round(px * 64.0))
+						y: i64(math.round(py * 64.0))
+					})
+				}
 			}
 			self.face.render_glyph(if self.load_flags.monochrome() { .mono } else { .normal })!
 			glyph = self.face.glyph() or { panic('FreeType returned no rendered glyph') }
-			freetype.bitmap_convert(self.lib.lib, &glyph.bitmap, mut bitmap, 1)!
+			if glyph.bitmap.pixel_mode == freetype.pixel_mode_gray
+				&& glyph.bitmap.pitch == i32(glyph.bitmap.width) && glyph.bitmap.num_grays == 256 {
+				bitmap = glyph.bitmap
+			} else {
+				freetype.bitmap_init(mut bitmap)
+				owns_bitmap = true
+				freetype.bitmap_convert(self.lib.lib, &glyph.bitmap, mut bitmap, 1)!
+			}
 			bitmap_left = glyph.bitmap_left
 			bitmap_top = glyph.bitmap_top
 		}
@@ -1588,6 +1604,8 @@ pub fn (self Face) render_glyph(mut atlas Atlas, glyph_index u32, opts RenderOpt
 				pixel_mode: source.pixel_mode
 				num_grays:  source.num_grays
 			}
+			freetype.bitmap_init(mut bitmap)
+			owns_bitmap = true
 			freetype.bitmap_copy(self.lib.lib, &scaled_bitmap, mut bitmap)!
 			bitmap_top = i32(math.floor(y - cell_baseline + height))
 			bitmap_left = i32(math.floor(x))
@@ -1672,6 +1690,16 @@ fn (self Face) units_to_px_y(units i32) i32 {
 //
 // IC width is measured from '水' (U+6C34).
 pub fn (mut self Face) get_metrics() FaceMetrics {
+	return self.get_metrics_impl(true)
+}
+
+// get_scale_metrics returns only the metrics required by Collection.scale_factor,
+// skipping the 95-glyph printable ASCII cell_width scan.
+pub fn (mut self Face) get_scale_metrics() FaceMetrics {
+	return self.get_metrics_impl(false)
+}
+
+fn (mut self Face) get_metrics_impl(measure_ascii bool) FaceMetrics {
 	// The pinned WebCanvas face exposes cell metrics, not getMetrics. Native
 	// Collection has no supported WebCanvas instantiation in that revision.
 	assert self.backend != .web_canvas
@@ -1793,27 +1821,32 @@ pub fn (mut self Face) get_metrics() FaceMetrics {
 
 	// --- Cell width and visible-ASCII bounding height ---
 	mut cell_width := f64(0)
-	mut ascii_top := f64(0)
-	mut ascii_bottom := f64(0)
-	assert !isnil(self.ft_mutex)
-	self.ft_mutex.lock()
-	for cp := u32(32); cp < 127; cp++ {
-		if glyph_index := face.get_char_index(cp) {
-			face.load_glyph(glyph_index, self.glyph_load_flags(false)) or { continue }
-			glyph := face.glyph() or { panic('FreeType returned no glyph slot') }
-			advance := freetype.f26dot6_to_f64(glyph.advance.x)
-			cell_width = math.max(cell_width, advance)
-			rect := get_glyph_size(&glyph)
-			ascii_top = math.max(ascii_top, rect.y + rect.height)
-			ascii_bottom = math.min(ascii_bottom, rect.y)
+	mut ascii_height := ?f64(none)
+	if measure_ascii {
+		mut ascii_top := f64(0)
+		mut ascii_bottom := f64(0)
+		assert !isnil(self.ft_mutex)
+		self.ft_mutex.lock()
+		for cp := u32(32); cp < 127; cp++ {
+			if glyph_index := face.get_char_index(cp) {
+				face.load_glyph(glyph_index, self.glyph_load_flags(false)) or { continue }
+				glyph := face.glyph() or { panic('FreeType returned no glyph slot') }
+				advance := freetype.f26dot6_to_f64(glyph.advance.x)
+				cell_width = math.max(cell_width, advance)
+				rect := get_glyph_size(&glyph)
+				ascii_top = math.max(ascii_top, rect.y + rect.height)
+				ascii_bottom = math.min(ascii_bottom, rect.y)
+			}
+		}
+		self.ft_mutex.unlock()
+		ascii_estimate := ascii_top - ascii_bottom
+		if ascii_estimate > 0.0 {
+			ascii_height = ascii_estimate
 		}
 	}
-	self.ft_mutex.unlock()
 	if cell_width == 0.0 {
 		cell_width = freetype.f26dot6_to_f64(size_metrics.max_advance)
 	}
-	ascii_estimate := ascii_top - ascii_bottom
-	mut ascii_height := if ascii_estimate > 0.0 { ?f64(ascii_estimate) } else { ?f64(none) }
 
 	// --- Cap height / ex height ---
 	mut cap_height := ?f64(none)

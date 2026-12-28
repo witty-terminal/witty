@@ -1081,6 +1081,7 @@ pub fn (mut self StyleSet) use_multiple(id u32, n u16) {
 @[inline]
 pub fn (mut self StyleSet) release(id u32) { self.set.release(self.base, u16(id)) }
 
+@[direct_array_access]
 fn (mut self StyleSet) release_cells(cells []CellData) {
 	// Release each contiguous style span once. The default style
 	// has no reference count, even on partially styled rows.
@@ -1089,6 +1090,12 @@ fn (mut self StyleSet) release_cells(cells []CellData) {
 		id := cells[i].style_id
 		i++
 		if id == default_style_id {
+			// A colored prefix can mark an otherwise empty row styled.
+			// Skip groups of default cells without branching per column.
+			for i + 4 <= cells.len && (cells[i].style_id | cells[i + 1].style_id
+				| cells[i + 2].style_id | cells[i + 3].style_id) == default_style_id {
+				i += 4
+			}
 			continue
 		}
 		start := i - 1

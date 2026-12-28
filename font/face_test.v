@@ -46,7 +46,7 @@ fn test_face_name() {
 	mut lib := Library.init_backend(.freetype) or { panic(err) }
 	defer { lib.deinit() }
 	mut buf := []u8{len: 1024}
-	mut variable := Face.init_mem(lib, embedded_variable, FaceOptions{
+	mut variable := Face.init_mem(lib, embedded_variable_bytes(), FaceOptions{
 		size: DesiredSize{ points: 14 }
 	}) or { panic(err) }
 	assert variable.name(mut buf) or { panic(err) } == 'JetBrains Mono'
@@ -100,7 +100,7 @@ fn test_color_emoji() {
 	defer { lib.deinit() }
 	mut atlas := Atlas.init(512, .bgra)!
 	defer { atlas.deinit() }
-	mut face := Face.init_mem(lib, embedded_emoji, FaceOptions{
+	mut face := Face.init_mem(lib, embedded_emoji_bytes(), FaceOptions{
 		size: DesiredSize{ points: 12, xdpi: 96, ydpi: 96 }
 	}) or { panic(err) }
 	defer { face.deinit() }
@@ -125,7 +125,7 @@ fn test_mono_to_bgra() {
 	defer { lib.deinit() }
 	mut atlas := Atlas.init(512, .bgra)!
 	defer { atlas.deinit() }
-	mut face := Face.init_mem(lib, embedded_emoji, FaceOptions{
+	mut face := Face.init_mem(lib, embedded_emoji_bytes(), FaceOptions{
 		size: DesiredSize{ points: 12, xdpi: 72, ydpi: 72 }
 	}) or { panic(err) }
 	defer { face.deinit() }
