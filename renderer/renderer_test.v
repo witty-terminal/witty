@@ -1621,8 +1621,15 @@ fn test_render_state_demand_handoff_and_lock_split() ! {
 	defer { render.config.deinit() }
 	mut critical := render.begin_update(&state) or { return error('expected critical update') }
 	assert !state.has_demand()
-	assert state.mutex.try_lock()
-	state.mutex.unlock()
+	$if !windows || windows_7 ? {
+		assert state.mutex.try_lock()
+		state.mutex.unlock()
+	} $else {
+		// Windows SRWLOCK does not implement try_lock without `-d windows_7`;
+		// acquiring non-recursive lock() on this thread still proves unlock_demand ran.
+		state.mutex.lock()
+		state.mutex.unlock()
+	}
 	render.end_update(mut critical, false)!
 	assert render.has_rendered_frame
 }
