@@ -5,6 +5,11 @@ import json2
 import os
 import terminal
 
+fn windows_test_shell() string {
+	windir := os.getenv_opt('WINDIR') or { r'C:\Windows' }
+	return os.join_path(windir, 'System32', 'cmd.exe')
+}
+
 fn test_resolve_agent_term_honest_fallback() {
 	tmp := os.join_path(os.temp_dir(), 'witty_w33_terminfo_${os.getpid()}')
 	os.mkdir_all(tmp) or {}
@@ -113,7 +118,7 @@ fn test_observation_history_diff_and_missed_resync() {
 }
 
 fn test_headless_session_echo_diff_osc133_and_screenshot() {
-	shell_cmd := $if windows { ['cmd.exe'] } $else { ['/bin/sh'] }
+	shell_cmd := $if windows { [windows_test_shell()] } $else { ['/bin/sh'] }
 	mut sess := HeadlessSession.start(HeadlessConfig{
 		session_id: 'w33-test-echo-${os.getpid()}'
 		command:    shell_cmd
@@ -206,7 +211,7 @@ fn test_session_ipc_0600_uid_and_roundtrip() {
 	$if windows {
 		mut sess := HeadlessSession.start(HeadlessConfig{
 			session_id: sid
-			command:    ['cmd.exe']
+			command:    [windows_test_shell()]
 			cols:       60
 			rows:       10
 			agent_mode: true
@@ -337,7 +342,8 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	assert tools_raw.contains('session_create')
 	assert tools_raw.contains('session_send')
 
-	create_cmd := $if windows { 'cmd.exe' } $else { '/bin/sh' }
+	create_cmd := ($if windows { windows_test_shell() } $else { '/bin/sh' }).replace('\\',
+		'\\\\')
 	create_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_create","arguments":{"session_id":"${sid}","command":["${create_cmd}"],"cols":80,"rows":16}}}') or {
 		panic('missing session_create response')
 	}

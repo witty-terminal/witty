@@ -4,6 +4,11 @@ import agent
 import json2
 import os
 
+fn windows_test_shell() string {
+	windir := os.getenv_opt('WINDIR') or { r'C:\Windows' }
+	return os.join_path(windir, 'System32', 'cmd.exe')
+}
+
 fn test_is_headless_or_agent_invocation() {
 	assert is_headless_or_agent_invocation(['--headless'], '', 'auto')
 	assert is_headless_or_agent_invocation(['--agent', '-e', '/bin/sh'], '', 'auto')
@@ -95,7 +100,7 @@ fn test_cli_session_ipc_roundtrip_and_screenshot() {
 	$if windows {
 		mut sess := agent.HeadlessSession.start(agent.HeadlessConfig{
 			session_id: sid
-			command:    ['cmd.exe']
+			command:    [windows_test_shell()]
 			cols:       70
 			rows:       14
 			agent_mode: true
@@ -234,7 +239,7 @@ fn test_screenshot_subcommand_routing_and_bounds_validation() {
 	defer {
 		os.rm(out_png) or {}
 	}
-	shell_exe := $if windows { 'cmd.exe' } $else { '/bin/sh' }
+	shell_exe := $if windows { windows_test_shell() } $else { '/bin/sh' }
 	shell_flag := $if windows { '/c' } $else { '-c' }
 	$if (linux || windows) && !renderer_metal ? {
 		assert (run_screenshot_subcommand(['--output=${out_png}', '--settle-ms=15', '-e', shell_exe,
