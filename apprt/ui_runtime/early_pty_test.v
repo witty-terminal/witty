@@ -3,6 +3,7 @@ module ui_runtime
 import apprt
 import configpkg
 import core
+import input
 import os
 import ui
 
@@ -155,5 +156,52 @@ fn test_attach_initial_tab_syncs_geometry_and_completes_renderer() ! {
 		assert pane.surface.size.screen.width == expected_size.width
 		assert pane.surface.size.screen.height == expected_size.height
 		assert pane.surface.renderer.is_software()
+	}
+}
+
+fn test_precreate_initial_pane_error_after_partial_init_has_no_double_free() ! {
+	$if !vinix ? {
+		prev_app := g_app
+		defer {
+			g_app = prev_app
+		}
+
+		mut cfg := configpkg.Config.default_config()
+		// Invalid link regex fails inside init_io_with_options without leaking or
+		// triggering a second Surface.deinit() from precreate_initial_pane().
+		cfg.link.links = [
+			input.Link{
+				regex:     '['
+				action:    .open
+				highlight: input.LinkHighlight(input.LinkHighlightHover{})
+			},
+		]
+
+		mut core_app := core.App.create()!
+		defer {
+			core_app.destroy()
+		}
+		mut rt_app := &apprt.RuntimeApp{
+			config:    cfg
+			wakeup_fn: wakeup
+		}
+		mut app := &App{
+			core:    core_app
+			runtime: rt_app
+			ready:   false
+		}
+		rt_app.user_data = app
+		g_app = app
+		defer {
+			app.cleanup_preinit_pane()
+		}
+
+		mut failed := false
+		app.precreate_initial_pane() or { failed = true }
+		assert failed
+		assert isnil(app.preinit_pane)
+		assert isnil(app.initializing)
+		assert core_app.font_grid_set.count() == 0
+		assert core_app.surfaces.len == 0
 	}
 }

@@ -76,18 +76,11 @@ fn (mut app App) precreate_initial_pane() ! {
 		return
 	}
 	mut pane := app.alloc_pane(1.0, apprt.SurfaceSize{ width: 800, height: 600 }, none)
-	mut preinit_ok := false
-	defer {
-		if !preinit_ok {
-			pane.surface.deinit()
-		}
-	}
 	app.initializing = pane
 	defer { app.initializing = unsafe { nil } }
 	pane.surface.init_io_with_options(&app.runtime.config, mut app.core, app.runtime, pane.host,
 		core.SurfaceInitOptions{})!
 	app.preinit_pane = pane
-	preinit_ok = true
 }
 
 fn (mut app App) cleanup_preinit_pane() {

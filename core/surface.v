@@ -2225,6 +2225,7 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 	defer {
 		if !init_ok {
 			self.renderer_state.mutex.destroy()
+			self.renderer_state.mutex = unsafe { nil }
 		}
 	}
 
