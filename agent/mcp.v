@@ -324,25 +324,27 @@ fn (mut m McpServer) call_tool_inner(name string, args map[string]json2.Any) !st
 	match name {
 		'session_list' {
 			mut entries := list_live_sessions()
-			for sid, mut sess in m.owned_sessions {
+			for sid, _ in m.owned_sessions {
 				if entries.any(it.session_id == sid) {
 					continue
 				}
-				info := sess.inspect()
-				entries << SessionListEntry{
-					session_id:       info.session_id
-					pid:              info.pid
-					child_pid:        info.child_pid
-					compact_pages:    info.compact_pages
-					alive:            info.alive
-					sequence:         info.sequence
-					cols:             info.dimensions.cols
-					rows:             info.dimensions.rows
-					alternate_screen: info.alternate_screen
-					title:            info.title
-					cwd:              info.cwd
-					command:          info.command
-					socket_path:      info.socket_path
+				if mut sess := m.owned_sessions[sid] {
+					info := sess.inspect()
+					entries << SessionListEntry{
+						session_id:       info.session_id
+						pid:              info.pid
+						child_pid:        info.child_pid
+						compact_pages:    info.compact_pages
+						alive:            info.alive
+						sequence:         info.sequence
+						cols:             info.dimensions.cols
+						rows:             info.dimensions.rows
+						alternate_screen: info.alternate_screen
+						title:            info.title
+						cwd:              info.cwd
+						command:          info.command
+						socket_path:      info.socket_path
+					}
 				}
 			}
 			return json2.encode(entries, escape_unicode: true, time_as_unix: true)

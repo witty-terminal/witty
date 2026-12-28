@@ -527,14 +527,14 @@ pub fn HeadlessSession.start(cfg HeadlessConfig) !&HeadlessSession {
 	session.renderer_wakeup.wait(mut session.loop, &session.wakeup_c, &session.wakeup_seen,
 		headless_wakeup_cb)
 
+	// Record initial sequence=1 frame cleanly before launching the IO thread.
+	session.record_current_frame_locked()
+	session.push_event_locked('created', '', false, 0)
+
 	mut writer := &session.io_thread
 	mut tio := &session.io
 	session.io_os_thread = spawn writer.thread_main(mut tio)
 	init_ok = true
-
-	// Record initial sequence=1 frame cleanly.
-	session.record_current_frame_locked()
-	session.push_event_locked('created', '', false, 0)
 	return session
 }
 

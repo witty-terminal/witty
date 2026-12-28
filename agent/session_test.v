@@ -319,6 +319,29 @@ fn test_mcp_server_gates_session_send_by_default() {
 	assert blocked.contains('--allow-input')
 }
 
+fn test_mcp_server_lists_owned_session_without_ipc() {
+	sid := 'w33-mcp-owned-${os.getpid()}'
+	shell_cmd := $if windows { [windows_test_shell()] } $else { ['/bin/sh'] }
+	mut sess := HeadlessSession.start(HeadlessConfig{
+		session_id: sid
+		command:    shell_cmd
+		cols:       64
+		rows:       12
+		agent_mode: true
+	}) or { panic(err) }
+	mut srv := McpServer.new_with_options(sid, false)
+	srv.owned_sessions[sid] = sess
+	defer {
+		srv.deinit()
+	}
+
+	list_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"session_list","arguments":{}}}') or {
+		panic('missing session_list response')
+	}
+	assert !list_raw.contains('"isError":true')
+	assert list_raw.contains(sid)
+}
+
 fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	sid := 'w33-mcp-${os.getpid()}'
 	mut srv := McpServer.new_with_options(sid, true)
