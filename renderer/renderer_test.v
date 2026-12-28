@@ -1560,3 +1560,172 @@ fn test_software_non_block_cursor_blink_and_visibility_dirty_rows() ! {
 	rgba_restored, _, _ := render.software_framebuffer_rgba()
 	assert rgba_restored == cursor_on_snapshot
 }
+
+fn test_terminal_state_frame_count_resets_at_100k() ! {
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
+	defer { term.deinit() }
+	state := RenderState{
+		mutex:     sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+	mut render := Renderer{
+		images:                     ImageRenderState.empty()
+		terminal_state_frame_count: 100_000
+	}
+	render.update_frame(&state, false)!
+	assert render.terminal_state_frame_count == 1
+	render.update_frame(&state, false)!
+	assert render.terminal_state_frame_count == 2
+}
+
+struct DemandTestFlag {
+mut:
+	done u32
+}
+
+fn test_render_state_demand_handoff_and_lock_split() ! {
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
+	defer { term.deinit() }
+	mut state := RenderState{
+		mutex:     sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+
+	// Fast path: yield_to_demand returns immediately when uncontended.
+	assert !state.has_demand()
+	state.yield_to_demand()
+
+	// Contended path: renderer registers demand, releases via unlock_demand,
+	// and a concurrent IO waiter completes handoff without starvation.
+	state.lock_demand()
+	assert state.has_demand()
+	mut state_ref := &state
+	mut flag := &DemandTestFlag{}
+	t := spawn fn [mut state_ref, mut flag] () {
+		state_ref.yield_to_demand()
+		_ = C.__atomic_fetch_add(&flag.done, u64(1), 0)
+	}()
+	state.unlock_demand()
+	t.wait()
+	assert !state.has_demand()
+	assert flag.done == 1
+
+	// Lock split: begin_update releases state.mutex before end_update runs.
+	mut cfg := configpkg.Config.default_config()
+	mut render := Renderer{
+		config: DerivedConfig.init(&cfg)!
+		images: ImageRenderState.empty()
+	}
+	defer { render.config.deinit() }
+	mut critical := render.begin_update(&state) or { return error('expected critical update') }
+	assert !state.has_demand()
+	$if !windows || windows_7 ? {
+		assert state.mutex.try_lock()
+		state.mutex.unlock()
+	} $else {
+		// Windows SRWLOCK does not implement try_lock without `-d windows_7`;
+		// acquiring non-recursive lock() on this thread still proves unlock_demand ran.
+		state.mutex.lock()
+		state.mutex.unlock()
+	}
+	render.end_update(mut critical, false)!
+	assert render.has_rendered_frame
+}
+
+fn test_set_surface_visible_and_offscreen_software_png_and_dirty_col_spans() ! {
+	mut library := font.Library.init()!
+	defer { library.deinit() }
+	mut collection := font.Collection.init()
+	collection.load_options = font.LoadOptions{
+		library: library
+		size:    font.DesiredSize{
+			points: 12
+			xdpi:   96
+			ydpi:   96
+		}
+	}
+	load_opts := collection.load_options or { return error('missing font load options') }
+	collection.add(font.Face.init_mem(library, font.embedded_regular, load_opts.face_options())!, font.AddOptions{
+		style:           .regular
+		fallback:        false
+		size_adjustment: .none_
+	})!
+	mut grid := font.SharedGrid.init(font.CodepointResolver{
+		collection: collection
+	})!
+	defer { grid.deinit() }
+
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 20, rows: 3 })!
+	defer { term.deinit() }
+	term.colors.background = terminal.DynamicRGB.init(terminal.RGB{ r: 40, g: 44, b: 52 })
+	term.colors.foreground = terminal.DynamicRGB.init(terminal.RGB{ r: 220, g: 224, b: 232 })
+	state := RenderState{
+		mutex:     sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+	mut stream := term.vt_stream()
+	defer { stream.deinit() }
+	// Blinking bar cursor at col 10 on row 1 (leaving surrounding cols clean).
+	stream.next_slice('\x1b[5 q\x1b[2;11H'.bytes())!
+
+	mut cfg := configpkg.Config.default_config()
+	cw := grid.metrics.cell_width
+	ch := grid.metrics.cell_height
+	sw := cw * 20
+	sh := ch * 3
+	mut render := Renderer.init_software_headless(RendererOpts{
+		config:    DerivedConfig.init(&cfg)!
+		font_grid: &grid
+		size:      Size{
+			screen: ScreenSize{ width: sw, height: sh }
+			cell:   CellSize{ width: cw, height: ch }
+		}
+	})!
+	defer { render.deinit() }
+	assert render.is_software()
+
+	$if (linux || windows) && !vinix ? {
+		png_path := os.join_path(os.temp_dir(), 'witty-sw-offscreen-${os.getpid()}.png')
+		defer { os.rm(png_path) or {} }
+		render.render_software_offscreen_png(&state, png_path, sw, sh, true)!
+		decoded := wuffs_png.decode(os.read_bytes(png_path)!)!
+		assert decoded.width == sw && decoded.height == sh
+		assert decoded.data[0..4] == [u8(40), 44, 52, 255]
+
+		// Toggle bar cursor off on clean row 1: span must stay tight around col 10
+		// rather than 0x0000_ffff full row, and match full forced redraw byte-for-byte.
+		_ = render.render_software_offscreen_rgba(&state, sw, sh, false)!
+		// Verify hidden surface frees transient buffers and rebuilds cleanly on reveal.
+		render.set_surface_visible(false)
+		assert !render.surface_visible
+		assert render.software_fb.pixels.len == 0
+		assert render.software_fb.rgba.len == 0
+		assert render.cells_staging.len == 0
+		assert !render.has_rendered_frame
+
+		render.set_surface_visible(true)
+		assert render.surface_visible
+		revealed := render.render_software_offscreen_rgba(&state, sw, sh, true)!
+		assert revealed.rgba[0..4] == [u8(40), 44, 52, 255]
+	}
+
+	// Ensure Frame 1 is rendered cleanly on all OSes (including macOS where
+	// the PNG/EGL-independent offscreen block above is skipped) before toggling
+	// cursor blink off on row 1.
+	render.update_frame(&state, true)!
+	_ = render.draw_software_framebuffer(sw, sh, false)
+
+	// Verify cursor blink updates tight column span cleanly when toggling on/off.
+	render.update_frame(&state, false)!
+	assert render.software_dirty_rows == [u8(0), u8(1), u8(0)]
+	assert render.software_dirty_spans[1] != 0x0000_ffff
+	assert render.draw_software_framebuffer(sw, sh, false)
+	partial, _, _ := render.software_framebuffer_rgba()
+	partial_copy := partial.clone()
+	assert render.draw_software_framebuffer(sw, sh, true)
+	full, _, _ := render.software_framebuffer_rgba()
+	assert full == partial_copy
+}

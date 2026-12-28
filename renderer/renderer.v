@@ -958,11 +958,18 @@ pub mut:
 	software_fallback          bool
 	software_fb                SoftwareFramebuffer
 	software_dirty_rows        []u8
+	software_dirty_spans       []u32
+	software_dirty_px_spans    []u32
 	software_full_dirty        bool = true
 	software_last_pixels       voidptr
 	software_last_cursor_row   u16 = 0xffff
 	software_last_cursor_col   u16 = 0xffff
 	software_last_cursor_style ?Style
+
+	// Surface visibility tracking: hidden tabs release large transient GPU/CPU
+	// buffers and rebuild lazily when revealed.
+	surface_visible              bool = true
+	release_hidden_gpu_resources bool
 
 	// Health of the most recently completed frame.
 	health Health = .healthy
@@ -1164,6 +1171,69 @@ pub fn (mut self Renderer) set_visible(visible bool) {
 	}
 }
 
+// set_surface_visible updates surface visibility and releases large transient
+// CPU/GPU buffers when hidden so background tabs keep minimal RSS/VRAM, then
+// forces a clean full rebuild on reveal.
+pub fn (mut self Renderer) set_surface_visible(visible bool) {
+	self.set_visible(visible)
+	if self.draw_mutex != unsafe { nil } {
+		self.draw_mutex.lock()
+	}
+	defer {
+		if self.draw_mutex != unsafe { nil } {
+			self.draw_mutex.unlock()
+		}
+	}
+	if self.surface_visible == visible {
+		return
+	}
+	self.surface_visible = visible
+	if !visible {
+		self.cells_staging = []u8{}
+		self.cells = CellContents{}
+		self.search_highlights_scratch = []
+		self.selected_highlight_scratch = []
+		self.software_fb.deinit()
+		self.software_dirty_rows = []u8{}
+		self.software_dirty_spans = []u32{}
+		self.software_dirty_px_spans = []u32{}
+		self.software_last_pixels = unsafe { nil }
+		if mut ov := self.overlay {
+			ov.deinit()
+		}
+		self.overlay = none
+		self.has_rendered_frame = false
+		self.software_full_dirty = true
+		self.release_hidden_gpu_resources = true
+	} else {
+		self.release_hidden_gpu_resources = false
+		self.mark_dirty()
+		self.cells_rebuilt = true
+	}
+}
+
+// trim_hidden_gpu_resources immediately releases transient GPU buffers for a
+// hidden surface. Callers on desktop UI must invoke this on the thread owning
+// the active OpenGL context.
+pub fn (mut self Renderer) trim_hidden_gpu_resources() {
+	if self.draw_mutex != unsafe { nil } {
+		self.draw_mutex.lock()
+	}
+	defer {
+		if self.draw_mutex != unsafe { nil } {
+			self.draw_mutex.unlock()
+		}
+	}
+	if self.surface_visible || self.software_fallback {
+		return
+	}
+	$if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+		if self.release_hidden_gpu_resources {
+			self.release_opengl_transient_resources_locked()
+		}
+	}
+}
+
 // Set the new font grid.
 //
 // Must be called on the render thread.
@@ -1242,12 +1312,19 @@ pub fn (mut self Renderer) update_frame(state &RenderState, cursor_blink_visible
 	if self.terminal_state_frame_count >= max_terminal_state_frame_count {
 		self.terminal_state.deinit()
 		self.terminal_state = terminal.RenderState{}
+		self.terminal_state_frame_count = 0
 	}
 	self.terminal_state_frame_count += 1
 
-	// Update all our data as tightly as possible within the mutex.
-	self.kitty_animation_deadline = none
-	mut critical := self.update_frame_critical(state) or { return }
+	// Phase 1: snapshot terminal state tightly under demand-fair state.mutex.
+	mut critical := self.begin_update(state) or { return }
+
+	// Phase 2: resolve links, highlights, overlays, font shaping, and cell
+	// buffers completely outside state.mutex.
+	self.end_update(mut critical, cursor_blink_visible)!
+}
+
+fn (mut self Renderer) end_update(mut critical UpdateFrameCritical, cursor_blink_visible bool) ! {
 
 	// Compute hovered OSC 8 link cells outside state.mutex since link_cells
 	// only reads our own snapshotted self.terminal_state and copied mouse state.
@@ -1414,12 +1491,14 @@ fn background_color_alpha(opacity f64, blur configpkg.BackgroundBlur) u8 {
 	return background_opacity_alpha(opacity)
 }
 
-// The critical area of update_frame, run while holding state.mutex. Returns
-// none when synchronized output pauses rendering.
-fn (mut self Renderer) update_frame_critical(state &RenderState) ?UpdateFrameCritical {
-	state.mutex.lock()
+// The critical area of update_frame, run while holding state.mutex via
+// demand-handoff fairness. Returns none when synchronized output pauses rendering.
+fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
+	self.kitty_animation_deadline = none
+	mut mutable_state := unsafe { &RenderState(state) }
+	mutable_state.lock_demand()
 	defer {
-		state.mutex.unlock()
+		mutable_state.unlock_demand()
 	}
 
 	mut t := state.terminal_
@@ -1498,6 +1577,10 @@ fn (mut self Renderer) update_frame_critical(state &RenderState) ?UpdateFrameCri
 		scrollbar:        scrollbar
 		overlay_features: overlay_features
 	}
+}
+
+fn (mut self Renderer) update_frame_critical(state &RenderState) ?UpdateFrameCritical {
+	return self.begin_update(state)
 }
 
 // rebuild_overlay builds or reuses the CPU overlay surface for the selected
@@ -2089,6 +2172,52 @@ fn resolve_terminal_color(tc configpkg.TerminalColor, inverse bool, fg_style ter
 	}
 }
 
+fn (mut self Renderer) mark_software_row_dirty_full(row int) {
+	if self.software_full_dirty || row < 0 || row >= self.software_dirty_rows.len {
+		return
+	}
+	self.software_dirty_rows[row] = 1
+	self.software_dirty_spans[row] = 0x0000_ffff
+}
+
+fn (mut self Renderer) mark_software_row_dirty_col_span(row int, col_start int, col_end int) {
+	if self.software_full_dirty || row < 0 || row >= self.software_dirty_rows.len {
+		return
+	}
+	cols := int(self.cells.size.columns)
+	if cols <= 0 {
+		self.mark_software_row_dirty_full(row)
+		return
+	}
+	mut min_c := col_start - 2
+	if min_c < 0 {
+		min_c = 0
+	} else if min_c >= cols {
+		min_c = cols - 1
+	}
+	mut max_c := col_end + 2
+	if max_c >= cols {
+		max_c = cols - 1
+	} else if max_c < min_c {
+		max_c = min_c
+	}
+	span := (u32(min_c) << 16) | u32(max_c)
+	if self.software_dirty_rows[row] == 0 {
+		self.software_dirty_rows[row] = 1
+		self.software_dirty_spans[row] = span
+		return
+	}
+	existing := self.software_dirty_spans[row]
+	if existing == 0x0000_ffff {
+		return
+	}
+	old_min := int(existing >> 16)
+	old_max := int(existing & 0xffff)
+	merged_min := if min_c < old_min { min_c } else { old_min }
+	merged_max := if max_c > old_max { max_c } else { old_max }
+	self.software_dirty_spans[row] = (u32(merged_min) << 16) | u32(merged_max)
+}
+
 // Convert the terminal state to GPU cells stored in CPU memory. These
 // are then synced to the GPU in the next frame. This only updates CPU
 // memory and doesn't touch the GPU.
@@ -2151,6 +2280,8 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 	}
 	if self.software_dirty_rows.len != row_len {
 		self.software_dirty_rows = []u8{len: row_len, init: 1}
+		self.software_dirty_spans = []u32{len: row_len, init: 0x0000_ffff}
+		self.software_dirty_px_spans = []u32{len: row_len}
 		self.software_full_dirty = true
 	} else if rebuild {
 		self.software_full_dirty = true
@@ -2187,9 +2318,7 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 
 		// Unmark the dirty state in our render state.
 		row.dirty = false
-		if !self.software_full_dirty && y < self.software_dirty_rows.len {
-			self.software_dirty_rows[y] = 1
-		}
+		self.mark_software_row_dirty_full(y)
 
 		self.rebuild_row(u16(y), row, preedit_range, links) or {
 			// This should never happen except under exceptional
@@ -2220,18 +2349,14 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 		|| cur_cursor_style != prev_cursor_style || self.uniforms.cursor_pos != prev_cursor_pos
 	if !self.software_full_dirty {
 		if cursor_changed {
-			if int(prev_cursor_row) < self.software_dirty_rows.len {
-				self.software_dirty_rows[prev_cursor_row] = 1
-			}
-			if int(cur_cursor_row) < self.software_dirty_rows.len {
-				self.software_dirty_rows[cur_cursor_row] = 1
-			}
-			if int(prev_cursor_pos[1]) < self.software_dirty_rows.len {
-				self.software_dirty_rows[prev_cursor_pos[1]] = 1
-			}
-			if int(self.uniforms.cursor_pos[1]) < self.software_dirty_rows.len {
-				self.software_dirty_rows[self.uniforms.cursor_pos[1]] = 1
-			}
+			self.mark_software_row_dirty_col_span(int(prev_cursor_row), int(prev_cursor_col),
+				int(prev_cursor_col) + 1)
+			self.mark_software_row_dirty_col_span(int(cur_cursor_row), int(cur_cursor_col),
+				int(cur_cursor_col) + 1)
+			self.mark_software_row_dirty_col_span(int(prev_cursor_pos[1]), int(prev_cursor_pos[0]),
+				int(prev_cursor_pos[0]) + 1)
+			self.mark_software_row_dirty_col_span(int(self.uniforms.cursor_pos[1]),
+				int(self.uniforms.cursor_pos[0]), int(self.uniforms.cursor_pos[0]) + 1)
 		}
 		if self.uniforms.padding_extend != prev_padding_extend {
 			self.software_full_dirty = true
@@ -2244,6 +2369,7 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 	// Setup our preedit text.
 	if p := preedit {
 		if range := preedit_range {
+			self.mark_software_row_dirty_full(int(range.y))
 			mut x := range.x[0]
 			for i := range.cp_offset; i < p.codepoints.len; i++ {
 				cp := p.codepoints[i]

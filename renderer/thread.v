@@ -713,17 +713,17 @@ fn (mut self RendererThread) drain_mailbox() ! {
 					// Visibility affects our QoS class
 					self.set_qos_class()
 
-					// If we became visible then we immediately trigger a draw.
-					// We don't need to update frame data because that should
-					// still be happening.
-					if msg.visible {
-						self.draw_frame(false)
-					}
-
-					// Notify the renderer so it can update any state.
-					self.renderer.set_visible(msg.visible)
+					// Notify the renderer first so hidden tabs drop large transient
+					// buffers immediately and revealed tabs force a clean rebuild.
+					self.renderer.set_surface_visible(msg.visible)
 					self.sync_draw_timer()
 					self.sync_cursor_timer()
+
+					// If we became visible, wake immediately to rebuild cells and draw.
+					if msg.visible {
+						self.wakeup.notify() or {}
+						self.draw_frame(false)
+					}
 				}
 			}
 			FocusMessage {
@@ -809,6 +809,15 @@ fn (mut self RendererThread) drain_mailbox() ! {
 
 fn (mut self RendererThread) change_config(config &ThreadDerivedConfig) ! {
 	self.config = *config
+}
+
+// set_refresh_rate updates the target monitor refresh rate (clamped to 60..240 Hz)
+// for adaptive burst coalescing and animation draw timers.
+pub fn (mut self RendererThread) set_refresh_rate(hz u16) {
+	self.config.refresh_rate_hz = clamp_refresh_rate_hz(int(hz))
+	if self.draw_active && self.draw_c.state() == .active && self.render_c_cancel.state() == .dead {
+		// Next draw callback re-arms with the updated interval automatically.
+	}
 }
 
 // Trigger a draw. This will not update frame data or anything, it will
@@ -942,6 +951,12 @@ fn renderer_thread_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 		return .disarm
 	}
 	mut t := unsafe { &RendererThread(self_) }
+
+	// Skip frame prep and GPU uploads while the surface/tab is hidden;
+	// VisibleMessage triggers a clean wakeup rebuild on reveal.
+	if !t.flags.visible() {
+		return .disarm
+	}
 
 	// Update our frame data
 	t.renderer.update_frame(t.state, t.flags.cursor_blink_visible()) or {

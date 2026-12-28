@@ -140,9 +140,17 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 
 	pub fn (mut self OpenGLAPI) deinit() {
 		self.release_gg()
+		self.release_output_target()
+	}
+
+	// release_output_target frees the offscreen UI presentation target while
+	// keeping shader pipelines and context handles intact for hidden tabs.
+	pub fn (mut self OpenGLAPI) release_output_target() {
 		self.last_target = none
 		self.texture_target_fresh = false
-		if mut output := self.texture_target { output.deinit() }
+		if mut output := self.texture_target {
+			output.deinit()
+		}
 		self.texture_target = none
 	}
 

@@ -10,6 +10,7 @@ typedef struct {
     const uint8_t (*bg_cells)[4];
     const uint8_t *grayscale, *color;
     const uint8_t *dirty_rows;
+    const uint32_t *dirty_spans;
     size_t dirty_rows_count;
     size_t bg_count, stride;
     int width, height;
@@ -463,10 +464,38 @@ static inline void witty_raster_fill(const witty_raster_frame *frame, uint32_t p
     if (right > frame->width) right = frame->width;
     if (bottom > frame->height) bottom = frame->height;
     if (left >= right || top >= bottom) return;
+    const uint64_t pair = ((uint64_t)pixel << 32) | (uint64_t)pixel;
     for (int y = top; y < bottom; ++y) {
         uint32_t *row = frame->pixels + (size_t)y * frame->stride;
-        for (int x = left; x < right; ++x) row[x] = pixel;
+        int x = left;
+        if (x < right && (((uintptr_t)(row + x)) & 7u)) {
+            row[x++] = pixel;
+        }
+        while (x + 1 < right) {
+            *(uint64_t *)(row + x) = pair;
+            x += 2;
+        }
+        if (x < right) {
+            row[x] = pixel;
+        }
     }
+}
+
+static inline void witty_raster_row_span(const witty_raster_frame *frame, int y,
+    int *out_left, int *out_right) {
+    if (frame->dirty_spans == NULL || frame->dirty_rows_count != (size_t)frame->rows ||
+        y < 0 || y >= frame->rows) {
+        *out_left = 0;
+        *out_right = frame->width;
+        return;
+    }
+    const uint32_t packed = frame->dirty_spans[y];
+    int left = (int)(packed >> 16);
+    int right = (int)(packed & 0xffffu);
+    if (left < 0) left = 0;
+    if (right > frame->width) right = frame->width;
+    *out_left = left;
+    *out_right = right;
 }
 
 static inline int witty_raster_row_band_top(const witty_raster_frame *frame, int y) {
@@ -528,28 +557,39 @@ static inline void witty_window_raster_background(const witty_raster_frame *fram
     } else {
         for (int y = 0; y < frame->rows; ++y) {
             if (!frame->dirty_rows[y]) continue;
+            int span_left, span_right;
+            witty_raster_row_span(frame, y, &span_left, &span_right);
+            if (span_left >= span_right) continue;
             const int band_top = witty_raster_row_band_top(frame, y);
             const int band_bottom = witty_raster_row_band_bottom(frame, y);
-            witty_raster_fill(frame, bg, 0, band_top, frame->width, band_bottom);
+            witty_raster_fill(frame, bg, span_left, band_top, span_right, band_bottom);
         }
     }
 
     if ((size_t)frame->columns * frame->rows != frame->bg_count) return;
     for (int y = 0; y < frame->rows; ++y) {
         if (has_dirty_rows && !frame->dirty_rows[y]) continue;
+        int span_left = 0, span_right = frame->width;
+        if (has_dirty_rows) {
+            witty_raster_row_span(frame, y, &span_left, &span_right);
+            if (span_left >= span_right) continue;
+        }
         const int cell_top = frame->background_y + y * frame->cell_height;
         const int top = y == 0 && (frame->padding_extend & 4) ? 0 : cell_top;
         const int bottom = y == frame->rows - 1 && (frame->padding_extend & 8)
             ? frame->height : cell_top + frame->cell_height;
         for (int x = 0; x < frame->columns; ++x) {
+            const int cell_left = frame->background_x + x * frame->cell_width;
+            int left = x == 0 && (frame->padding_extend & 1) ? 0 : cell_left;
+            int right = x == frame->columns - 1 && (frame->padding_extend & 2)
+                ? frame->width : cell_left + frame->cell_width;
+            if (right <= span_left || left >= span_right) continue;
+            if (left < span_left) left = span_left;
+            if (right > span_right) right = span_right;
             const uint8_t *rgba = frame->bg_cells[(size_t)y * frame->columns + x];
             if (rgba[3] == 0) continue;
             const uint32_t color = witty_raster_load_bg_cell(rgba, bg, frame);
             if (color == bg) continue;
-            const int cell_left = frame->background_x + x * frame->cell_width;
-            const int left = x == 0 && (frame->padding_extend & 1) ? 0 : cell_left;
-            const int right = x == frame->columns - 1 && (frame->padding_extend & 2)
-                ? frame->width : cell_left + frame->cell_width;
             witty_raster_fill(frame, color, left, top, right, bottom);
         }
     }
@@ -650,7 +690,10 @@ static inline void witty_window_raster_glyphs(const witty_raster_frame *frame,
             const int r_max = witty_raster_pixel_row(frame, bottom - 1);
             bool any_dirty = false;
             for (int r = r_min; r <= r_max; ++r) {
-                if (frame->dirty_rows[r]) {
+                if (!frame->dirty_rows[r]) continue;
+                int span_left, span_right;
+                witty_raster_row_span(frame, r, &span_left, &span_right);
+                if (left < span_right && right > span_left) {
                     any_dirty = true;
                     break;
                 }
@@ -670,12 +713,22 @@ static inline void witty_window_raster_glyphs(const witty_raster_frame *frame,
             opaque_pixel = (0xffu << 24) | ((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb;
         }
         for (int y = top; y < bottom; ++y) {
-            if (has_dirty_rows && !frame->dirty_rows[witty_raster_pixel_row(frame, y)]) continue;
+            int row_left = left;
+            int row_right = right;
+            if (has_dirty_rows) {
+                const int r = witty_raster_pixel_row(frame, y);
+                if (!frame->dirty_rows[r]) continue;
+                int span_left, span_right;
+                witty_raster_row_span(frame, r, &span_left, &span_right);
+                if (row_left < span_left) row_left = span_left;
+                if (row_right > span_right) row_right = span_right;
+                if (row_left >= row_right) continue;
+            }
             uint32_t *row = frame->pixels + (size_t)y * frame->stride;
-            const size_t source = (glyph->pos[1] + (size_t)(y - y0)) * size + glyph->pos[0] + (size_t)(left - x0);
+            const size_t source = (glyph->pos[1] + (size_t)(y - y0)) * size + glyph->pos[0] + (size_t)(row_left - x0);
             if (emoji) {
                 const uint8_t *pixel = frame->color + 4 * source;
-                for (int x = left; x < right; ++x, pixel += 4) {
+                for (int x = row_left; x < row_right; ++x, pixel += 4) {
                     if (pixel[3]) {
                         uint8_t er, eg, eb, ea;
                         witty_raster_emoji_u8(pixel, &er, &eg, &eb, &ea);
@@ -684,7 +737,7 @@ static inline void witty_window_raster_glyphs(const witty_raster_frame *frame,
                 }
             } else {
                 const uint8_t *mask = frame->grayscale + source;
-                for (int x = left; x < right; ++x, ++mask) {
+                for (int x = row_left; x < row_right; ++x, ++mask) {
                     const uint8_t m = *mask;
                     if (!m) continue;
                     if (m == 255) {
