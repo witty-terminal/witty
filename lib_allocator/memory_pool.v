@@ -124,14 +124,25 @@ fn (pool &RawMemoryPool) can_decommit_free_items() bool {
 		&& pool.item_alignment >= 12
 }
 
+@[noalloc]
+pub fn (pool &RawMemoryPool) decommit_enabled() bool {
+	return pool.can_decommit_free_items()
+}
+
 @[inline; noalloc]
 pub fn (mut pool RawMemoryPool) destroy(ptr voidptr) {
+	_ = pool.destroy_and_decommit_bytes(ptr)
+}
+
+@[inline; noalloc]
+pub fn (mut pool RawMemoryPool) destroy_and_decommit_bytes(ptr voidptr) uint {
 	if buildcfg.runtime_safety { unsafe { C.witty_memfill(ptr, 0xaa, pool.item_size) } }
 	if pool.live_items > 0 {
 		pool.live_items--
 	}
+	mut decommitted := uint(0)
 	if pool.can_decommit_free_items() && pool.free_items >= raw_pool_hot_free_cap {
-		decommitted := C.witty_decommit_interior_pages(ptr, pool.item_size)
+		decommitted = C.witty_decommit_interior_pages(ptr, pool.item_size)
 		if decommitted > 0 {
 			pool.decommitted_bytes_total = pool.decommitted_bytes_total + u64(decommitted)
 			pool.decommit_count++
@@ -145,6 +156,7 @@ pub fn (mut pool RawMemoryPool) destroy(ptr voidptr) {
 	}
 	pool.free_list = node
 	pool.free_items++
+	return decommitted
 }
 
 // trim decommits OS interior pages for pooled free items beyond max_hot_free

@@ -3636,7 +3636,12 @@ fn init_pages_with_cap(mut pool MemoryPool, serial &u64, cap PageCapacity, cols 
 			if isnil(buffer) { return error('OutOfMemory') }
 		}
 		length := if pooled { pool.pages.item_size } else { layout.total_size }
-		if buildcfg.runtime_safety { unsafe { vmemset(buffer, 0, int(length)) } }
+		uses_native_mmap := voidptr(pool.pages.arena.child_allocator.vtable) == voidptr(&page_pool_vtable)
+		if buildcfg.runtime_safety || !uses_native_mmap {
+			unsafe { vmemset(buffer, 0, int(length)) }
+		} else if pooled {
+			unsafe { vmemset(buffer, 0, int(sizeof(voidptr))) }
+		}
 		serial_value := unsafe { *serial }
 		unsafe { *node = PageNode{data: Page.init_buf(OffsetBuf.init(&u8(buffer)), layout), serial: serial_value} }
 		node.data.memory = lib_allocator.borrowed_array[u8](buffer, int(length), int(length))
@@ -3691,7 +3696,7 @@ pub fn PageList.init_alloc_opts(allocator lib_allocator.Allocator, page_allocato
 	tw.check(.viewport_pin_track)!
 	tracked.put_no_clobber(pool.alloc, viewport_pin)!
 
-	cold_cache := ColdWarmCache.init(pool.pages.arena.child_allocator)
+	cold_cache := ColdWarmCache.init(pool.pages.arena.child_allocator, pool_page_bytes)
 	list_id := u64(voidptr(cold_cache))
 	mut next_gen := u64(1)
 	mut page_index := []&PageNode{cap: 16}
@@ -3885,6 +3890,13 @@ fn page_backing_size(cap PageCapacity) uint {
 	return if size <= standard { standard } else { size }
 }
 
+@[inline]
+fn (self &PageList) backing_size_for(cap PageCapacity) uint {
+	size := Page.layout(cap).total_size
+	unit_sz := if self.pool_page_size > 0 { self.pool_page_size } else { standard_page_size() }
+	return if size <= unit_sz { unit_sz } else { size }
+}
+
 fn min_max_size_calc(cols u16, rows u16) uint {
 	cap := initial_capacity(cols)
 	pages_for_active := if cap.rows >= rows {
@@ -3905,7 +3917,8 @@ pub fn (self &PageList) max_size() uint {
 }
 
 pub fn (self &PageList) cold_enabled() bool {
-	return self.max_size() > uint(8) * standard_page_size() || self.max_lines > 0
+	unit_sz := if self.pool_page_size > 0 { self.pool_page_size } else { standard_page_size() }
+	return self.max_size() > uint(8) * unit_sz || self.max_lines > 0
 }
 
 pub fn (self &PageList) memory_bytes() uint {
@@ -4096,7 +4109,12 @@ fn (mut self PageList) create_page(cap PageCapacity) !&PageNode {
 		}
 	}
 	length := if pooled { self.pool_page_size } else { layout.total_size }
-	if buildcfg.runtime_safety { unsafe { vmemset(buffer, 0, int(length)) } }
+	uses_native_mmap := voidptr(self.pool.pages.arena.child_allocator.vtable) == voidptr(&page_pool_vtable)
+	if buildcfg.runtime_safety || !uses_native_mmap {
+		unsafe { vmemset(buffer, 0, int(length)) }
+	} else if pooled {
+		unsafe { vmemset(buffer, 0, int(sizeof(voidptr))) }
+	}
 	unsafe {
 		*page = PageNode{
 			data:       Page.init_buf(OffsetBuf.init(&u8(buffer)), layout)
@@ -4144,16 +4162,46 @@ fn (mut self PageList) create_page_from_buffer_with_rows(cap PageCapacity, buffe
 }
 
 fn (mut self PageList) recycle_pooled_page(buf &u8, mem_len uint) {
-	// RawMemoryPool decommits free blocks once free_items >= 2 (raw_pool_hot_free_cap).
-	// On Linux, MADV_DONTNEED guarantees zero-fill on next fault, so skipping
-	// vmemset avoids faulting 585 KiB right before madvise discards it.
-	$if linux {
-		if self.pool.pages.stats().free_items < 2 {
-			unsafe { vmemset(buf, 0, int(mem_len)) }
-		}
-	} $else {
+	if buildcfg.runtime_safety {
 		unsafe { vmemset(buf, 0, int(mem_len)) }
+		self.pool.pages.destroy(buf)
+		return
 	}
+	$if linux {
+		if self.pool.pages.decommit_enabled() && self.pool.pages.stats().free_items >= 2 {
+			decommitted := self.pool.pages.destroy_and_decommit_bytes(buf)
+			if decommitted > 0 && decommitted < mem_len {
+				gap := mem_len - decommitted
+				if gap * 2 >= mem_len {
+					if mem_len > uint(sizeof(voidptr)) {
+						unsafe {
+							vmemset(&u8(uint(buf) + uint(sizeof(voidptr))), 0,
+								int(mem_len - uint(sizeof(voidptr))))
+						}
+					}
+				} else {
+					if gap > uint(sizeof(voidptr)) {
+						unsafe {
+							vmemset(&u8(uint(buf) + uint(sizeof(voidptr))), 0,
+								int(gap - uint(sizeof(voidptr))))
+						}
+					}
+					unsafe {
+						vmemset(&u8(uint(buf) + (mem_len - gap)), 0, int(gap))
+					}
+				}
+			} else if decommitted == 0 {
+				if mem_len > uint(sizeof(voidptr)) {
+					unsafe {
+						vmemset(&u8(uint(buf) + uint(sizeof(voidptr))), 0,
+							int(mem_len - uint(sizeof(voidptr))))
+					}
+				}
+			}
+			return
+		}
+	}
+	unsafe { vmemset(buf, 0, int(mem_len)) }
 	self.pool.pages.destroy(buf)
 }
 
@@ -4193,7 +4241,8 @@ fn (self &PageList) hot_page_limit() uint {
 	if ms >= uint(128) * 1024 * 1024 {
 		return uint(hot_pages_limit)
 	}
-	budget_pages := ms / standard_page_size()
+	unit_sz := if self.pool_page_size > 0 { self.pool_page_size } else { standard_page_size() }
+	budget_pages := ms / unit_sz
 	mut limit := budget_pages / 4
 	if limit < 4 {
 		limit = 4
@@ -5856,7 +5905,7 @@ pub fn (self &PageList) clone_alloc(allocator lib_allocator.Allocator, opts Page
 	mut tracked_ready := false
 	defer { if !tracked_ready { tracked.deinit(pool.alloc) } }
 	tracked.put_no_clobber(pool.alloc, viewport_pin)!
-	cold_cache := ColdWarmCache.init(pool.pages.arena.child_allocator)
+	cold_cache := ColdWarmCache.init(pool.pages.arena.child_allocator, self.pool_page_size)
 	list_id := u64(voidptr(cold_cache))
 	mut result := PageList{
 		pool: pool, pool_page_size: self.pool_page_size, compact_pages: self.compact_pages
@@ -5894,7 +5943,7 @@ pub fn (self &PageList) clone_alloc(allocator lib_allocator.Allocator, opts Page
 	}
 	for {
 		chunk := it.next() or { break }
-		needed_len := page_backing_size(chunk.node.data.capacity)
+		needed_len := result.backing_size_for(chunk.node.data.capacity)
 		mut archived := result.try_archive_old_hot_page(needed_len)
 		mut new_node := &PageNode(unsafe { nil })
 		if mut a := archived {
@@ -6052,7 +6101,7 @@ fn (mut self ReflowCursor) cursor_new_page(mut list PageList, cap PageCapacity) 
 	// reinitializing our cursor on the new page.
 	new_rows := self.new_rows
 
-	needed_len := page_backing_size(cap)
+	needed_len := list.backing_size_for(cap)
 	mut archived := list.try_archive_old_hot_page(needed_len)
 	mut node := &PageNode(unsafe { nil })
 	if mut a := archived {
@@ -6951,8 +7000,8 @@ pub fn (mut self PageList) compact(node &PageNode) !PageNodeOption {
 
 	// We never compact standard size or smaller pages because changing the
 	// capacity to something smaller won't save memory.
-	old_size := page_backing_size(page.capacity)
-	if old_size <= standard_page_size() {
+	old_size := self.backing_size_for(page.capacity)
+	if old_size <= self.pool_page_size {
 		return PageNodeOption{}
 	}
 

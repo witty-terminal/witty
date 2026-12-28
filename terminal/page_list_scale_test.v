@@ -2,6 +2,7 @@ module terminal
 
 import os
 import time
+import lib_allocator
 
 fn scale_write_row_ascii(mut pl PageList, screen_y uint, text string) {
 	p := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: u32(screen_y) })) or {
@@ -672,4 +673,211 @@ fn test_vectorized_bulk_reflow_styled_runs_and_wide() ! {
 	assert p1.row_and_cell().cell.codepoint == u32(0x754C)
 	assert p1.row_and_cell().cell.wide == .wide
 	pl.assert_integrity()
+}
+
+struct DirtyAllocState {
+mut:
+	live_bytes uint
+	free_calls uint
+}
+
+fn dirty_test_alloc(ctx voidptr, n uint, alignment u8, _ uint) voidptr {
+	mut st := unsafe { &DirtyAllocState(ctx) }
+	align := uint(1) << alignment
+	raw := unsafe { C.calloc(1, n + align + sizeof(voidptr)) }
+	if isnil(raw) {
+		return unsafe { nil }
+	}
+	base := uint(raw) + uint(sizeof(voidptr))
+	aligned := (base + align - 1) & ~(align - 1)
+	unsafe {
+		*(&voidptr(aligned - uint(sizeof(voidptr)))) = raw
+		vmemset(voidptr(aligned), 0x5a, int(n))
+	}
+	st.live_bytes += n
+	return voidptr(aligned)
+}
+
+fn dirty_test_resize(_ voidptr, _ voidptr, old uint, _ u8, n uint, _ uint) bool {
+	return n <= old
+}
+
+fn dirty_test_remap(_ voidptr, _ voidptr, _ uint, _ u8, _ uint, _ uint) voidptr {
+	return unsafe { nil }
+}
+
+fn dirty_test_free(ctx voidptr, memory voidptr, n uint, _ u8, _ uint) {
+	if isnil(memory) {
+		return
+	}
+	mut st := unsafe { &DirtyAllocState(ctx) }
+	if st.live_bytes >= n {
+		st.live_bytes -= n
+	}
+	st.free_calls++
+	raw := unsafe { *(&voidptr(uint(memory) - uint(sizeof(voidptr)))) }
+	unsafe { C.free(raw) }
+}
+
+fn test_recycled_and_unpooled_pages_always_zeroed() ! {
+	// 1. Standard pool & compact pool: dirty pattern every byte before recycling
+	// >= 4 buffers so Linux hits both free_items < 2 AND free_items >= 2 (interior decommit).
+	for compact in [false, true] {
+		mut pl := if compact {
+			PageList.init_compact(80, 24, uint(16 * 1024 * 1024))!
+		} else {
+			PageList.init(80, 24, uint(16 * 1024 * 1024))!
+		}
+		cap := if compact { compact_capacity(80, 24) } else { initial_capacity(80) }
+		mut recycled_nodes := []&PageNode{cap: 6}
+		for _ in 0 .. 6 {
+			mut node := pl.create_page(cap)!
+			node.data.size.rows = 1
+			unsafe {
+				vmemset(node.data.memory.data, 0xa5, node.data.memory.len)
+			}
+			recycled_nodes << node
+		}
+		for n in recycled_nodes {
+			// Clear rows slice before raw recycle test so destroy_node does not inspect 0xa5 headers.
+			mut m := unsafe { n }
+			free_unmanaged_rows(mut m.data.rows)
+			m.data.rows = []
+			mem := m.data.memory
+			m.data.memory = []
+			pl.hot_bytes -= uint(mem.len)
+			pl.page_size -= uint(mem.len)
+			pl.recycle_pooled_page(mem.data, uint(mem.len))
+			m.list_id = 0
+			m.gen = 0
+			m.warm_cache = unsafe { nil }
+			pl.pool.nodes.destroy(m)
+		}
+		for _ in 0 .. 6 {
+			mut fresh := pl.create_page(cap)!
+			fresh.data.size.rows = fresh.data.capacity.rows
+			fresh.data.assert_integrity()
+			for y in 0 .. int(fresh.data.size.rows) {
+				row := fresh.data.rows[y]
+				for x in 0 .. int(fresh.data.size.cols) {
+					assert row.cells[x].is_zero()
+				}
+			}
+			pl.destroy_node(fresh)
+		}
+		pl.deinit()
+	}
+
+	// 2. Custom injected allocator returning 0x5a-filled blocks (pooled + oversized !pooled).
+	vtable := lib_allocator.VTable{
+		alloc:   dirty_test_alloc
+		resize:  dirty_test_resize
+		remap:   dirty_test_remap
+		free_fn: dirty_test_free
+	}
+	mut alloc_state := DirtyAllocState{}
+	dirty_alloc := lib_allocator.Allocator{
+		ctx:    &alloc_state
+		vtable: &vtable
+	}
+	mut pl := PageList.init_alloc_opts(lib_allocator.c_allocator_value(), dirty_alloc,
+		80, 24, uint(16 * 1024 * 1024), false)!
+	pl.assert_integrity()
+	mut big_cap := initial_capacity(80)
+	big_cap.styles = 512
+	mut big_node := pl.create_page(big_cap)!
+	big_node.data.size.rows = big_node.data.capacity.rows
+	assert !big_node.data.rows[0].header.blank
+	for x in 0 .. int(big_node.data.size.cols) {
+		assert big_node.data.rows[0].cells[x].is_zero()
+	}
+	big_node.data.assert_integrity()
+	pl.destroy_node(big_node)
+	pl.deinit()
+	assert alloc_state.live_bytes == 0
+}
+
+fn test_compact_pages_cold_expanded_archival_clone_and_reflow() ! {
+	mut pl := PageList.init_compact(80, 24, uint(8 * 1024 * 1024))!
+	defer { pl.deinit() }
+	pl.set_max_lines(20_000)
+
+	// Expand the first compact page so pool_page_size < backing_len <= standard_page_size().
+	mut expanded := pl.pages.first or { return error('missing first') }
+	for uint(expanded.data.memory.len) <= pl.pool_page_size {
+		expanded = pl.increase_capacity(expanded, .styles)!
+	}
+	assert uint(expanded.data.memory.len) > pl.pool_page_size
+	assert uint(expanded.data.memory.len) <= standard_page_size()
+	sid := expanded.data.styles.add(CellStyle{
+		fg_color: StyleColorPalette{ index: 9 }
+	})!
+	expanded.data.rows[0].header.styled = true
+	for x in 0 .. 12 {
+		expanded.data.rows[0].cells[x] = CellData{
+			content_tag: .codepoint
+			codepoint:   u32(`A`) + u32(x)
+			style_id:    sid
+		}
+		expanded.data.styles.use_style(sid)
+	}
+	expanded.data.styles.release(sid)
+
+	// Grow enough rows to trigger cold archiving of the expanded compact page.
+	pl.grow_rows(2_000)!
+	assert pl.pages.first or { return error('missing archived first') }.is_cold()
+
+	// Clone & resize reflow in compact mode without pool corruption.
+	mut cloned := pl.clone(PageCloneOpts{ top: Point.new(.screen, Coordinate{}) })!
+	defer { cloned.deinit() }
+	assert cloned.compact_pages
+	assert cloned.pool_page_size == pl.pool_page_size
+
+	pl.resize(PageResizeOpts{ cols: u16(40), reflow: true })!
+	pl.resize(PageResizeOpts{ cols: u16(80), reflow: true })!
+	assert scale_read_row_ascii(&pl, 0, 12) == 'ABCDEFGHIJKL'
+	p0 := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: 0 })) or { return error('missing p0') }
+	assert p0.style(p0.row_and_cell().cell).fg_color == StyleColor(StyleColorPalette{ index: 9 })
+	pl.assert_integrity()
+}
+
+fn test_cold_warm_cache_injected_dirty_allocator_and_partial_decommit() ! {
+	vtable := lib_allocator.VTable{
+		alloc:   dirty_test_alloc
+		resize:  dirty_test_resize
+		remap:   dirty_test_remap
+		free_fn: dirty_test_free
+	}
+	mut alloc_state := DirtyAllocState{}
+	dirty_alloc := lib_allocator.Allocator{
+		ctx:    &alloc_state
+		vtable: &vtable
+	}
+	// Use compact pages whose un-aligned-to-64K size guarantees custom allocator
+	// warms hit needs_zero = true properly across pooled AND oversized (!pooled) pages.
+	mut pl := PageList.init_alloc_opts(lib_allocator.c_allocator_value(), dirty_alloc,
+		80, 24, uint(16 * 1024 * 1024), true)!
+	pl.set_max_lines(20_000)
+
+	// Expand first page so its cold warmup allocates an oversized (!pooled) block from dirty_alloc.
+	mut expanded := pl.pages.first or { return error('missing first') }
+	for uint(expanded.data.memory.len) <= pl.pool_page_size {
+		expanded = pl.increase_capacity(expanded, .styles)!
+	}
+	assert uint(expanded.data.memory.len) > pl.pool_page_size
+	expanded.data.rows[0].cells[0] = CellData.init(u32(`Z`))
+	pl.grow_rows(1_500)!
+	// Archive > 5 pages so warming first + subsequent pages exercises warm_bufs caching & eviction.
+	for row_y in [uint(0), 200, 400, 600, 800, 1000] {
+		mut p := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: u32(row_y) })) or {
+			return error('missing pin ${row_y}')
+		}
+		_ = p.row_and_cell()
+		mut node := unsafe { p.node }
+		node.data.assert_integrity()
+	}
+	assert scale_read_row_ascii(&pl, 0, 1) == 'Z'
+	pl.assert_integrity()
+	pl.deinit()
+	assert alloc_state.live_bytes == 0
 }
