@@ -1,6 +1,14 @@
+#if (defined(__linux__) || defined(__FreeBSD__)) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
+
 #include "gl_dispatch.h"
 #include <glad/gl.h>
 #include <string.h>
+
+#if defined(__linux__) || defined(__FreeBSD__)
+#include <dlfcn.h>
+#endif
 
 #if defined(_MSC_VER)
 #define WITTY_GL_THREAD_LOCAL __declspec(thread)
@@ -10,13 +18,89 @@
 
 static WITTY_GL_THREAD_LOCAL GladGLContext witty_gl_context;
 static WITTY_GL_THREAD_LOCAL int witty_gl_loaded_version = 0;
+static int witty_gl_info_logged = 0;
+
+#if defined(__linux__) || defined(__FreeBSD__)
+typedef void *(*witty_egl_get_current_context_fn)(void);
+typedef void (*(*witty_egl_get_proc_address_fn)(const char *procname))(void);
+static witty_egl_get_proc_address_fn witty_egl_proc_fn = 0;
+static void *witty_gl_fallback_lib0 = 0;
+static void *witty_gl_fallback_lib1 = 0;
+
+static GLADapiproc witty_egl_get_proc(const char *name) {
+	if (witty_egl_proc_fn != 0) {
+		GLADapiproc proc = (GLADapiproc)witty_egl_proc_fn(name);
+		if (proc != 0) {
+			return proc;
+		}
+	}
+	void *sym = dlsym(RTLD_DEFAULT, name);
+	if (sym != 0) {
+		return (GLADapiproc)sym;
+	}
+	if (witty_gl_fallback_lib0 == 0) {
+		witty_gl_fallback_lib0 = dlopen("libOpenGL.so.0", RTLD_LAZY | RTLD_NOLOAD);
+		if (witty_gl_fallback_lib0 == 0) {
+			witty_gl_fallback_lib0 = dlopen("libOpenGL.so.0", RTLD_LAZY | RTLD_LOCAL);
+		}
+	}
+	if (witty_gl_fallback_lib0 != 0) {
+		sym = dlsym(witty_gl_fallback_lib0, name);
+		if (sym != 0) {
+			return (GLADapiproc)sym;
+		}
+	}
+	if (witty_gl_fallback_lib1 == 0) {
+		witty_gl_fallback_lib1 = dlopen("libGL.so.1", RTLD_LAZY | RTLD_NOLOAD);
+		if (witty_gl_fallback_lib1 == 0) {
+			witty_gl_fallback_lib1 = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+		}
+	}
+	if (witty_gl_fallback_lib1 != 0) {
+		sym = dlsym(witty_gl_fallback_lib1, name);
+		if (sym != 0) {
+			return (GLADapiproc)sym;
+		}
+	}
+	return 0;
+}
+
+static int witty_try_load_egl(void) {
+	void *egl_lib = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_NOLOAD);
+	if (egl_lib == 0) {
+		egl_lib = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+	}
+	if (egl_lib == 0) {
+		egl_lib = dlopen("libEGL.so", RTLD_LAZY | RTLD_LOCAL);
+	}
+	if (egl_lib == 0) {
+		return 0;
+	}
+	witty_egl_get_current_context_fn get_ctx =
+		(witty_egl_get_current_context_fn)dlsym(egl_lib, "eglGetCurrentContext");
+	witty_egl_get_proc_address_fn get_proc =
+		(witty_egl_get_proc_address_fn)dlsym(egl_lib, "eglGetProcAddress");
+	if (get_ctx == 0 || get_proc == 0 || get_ctx() == 0) {
+		return 0;
+	}
+	witty_egl_proc_fn = get_proc;
+	return gladLoadGLContext(&witty_gl_context, witty_egl_get_proc);
+}
+#endif
 
 int witty_gl_load(void *get_proc_address) {
 	int ver = 0;
 	if (get_proc_address != 0) {
 		ver = gladLoadGLContext(&witty_gl_context, (GLADloadfunc)get_proc_address);
 	} else {
+#if defined(__linux__) || defined(__FreeBSD__)
+		ver = witty_try_load_egl();
+		if (ver == 0) {
+			ver = gladLoaderLoadGLContext(&witty_gl_context);
+		}
+#else
 		ver = gladLoaderLoadGLContext(&witty_gl_context);
+#endif
 	}
 	witty_gl_loaded_version = ver;
 	return ver;
@@ -153,6 +237,25 @@ unsigned char witty_glIsSync(void *sync) {
 
 int witty_gl_version_packed(void) {
 	return witty_gl_loaded_version;
+}
+
+const char *witty_gl_get_string(unsigned int name) {
+	if (witty_gl_loaded_version == 0 || witty_gl_context.GetString == 0) {
+		return "";
+	}
+	const char *s = (const char *)witty_gl_context.GetString((GLenum)name);
+	return s != 0 ? s : "";
+}
+
+int witty_gl_mark_info_logged(void) {
+#if defined(_MSC_VER)
+	int prev = witty_gl_info_logged;
+	witty_gl_info_logged = 1;
+	return prev == 0 ? 1 : 0;
+#else
+	int prev = __atomic_exchange_n(&witty_gl_info_logged, 1, __ATOMIC_RELAXED);
+	return prev == 0 ? 1 : 0;
+#endif
 }
 
 int witty_gl_has_extension(const char *name) {

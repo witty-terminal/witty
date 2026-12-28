@@ -29,7 +29,7 @@
 # # The config file consists of simple key-value pairs,
 # # separated by equals signs.
 # font-family = Iosevka
-# window-padding-x = 2
+# window-padding-x = 12
 #
 # # Spacing around the equals sign does not matter.
 # # All of these are identical:

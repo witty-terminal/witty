@@ -64,6 +64,22 @@ fn main() {
 		exit(1)
 	}
 
+	orig_vflags := getenv_opt('VFLAGS') or { '' }
+	orig_test_only := getenv_opt('WITTY_TEST_ONLY') or { '' }
+	orig_snap := getenv_opt('WITTY_VT_SNAPSHOT_FILE') or { '' }
+	skip_no_simd := (getenv_opt('WITTY_SKIP_NO_SIMD_INVARIANCE') or { '' }) == '1'
+	has_test_filter := pass_args.any(it.starts_with('-Dtest-filter='))
+	should_verify_no_simd := !skip_no_simd && !orig_vflags.contains('no_simd')
+		&& !has_test_filter && orig_snap == ''
+		&& (orig_test_only == '' || orig_test_only.contains('stream_chunk_invariance_test.v')
+			|| orig_test_only.contains('terminal/'))
+
+	mut snap_path := ''
+	if should_verify_no_simd {
+		snap_path = join_path(temp_dir(), 'witty_vt_invariance_snap_${getpid()}.txt')
+		setenv('WITTY_VT_SNAPSHOT_FILE', 'write:${snap_path}', true)
+	}
+
 	mut cmd_args := ['-b', 'c', '-path', '${root}|@vlib|@vmodules', 'run', 'tools/build', 'test']
 	cmd_args << pass_args
 
@@ -73,5 +89,37 @@ fn main() {
 	p.wait()
 	code := p.code
 	p.close()
-	exit(code)
+
+	if code != 0 || !should_verify_no_simd {
+		if snap_path != '' {
+			rm(snap_path) or {}
+		}
+		exit(code)
+	}
+
+	no_simd_vflags := if orig_vflags == '' { '-d no_simd' } else { '${orig_vflags} -d no_simd' }
+	setenv('VFLAGS', no_simd_vflags, true)
+	setenv('WITTY_TEST_ONLY', 'terminal/stream_chunk_invariance_test.v', true)
+	setenv('WITTY_VT_SNAPSHOT_FILE', 'verify:${snap_path}', true)
+
+	mut p2 := new_process(v_exe)
+	p2.set_args(cmd_args)
+	p2.run()
+	p2.wait()
+	code2 := p2.code
+	p2.close()
+
+	rm(snap_path) or {}
+	if orig_vflags == '' {
+		unsetenv('VFLAGS')
+	} else {
+		setenv('VFLAGS', orig_vflags, true)
+	}
+	if orig_test_only == '' {
+		unsetenv('WITTY_TEST_ONLY')
+	} else {
+		setenv('WITTY_TEST_ONLY', orig_test_only, true)
+	}
+	unsetenv('WITTY_VT_SNAPSHOT_FILE')
+	exit(code2)
 }
