@@ -70,3 +70,25 @@ Each cell shows **Witty** / Ghostty. This pass replays captured bytes from memor
 | less | **232.2** / 223.2 | **609.2** / 475.3 | **4.427** / 1.849 | **6784** / 28382 |
 | htop | **169.6** / 135.7 | **248.2** / 263.8 | **2.5** / 1.016 | **242974** / 268194 |
 | btop | **380.8** / 301.4 | **746.5** / 588.7 | **7.188** / 1.823 | **9906** / 13415 |
+
+## Parser CPU time
+
+[parser.v](parser.v) replays the captures directly through Witty's VT parser and terminal screen. It measures process CPU time with `clock()` while applying 64 cycles of 16 updates. Startup, file reads, the warm-up cycle and output checks are outside the timer. This test excludes the PTY, rendering and application execution. Use the full-app replay above to measure cursor replies.
+
+To compare revisions, use the same V compiler, native libraries and harness for both. After building Witty's native libraries on macOS, run the following from each revision's root. Copy `parser.v` into the same path in the older source tree if it predates the harness. Set `output` to a different absolute executable path for each build.
+
+```sh
+v -cc clang -prod -path "$PWD|@vlib|@vmodules" -d managed_native \
+  -ldflags "-Xlinker $PWD/.witty-build/native/libwitty-simd.a" \
+  -ldflags "-Xlinker $PWD/.witty-build/native/libsimdutf.a" \
+  -ldflags "-Xlinker $PWD/.witty-build/native/libhighway.a" \
+  -o "$output" tools/bench/interactive/parser.v
+```
+
+Run the comparison from the newer source tree with the capture folder from the first step and the paths to both executables.
+
+```sh
+python3 tools/bench/interactive/compare_parser.py "$work/traces" "$before" "$after" > parser-results.json
+```
+
+The driver alternates launch order for 12 rounds. It checks a digest of the screen text, cursor coordinates and pending wrap state after every warm-up update and at the end of each timed pass. A mismatch stops the comparison. The JSON includes each run's mean microseconds per update, the median of those means and digests of the inputs and checked states. Captures stay local.

@@ -7,7 +7,7 @@ VINIX_PREFIX ?= v-out/$(VINIX_TARGET)
 V_BIN := $(shell command -v "$(V)" 2>/dev/null)
 BUILD_TOOL := .witty-build/host/witty-build
 
-.PHONY: install debug release test check bench pgo-bench clean doctor help fastc vinix check-vinix patch-v
+.PHONY: install debug release test check check-vt-invariance bench pgo-bench clean doctor help fastc vinix check-vinix patch-v
 
 # Default target: build and install development Witty into $(PREFIX)
 install: $(BUILD_TOOL)
@@ -24,6 +24,13 @@ release: $(BUILD_TOOL)
 # Run the V test suite via tools/build (optional: TEST_FILTER=name)
 test: $(BUILD_TOOL)
 	VEXE="$(V_BIN)" "$(BUILD_TOOL)" test $(if $(TEST_FILTER),-Dtest-filter=$(TEST_FILTER),)
+
+# Verify VT parser invariance across SIMD-enabled and -d no_simd builds
+check-vt-invariance: $(BUILD_TOOL)
+	@snap=$$(mktemp "$${TMPDIR:-/tmp}/witty_vt_snap.XXXXXX"); \
+	trap 'rm -f "$$snap"' EXIT; \
+	WITTY_VT_SNAPSHOT_FILE="write:$$snap" WITTY_TEST_ONLY="terminal/stream_chunk_invariance_test.v" VEXE="$(V_BIN)" "$(BUILD_TOOL)" test && \
+	VFLAGS="$(VFLAGS) -d no_simd" WITTY_VT_SNAPSHOT_FILE="verify:$$snap" WITTY_TEST_ONLY="terminal/stream_chunk_invariance_test.v" VEXE="$(V_BIN)" "$(BUILD_TOOL)" test
 
 # Type-check the Witty codebase using the C backend
 check:

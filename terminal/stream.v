@@ -721,7 +721,9 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 						int(input.len) - int(p), int(input.len) - int(p))))
 				}
 				run_len := int(end - offset)
-				if has_print_ascii_bytes && run_len >= 4 {
+				// SGR often separates runs of just one to three bytes. The byte
+				// handler can write these directly without widening or copying.
+				if has_print_ascii_bytes {
 					run := lib_allocator.borrowed_array[u8](unsafe { &input[offset] }, run_len,
 						run_len)
 					self.dispatch_print_ascii_bytes(run)!

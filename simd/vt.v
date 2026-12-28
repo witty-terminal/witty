@@ -13,6 +13,24 @@ fn utf8_continuation(value u8) bool {
 	return value & 0xc0 == 0x80
 }
 
+// scan_ascii_printable_len_scalar is the pure-V scalar implementation of
+// scan_ascii_printable_len for fallback and SIMD-vs-scalar parity verification.
+@[direct_array_access; inline; noalloc]
+pub fn scan_ascii_printable_len_scalar(input []u8) int {
+	if input.len == 0 {
+		return 0
+	}
+	mut i := 0
+	for i < input.len {
+		b := input[i]
+		if b < 0x20 || b > 0x7e {
+			return i
+		}
+		i++
+	}
+	return input.len
+}
+
 // scan_ascii_printable_len returns the count of leading printable ASCII bytes
 // (0x20..0x7E) using inline SIMD bitmask scanning when available.
 @[direct_array_access; inline; noalloc]
@@ -23,10 +41,20 @@ pub fn scan_ascii_printable_len(input []u8) int {
 	$if !js && !wasm32 && !no_simd ? {
 		return int(C.witty_simd_scan_ascii_printable(input.data, uint(input.len)))
 	}
+	return scan_ascii_printable_len_scalar(input)
+}
+
+// scan_ascii_0x20_0x7f_len_scalar is the pure-V scalar implementation of
+// scan_ascii_0x20_0x7f_len for fallback and SIMD-vs-scalar parity verification.
+@[direct_array_access; inline; noalloc]
+pub fn scan_ascii_0x20_0x7f_len_scalar(input []u8) int {
+	if input.len == 0 {
+		return 0
+	}
 	mut i := 0
 	for i < input.len {
 		b := input[i]
-		if b < 0x20 || b > 0x7e {
+		if b < 0x20 || b >= 0x80 {
 			return i
 		}
 		i++
@@ -44,15 +72,7 @@ pub fn scan_ascii_0x20_0x7f_len(input []u8) int {
 	$if !js && !wasm32 && !no_simd ? {
 		return int(C.witty_simd_scan_ascii_0x20_0x7f(input.data, uint(input.len)))
 	}
-	mut i := 0
-	for i < input.len {
-		b := input[i]
-		if b < 0x20 || b >= 0x80 {
-			return i
-		}
-		i++
-	}
-	return input.len
+	return scan_ascii_0x20_0x7f_len_scalar(input)
 }
 
 // utf8_decode_until_control_seq decodes UTF-8 until the first ESC byte. It
@@ -108,6 +128,17 @@ pub fn utf8_decode_until_control_seq(input []u8, mut output []u32) DecodeResult 
 		}
 	}
 
+	return utf8_decode_until_control_seq_scalar(input, mut output)
+}
+
+// utf8_decode_until_control_seq_scalar is the pure-V scalar implementation of
+// utf8_decode_until_control_seq for fallback and SIMD-vs-scalar parity verification.
+@[direct_array_access]
+pub fn utf8_decode_until_control_seq_scalar(input []u8, mut output []u32) DecodeResult {
+	assert output.len >= input.len
+	if input.len == 0 {
+		return DecodeResult{}
+	}
 	// Scalar fallback: fast single-pass ASCII loop, then UTF-8 decode up to ESC
 	// (or trimmed partial UTF-8 tail when no ESC is present).
 	mut i := 0

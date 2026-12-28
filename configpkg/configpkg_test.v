@@ -47,26 +47,38 @@ fn test_platform_config_enum_layouts_and_source_ordinals() {
 	assert [MacOSDockDropBehavior.new_tab, .new_window].map(u8(it)) == [u8(0), 1]
 
 	assert sizeof(NonNativeFullscreen) == 4
-	assert [NonNativeFullscreen.false_, .true_, .visible_menu, .padded_notch].map(i32(it)) == [i32(0),
-		1, 2, 3]
+	assert [NonNativeFullscreen.false_, .true_, .visible_menu, .padded_notch].map(i32(it)) == [
+		i32(0),
+		1,
+		2,
+		3,
+	]
 
 	assert sizeof(MacWindowButtons) == 1
 	assert [MacWindowButtons.visible, .hidden].map(u8(it)) == [u8(0), 1]
 	assert sizeof(MacTitlebarStyle) == 1
-	assert [MacTitlebarStyle.native, .transparent, .tabs, .hidden].map(u8(it)) == [u8(0), 1,
-		2, 3]
+	assert [MacTitlebarStyle.native, .transparent, .tabs, .hidden].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+	]
 	assert sizeof(MacTitlebarProxyIcon) == 1
 	assert [MacTitlebarProxyIcon.visible, .hidden].map(u8(it)) == [u8(0), 1]
 	assert sizeof(MacHidden) == 1
 	assert [MacHidden.never, .always].map(u8(it)) == [u8(0), 1]
 
 	assert sizeof(MacAppIcon) == 1
-	assert [MacAppIcon.official, .blueprint, .chalkboard, .microchip, .glass, .holographic,
-		.paper, .retro, .xray, .custom, .custom_style].map(u8(it)) == [u8(0), 1, 2, 3, 4, 5,
-		6, 7, 8, 9, 10]
+	assert [MacAppIcon.official, .blueprint, .chalkboard, .microchip, .glass, .holographic, .paper,
+		.retro, .xray, .custom, .custom_style].map(u8(it)) == [u8(0), 1, 2, 3, 4, 5, 6, 7, 8, 9,
+		10]
 	assert sizeof(MacAppIconFrame) == 1
-	assert [MacAppIconFrame.aluminum, .beige, .plastic, .chrome].map(u8(it)) == [u8(0), 1,
-		2, 3]
+	assert [MacAppIconFrame.aluminum, .beige, .plastic, .chrome].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+	]
 	assert sizeof(MacShortcuts) == 1
 	assert [MacShortcuts.allow, .deny, .ask].map(u8(it)) == [u8(0), 1, 2]
 
@@ -76,8 +88,11 @@ fn test_platform_config_enum_layouts_and_source_ordinals() {
 
 fn test_config_value_tag_layouts_and_source_ordinals() {
 	assert sizeof(WindowPaddingColor) == 1
-	assert [WindowPaddingColor.background, .extend, .extend_always].map(u8(it)) == [u8(0), 1,
-		2]
+	assert [WindowPaddingColor.background, .extend, .extend_always].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+	]
 	assert sizeof(WindowColorspace) == 1
 	assert [WindowColorspace.srgb, .display_p3].map(u8(it)) == [u8(0), 1]
 	assert sizeof(AlphaBlending) == 1
@@ -85,11 +100,25 @@ fn test_config_value_tag_layouts_and_source_ordinals() {
 
 	assert sizeof(BackgroundImagePosition) == 1
 	assert [BackgroundImagePosition.top_left, .top_center, .top_right, .center_left, .center_center,
-		.center_right, .bottom_left, .bottom_center, .bottom_right, .center].map(u8(it)) == [u8(0),
-		1, 2, 3, 4, 5, 6, 7, 8, 9]
+		.center_right, .bottom_left, .bottom_center, .bottom_right, .center].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+		4,
+		5,
+		6,
+		7,
+		8,
+		9,
+	]
 	assert sizeof(BackgroundImageFit) == 1
-	assert [BackgroundImageFit.contain, .cover, .stretch, .none_].map(u8(it)) == [u8(0), 1,
-		2, 3]
+	assert [BackgroundImageFit.contain, .cover, .stretch, .none_].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+	]
 
 	// V reports sizeof(T) for an alias of an enum as the default int size,
 	// while the C type is the aliased u8 enum; measure a value instead.
@@ -100,8 +129,15 @@ fn test_config_value_tag_layouts_and_source_ordinals() {
 
 fn test_general_config_enum_layouts_and_source_ordinals() {
 	assert sizeof(ShellIntegration) == 1
-	assert [ShellIntegration.none_, .detect, .bash, .elvish, .fish, .nushell, .zsh].map(u8(it)) == [u8(0),
-		1, 2, 3, 4, 5, 6]
+	assert [ShellIntegration.none_, .detect, .bash, .elvish, .fish, .nushell, .zsh].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+		4,
+		5,
+		6,
+	]
 	assert sizeof(LinkPreviews) == 1
 	assert [LinkPreviews.false_, .true_, .osc8].map(u8(it)) == [u8(0), 1, 2]
 	assert sizeof(ClipboardAccess) == 1
@@ -114,12 +150,10 @@ fn test_general_config_enum_layouts_and_source_ordinals() {
 	assert sizeof(CustomShaderAnimation) == 4
 	assert [CustomShaderAnimation.false_, .true_, .always].map(i32(it)) == [i32(0), 1, 2]
 	assert sizeof(WindowDecoration) == 4
-	assert [WindowDecoration.auto, .client, .server, .none_].map(i32(it)) == [i32(0), 1,
-		2, 3]
+	assert [WindowDecoration.auto, .client, .server, .none_].map(i32(it)) == [i32(0), 1, 2, 3]
 
 	assert sizeof(MouseShiftCapture) == 1
-	assert [MouseShiftCapture.false_, .true_, .always, .never].map(u8(it)) == [u8(0), 1, 2,
-		3]
+	assert [MouseShiftCapture.false_, .true_, .always, .never].map(u8(it)) == [u8(0), 1, 2, 3]
 	assert sizeof(Theme) == 1
 	assert [Theme.light, .dark].map(u8(it)) == [u8(0), 1]
 	assert sizeof(ConditionalKey) == 1
@@ -128,13 +162,51 @@ fn test_general_config_enum_layouts_and_source_ordinals() {
 	assert [ConditionalOp.eq, .ne].map(u8(it)) == [u8(0), 1]
 
 	assert sizeof(TargetOs) == 1
-	assert [TargetOs.freestanding, .other, .contiki, .fuchsia, .hermit, .aix, .haiku, .hurd,
-		.linux, .plan9, .rtems, .serenity, .zos, .dragonfly, .freebsd, .netbsd, .openbsd,
-		.driverkit, .ios, .macos, .tvos, .visionos, .watchos, .illumos, .solaris, .windows,
-		.uefi, .ps3, .ps4, .ps5, .emscripten, .wasi, .amdhsa, .amdpal, .cuda, .mesa3d, .nvcl,
-		.opencl, .opengl, .vulkan].map(u8(it)) == [u8(0), 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-		11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
-		31, 32, 33, 34, 35, 36, 37, 38, 39]
+	assert [TargetOs.freestanding, .other, .contiki, .fuchsia, .hermit, .aix, .haiku, .hurd, .linux,
+		.plan9, .rtems, .serenity, .zos, .dragonfly, .freebsd, .netbsd, .openbsd, .driverkit, .ios,
+		.macos, .tvos, .visionos, .watchos, .illumos, .solaris, .windows, .uefi, .ps3, .ps4, .ps5,
+		.emscripten, .wasi, .amdhsa, .amdpal, .cuda, .mesa3d, .nvcl, .opencl, .opengl, .vulkan].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+		4,
+		5,
+		6,
+		7,
+		8,
+		9,
+		10,
+		11,
+		12,
+		13,
+		14,
+		15,
+		16,
+		17,
+		18,
+		19,
+		20,
+		21,
+		22,
+		23,
+		24,
+		25,
+		26,
+		27,
+		28,
+		29,
+		30,
+		31,
+		32,
+		33,
+		34,
+		35,
+		36,
+		37,
+		38,
+		39,
+	]
 
 	assert sizeof(NotifyOnCommandFinish) == 1
 	assert [NotifyOnCommandFinish.never, .unfocused, .always].map(u8(it)) == [u8(0), 1, 2]
@@ -143,20 +215,31 @@ fn test_general_config_enum_layouts_and_source_ordinals() {
 	assert sizeof(Scrollbar) == 1
 	assert [Scrollbar.system, .never].map(u8(it)) == [u8(0), 1]
 	assert sizeof(terminal.CursorStyle) == 1
-	assert [terminal.CursorStyle.bar, .block, .underline, .block_hollow].map(u8(it)) == [u8(0),
-		1, 2, 3]
+	assert [terminal.CursorStyle.bar, .block, .underline, .block_hollow].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+	]
 }
 
 fn test_window_and_runtime_config_enum_layouts_and_source_ordinals() {
 	assert sizeof(WindowTheme) == 1
-	assert [WindowTheme.auto, .system, .light, .dark, .witty].map(u8(it)) == [u8(0), 1,
-		2, 3, 4]
+	assert [WindowTheme.auto, .system, .light, .dark, .witty].map(u8(it)) == [u8(0), 1, 2, 3, 4]
 	assert sizeof(RightClickAction) == 1
-	assert [RightClickAction.ignore, .paste, .copy, .copy_or_paste, .context_menu].map(u8(it)) == [u8(0),
-		1, 2, 3, 4]
+	assert [RightClickAction.ignore, .paste, .copy, .copy_or_paste, .context_menu].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+		4,
+	]
 	assert sizeof(OSCColorReportFormat) == 1
-	assert [OSCColorReportFormat.none_, .format_8_bit, .format_16_bit].map(u8(it)) == [u8(0),
-		1, 2]
+	assert [OSCColorReportFormat.none_, .format_8_bit, .format_16_bit].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+	]
 	assert sizeof(WindowSubtitle) == 1
 	assert [WindowSubtitle.false_, .working_directory].map(u8(it)) == [u8(0), 1]
 	assert sizeof(WindowSaveState) == 1
@@ -180,11 +263,15 @@ fn test_window_and_runtime_config_enum_layouts_and_source_ordinals() {
 
 fn test_config_local_and_quick_terminal_tag_layouts_and_source_ordinals() {
 	assert sizeof(ReplayStepKind) == 1
-	assert [ReplayStepKind.arg, .expand, .conditional_arg, .diagnostic, .command].map(u8(it)) == [u8(0),
-		1, 2, 3, 4]
-	steps := [ReplayStep(ReplayArg{}), ReplayStep(ReplayExpand{}),
-		ReplayStep(ReplayConditionalArg{}), ReplayStep(ReplayDiagnostic{}),
-		ReplayStep(ReplayCommand{})]
+	assert [ReplayStepKind.arg, .expand, .conditional_arg, .diagnostic, .command].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+		4,
+	]
+	steps := [ReplayStep(ReplayArg{}), ReplayStep(ReplayExpand{}), ReplayStep(ReplayConditionalArg{}),
+		ReplayStep(ReplayDiagnostic{}), ReplayStep(ReplayCommand{})]
 	assert steps.map(it.kind()) == [ReplayStepKind.arg, .expand, .conditional_arg, .diagnostic,
 		.command]
 	assert sizeof(OptionalFileAction) == 1
@@ -193,15 +280,23 @@ fn test_config_local_and_quick_terminal_tag_layouts_and_source_ordinals() {
 	assert sizeof(CQuickTerminalSizeTag) == 4
 	assert [CQuickTerminalSizeTag.none, .percentage, .pixels].map(i32(it)) == [i32(0), 1, 2]
 	assert sizeof(QuickTerminalPosition) == 1
-	assert [QuickTerminalPosition.top, .bottom, .left, .right, .center].map(u8(it)) == [u8(0),
-		1, 2, 3, 4]
+	assert [QuickTerminalPosition.top, .bottom, .left, .right, .center].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+		3,
+		4,
+	]
 	assert sizeof(QuickTerminalScreen) == 1
 	assert [QuickTerminalScreen.main, .mouse, .macos_menu_bar].map(u8(it)) == [u8(0), 1, 2]
 	assert sizeof(QuickTerminalSpaceBehavior) == 1
 	assert [QuickTerminalSpaceBehavior.remain, .move].map(u8(it)) == [u8(0), 1]
 	assert sizeof(QuickTerminalKeyboardInteractivity) == 1
-	assert [QuickTerminalKeyboardInteractivity.none_, .on_demand, .exclusive].map(u8(it)) == [u8(0),
-		1, 2]
+	assert [QuickTerminalKeyboardInteractivity.none_, .on_demand, .exclusive].map(u8(it)) == [
+		u8(0),
+		1,
+		2,
+	]
 }
 
 fn test_load_file_applies_theme_colors() {
@@ -545,7 +640,10 @@ fn test_bold_color_parse_cli() {
 
 fn test_palette_default_matches_terminal_palette() {
 	p := Palette.default_palette()
-	for i in 0 .. 256 {
+	for i in 0 .. 16 {
+		assert p.value[i] == default_ansi_palette[i]
+	}
+	for i in 16 .. 256 {
 		expected := terminal.default_palette[i]
 		assert p.value[i] == ColorRGB{expected.r, expected.g, expected.b}
 	}
@@ -830,7 +928,7 @@ fn test_parse_window_padding() {
 fn test_mouse_scroll_multiplier_parse() {
 	mut args := MouseScrollMultiplier{
 		precision: 0.1
-		discrete: 3
+		discrete:  3
 	}
 	args.parse_cli('3')!
 	assert args.precision == 3
@@ -838,7 +936,7 @@ fn test_mouse_scroll_multiplier_parse() {
 
 	args = MouseScrollMultiplier{
 		precision: 0.1
-		discrete: 3
+		discrete:  3
 	}
 	args.parse_cli('precision:1')!
 	assert args.precision == 1
@@ -846,7 +944,7 @@ fn test_mouse_scroll_multiplier_parse() {
 
 	args = MouseScrollMultiplier{
 		precision: 0.1
-		discrete: 3
+		discrete:  3
 	}
 	args.parse_cli('discrete:5')!
 	assert args.precision == 0.1
@@ -854,7 +952,7 @@ fn test_mouse_scroll_multiplier_parse() {
 
 	args = MouseScrollMultiplier{
 		precision: 0.1
-		discrete: 3
+		discrete:  3
 	}
 	args.parse_cli('precision:3,discrete:7')!
 	assert args.precision == 3
@@ -862,7 +960,7 @@ fn test_mouse_scroll_multiplier_parse() {
 
 	args = MouseScrollMultiplier{
 		precision: 0.1
-		discrete: 3
+		discrete:  3
 	}
 	args.parse_cli('discrete:8,precision:6')!
 	assert args.precision == 6
@@ -911,7 +1009,7 @@ fn test_mouse_scroll_multiplier_parse() {
 fn test_mouse_scroll_multiplier_format() {
 	args := MouseScrollMultiplier{
 		precision: 1.5
-		discrete: 2.5
+		discrete:  2.5
 	}
 	assert args.format_entry() == 'precision:1.5,discrete:2.5'
 	assert args.clone().equal(args)
@@ -1079,11 +1177,11 @@ fn test_font_value_type_formatters() {
 // Config.zig: QuickTerminalSize "calculate QuickTerminalSize"
 fn test_calculate_quick_terminal_size() {
 	dims_landscape := QuickTerminalDimensions{
-		width: 2560
+		width:  2560
 		height: 1600
 	}
 	dims_portrait := QuickTerminalDimensions{
-		width: 1600
+		width:  1600
 		height: 2560
 	}
 
@@ -1288,8 +1386,7 @@ fn test_repeatable_string_map_public_api() {
 	assert values.count() == 3
 	assert values.format_entry() == ['A=replaced', 'B=C', 'C=D']
 	assert values.equal(RepeatableStringMap{
-		entries: [StringMapEntry{'B', 'C'}, StringMapEntry{'C', 'D'},
-			StringMapEntry{'A', 'replaced'}]
+		entries: [StringMapEntry{'B', 'C'}, StringMapEntry{'C', 'D'}, StringMapEntry{'A', 'replaced'}]
 	})
 	assert values.clone().equal(values)
 
@@ -1877,7 +1974,7 @@ fn test_config_file_whitespace_matches_source_byte_set() {
 	// value's RepeatableStringMap parser additionally trims all ASCII whitespace.
 	assert cfg.font_size == default_font_size
 	assert cfg.env.entries == [StringMapEntry{
-		key: 'NAME'
+		key:   'NAME'
 		value: 'value'
 	}]
 	assert cfg.font_shaping_break == FontShapingBreak{}
@@ -2046,35 +2143,35 @@ fn test_clone_preserves_conditional_state() {
 fn test_conditional_enum_match() {
 	state := ConditionalState{
 		theme: .dark
-		os: .linux
+		os:    .linux
 	}
 	assert state.match(Conditional{
-		key: .theme
-		op: .eq
+		key:   .theme
+		op:    .eq
 		value: 'dark'
 	})
 	assert !state.match(Conditional{
-		key: .theme
-		op: .ne
+		key:   .theme
+		op:    .ne
 		value: 'dark'
 	})
 	assert state.match(Conditional{
-		key: .theme
-		op: .ne
+		key:   .theme
+		op:    .ne
 		value: 'light'
 	})
 	assert state.match(Conditional{
-		key: .os
-		op: .eq
+		key:   .os
+		op:    .eq
 		value: 'linux'
 	})
 	assert Conditional{
-		key: .os
-		op: .ne
+		key:   .os
+		op:    .ne
 		value: 'macos'
 	}.clone() == Conditional{
-		key: .os
-		op: .ne
+		key:   .os
+		op:    .ne
 		value: 'macos'
 	}
 	assert ConditionalState{}.os == current_target_os()
@@ -2084,7 +2181,7 @@ fn test_conditional_replay_requires_every_condition_to_match() {
 	mut destination := Config.default_config()
 	destination.conditional_state = ConditionalState{
 		theme: .dark
-		os: .linux
+		os:    .linux
 	}
 	replay_steps_into(mut destination, [
 		ReplayStep(ReplayConditionalArg{
@@ -2092,14 +2189,14 @@ fn test_conditional_replay_requires_every_condition_to_match() {
 				Conditional{ key: .theme, op: .eq, value: 'dark' },
 				Conditional{ key: .os, op: .eq, value: 'linux' },
 			]
-			arg: '--font-size=19'
+			arg:        '--font-size=19'
 		}),
 		ReplayStep(ReplayConditionalArg{
 			conditions: [
 				Conditional{ key: .theme, op: .eq, value: 'dark' },
 				Conditional{ key: .os, op: .ne, value: 'linux' },
 			]
-			arg: '--font-thicken=true'
+			arg:        '--font-thicken=true'
 		}),
 	])
 	assert destination.font_size == 19
@@ -2301,8 +2398,8 @@ fn test_conditional_theme_replay_replaces_theme_repeatables() {
 		if step is ReplayConditionalArg && step.arg == '--font-family=Light Font' {
 			saw_light_theme_step = true
 			assert step.conditions == [Conditional{
-				key: .theme
-				op: .eq
+				key:   .theme
+				op:    .eq
 				value: 'light'
 			}]
 		}
@@ -2323,14 +2420,18 @@ fn test_conditional_theme_replay_replaces_theme_repeatables() {
 		if step is ReplayConditionalArg && step.arg == '--font-family=Dark Font' {
 			saw_dark_theme_step = true
 			assert step.conditions == [Conditional{
-				key: .theme
-				op: .eq
+				key:   .theme
+				op:    .eq
 				value: 'dark'
 			}]
 		}
 		match step {
-			ReplayArg { assert step.value != '--font-family=Light Font' }
-			ReplayConditionalArg { assert step.arg != '--font-family=Light Font' }
+			ReplayArg {
+				assert step.value != '--font-family=Light Font'
+			}
+			ReplayConditionalArg {
+				assert step.arg != '--font-family=Light Font'
+			}
 			else {}
 		}
 	}
@@ -2465,9 +2566,10 @@ fn test_terminal_color_config_fields() {
 	assert (cfg.search_background as TerminalColorColor).color == ColorRGB{1, 2, 3}
 	assert cfg.diagnostics.len == 0
 
+	defaults := Config.default_config()
 	cfg.load_string('cursor-color =\nselection-background =\n')
-	assert cfg.cursor_color == none
-	assert cfg.selection_background == none
+	assert cfg.cursor_color == defaults.cursor_color
+	assert cfg.selection_background == defaults.selection_background
 }
 
 // Config.zig: "compatibility: removed bold-is-bright"
@@ -2806,17 +2908,17 @@ fn test_default_values_match_ghostty() {
 		assert cfg.font_size == 12
 	}
 
-	// background: Color = .{ .r = 0x28, .g = 0x2C, .b = 0x34 }
+	// background: Color = .{ .r = 0x11, .g = 0x13, .b = 0x1A }
 	assert cfg.background == ColorRGB{
-		r: 0x28
-		g: 0x2C
-		b: 0x34
+		r: 0x11
+		g: 0x13
+		b: 0x1A
 	}
-	// foreground: Color = .{ .r = 0xFF, .g = 0xFF, .b = 0xFF }
+	// foreground: Color = .{ .r = 0xEA, .g = 0xEE, .b = 0xF7 }
 	assert cfg.foreground == ColorRGB{
-		r: 0xFF
-		g: 0xFF
-		b: 0xFF
+		r: 0xEA
+		g: 0xEE
+		b: 0xF7
 	}
 	// term: []const u8 = "xterm-witty"
 	assert cfg.term == 'xterm-witty'
@@ -2881,19 +2983,19 @@ fn test_default_config_initializes_complete_darwin_keybinds() {
 		assert cfg.keybind.set.bindings.len == 93
 
 		quit := cfg.keybind.set.get(input.Trigger{
-			key: input.TriggerKeyUnicode{ codepoint: u32(`q`) }
+			key:  input.TriggerKeyUnicode{ codepoint: u32(`q`) }
 			mods: input.Mods.init(false, false, false, true, false, false, input.SideInfo{})
 		}) or { panic('missing default quit binding') }
 		assert (quit.value as input.Leaf).action.tag() == .quit
 
 		resize := cfg.keybind.set.get(input.Trigger{
-			key: input.TriggerKeyPhysical{ key: .arrow_left }
+			key:  input.TriggerKeyPhysical{ key: .arrow_left }
 			mods: input.Mods.init(false, true, false, true, false, false, input.SideInfo{})
 		}) or { panic('missing default split resize binding') }
 		assert (resize.value as input.Leaf).action == input.Action(input.ActionResizeSplit{ value: input.SplitResizeParameter{ direction: .left, amount: 10 } })
 
 		natural := cfg.keybind.set.get(input.Trigger{
-			key: input.TriggerKeyPhysical{ key: .arrow_right }
+			key:  input.TriggerKeyPhysical{ key: .arrow_right }
 			mods: input.Mods.init(false, false, true, false, false, false, input.SideInfo{})
 		}) or { panic('missing natural text editing binding') }
 		assert (natural.value as input.Leaf).action == input.Action(input.ActionEsc{ value: 'f' })
@@ -2918,8 +3020,8 @@ fn test_default_config_initializes_url_link() {
 
 	clone := cfg.clone()
 	cfg.link.links << input.Link{
-		regex: 'issue-[0-9]+'
-		action: .open
+		regex:     'issue-[0-9]+'
+		action:    .open
 		highlight: input.LinkHighlightAlways{}
 	}
 	assert clone.link.links.len == 1
@@ -2996,7 +3098,7 @@ fn test_clipboard_codepoint_map_clone_add_and_format_entry() {
 	mut base := ClipboardCodepointMap{}
 	base.add(terminal.CodepointMap{
 		range_start: 1
-		range_end: 5
+		range_end:   5
 		replacement: terminal.CodepointReplacement(terminal.StringRepl{ str: 'SUM' })
 	})
 	cloned := base.clone()
@@ -3307,7 +3409,7 @@ fn test_config_mouse_scroll_multiplier_struct_and_finalize() {
 	mut cfg := Config.default_config()
 	assert cfg.mouse_scroll_multiplier == MouseScrollMultiplier{
 		precision: 1
-		discrete: 3
+		discrete:  3
 	}
 	cfg.load_string('mouse-scroll-multiplier = precision:0.001,discrete:20000\n')
 	assert cfg.diagnostics.len == 0
@@ -3910,7 +4012,7 @@ const default_font_size_line = $if macos { 'font-size = 13.0\n' } $else { 'font-
 fn test_format_config_default_formats_all_supported_values() {
 	formatted := Config.default_config().format_config(false)
 	assert formatted.contains(default_font_size_line)
-	assert formatted.contains('background = #282c34\n')
+	assert formatted.contains('background = #11131a\n')
 	assert formatted.contains('clipboard-codepoint-map = \n')
 	assert formatted.contains('keybind = ')
 	assert formatted.contains('palette = 255=#eeeeee\n')
@@ -3948,7 +4050,7 @@ fn test_window_padding_balance_accepts_equal_and_legacy_booleans() {
 	parsed.load_string(cfg.format_config(true))
 	assert parsed.window_padding_balance == .equal
 	parsed.load_string('window-padding-balance = ')
-	assert parsed.window_padding_balance == .false_
+	assert parsed.window_padding_balance == .true_
 	assert cfg.diagnostics.len == 0
 	assert parsed.diagnostics.len == 0
 }
@@ -4008,4 +4110,73 @@ fn test_format_config_changes_only_round_trips_supported_values() {
 	// Witty's binding formatter intentionally serializes triggers and
 	// actions but not the in-memory performable/consumed flags.
 	assert parsed.keybind.set.get_trigger(input.ActionNewWindow{}) != none
+}
+
+fn test_default_aesthetic_wcag_aaa_contrast_and_padding() {
+	cfg := Config.default_config()
+	bg := cfg.background.to_terminal_rgb()
+	fg := cfg.foreground.to_terminal_rgb()
+	assert bg == terminal.RGB{ r: 0x11, g: 0x13, b: 0x1a }
+	assert fg == terminal.RGB{ r: 0xea, g: 0xee, b: 0xf7 }
+	// Foreground/background contrast clears WCAG AAA (>= 7:1) and >= 12:1 target.
+	assert fg.contrast(bg) >= 12.0
+
+	cursor := (cfg.cursor_color or { panic('missing default cursor color') }) as TerminalColorColor
+	assert cursor.color == ColorRGB{ r: 0x9d, g: 0x7d, b: 0xff }
+	assert cursor.color.to_terminal_rgb().contrast(bg) >= 4.5
+
+	sel_bg := (cfg.selection_background or { panic('missing default selection bg') }) as TerminalColorColor
+	sel_fg := (cfg.selection_foreground or { panic('missing default selection fg') }) as TerminalColorColor
+	assert sel_fg.color.to_terminal_rgb().contrast(sel_bg.color.to_terminal_rgb()) >= 7.0
+
+	// All legible ANSI text slots (indices 1..15) clear WCAG AA (>= 4.5:1) against bg.
+	for i in 1 .. 16 {
+		c := cfg.palette.value[i].to_terminal_rgb()
+		assert c.contrast(bg) >= 4.5, 'palette[${i}] contrast too low: ${c.contrast(bg)}'
+	}
+
+	assert cfg.window_padding_x == WindowPadding{12, 12}
+	assert cfg.window_padding_y == WindowPadding{10, 10}
+	assert cfg.window_padding_balance == .true_
+	// Empty font_family triggers Witty's embedded JetBrains Mono + Nerd/emoji stack.
+	assert cfg.font_family.len == 0
+}
+
+fn test_default_aesthetic_preserves_user_and_theme_overrides() ! {
+	base := os.join_path(os.temp_dir(), 'witty-ux-defaults-override-${os.getpid()}')
+	os.rmdir_all(base) or {}
+	xdg := os.join_path(base, 'xdg')
+	witty_dir := os.join_path(xdg, 'witty')
+	os.mkdir_all(witty_dir)!
+	defer {
+		os.rmdir_all(base) or {}
+	}
+	old_xdg := os.getenv_opt('XDG_CONFIG_HOME')
+	os.setenv('XDG_CONFIG_HOME', xdg, true)
+	defer {
+		if value := old_xdg {
+			os.setenv('XDG_CONFIG_HOME', value, true)
+		} else {
+			os.unsetenv('XDG_CONFIG_HOME')
+		}
+	}
+
+	theme_file := os.join_path(base, 'custom-theme')
+	os.write_file(theme_file, 'background = #1a1b26\nforeground = #c0caf5\ncursor-color = #7aa2f7\nselection-background = #33467c\nselection-foreground = #c0caf5\npalette = 1=#f7768e\n')!
+	optional_file := os.join_path(witty_dir, 'omarchy.conf')
+	missing_optional := os.join_path(witty_dir, 'missing-optional.conf')
+	os.write_file(optional_file, 'window-padding-x = 6\ncursor-color = #ff9e64\n')!
+
+	os.write_file(os.join_path(witty_dir, 'config'), 'theme = ${theme_file}\nwindow-padding-y = 14\n')!
+	os.write_file(os.join_path(witty_dir, 'config.witty'), 'config-file = ?${missing_optional}\nconfig-file = ?${optional_file}\nbackground = #16161e\n')!
+
+	cfg := Config.load_args([])!
+	assert cfg.diagnostics.len == 0
+	assert cfg.background == ColorRGB{ r: 0x16, g: 0x16, b: 0x1e }
+	assert cfg.foreground == ColorRGB{ r: 0xc0, g: 0xca, b: 0xf5 }
+	assert cfg.palette.value[1] == ColorRGB{ r: 0xf7, g: 0x76, b: 0x8e }
+	assert ((cfg.cursor_color or { panic('missing cursor') }) as TerminalColorColor).color == ColorRGB{ r: 0xff, g: 0x9e, b: 0x64 }
+	assert ((cfg.selection_background or { panic('missing sel bg') }) as TerminalColorColor).color == ColorRGB{ r: 0x33, g: 0x46, b: 0x7c }
+	assert cfg.window_padding_x == WindowPadding{6, 6}
+	assert cfg.window_padding_y == WindowPadding{14, 14}
 }

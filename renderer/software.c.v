@@ -15,12 +15,14 @@ pub mut:
 	width     u32
 	height    u32
 	has_frame bool
+	frame_gen u64
 }
 
 pub fn (mut fb SoftwareFramebuffer) reserve(width u32, height u32) ! {
 	if width == 0 || height == 0 || width > 8192 || height > 8192 {
 		return error('invalid software framebuffer dimensions ${width}x${height}')
 	}
+	resized := fb.width != width || fb.height != height
 	count := int(width) * int(height)
 	if fb.pixels.len != count {
 		fb.pixels = []u32{len: count}
@@ -28,6 +30,9 @@ pub fn (mut fb SoftwareFramebuffer) reserve(width u32, height u32) ! {
 	rgba_len := count * 4
 	if fb.rgba.len != rgba_len {
 		fb.rgba = []u8{len: rgba_len}
+	}
+	if resized {
+		fb.has_frame = false
 	}
 	fb.width = width
 	fb.height = height
@@ -39,6 +44,7 @@ pub fn (mut fb SoftwareFramebuffer) deinit() {
 	fb.width = 0
 	fb.height = 0
 	fb.has_frame = false
+	fb.frame_gen = 0
 }
 
 $if !wasm32 && !renderer_webgl ? {
@@ -306,6 +312,7 @@ $if !wasm32 && !renderer_webgl ? {
 					pixel_count)
 			}
 			r.software_fb.has_frame = true
+			r.software_fb.frame_gen++
 		}
 		return drawn
 	}
@@ -313,6 +320,11 @@ $if !wasm32 && !renderer_webgl ? {
 	// software_framebuffer_rgba returns the latest rendered RGBA8 pixels and size.
 	pub fn (r &Renderer) software_framebuffer_rgba() ([]u8, u32, u32) {
 		return r.software_fb.rgba, r.software_fb.width, r.software_fb.height
+	}
+
+	// software_framebuffer_state returns RGBA8 pixels, size, validity, and generation counter.
+	pub fn (r &Renderer) software_framebuffer_state() ([]u8, u32, u32, bool, u64) {
+		return r.software_fb.rgba, r.software_fb.width, r.software_fb.height, r.software_fb.has_frame, r.software_fb.frame_gen
 	}
 
 	// init_software_headless creates a CPU software Renderer that never touches
