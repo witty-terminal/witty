@@ -80,8 +80,16 @@ pub fn (d Driver) build_native_dependencies(vt_only bool) !NativeDeps {
 			}
 		}
 	}
+	cc_tool := d.cfg.target_tool('CC', 'clang')
+	if d.cfg.pgo == .generate {
+		os.mkdir_all(d.cfg.pgo_profile)!
+	}
+	lto_cflags, _ := lto_compile_and_link_flags(d.cfg.lto, cc_tool, d.cfg.target.os)!
+	pgo_cflags, _ := pgo_compile_and_link_flags(d.cfg.pgo, d.cfg.pgo_profile, cc_tool, d.cfg.target.os)!
+	native_arguments << lto_cflags
+	native_arguments << pgo_cflags
 	cc := NativeCompileOptions{
-		compiler:  d.cfg.target_tool('CC', 'clang')
+		compiler:  cc_tool
 		arguments: native_arguments
 	}
 	cxx := NativeCompileOptions{

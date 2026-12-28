@@ -76,6 +76,11 @@ fn test_config_rejects_invalid_build_options() {
 		['-Dtarget=wasm32-freestanding', '-Drenderer=software'],
 		['-Dtarget=aarch64-macos', '-Dwayland=true'],
 		['-Dtarget=x86_64-linux-gnu', '-Dwayland=maybe'],
+		['-Dtarget=x86_64-linux-gnu', '-Dlto=maybe'],
+		['-Dtarget=x86_64-linux-gnu', '-Dpgo=invalid'],
+		['-Dtarget=x86_64-linux-gnu', '-Dpgo=use', '-Dpgo-profile='],
+		['-Dtarget=wasm32-freestanding', '-Dlto=thin'],
+		['-Dtarget=aarch64-vinix', '-Dpgo=generate'],
 		['-Dtarget=x86_64-vinix-gnu']] {
 		if _ := init_config(@VMODROOT, args) { assert false } else { assert err.msg().len > 0 }
 	}
@@ -194,4 +199,74 @@ fn test_partition_test_files_isolates_scale_tests() {
 	assert normal == ['ascii/ascii_test.v', 'terminal/page_list_test.v']
 	assert serial == ['terminal/page_list_scale_test.v']
 	assert normal.len + serial.len == files.len
+}
+
+fn test_lto_and_pgo_options_and_flags() ! {
+	root := @VMODROOT
+	base := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast'])!
+	assert base.lto == .none && base.pgo == .none && base.pgo_profile == ''
+	assert '-O2' in base.native_arguments()
+
+	thin := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast', '-Dlto=thin'])!
+	assert thin.lto == .thin
+	assert '-O3' in thin.native_arguments()
+	assert (Driver{cfg: thin}).app_backend() == 'c'
+
+	full := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dlto=full'])!
+	assert full.lto == .full
+	assert (Driver{cfg: full}).app_backend() == 'c'
+
+	gen := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dpgo=generate'])!
+	assert gen.pgo == .generate
+	assert gen.pgo_profile == os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'raw')
+	assert (Driver{cfg: gen}).app_backend() == 'c'
+
+	custom_prof := os.join_path(os.abs_path(os.temp_dir()), 'witty-test-custom.profdata')
+	use_cfg := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast',
+		'-Dlto=thin', '-Dpgo=use', '-Dpgo-profile=${custom_prof}'])!
+	assert use_cfg.lto == .thin && use_cfg.pgo == .use && use_cfg.pgo_profile == os.abs_path(custom_prof)
+	assert '-O3' in use_cfg.native_arguments()
+
+	c_thin, l_thin := lto_compile_and_link_flags(.thin, 'clang', 'linux')!
+	assert c_thin == ['-flto=thin'] && l_thin == ['-flto=thin']
+	c_full, l_full := lto_compile_and_link_flags(.full, 'clang', 'macos')!
+	assert c_full == ['-flto'] && l_full == ['-flto']
+	c_gcc, l_gcc := lto_compile_and_link_flags(.full, 'gcc', 'linux')!
+	assert c_gcc == ['-flto=auto'] && l_gcc == ['-flto=auto']
+
+	if _, _ := lto_compile_and_link_flags(.thin, 'gcc', 'linux') {
+		assert false
+	} else {
+		assert err.msg().contains('Clang')
+	}
+	if _, _ := lto_compile_and_link_flags(.full, 'tcc', 'linux') {
+		assert false
+	} else {
+		assert err.msg().contains('unsupported')
+	}
+
+	p_gen_c, p_gen_l := pgo_compile_and_link_flags(.generate, '/tmp/pgo-raw', 'clang', 'linux')!
+	assert p_gen_c == ['-fprofile-generate=/tmp/pgo-raw']
+	assert p_gen_l == ['-fprofile-generate=/tmp/pgo-raw']
+	p_use_c, p_use_l := pgo_compile_and_link_flags(.use, custom_prof, 'clang', 'linux')!
+	assert p_use_c == ['-fprofile-use=' + custom_prof, '-Wno-profile-instr-unprofiled',
+		'-Wno-profile-instr-out-of-date']
+	assert p_use_l == ['-fprofile-use=' + custom_prof]
+
+	if _, _ := pgo_compile_and_link_flags(.generate, '/tmp/pgo-raw', 'gcc', 'linux') {
+		assert false
+	} else {
+		assert err.msg().contains('Clang')
+	}
+}
+
+fn test_write_pgo_training_corpus() ! {
+	tmp := os.join_path(os.temp_dir(), 'witty-pgo-corpus-${os.getpid()}')
+	defer { os.rmdir_all(tmp) or {} }
+	files := write_pgo_training_corpus(tmp)!
+	assert files.len == 4
+	for file in files {
+		assert os.is_file(file)
+		assert os.file_size(file) > 100_000
+	}
 }
