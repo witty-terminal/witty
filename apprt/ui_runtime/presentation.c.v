@@ -35,6 +35,9 @@ $if (linux || windows) && !vinix ? {
 	fn initial_window_scale() f64 {
 		raw := ui.scale()
 		$if linux {
+			if ui.is_wayland() {
+				return if raw > 0 && raw == raw { raw } else { 1.0 }
+			}
 			x11_scale := linux_x11_scale()
 			if raw <= 0 || raw != raw {
 				return x11_scale

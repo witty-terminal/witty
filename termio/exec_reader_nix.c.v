@@ -31,6 +31,9 @@ fn spawn_reader(fd pty.Fd, quit internal_os.PipeFd, io &Termio) thread {
 }
 
 fn reader_consumer_main(ring voidptr, io &Termio) {
+	$if macos {
+		internal_os.set_qos_class(.user_initiated) or {}
+	}
 	mut tio := unsafe { io }
 	mut last_wakeup_ns := i64(0)
 	mut pending_wakeup := false
@@ -117,6 +120,7 @@ pub fn thread_main_posix(fd int, quit int, io &Termio) {
 
 	$if macos || ios {
 		internal_os.set_thread_name('io-reader')
+		internal_os.set_qos_class(.user_initiated) or {}
 	}
 
 	has_crash_state := io != unsafe { nil }
@@ -148,13 +152,13 @@ pub fn thread_main_posix(fd int, quit int, io &Termio) {
 			consumer.wait()
 			C.witty_pty_ring_free(ring)
 		}
-		thread_main_posix_loop(fd, quit, ring)
+		thread_main_posix_loop(fd, quit, ring, io)
 	} else {
-		thread_main_posix_loop(fd, quit, unsafe { nil })
+		thread_main_posix_loop(fd, quit, unsafe { nil }, io)
 	}
 }
 
-fn thread_main_posix_loop(fd int, quit int, ring voidptr) {
+fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 
 	// Set the fd to non-blocking so we can try to read in a tight loop
 	// and only fall back to poll when there's no data.
@@ -213,6 +217,7 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr) {
 			}
 
 			mut batch_len := 0
+			mut retries_left := 0
 			mut eof := false
 			for batch_len < batch_limit {
 				remaining := batch_limit - batch_len
@@ -235,6 +240,14 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr) {
 					match C.witty_read_error_kind() {
 						// No more data, flush any buffered bytes and fall back to poll.
 						1 {
+							// Darwin often wakes the writer between short PTY reads.
+							// Give it a bounded chance to refill before sleeping.
+							$if macos {
+								if retries_left > 0 {
+									retries_left--
+									continue
+								}
+							}
 							break
 						}
 						// The pty is closed. Flush buffered bytes and shut down cleanly.
@@ -260,11 +273,28 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr) {
 					break
 				}
 				saw_eof = false
+				$if macos {
+					// A full 1 KiB PTY buffer usually has another writer chunk
+					// behind it. Short interactive reads should flush promptly.
+					retries_left = if n >= 1024 { 20 } else if batch_len > 0 { 4 } else { 0 }
+				}
 				batch_len += int(n)
 			}
 
 			if ring != unsafe { nil } && batch_len > 0 {
-				C.witty_pty_ring_commit_slot(ring, uint(batch_len))
+				$if macos {
+					// A drained, short batch can be parsed immediately. Head == tail
+					// guarantees the consumer has finished all earlier data. This
+					// uncommitted slot stays private until the next read.
+					if batch_len <= 32768 && C.witty_pty_ring_consumer_idle(ring) != 0 {
+						mut tio := unsafe { io }
+						tio.process_output_batch(unsafe { slot_ptr.vbytes(batch_len) })
+					} else {
+						C.witty_pty_ring_commit_slot(ring, uint(batch_len))
+					}
+				} $else {
+					C.witty_pty_ring_commit_slot(ring, uint(batch_len))
+				}
 			}
 
 			if eof {

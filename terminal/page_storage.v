@@ -47,12 +47,13 @@ fn (style StoredStyle) style() CellStyle {
 
 struct StoredStyleContext {}
 
-fn (_ StoredStyleContext) hash(value StoredStyle) u64 { return value.style().hash() }
+fn (_ StoredStyleContext) hash(value StoredStyle) u64 { return value.hash() }
 
 fn (_ StoredStyleContext) eql(a StoredStyle, b StoredStyle) bool {
-	left := a.style()
-	right := b.style()
-	return left.eql(&right)
+	return a.flags == b.flags && a.fg_color.tag == b.fg_color.tag
+		&& a.fg_color.payload == b.fg_color.payload && a.bg_color.tag == b.bg_color.tag
+		&& a.bg_color.payload == b.bg_color.payload && a.underline_color.tag == b.underline_color.tag
+		&& a.underline_color.payload == b.underline_color.payload
 }
 
 // Page map descriptors contain the source offset map and a transient true-base

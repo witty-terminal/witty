@@ -412,6 +412,20 @@ pub fn (mut self Exec) queue_write(mut td ThreadData, data []u8, linefeed bool) 
 	// We go through and chunk the data if necessary to fit into
 	// our cached buffers that we can queue to the stream.
 	mut i := 0
+	$if macos {
+		// Small interactive writes can often complete immediately on the IO
+		// thread. Never pass an earlier queued write or block the event loop.
+		if !linefeed && data.len > 0 && data.len <= exec_write_buf_len && exec.write_queue.empty() {
+			fd := exec.write_stream.fd
+			flags := C.fcntl(fd, f_getfl, 0)
+			if flags >= 0 && flags & o_nonblock != 0 {
+				n := C.write(fd, data.data, uint(data.len))
+				if n > 0 {
+					i = n
+				}
+			}
+		}
+	}
 	for i < data.len {
 		req := exec.write_req_pool.get_grow()!
 		mut buf := exec.write_buf_pool.get_grow()!

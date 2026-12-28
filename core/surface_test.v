@@ -2160,3 +2160,87 @@ fn test_live_config_reload_updates_font_size_even_after_zoom() ! {
 	app.font_grid_set.deref(surf.font_grid_key)
 	surf.font_grid = unsafe { nil }
 }
+
+fn test_live_config_reload_rebuilds_font_grid_on_font_family_change() ! {
+	mut runtime := apprt.RuntimeApp{ actions_handled: true }
+	mut app := App.create()!
+	defer {
+		app.deinit()
+	}
+	mut surf := make_test_surface()
+	surf.app = app
+	surf.rt_app = &runtime
+	mut rt_surface := apprt.RuntimeSurface{
+		content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+	}
+	surf.rt_surface = &rt_surface
+	surf.font_size = DesiredSize{ points: 13.0, xdpi: 96, ydpi: 96 }
+	surf.config.original_font_size = 13.0
+
+	mut cfg_a := Config.default_config()
+	cfg_a.font_size = 13.0
+	surf.update_config(&cfg_a)!
+	first_key := surf.font_grid_key
+
+	mut cfg_b := Config.default_config()
+	cfg_b.font_size = 13.0
+	cfg_b.font_family = ['DejaVu Sans Mono']
+	surf.update_config(&cfg_b)!
+	assert surf.font_grid != unsafe { nil }
+	assert surf.font_grid_key.hashcode() != first_key.hashcode()
+
+	mut saw_font_grid := 0
+	for {
+		msg := surf.renderer_thread.mailbox.pop() or { break }
+		if msg is rendererpkg.FontGridMessage {
+			saw_font_grid++
+			if msg.set != unsafe { nil } && msg.old_key.font_size.points > 0 {
+				mut set := unsafe { msg.set }
+				set.deref(msg.old_key)
+			}
+		}
+	}
+	assert saw_font_grid == 2
+	app.font_grid_set.deref(surf.font_grid_key)
+	surf.font_grid = unsafe { nil }
+}
+
+fn test_key_callback_avoids_stale_pre_echo_render_when_clean() ! {
+	mut surf := make_test_surface()
+	surf.config.selection_clear_on_typing = true
+	surf.config.scroll_to_bottom_keystroke = true
+	defer {
+		surf.config.deinit()
+		surf.renderer_state.terminal_.deinit()
+		surf.renderer_state.mutex.destroy()
+		surf.renderer_thread.wakeup.deinit()
+		surf.renderer_thread.mailbox.destroy()
+	}
+
+	assert surf.renderer_state.terminal_.screens.active.viewport_is_bottom()
+	assert surf.renderer_state.terminal_.screens.active.selection == none
+	before := surf.queue_render_count
+
+	// Clean terminal already at bottom with no selection must NOT draw a stale pre-echo frame.
+	assert surf.key_callback(KeyEvent{
+		action:              .press
+		key:                 .key_a
+		unshifted_codepoint: u32(`a`)
+		utf8:                'a'
+	})! == .consumed
+	assert surf.io.messages.len == 1
+	assert surf.queue_render_count == before
+
+	// Active selection cleared on typing MUST still schedule a render immediately.
+	pages := &surf.renderer_state.terminal_.screens.active.pages
+	tl := pages.get_top_left(.screen)
+	surf.set_selection(terminal.Selection.init(tl, tl, false))!
+	assert surf.key_callback(KeyEvent{
+		action:              .press
+		key:                 .key_b
+		unshifted_codepoint: u32(`b`)
+		utf8:                'b'
+	})! == .consumed
+	assert surf.renderer_state.terminal_.screens.active.selection == none
+	assert surf.queue_render_count == before + 1
+}

@@ -5,9 +5,11 @@ import diagnostics
 
 pub struct NewWindowOptions {
 pub mut:
-	class       ?string
-	arguments   ?[]string @['cli_internal']
-	diagnostics diagnostics.DiagnosticList
+	class             ?string
+	working_directory ?string
+	title             ?string
+	arguments         ?[]string @['cli_internal']
+	diagnostics       diagnostics.DiagnosticList
 }
 
 pub struct NewWindowResult {

@@ -96,3 +96,28 @@ fn test_print_ascii_run_parity_graph_redraw() ! {
 		'│ \x1b[1;32mcmp\x1b[0m eax\x1b[32m, \x1b[33m1\x1b[0m │\r\n\x1b[48;5;42mbranch\x1b[K\x1b[0m'
 	run_stream_slice_vs_byte(5, 24, frame.repeat(4).bytes())!
 }
+
+fn test_short_ascii_spans_and_partial_style_release() ! {
+	run_stream_slice_vs_byte(4, 12, ('\x1b[38;2;0;1;255mABC\x1b[0m|\x1b[48;2;1;2;3mDE' +
+		'\x1b[0mxxxxx!\x1b[32mxx\x1b[2;1H\x1b[K').bytes())!
+	mut t := Terminal.init(Options{ rows: 2, cols: 16 })!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	stream.next_slice('\x1b[32mAAAA\x1b[0m..\x1b[32mBBBB\x1b[0m'.bytes())!
+	page := &t.screens.active.cursor.page_pin.node.data
+	id := page.styles.live_ids()[0]
+	assert page.styles.ref_count(id) == 8
+	stream.next_slice('\x1b[1;3H\x1b[K'.bytes())!
+	assert page.styles.ref_count(id) == 2
+	stream.next_slice('\x1b[2J'.bytes())!
+	assert page.styles.count() == 0
+}
+
+fn test_print_ascii_word_boundaries() ! {
+	for i in 1 .. 9 {
+		prefix := 'a'.repeat(i)
+		run_stream_slice_vs_byte(5, 32, ('~~~~~~~~' + prefix + '\x1b[31mABCDEFGH' +
+			prefix + '\r123456789' + prefix + '中abcdefgh' + prefix + '\nend').bytes())!
+	}
+}

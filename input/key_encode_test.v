@@ -974,3 +974,61 @@ fn test_modify_other_keys_rejects_invalid_utf8_before_codepoint_encoding() {
 			Options{modify_other_keys_state_2: true}) == text
 	}
 }
+
+fn test_win32_input_mode_encoding() {
+	opts := Options{
+		win32_input_mode: true
+	}
+	// Plain key press and release.
+	assert encode(KeyEvent{
+		action:              .press
+		key:                 .key_a
+		unshifted_codepoint: u32(`a`)
+		utf8:                'a'
+	}, opts) == '\x1b[65;0;97;1;0;1_'
+	assert encode(KeyEvent{
+		action:              .release
+		key:                 .key_a
+		unshifted_codepoint: u32(`a`)
+		utf8:                'a'
+	}, opts) == '\x1b[65;0;97;0;0;1_'
+
+	// Ctrl+A encodes ASCII 1 and LEFT_CTRL_PRESSED (8).
+	assert encode(KeyEvent{
+		action:              .press
+		key:                 .key_a
+		unshifted_codepoint: u32(`a`)
+		mods:                Mods.init(false, true, false, false, false, false, SideInfo{})
+	}, opts) == '\x1b[65;0;1;1;8;1_'
+
+	// Arrow Left sets VK_LEFT (37) and ENHANCED_KEY (256).
+	assert encode(KeyEvent{
+		action: .press
+		key:    .arrow_left
+	}, opts) == '\x1b[37;0;0;1;256;1_'
+
+	// Right Ctrl + Right Alt sets RIGHT_ALT (1) | RIGHT_CTRL (4) | ENHANCED_KEY (256 on Right Ctrl or Arrow).
+	assert encode(KeyEvent{
+		action: .press
+		key:    .arrow_right
+		mods:   Mods.init(false, true, true, false, false, false, SideInfo.init(.left, .right, .right, .left))
+	}, opts) == '\x1b[39;0;0;1;261;1_'
+
+	// Multi-codepoint UTF-8 IME commit emits one sequence per codepoint with VK=0.
+	assert encode(KeyEvent{
+		action: .press
+		key:    .unidentified
+		utf8:   'ab'
+	}, opts) == '\x1b[0;0;97;1;0;1_\x1b[0;0;98;1;0;1_'
+
+	// Kitty keyboard protocol retains precedence over win32_input_mode when enabled.
+	assert encode(KeyEvent{
+		action:              .press
+		key:                 .key_a
+		unshifted_codepoint: u32(`a`)
+		utf8:                'a'
+	}, Options{
+		win32_input_mode: true
+		kitty_flags:      KittyFlags.from_int(1)
+	}) == 'a'
+}

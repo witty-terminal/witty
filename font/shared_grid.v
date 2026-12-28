@@ -342,6 +342,26 @@ pub fn (mut self SharedGrid) render_codepoint(cp u32, style Style, p ?Presentati
 	}
 }
 
+// Renderer-local glyph hits are valid for the lifetime of one grid. As with
+// cached shaping runs, the renderer resets the cache when it changes grids.
+pub fn (mut cache ShaperCache) render_glyph(mut grid SharedGrid, index Index, glyph_index u32, opts RenderOptions) !RenderResult {
+	if cache.glyphs.len == 0 {
+		return grid.render_glyph(index, glyph_index, opts)
+	}
+	// The atlas grows without moving glyphs. Reuse the shared cache's exact
+	// key on the render thread, avoiding a shared lock on each cache hit.
+	key := GlyphKey{ index: index, glyph: glyph_index, opts: opts }
+	packed := key.packed_key()
+	slot := int(internal_hash.int_u64(packed) & u64(glyph_l1_size - 1))
+	entry := &cache.glyphs[slot]
+	if entry.valid && entry.packed_key == packed {
+		return entry.value
+	}
+	result := grid.render_glyph(index, glyph_index, opts)!
+	cache.glyphs[slot] = GlyphL1Entry{ valid: true, packed_key: packed, value: result }
+	return result
+}
+
 // Render a glyph index. This automatically determines the correct texture
 // atlas to use and caches the result.
 pub fn (mut self SharedGrid) render_glyph(index Index, glyph_index u32, opts RenderOptions) !RenderResult {
