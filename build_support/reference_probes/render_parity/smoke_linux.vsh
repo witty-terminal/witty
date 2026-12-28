@@ -179,6 +179,7 @@ fn capture_grid(binary string, name string, cols int, row_count int, options []s
 		'--config-default-files=false',
 		'--window-padding-x=${padding}',
 		'--window-padding-y=${padding}',
+		'--window-padding-balance=false',
 		'--window-width=${cols}',
 		'--window-height=${row_count}',
 		'--shell-integration=none',
