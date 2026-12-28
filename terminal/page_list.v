@@ -3497,6 +3497,7 @@ pub mut:
 	// Carried page capacity for grow() to avoid repeated increase_capacity() clones.
 	carried_capacity    PageCapacity
 	low_util_page_count u8
+	has_scattered_hot   bool
 	// The linked list of pages.
 	pages PageNodeList
 
@@ -4292,6 +4293,160 @@ fn (mut self PageList) try_archive_old_hot_page(needed_len uint) ?ArchiveHotResu
 		cur = n.prev
 	}
 	return none
+}
+
+pub struct PageListIdleStats {
+pub:
+	total_pages       uint
+	hot_pages         uint
+	cold_pages        uint
+	warm_cached_slots uint
+	hot_bytes         uint
+	cold_bytes        uint
+	pooled_free_bytes u64
+}
+
+pub fn (self &PageList) idle_stats() PageListIdleStats {
+	mut hot := uint(0)
+	mut cold := uint(0)
+	mut cur := self.pages.first
+	for {
+		n := cur or { break }
+		if n.is_cold() {
+			cold++
+		} else {
+			hot++
+		}
+		cur = n.next
+	}
+	warm_slots := if !isnil(self.cold_cache) {
+		self.cold_cache.active_warm_slots()
+	} else {
+		uint(0)
+	}
+	pool_stats := self.pool.pages.stats()
+	return PageListIdleStats{
+		total_pages:       self.page_count
+		hot_pages:         hot
+		cold_pages:        cold
+		warm_cached_slots: warm_slots
+		hot_bytes:         self.hot_bytes
+		cold_bytes:        self.cold_bytes
+		pooled_free_bytes: pool_stats.pooled_free_bytes
+	}
+}
+
+// Progressively compress aged hot scrollback pages above the active viewport
+// using LZ4 and release OS pages from the pool/warm cache while idle.
+// Keep `budget` small (e.g. 1-4) for incremental per-tick compression, or call
+// `compress_idle()` to drain all eligible scrollback pages.
+pub fn (mut self PageList) compress_idle_step(budget uint) uint {
+	self.bind_cold_cache()
+	if isnil(self.cold_cache) {
+		_ = self.pool.pages.trim(0)
+		return 0
+	}
+	keep_vp_node := if self.viewport == .pin {
+		voidptr(self.viewport_pin.node)
+	} else {
+		unsafe { nil }
+	}
+	mut compressed := uint(0)
+	mut more_hot_history := false
+	if budget > 0 {
+		compressed += self.cold_cache.release_idle_slots(keep_vp_node, budget)
+		allow_history_compress := self.cold_enabled() || self.max_size() > self.min_max_size
+			|| self.max_lines > 0
+		if allow_history_compress && compressed < budget {
+			// Find the oldest hot scrollback frontier (from last back to first cold page)
+			// and active boundary, then compress oldest-to-newest so active/recent pages
+			// stay hot longest.
+			mut rows_from_end := uint(0)
+			mut active_start := unsafe { &PageNode(nil) }
+			mut oldest_hot := unsafe { &PageNode(nil) }
+			mut cur := self.pages.last
+			mut skipped_pinned := false
+			for {
+				n := cur or { break }
+				rows_from_end += uint(n.data.size.rows)
+				if rows_from_end - uint(n.data.size.rows) < uint(self.rows) {
+					active_start = unsafe { n }
+					cur = n.prev
+					continue
+				}
+				if !isnil(n.cold) {
+					if !self.has_scattered_hot {
+						break
+					}
+					cur = n.prev
+					continue
+				}
+				if (!isnil(keep_vp_node) && voidptr(n) == keep_vp_node)
+					|| (!isnil(self.cold_cache.pinned_node) && voidptr(n) == self.cold_cache.pinned_node) {
+					skipped_pinned = true
+					cur = n.prev
+					continue
+				}
+				if n.data.rows.len > 0 && n.data.size.rows > 0 {
+					oldest_hot = unsafe { n }
+				}
+				cur = n.prev
+			}
+			self.has_scattered_hot = false
+
+			mut fcur := if isnil(oldest_hot) { ?&PageNode(none) } else { ?&PageNode(oldest_hot) }
+			for {
+				n := fcur or { break }
+				if voidptr(n) == voidptr(active_start) {
+					break
+				}
+				next_n := n.next
+				if (!isnil(keep_vp_node) && voidptr(n) == keep_vp_node)
+					|| (!isnil(self.cold_cache.pinned_node) && voidptr(n) == self.cold_cache.pinned_node) {
+					if skipped_pinned {
+						self.has_scattered_hot = true
+					}
+					fcur = next_n
+					continue
+				}
+				if isnil(n.cold) && n.data.rows.len > 0 && n.data.size.rows > 0 {
+					if compressed >= budget {
+						more_hot_history = true
+						break
+					}
+					mut cand := unsafe { n }
+					old_mem_len := uint(cand.data.memory.len)
+					mut res := self.cold_cache.archive_hot_node(mut cand) or { break }
+					self.hot_bytes -= old_mem_len
+					self.cold_bytes += cand.cold.blob_len
+					self.page_size = self.hot_bytes + self.cold_bytes
+					self.sync_cold_bytes()
+					self.structure_epoch++
+					if buf := res.recycled {
+						self.recycle_pooled_page(buf, old_mem_len)
+						res.recycled = none
+					}
+					free_unmanaged_rows(mut res.rows)
+					compressed++
+				}
+				fcur = next_n
+			}
+			if skipped_pinned && !more_hot_history && !self.has_scattered_hot {
+				self.has_scattered_hot = true
+			}
+		}
+	}
+	if compressed > 0 || budget == 0 || !more_hot_history {
+		_ = self.pool.pages.trim(0)
+	}
+	if !more_hot_history {
+		self.cold_cache.trim_idle()
+	}
+	return compressed
+}
+
+pub fn (mut self PageList) compress_idle() uint {
+	return self.compress_idle_step(max_usize)
 }
 
 fn (mut self PageList) evict_oldest_page_for_oom() bool {
