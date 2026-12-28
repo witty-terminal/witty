@@ -7993,3 +7993,40 @@ fn test_page_list_resize_cols_multipage_styled_cjk_and_recycled_pages() ! {
 	assert pin.node.data.rows[pin.y].cells[pin.x].codepoint == u32(0x65E5)
 	assert pin.node.data.rows[pin.y].cells[pin.x].wide == .wide
 }
+
+fn test_page_list_resize_cols_recycled_pool_pages_preserve_memory_len_and_hot_bytes() ! {
+	mut s := PageList.init(80, 10, uint(4_000_000))!
+	defer { s.deinit() }
+
+	for i in 0 .. 1800 {
+		if i > 0 {
+			_ = s.grow()!
+		}
+		last := s.pages.last or { panic('missing last page') }
+		mut page := &last.data
+		y := page.size.rows - 1
+		for x in 0 .. 20 {
+			page.rows[y].cells[x] = CellData{
+				content_tag: .codepoint
+				codepoint:   u32(`A` + (x % 26))
+			}
+		}
+		page.rows[y].header.blank = false
+	}
+	assert s.page_count >= 3
+
+	for new_cols in [u16(40), u16(24), u16(100)] {
+		s.resize(PageResizeOpts{ cols: new_cols, reflow: true })!
+		mut expected_hot := uint(0)
+		mut node := s.pages.first
+		for {
+			cur := node or { break }
+			if isnil(cur.cold) && !isnil(cur.data.memory.data) {
+				assert uint(cur.data.memory.len) == s.pool_page_size
+				expected_hot += uint(cur.data.memory.len)
+			}
+			node = cur.next
+		}
+		assert s.hot_bytes == expected_hot
+	}
+}

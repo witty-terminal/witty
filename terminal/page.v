@@ -1591,8 +1591,10 @@ pub fn (mut self Page) reinit() {
 	mut existing_rows := unsafe { self.rows }
 	buf := OffsetBuf.init(unsafe { &u8(memory.data) })
 	layout := Page.layout(self.capacity)
+	assert layout.total_size <= uint(memory.len)
 	unsafe { vmemset(memory.data, 0, memory.len) }
 	self = Page.init_buf_with_rows(buf, layout, mut existing_rows)
+	self.memory = memory
 }
 
 // Verifies the integrity of the page data. This is not fast,

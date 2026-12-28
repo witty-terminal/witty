@@ -4799,6 +4799,8 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 					// Reuse the fixed-size pooled allocation directly.
 					pruned.data.capacity = cap
 					pruned.data.reinit()
+					pruned.data.memory = lib_allocator.borrowed_array[u8](pruned.data.memory.data,
+						int(self.pool_page_size), int(self.pool_page_size))
 					pruned.data.size.rows = 1
 					self.page_serial_min = pruned.serial + 1
 					pruned.serial = self.page_serial
@@ -6284,6 +6286,8 @@ fn (mut self ReflowCursor) cursor_new_page(mut list PageList, cap PageCapacity) 
 		list.next_node_gen += 1
 		reused.data.capacity = cap
 		reused.data.reinit()
+		reused.data.memory = lib_allocator.borrowed_array[u8](reused.data.memory.data,
+			int(list.pool_page_size), int(list.pool_page_size))
 		node = reused
 	} else {
 		mut archived := list.try_archive_old_hot_page(needed_len)

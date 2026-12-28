@@ -2524,6 +2524,10 @@ pub fn (mut self Terminal) print_codepoint_run(run []u32) ! {
 						u16(cur_hl_id))
 					hl_uses++
 				}
+				if cp == kitty_unicode_placeholder {
+					row.header.kitty_virtual_placeholder = true
+					self.screens.active.kitty_images.dirty = true
+				}
 				unsafe {
 					*cptr = CellData{
 						content_tag:      .codepoint

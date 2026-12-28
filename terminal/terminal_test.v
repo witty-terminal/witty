@@ -7358,3 +7358,26 @@ fn test_bulk_print_with_open_hyperlink_and_cjk_prose_parity() {
 		assert row_b.cells[x].has_hyperlink == row_c.cells[x].has_hyperlink
 	}
 }
+
+fn test_print_codepoint_run_marks_kitty_virtual_placeholder() {
+	mut t := create_test_terminal(20, 4) or { panic(err) }
+	defer { t.deinit() }
+	mut s := t.vt_stream()
+	defer { s.deinit() }
+
+	t.screens.active.kitty_images.dirty = false
+	// Stream 3 consecutive U+10EEEE (UTF-8: F4 8E BB AE) so Stream routes via vt_print_codepoint_run.
+	placeholder_utf8 := [u8(0xf4), 0x8e, 0xbb, 0xae]
+	mut payload := []u8{}
+	for _ in 0 .. 3 {
+		payload << placeholder_utf8
+	}
+	s.next_slice(payload) or { panic(err) }
+
+	row := active_row(&t, 0)
+	assert row.header.kitty_virtual_placeholder
+	assert t.screens.active.kitty_images.dirty
+	for x in 0 .. 3 {
+		assert row.cells[x].codepoint == kitty_unicode_placeholder
+	}
+}
