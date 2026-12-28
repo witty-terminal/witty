@@ -122,6 +122,8 @@ fn test_cli_session_ipc_roundtrip_and_screenshot() {
 	assert (run_session_command(['screenshot', '--session=${sid}', '--output=${shot_path}']) or {
 		panic(err)
 	}) == 0
+	assert (run_screenshot_subcommand(['--session=${sid}', '--output=${shot_path}'],
+		0.02) or { panic(err) }) == 0
 	bytes := os.read_bytes(shot_path) or { panic(err) }
 	assert bytes.len > 100
 	assert bytes[0] == 0x89 && bytes[1] == `P` && bytes[2] == `N` && bytes[3] == `G`
@@ -144,4 +146,63 @@ fn test_help_output_exposes_agent_capabilities() {
 	assert h.contains('session')
 	assert h.contains('screen')
 	assert h.contains('--screenshot')
+	assert h.contains('screenshot')
+	assert h.contains('--allow-input')
+}
+
+fn test_screenshot_subcommand_routing_and_bounds_validation() {
+	configure_agent_logging()
+	assert detect_subcommand(['screenshot', '--output=/tmp/x.png']) == 'screenshot'
+	assert is_headless_or_agent_invocation(['screenshot', '--output=/tmp/x.png'], '',
+		'auto')
+
+	// Missing --output or unexpected positional arg must error cleanly.
+	if _ := run_screenshot_subcommand(['--cols=80'], 0.02) {
+		assert false, 'screenshot without --output must fail'
+	}
+	if _ := run_screenshot_subcommand(['unexpected', '--output=/tmp/x.png'], 0.02) {
+		assert false, 'screenshot with unexpected positional arg must fail'
+	}
+
+	// Standalone display-free screenshot subcommand produces a valid PNG.
+	out_png := os.join_path(os.temp_dir(), 'cli_w33_sub_shot_${os.getpid()}.png')
+	defer {
+		os.rm(out_png) or {}
+	}
+	assert (run_screenshot_subcommand(['--output=${out_png}', '--settle-ms=15', '-e', '/bin/sh',
+		'-c', 'echo SUB_SHOT_OK'], 0.015) or { panic(err) }) == 0
+	bytes := os.read_bytes(out_png) or { panic(err) }
+	assert bytes.len > 100 && bytes[0] == 0x89 && bytes[1] == `P` && bytes[2] == `N`
+		&& bytes[3] == `G`
+
+	// Bounded numeric flags reject negative, zero, non-numeric, and oversized values.
+	if _ := run_screen_command(['--max-bytes=0', '-e', '/bin/sh', '-c', 'echo x']) {
+		assert false, '--max-bytes=0 must fail'
+	}
+	if _ := run_screen_command(['--max-bytes=-5', '-e', '/bin/sh', '-c', 'echo x']) {
+		assert false, '--max-bytes=-5 must fail'
+	}
+	if _ := run_screen_command(['--max-bytes=99999999', '-e', '/bin/sh', '-c', 'echo x']) {
+		assert false, 'oversized --max-bytes must fail'
+	}
+	if _ := run_screen_command(['--limit=0', '-e', '/bin/sh', '-c', 'echo x']) {
+		assert false, '--limit=0 must fail'
+	}
+	if _ := run_screen_command(['--limit=abc', '-e', '/bin/sh', '-c', 'echo x']) {
+		assert false, 'non-numeric --limit must fail'
+	}
+	if _ := run_session_command(['events', '--max=0']) {
+		assert false, 'events --max=0 must fail'
+	}
+	if _ := run_session_command(['create', '--scrollback-limit=-1']) {
+		assert false, 'negative --scrollback-limit must fail'
+	}
+	if _ := run_headless_or_subcommand(['--headless', '--scrollback-limit=-10'], '', 0.0,
+		true, '') {
+		assert false, 'negative headless --scrollback-limit must fail'
+	}
+
+	// Valid --limit and --max-bytes work cleanly.
+	assert (run_screen_command(['--text', '--limit=2', '--max-bytes=128', '-e', '/bin/sh', '-c',
+		'printf "a\\nb\\nc\\n"']) or { panic(err) }) == 0
 }

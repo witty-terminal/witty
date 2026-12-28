@@ -48,9 +48,10 @@ pub fn help_output() string {
 	output += '  --headless           Run without a display server or GPU window\n'
 	output += '  --agent              Machine-readable JSON output with quiet logging\n'
 	output += '  --screenshot=<path>  Render a PNG screenshot (use --renderer=software headlessly)\n'
+	output += '  screenshot           Render a display-free PNG (--output=<path.png> [--session=<id>])\n'
 	output += '  session <verb>       Manage local headless sessions (create, wait, inspect, events, screenshot, close)\n'
 	output += '  screen               Read screen text, JSON snapshot, or incremental diff\n'
-	output += '  mcp                  Start opt-in local stdio MCP server\n\n'
+	output += '  mcp [--allow-input]  Start opt-in local stdio MCP server (PTY input requires --allow-input)\n\n'
 	output += 'Available actions:\n\n'
 	for action in global_state.actions() {
 		output += '  +${action.cli_name()}\n'

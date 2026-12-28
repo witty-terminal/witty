@@ -17,6 +17,7 @@ pub:
 pub struct McpServer {
 pub:
 	default_session_id string
+	allow_input        bool
 pub mut:
 	owned_sessions map[string]&HeadlessSession
 	owned_servers  map[string]&SessionIpcServer
@@ -25,6 +26,14 @@ pub mut:
 pub fn McpServer.new(default_session_id string) McpServer {
 	return McpServer{
 		default_session_id: default_session_id
+		allow_input:        false
+	}
+}
+
+pub fn McpServer.new_with_options(default_session_id string, allow_input bool) McpServer {
+	return McpServer{
+		default_session_id: default_session_id
+		allow_input:        allow_input
 	}
 }
 
@@ -39,8 +48,8 @@ pub fn (mut m McpServer) deinit() {
 	m.owned_sessions.clear()
 }
 
-pub fn mcp_tool_catalog() []McpToolSpec {
-	return [
+pub fn mcp_tool_catalog(allow_input bool) []McpToolSpec {
+	mut tools := [
 		McpToolSpec{
 			name:        'session_list'
 			description: 'List active local UID-owned headless Witty terminal sessions.'
@@ -115,7 +124,9 @@ pub fn mcp_tool_catalog() []McpToolSpec {
 				})
 			}
 		},
-		McpToolSpec{
+	]
+	if allow_input {
+		tools << McpToolSpec{
 			name:        'session_send'
 			description: 'Write UTF-8 text or control bytes directly into a local terminal session PTY.'
 			schema:      {
@@ -133,7 +144,9 @@ pub fn mcp_tool_catalog() []McpToolSpec {
 				})
 				'required':   json2.Any([json2.Any('input')])
 			}
-		},
+		}
+	}
+	tools << [
 		McpToolSpec{
 			name:        'session_resize'
 			description: 'Resize a local terminal session (updates grid and delivers SIGWINCH).'
@@ -193,6 +206,7 @@ pub fn mcp_tool_catalog() []McpToolSpec {
 			}
 		},
 	]
+	return tools
 }
 
 // handle_jsonrpc parses a single JSON-RPC 2.0 request/notification and returns
@@ -242,7 +256,7 @@ pub fn (mut m McpServer) handle_jsonrpc(raw_json string) ?string {
 		}
 		'tools/list' {
 			mut tools_arr := []json2.Any{}
-			for spec in mcp_tool_catalog() {
+			for spec in mcp_tool_catalog(m.allow_input) {
 				tools_arr << json2.Any({
 					'name':        json2.Any(spec.name)
 					'description': json2.Any(spec.description)
@@ -319,6 +333,7 @@ fn (mut m McpServer) call_tool_inner(name string, args map[string]json2.Any) !st
 					session_id:       info.session_id
 					pid:              info.pid
 					child_pid:        info.child_pid
+					compact_pages:    info.compact_pages
 					alive:            info.alive
 					sequence:         info.sequence
 					cols:             info.dimensions.cols
@@ -415,6 +430,9 @@ fn (mut m McpServer) call_tool_inner(name string, args map[string]json2.Any) !st
 			return format_observation_json(&snap)
 		}
 		'session_send' {
+			if !m.allow_input {
+				return error('session_send disabled unless --allow-input is passed')
+			}
 			sid := m.resolve_target_session_id(args)!
 			input_str := (args['input'] or { json2.Any('') }).str()
 			lf := (args['linefeed'] or { json2.Any(false) }).bool()
@@ -515,8 +533,8 @@ fn mcp_error_response(id json2.Any, code int, message string) string {
 
 // run_mcp_stdio executes an opt-in local-first MCP JSON-RPC 2.0 loop on
 // stdin/stdout, supporting both newline-delimited JSON and Content-Length framing.
-pub fn run_mcp_stdio(default_session_id string) ! {
-	mut server := McpServer.new(default_session_id)
+pub fn run_mcp_stdio(default_session_id string, allow_input bool) ! {
+	mut server := McpServer.new_with_options(default_session_id, allow_input)
 	defer {
 		server.deinit()
 	}

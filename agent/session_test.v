@@ -252,11 +252,34 @@ fn test_session_ipc_0600_uid_and_roundtrip() {
 	assert ins.pid == os.getpid()
 	assert ins.child_pid > 0
 	assert ins.child_pid != ins.pid
+	assert ins.compact_pages
+	ins_json := json2.encode(ins, escape_unicode: true, time_as_unix: true)
+	assert ins_json.contains('"compact_pages":true')
+}
+
+fn test_mcp_server_gates_session_send_by_default() {
+	sid := 'w33-mcp-readonly-${os.getpid()}'
+	mut ro_srv := McpServer.new(sid)
+	defer {
+		ro_srv.deinit()
+	}
+	assert !ro_srv.allow_input
+	tools_raw := ro_srv.handle_jsonrpc('{"jsonrpc":"2.0","id":1,"method":"tools/list"}') or {
+		panic('missing tools/list response')
+	}
+	assert tools_raw.contains('terminal_screen')
+	assert !tools_raw.contains('session_send')
+
+	blocked := ro_srv.handle_jsonrpc('{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"session_send","arguments":{"session_id":"${sid}","input":"echo nope","linefeed":true}}}') or {
+		panic('missing blocked session_send response')
+	}
+	assert blocked.contains('"isError":true')
+	assert blocked.contains('--allow-input')
 }
 
 fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	sid := 'w33-mcp-${os.getpid()}'
-	mut srv := McpServer.new(sid)
+	mut srv := McpServer.new_with_options(sid, true)
 	defer {
 		srv.deinit()
 	}

@@ -1,12 +1,15 @@
 module agent
 
+import apprt
 import configpkg
 import font
 import os
 import renderer
+import security
 import stbi
 import sync
 import terminal
+import time
 
 // render_terminal_png renders a single offscreen software frame of term using
 // Witty's shared CPU rasterizer and writes a PNG to output_path (or stdout if '-').
@@ -106,11 +109,16 @@ pub fn render_state_screenshot_png(state &renderer.RenderState, cfg &configpkg.C
 		}
 
 		if output_path == '-' {
-			tmp_path := os.join_path(os.temp_dir(), 'witty-shot-${os.getpid()}.png')
+			priv_dir := apprt.ipc_socket_dir()
+			security.ensure_ipc_dir(priv_dir)!
+			tmp_path := os.join_path(priv_dir, 'witty-shot-${os.getpid()}-${u64(time.sys_mono_now())}.png')
 			defer {
 				os.rm(tmp_path) or {}
 			}
 			stbi.stbi_write_png(tmp_path, int(w), int(h), 4, rgba.data, int(w) * 4)!
+			$if !windows {
+				os.chmod(tmp_path, 0o600) or {}
+			}
 			bytes := os.read_bytes(tmp_path)!
 			mut out := os.stdout()
 			out.write(bytes)!

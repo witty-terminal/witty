@@ -4,6 +4,8 @@ import agent
 import json2
 import log
 import os
+import security
+import strconv
 import time
 
 $if !windows {
@@ -165,7 +167,7 @@ fn detect_subcommand(args []string) string {
 		if arg.starts_with('-') || arg.starts_with('+') {
 			continue
 		}
-		if arg in ['session', 'screen', 'mcp'] {
+		if arg in ['session', 'screen', 'mcp', 'screenshot'] {
 			return arg
 		}
 		return ''
@@ -191,6 +193,9 @@ pub fn run_headless_or_subcommand(args []string, screenshot_path string, settle_
 		'session' { run_session_command(subcommand_tail(args, 'session'))! }
 		'screen' { run_screen_command(subcommand_tail(args, 'screen'))! }
 		'mcp' { run_mcp_command(subcommand_tail(args, 'mcp'))! }
+		'screenshot' {
+			run_screenshot_subcommand(subcommand_tail(args, 'screenshot'), settle_delay)!
+		}
 		else {
 			run_headless_entrypoint(args, screenshot_path, settle_delay, exit_on_eof, renderer_mode)!
 		}
@@ -237,7 +242,8 @@ fn parse_cli_flags(args []string) ParsedFlagArgs {
 			if i + 1 < args.len && !args[i + 1].starts_with('-')
 				&& raw in ['session', 'cols', 'rows', 'cwd', 'working-directory', 'scrollback',
 					'scrollback-limit', 'term', 'region', 'since', 'since-seq', 'idle-ms', 'timeout-ms',
-					'contains', 'max', 'text', 'output', 'screenshot', 'settle-ms', 'renderer'] {
+					'contains', 'max', 'limit', 'max-bytes', 'text', 'output', 'screenshot', 'settle-ms',
+					'renderer'] {
 				out.flags[raw] = args[i + 1]
 				out.bool_flags[raw] = true
 				i += 2
@@ -256,6 +262,137 @@ fn parse_cli_flags(args []string) ParsedFlagArgs {
 		i++
 	}
 	return out
+}
+
+fn parse_bounded_int_flag(parsed &ParsedFlagArgs, names []string, default_val int, min_val int, max_val int, label string) !int {
+	for name in names {
+		if raw := parsed.flags[name] {
+			val := strconv.atoi(raw.trim_space()) or {
+				return error('${label} requires an integer value, got: ${raw}')
+			}
+			if val < min_val || val > max_val {
+				return error('${label} must be between ${min_val} and ${max_val}, got: ${val}')
+			}
+			return val
+		}
+	}
+	for name in names {
+		if name in parsed.bool_flags {
+			return error('${label} requires an integer value')
+		}
+	}
+	return default_val
+}
+
+fn parse_optional_bounded_int_flag(parsed &ParsedFlagArgs, names []string, min_val int, max_val int, label string) !int {
+	for name in names {
+		if raw := parsed.flags[name] {
+			val := strconv.atoi(raw.trim_space()) or {
+				return error('${label} requires an integer value, got: ${raw}')
+			}
+			if val < min_val || val > max_val {
+				return error('${label} must be between ${min_val} and ${max_val}, got: ${val}')
+			}
+			return val
+		}
+	}
+	for name in names {
+		if name in parsed.bool_flags {
+			return error('${label} requires an integer value')
+		}
+	}
+	return 0
+}
+
+fn apply_snapshot_limits(mut snap agent.ObservationSnapshot, line_limit int, max_bytes int, want_json bool, want_ansi bool, want_cursor bool) ! {
+	if line_limit > 0 && snap.lines.len > line_limit {
+		snap = agent.ObservationSnapshot{
+			...snap
+			lines: snap.lines[snap.lines.len - line_limit..].clone()
+		}
+		snap = agent.ObservationSnapshot{
+			...snap
+			text: snap.lines.join('\n').trim_right('\n')
+		}
+	}
+	if max_bytes <= 0 {
+		return
+	}
+	if want_cursor {
+		encoded := agent.format_cursor_json(&snap)
+		if encoded.len > max_bytes {
+			return error('--max-bytes=${max_bytes} is smaller than cursor JSON (${encoded.len} bytes)')
+		}
+		return
+	}
+	if want_json {
+		mut encoded := agent.format_observation_json(&snap)
+		if encoded.len <= max_bytes {
+			return
+		}
+		mut lines := snap.lines.clone()
+		for lines.len > 0 {
+			lines.delete(0)
+			snap = agent.ObservationSnapshot{
+				...snap
+				lines: lines.clone()
+				text:  lines.join('\n').trim_right('\n')
+			}
+			encoded = agent.format_observation_json(&snap)
+			if encoded.len <= max_bytes {
+				return
+			}
+		}
+		if snap.ansi.len > 0 {
+			snap = agent.ObservationSnapshot{
+				...snap
+				ansi: ''
+			}
+			encoded = agent.format_observation_json(&snap)
+			if encoded.len <= max_bytes {
+				return
+			}
+		}
+		return error('--max-bytes=${max_bytes} is smaller than minimum JSON observation envelope (${encoded.len} bytes)')
+	}
+	if want_ansi {
+		if snap.ansi.len > max_bytes {
+			snap = agent.ObservationSnapshot{
+				...snap
+				ansi: snap.ansi[..max_bytes]
+			}
+		}
+		return
+	}
+	if snap.text.len > max_bytes {
+		snap = agent.ObservationSnapshot{
+			...snap
+			text: snap.text[..max_bytes]
+		}
+	}
+}
+
+fn apply_events_max_bytes(mut ev agent.SessionEventsResponse, max_bytes int) ! {
+	if max_bytes <= 0 {
+		return
+	}
+	mut encoded := json2.encode(ev, escape_unicode: true, time_as_unix: true)
+	if encoded.len <= max_bytes {
+		return
+	}
+	mut trimmed := ev.events.clone()
+	for trimmed.len > 0 {
+		trimmed.delete(0)
+		ev = agent.SessionEventsResponse{
+			...ev
+			events: trimmed.clone()
+		}
+		encoded = json2.encode(ev, escape_unicode: true, time_as_unix: true)
+		if encoded.len <= max_bytes {
+			return
+		}
+	}
+	return error('--max-bytes=${max_bytes} is smaller than minimum events envelope (${encoded.len} bytes)')
 }
 
 fn resolve_cli_session_id(parsed &ParsedFlagArgs) !string {
@@ -329,12 +466,13 @@ pub fn run_session_command(args []string) !int {
 		}
 		'create' {
 			sid := parsed.flags['session'] or { agent.generate_session_id() }
-			cols := u16((parsed.flags['cols'] or { '80' }).int())
-			rows := u16((parsed.flags['rows'] or { '24' }).int())
+			cols := u16(parse_bounded_int_flag(&parsed, ['cols'], 80, 1, 1000, '--cols')!)
+			rows := u16(parse_bounded_int_flag(&parsed, ['rows'], 24, 1, 1000, '--rows')!)
 			cwd := parsed.flags['cwd'] or { parsed.flags['working-directory'] or { '' } }
-			scrollback := u32((parsed.flags['scrollback'] or {
-				parsed.flags['scrollback-limit'] or { '${agent.default_agent_scrollback_limit}' }
-			}).int())
+			max_scroll_bytes := int(security.max_agent_scrollback_lines) * 1024
+			scrollback := u32(parse_bounded_int_flag(&parsed, ['scrollback', 'scrollback-limit'],
+				int(agent.default_agent_scrollback_limit), 0, max_scroll_bytes,
+				'--scrollback-limit')!)
 			term_name := parsed.flags['term'] or { '' }
 			detach := parsed.bool_flags['detach'] || parsed.bool_flags['daemon']
 			if detach {
@@ -382,6 +520,10 @@ pub fn run_session_command(args []string) !int {
 			want_json := parsed.bool_flags['json'] || (!want_ansi && !want_text)
 			region := parsed.flags['region'] or { '' }
 			redact := parsed.bool_flags['redact']
+			line_limit := parse_optional_bounded_int_flag(&parsed, ['limit'], 1,
+				security.max_agent_blocks, '--limit')!
+			max_bytes := parse_optional_bounded_int_flag(&parsed, ['max-bytes'], 1,
+				int(security.max_agent_snapshot_bytes), '--max-bytes')!
 			resp := agent.send_session_rpc(sid, agent.SessionRpcRequest{
 				op:           'snapshot'
 				include_ansi: want_ansi
@@ -389,7 +531,8 @@ pub fn run_session_command(args []string) !int {
 				region:       region
 				redact:       redact
 			})!
-			snap := resp.snapshot or { return error('missing snapshot payload') }
+			mut snap := resp.snapshot or { return error('missing snapshot payload') }
+			apply_snapshot_limits(mut snap, line_limit, max_bytes, want_json, want_ansi, false)!
 			if want_json {
 				println(agent.format_observation_json(&snap))
 			} else if want_ansi {
@@ -401,11 +544,12 @@ pub fn run_session_command(args []string) !int {
 		}
 		'wait' {
 			sid := resolve_cli_session_id(&parsed)!
-			since_seq := u64((parsed.flags['since'] or {
-				parsed.flags['since-seq'] or { '0' }
-			}).i64())
-			idle_ms := (parsed.flags['idle-ms'] or { '0' }).int()
-			timeout_ms := (parsed.flags['timeout-ms'] or { '5000' }).int()
+			since_seq := u64(parse_bounded_int_flag(&parsed, ['since', 'since-seq'], 0, 0,
+				max_i32, '--since')!)
+			idle_ms := parse_bounded_int_flag(&parsed, ['idle-ms'], 0, 0, 3_600_000,
+				'--idle-ms')!
+			timeout_ms := parse_bounded_int_flag(&parsed, ['timeout-ms'], 5000, 1, 3_600_000,
+				'--timeout-ms')!
 			contains := parsed.flags['contains'] or { '' }
 			until_exit := parsed.bool_flags['exit'] || parsed.bool_flags['until-exit']
 			resp := agent.send_session_rpc(sid, agent.SessionRpcRequest{
@@ -422,16 +566,19 @@ pub fn run_session_command(args []string) !int {
 		}
 		'events' {
 			sid := resolve_cli_session_id(&parsed)!
-			since_seq := u64((parsed.flags['since'] or {
-				parsed.flags['since-seq'] or { '0' }
-			}).i64())
-			max_ev := (parsed.flags['max'] or { '64' }).int()
+			since_seq := u64(parse_bounded_int_flag(&parsed, ['since', 'since-seq'], 0, 0,
+				max_i32, '--since')!)
+			max_ev := parse_bounded_int_flag(&parsed, ['max', 'limit'], 64, 1,
+				security.max_agent_blocks, '--max')!
+			max_bytes := parse_optional_bounded_int_flag(&parsed, ['max-bytes'], 1,
+				int(security.max_agent_snapshot_bytes), '--max-bytes')!
 			resp := agent.send_session_rpc(sid, agent.SessionRpcRequest{
 				op:         'events'
 				since_seq:  since_seq
 				max_events: max_ev
 			})!
-			ev := resp.events or { return error('missing events payload') }
+			mut ev := resp.events or { return error('missing events payload') }
+			apply_events_max_bytes(mut ev, max_bytes)!
 			println(json2.encode(ev, escape_unicode: true, time_as_unix: true))
 			return 0
 		}
@@ -453,8 +600,8 @@ pub fn run_session_command(args []string) !int {
 		}
 		'resize' {
 			sid := resolve_cli_session_id(&parsed)!
-			cols := u16((parsed.flags['cols'] or { '80' }).int())
-			rows := u16((parsed.flags['rows'] or { '24' }).int())
+			cols := u16(parse_bounded_int_flag(&parsed, ['cols'], 80, 1, 1000, '--cols')!)
+			rows := u16(parse_bounded_int_flag(&parsed, ['rows'], 24, 1, 1000, '--rows')!)
 			resp := agent.send_session_rpc(sid, agent.SessionRpcRequest{
 				op:   'resize'
 				cols: cols
@@ -548,13 +695,16 @@ pub fn run_screen_command(args []string) !int {
 	want_cursor := parsed.bool_flags['cursor']
 	region := parsed.flags['region'] or { '' }
 	redact := parsed.bool_flags['redact']
-	since_seq := u64((parsed.flags['since'] or {
-		parsed.flags['since-seq'] or { '0' }
-	}).i64())
+	since_seq := u64(parse_bounded_int_flag(&parsed, ['since', 'since-seq'], 0, 0, max_i32,
+		'--since')!)
+	line_limit := parse_optional_bounded_int_flag(&parsed, ['limit'], 1,
+		security.max_agent_blocks, '--limit')!
+	max_bytes := parse_optional_bounded_int_flag(&parsed, ['max-bytes'], 1,
+		int(security.max_agent_snapshot_bytes), '--max-bytes')!
 
 	if parsed.command.len > 0 {
-		cols := u16((parsed.flags['cols'] or { '80' }).int())
-		rows := u16((parsed.flags['rows'] or { '24' }).int())
+		cols := u16(parse_bounded_int_flag(&parsed, ['cols'], 80, 1, 1000, '--cols')!)
+		rows := u16(parse_bounded_int_flag(&parsed, ['rows'], 24, 1, 1000, '--rows')!)
 		cwd := parsed.flags['cwd'] or { parsed.flags['working-directory'] or { '' } }
 		mut sess := agent.HeadlessSession.start(agent.HeadlessConfig{
 			command:           parsed.command
@@ -569,12 +719,13 @@ pub fn run_screen_command(args []string) !int {
 		_ = sess.wait(agent.WaitOptions{ until_exit: true, timeout_ms: 10000 })!
 		time.sleep(15 * time.millisecond)
 		reg := agent.parse_region_spec(region)!
-		snap := sess.snapshot(agent.SnapshotOptions{
+		mut snap := sess.snapshot(agent.SnapshotOptions{
 			include_ansi: want_ansi
 			include_text: true
 			region:       reg
 			redact:       redact
 		})!
+		apply_snapshot_limits(mut snap, line_limit, max_bytes, want_json, want_ansi, want_cursor)!
 		return print_screen_output(&snap, none, want_json, want_ansi, want_cursor)
 	}
 
@@ -589,9 +740,18 @@ pub fn run_screen_command(args []string) !int {
 		})!
 		d := resp.diff or { return error('missing diff payload') }
 		if parsed.bool_flags['text'] && !parsed.bool_flags['json'] {
-			print(agent.format_diff_text(&d))
+			txt := agent.format_diff_text(&d)
+			if max_bytes > 0 && txt.len > max_bytes {
+				print(txt[..max_bytes])
+			} else {
+				print(txt)
+			}
 		} else {
-			println(agent.format_diff_json(&d))
+			dj := agent.format_diff_json(&d)
+			if max_bytes > 0 && dj.len > max_bytes {
+				return error('--max-bytes=${max_bytes} is smaller than diff JSON (${dj.len} bytes)')
+			}
+			println(dj)
 		}
 		return 0
 	}
@@ -602,7 +762,8 @@ pub fn run_screen_command(args []string) !int {
 		region:       region
 		redact:       redact
 	})!
-	snap := resp.snapshot or { return error('missing snapshot payload') }
+	mut snap := resp.snapshot or { return error('missing snapshot payload') }
+	apply_snapshot_limits(mut snap, line_limit, max_bytes, want_json, want_ansi, want_cursor)!
 	return print_screen_output(&snap, none, want_json, want_ansi, want_cursor)
 }
 
@@ -629,15 +790,80 @@ fn print_screen_output(snap &agent.ObservationSnapshot, _ ?agent.ObservationDiff
 	return 0
 }
 
+pub fn run_screenshot_subcommand(args []string, settle_delay f64) !int {
+	configure_agent_logging()
+	parsed := parse_cli_flags(args)
+	if parsed.bool_flags['help'] {
+		println('Usage: witty screenshot --output=<path.png> [--session=<id>] [--cols=<N>] [--rows=<N>] [--settle-ms=<ms>] [-e <command>...]')
+		return 0
+	}
+	if parsed.positional.len > 0 {
+		return error('unexpected argument for screenshot: ${parsed.positional[0]}')
+	}
+	out_path := parsed.flags['output'] or { parsed.flags['screenshot'] or { '' } }
+	if out_path.len == 0 {
+		return error('witty screenshot requires --output=<path.png>')
+	}
+	if 'session' in parsed.flags || 'id' in parsed.flags {
+		if out_path == '-' {
+			return error('--output=- is unsupported with --session; use standalone witty screenshot --output=-')
+		}
+		sid := resolve_cli_session_id(&parsed)!
+		_ = agent.send_session_rpc(sid, agent.SessionRpcRequest{
+			op:          'screenshot'
+			output_path: os.abs_path(out_path)
+		})!
+		return 0
+	}
+	cols := u16(parse_bounded_int_flag(&parsed, ['cols'], 80, 1, 1000, '--cols')!)
+	rows := u16(parse_bounded_int_flag(&parsed, ['rows'], 24, 1, 1000, '--rows')!)
+	max_scroll_bytes := int(security.max_agent_scrollback_lines) * 1024
+	scrollback := u32(parse_bounded_int_flag(&parsed, ['scrollback', 'scrollback-limit'],
+		int(agent.default_agent_scrollback_limit), 0, max_scroll_bytes, '--scrollback-limit')!)
+	settle_ms := if 'settle-ms' in parsed.flags {
+		parse_bounded_int_flag(&parsed, ['settle-ms'], 20, 0, 600_000, '--settle-ms')!
+	} else if settle_delay >= 0 && settle_delay != 2.0 {
+		int(settle_delay * 1000.0)
+	} else {
+		20
+	}
+	cwd := parsed.flags['cwd'] or { parsed.flags['working-directory'] or { '' } }
+	term_name := parsed.flags['term'] or { '' }
+	mut sess := agent.HeadlessSession.start(agent.HeadlessConfig{
+		command:           parsed.command
+		working_directory: cwd
+		cols:              cols
+		rows:              rows
+		scrollback_limit:  scrollback
+		agent_mode:        true
+		term:              term_name
+	})!
+	defer {
+		sess.close()
+	}
+	if parsed.command.len > 0 {
+		_ = sess.wait(agent.WaitOptions{ until_exit: true, timeout_ms: 10000 })!
+	} else if settle_ms > 0 {
+		_ = sess.wait(agent.WaitOptions{ idle_ms: settle_ms, timeout_ms: settle_ms + 500 })!
+	}
+	if settle_ms > 0 {
+		time.sleep(time.Duration(settle_ms) * time.millisecond)
+	}
+	resolved_out := if out_path == '-' { '-' } else { os.abs_path(out_path) }
+	sess.screenshot_png(resolved_out)!
+	return 0
+}
+
 pub fn run_mcp_command(args []string) !int {
 	configure_agent_logging()
 	parsed := parse_cli_flags(args)
 	if parsed.bool_flags['help'] {
-		println('Usage: witty mcp [--session=<id>]')
+		println('Usage: witty mcp [--session=<id>] [--allow-input]')
 		return 0
 	}
 	sid := parsed.flags['session'] or { '' }
-	agent.run_mcp_stdio(sid)!
+	allow_input := parsed.bool_flags['allow-input']
+	agent.run_mcp_stdio(sid, allow_input)!
 	return 0
 }
 
@@ -649,12 +875,12 @@ fn run_headless_entrypoint(args []string, screenshot_path string, settle_delay f
 		detach_stdio_to_devnull()
 	}
 	agent_mode := parsed.bool_flags['agent']
-	cols := u16((parsed.flags['cols'] or { '80' }).int())
-	rows := u16((parsed.flags['rows'] or { '24' }).int())
+	cols := u16(parse_bounded_int_flag(&parsed, ['cols'], 80, 1, 1000, '--cols')!)
+	rows := u16(parse_bounded_int_flag(&parsed, ['rows'], 24, 1, 1000, '--rows')!)
 	cwd := parsed.flags['cwd'] or { parsed.flags['working-directory'] or { '' } }
-	scrollback := u32((parsed.flags['scrollback'] or {
-		parsed.flags['scrollback-limit'] or { '${agent.default_agent_scrollback_limit}' }
-	}).int())
+	max_scroll_bytes := int(security.max_agent_scrollback_lines) * 1024
+	scrollback := u32(parse_bounded_int_flag(&parsed, ['scrollback', 'scrollback-limit'],
+		int(agent.default_agent_scrollback_limit), 0, max_scroll_bytes, '--scrollback-limit')!)
 	term_name := parsed.flags['term'] or { '' }
 	sid := parsed.flags['session'] or { '' }
 

@@ -72,6 +72,7 @@ pub:
 	session_id          string
 	pid                 int
 	child_pid           int
+	compact_pages       bool
 	alive               bool
 	has_child_exit_code bool
 	child_exit_code     int
@@ -114,6 +115,7 @@ pub:
 	session_id       string
 	pid              int
 	child_pid        int
+	compact_pages    bool
 	alive            bool
 	sequence         u64
 	cols             u16
@@ -282,6 +284,7 @@ pub:
 	agent_mode bool
 	term_name  string
 pub mut:
+	compact_pages       bool
 	mu                  &sync.Mutex = unsafe { nil }
 	config              configpkg.Config
 	size                renderer.Size
@@ -462,6 +465,15 @@ pub fn HeadlessSession.start(cfg HeadlessConfig) !&HeadlessSession {
 		cwd:              cfg.working_directory
 		last_activity_ms: i64(time.sys_mono_now() / 1_000_000)
 	}
+	defer {
+		if !init_ok {
+			if io_owned {
+				session.io.deinit()
+			}
+			session.config.deinit()
+			session.mu.destroy()
+		}
+	}
 	if cfg.working_directory.len > 0 {
 		session.block_tracker.set_cwd(cfg.working_directory)
 	}
@@ -509,6 +521,7 @@ pub fn HeadlessSession.start(cfg HeadlessConfig) !&HeadlessSession {
 		}
 		session.io.terminal.deinit()
 		session.io.terminal = compact_term
+		session.compact_pages = true
 	}
 
 	session.renderer_wakeup.wait(mut session.loop, &session.wakeup_c, &session.wakeup_seen,
@@ -861,6 +874,7 @@ pub fn (mut s HeadlessSession) inspect() SessionInspectInfo {
 		session_id:          s.session_id
 		pid:                 os.getpid()
 		child_pid:           s.child_pid_locked()
+		compact_pages:       s.compact_pages
 		alive:               s.alive
 		has_child_exit_code: s.has_child_exit_code
 		child_exit_code:     s.child_exit_code
@@ -1228,6 +1242,7 @@ pub fn list_live_sessions() []SessionListEntry {
 					session_id:       info.session_id
 					pid:              info.pid
 					child_pid:        info.child_pid
+					compact_pages:    info.compact_pages
 					alive:            info.alive
 					sequence:         info.sequence
 					cols:             info.dimensions.cols
