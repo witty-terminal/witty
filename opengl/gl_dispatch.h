@@ -143,6 +143,8 @@ int witty_gl_has_vertex_attrib_binding(void);
 int witty_gl_has_sync(void);
 int witty_gl_has_texture_buffer(void);
 int witty_gl_read_rgba8(int width, int height, void *pixels);
+const char *witty_gl_get_string(unsigned int name);
+int witty_gl_mark_info_logged(void);
 void *witty_gl_test_resolver_pointer(void);
 void *witty_gl_test_resolver_gl33_pointer(void);
 void *witty_gl_test_resolver_gl21_pointer(void);
