@@ -287,6 +287,10 @@ pub mut:
 	// to prevent message flooding with cursor resets. -1 means never.
 	last_cursor_reset i64 = -1
 
+	// Non-zero when the POSIX termios idle timer has quiesced to 0 wakeups/s
+	// and should be re-armed once new PTY output or input arrives.
+	termios_quiesced i32
+
 	// Startup-only input, cloned and escape-decoded from the full config.
 	// This is discarded after the one allowed subprocess start attempt.
 	thread_enter_input []configpkg.ReadableIO
@@ -1293,8 +1297,6 @@ fn (mut self Thread) drain_mailbox(mut cb CallbackData) ! {
 	mut redraw := false
 	for {
 		message := mailbox.pop() or { break }
-		// If we have a message we always redraw
-		redraw = true
 		log.debug('mailbox message=${message.kind()}')
 
 		match message {
@@ -1306,6 +1308,7 @@ fn (mut self Thread) drain_mailbox(mut cb CallbackData) ! {
 			}
 			MessageChangeConfig {
 				io.change_config(mut data, &message.config)!
+				redraw = true
 			}
 			MessageInspector {
 				self.flags.set_has_inspector(message.value)
@@ -1318,9 +1321,11 @@ fn (mut self Thread) drain_mailbox(mut cb CallbackData) ! {
 			}
 			MessageClearScreen {
 				io.clear_screen(mut data, message.history)!
+				redraw = true
 			}
 			MessageScrollViewport {
 				io.scroll_viewport(message.scroll)!
+				redraw = true
 			}
 			MessageSelectionScroll {
 				if message.value {
@@ -1331,6 +1336,7 @@ fn (mut self Thread) drain_mailbox(mut cb CallbackData) ! {
 			}
 			MessageJumpToPrompt {
 				io.jump_to_prompt(message.delta)!
+				redraw = true
 			}
 			MessageStartSynchronizedOutput {
 				self.start_synchronized_output(mut cb)
@@ -1435,6 +1441,7 @@ fn termio_thread_wakeup_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r 
 	}
 	mut cb := unsafe { &CallbackData(cb_) }
 	cb.self_.drain_mailbox(mut cb) or { log.error('error draining mailbox err=${err}') }
+	cb.io.backend.exec.rearm_termios_if_quiesced(mut cb.data)
 
 	return .rearm
 }
@@ -1727,6 +1734,7 @@ pub fn (mut req WriteReq) deinit() {
 	req.payload.deinit()
 }
 
+@[inline; noalloc]
 pub fn WriteSmall.from_slice(s []u8) WriteSmall {
 	mut w := WriteSmall{}
 	length := if s.len < 38 { u8(s.len) } else { u8(38) }

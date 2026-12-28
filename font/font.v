@@ -1685,7 +1685,8 @@ pub fn (mut self RunOptions) apply_break_config(cursor bool) {
 pub struct RunIterator {
 mut:
 	// Runs in the same row reuse the byte buffer for their shaping cache key.
-	hasher SourceHash
+	hasher        SourceHash
+	max           int = -1
 	ascii_indices []CodepointValue
 pub mut:
 	shaper_ptr  voidptr = unsafe { nil }
@@ -1719,16 +1720,35 @@ pub:
 	finalize fn (voidptr)                 = unsafe { nil }
 }
 
+fn compute_trimmed_max(opts &RunOptions) int {
+	if opts.render_cells.len > 0 {
+		mut max := opts.render_cells.len
+		for max > 0 && !opts.render_cells[max - 1].raw.has_text()
+			&& opts.render_cells[max - 1].raw.wide == .narrow {
+			max--
+		}
+		return max
+	}
+	mut max := opts.cells.len
+	for max > 0 && opts.cells[max - 1] == 0 {
+		max--
+	}
+	return max
+}
+
 // Create a new RunIterator with an opaque pointer to the shaper.
 pub fn RunIterator.new(shaper_ptr voidptr, opts ...RunOptions) RunIterator {
+	o := if opts.len > 0 { opts[0] } else { RunOptions{} }
 	return RunIterator{
+		max:        compute_trimmed_max(&o)
 		shaper_ptr: shaper_ptr
-		opts:       if opts.len > 0 { opts[0] } else { RunOptions{} }
+		opts:       o
 	}
 }
 
 pub fn RunIterator.new_with_hooks(shaper_ptr voidptr, opts RunOptions, hooks RunIteratorHooks) RunIterator {
 	return RunIterator{
+		max:         compute_trimmed_max(&opts)
 		shaper_ptr:  shaper_ptr
 		opts:        opts
 		prepare_fn:  hooks.prepare
@@ -1802,10 +1822,10 @@ fn (it &RunIterator) finalize() {
 }
 
 fn (mut it RunIterator) next_bytes() !TextRunValue {
-	mut max := it.opts.cells.len
-	for max > 0 && it.opts.cells[max - 1] == 0 {
-		max--
+	if it.max < 0 {
+		it.max = compute_trimmed_max(&it.opts)
 	}
+	max := it.max
 	if it.i >= max {
 		return TextRunValue{}
 	}
@@ -1833,10 +1853,10 @@ fn (mut it RunIterator) next_bytes() !TextRunValue {
 
 fn (mut it RunIterator) next_render_cells() !TextRunValue {
 	cells := it.opts.render_cells
-	mut max := cells.len
-	for max > 0 && cells[max - 1].raw.is_empty() {
-		max--
+	if it.max < 0 {
+		it.max = compute_trimmed_max(&it.opts)
 	}
+	max := it.max
 	for it.i < max && cell_style(&cells[it.i]).flags.invisible() {
 		it.i++
 	}
@@ -1845,13 +1865,95 @@ fn (mut it RunIterator) next_render_cells() !TextRunValue {
 	}
 	it.prepare()
 	start := it.i
-	base_style := cell_style(&cells[start])
+	start_cell := &cells[start]
+	start_has_styling := start_cell.raw.has_styling()
+	base_style := if start_has_styling { start_cell.style } else { terminal.CellStyle{} }
 	font_style := style_to_font_style(base_style)
 	mut current_font := Index{}
 	mut has_font := false
 	mut run_dir_class := u8(0) // 0=neutral, 1=strong LTR, 2=strong RTL
 	mut j := start
-	for j < max {
+	mut break_run := false
+
+	// Fast path for contiguous printable ASCII runs already cached in SharedGrid
+	// when no renderer-local ShaperCache ASCII table is attached: acquire the
+	// grid read lock once per run instead of once per cell.
+	if it.ascii_indices.len == 0 && it.opts.grid != unsafe { nil }
+		&& start_cell.raw.content_tag == .codepoint && start_cell.raw.wide == .narrow {
+		start_cp := start_cell.raw.codepoint()
+		if start_cp >= 0x20 && start_cp <= 0x7e {
+			mut grid := unsafe { it.opts.grid }
+			has_sel := it.opts.selection != none
+			sel := it.opts.selection or { [u16(0), 0]! }
+			has_cursor := it.opts.cursor_x != none
+			cur_x := int(it.opts.cursor_x or { u16(0) })
+
+			grid.lock.rlock()
+			first_ac := grid.ascii_cp[int(font_style)][start_cp]
+			if first_ac.has_value {
+				current_font = first_ac.index
+				has_font = true
+				mut prev_cp := u32(0)
+				for j < max {
+					if has_sel && j > start
+						&& ((sel[0] > 0 && j == int(sel[0])) || (sel[1] > 0 && j == int(sel[1]) + 1)) {
+						break_run = true
+						break
+					}
+					if has_cursor
+						&& ((start == cur_x && j == start + 1) || (start < cur_x && j == cur_x)) {
+						break_run = true
+						break
+					}
+					cell := &cells[j]
+					if cell.raw.content_tag != .codepoint || cell.raw.wide != .narrow {
+						break
+					}
+					raw_cp := cell.raw.codepoint()
+					cp := if raw_cp == 0 { u32(` `) } else { raw_cp }
+					if cp < 0x20 || cp > 0x7e {
+						break
+					}
+					if j > start {
+						if (prev_cp == `f` && (cp == `l` || cp == `i`))
+							|| (prev_cp == `s` && cp == `t`) {
+							break_run = true
+							break
+						}
+						if !start_has_styling {
+							if cell.raw.has_styling() {
+								break_run = true
+								break
+							}
+						} else if !same_run_style(base_style, cell_style(cell)) {
+							break_run = true
+							break
+						}
+					}
+					ac := grid.ascii_cp[int(font_style)][cp]
+					if !ac.has_value {
+						break
+					}
+					if ac.index.int() != current_font.int() {
+						break_run = true
+						break
+					}
+					if (cp >= `A` && cp <= `Z`) || (cp >= `a` && cp <= `z`) {
+						run_dir_class = 1
+					}
+					it.add_codepoint(cp, u32(j - start)) or {
+						grid.lock.runlock()
+						return err
+					}
+					prev_cp = raw_cp
+					j++
+				}
+			}
+			grid.lock.runlock()
+		}
+	}
+
+	for !break_run && j < max {
 		cell := &cells[j]
 		if bounds := it.opts.selection {
 			if j > start && ((bounds[0] > 0 && j == int(bounds[0]))

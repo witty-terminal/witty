@@ -48,6 +48,7 @@ static inline uint16_t witty_cold_pack_row_flags(const WittyPageRow *h) {
     v |= (uint16_t)((h->semantic_prompt & 0x3U) << 5);
     if (h->kitty_virtual_placeholder) v |= (uint16_t)(1U << 7);
     if (h->dirty) v |= (uint16_t)(1U << 8);
+    if (h->blank) v |= (uint16_t)(1U << 9);
     return v;
 }
 
@@ -60,6 +61,7 @@ static inline void witty_cold_unpack_row_flags(uint16_t v, WittyPageRow *h) {
     h->semantic_prompt = (uint64_t)((v >> 5) & 0x3U);
     h->kitty_virtual_placeholder = (v & (1U << 7)) != 0;
     h->dirty = (v & (1U << 8)) != 0;
+    h->blank = (v & (1U << 9)) != 0;
 }
 
 static inline void witty_cold_ascii_signatures(uint64_t *out_tmpl, uint64_t *out_mask) {
@@ -114,8 +116,8 @@ static inline uint32_t witty_cold_pack_rows_batch(
         while (trimmed > 0 && u[trimmed - 1] == 0) {
             trimmed--;
         }
-        if (trimmed == 0 && row_flags == 0) {
-            *p++ = 0x00;
+        if (trimmed == 0 && (row_flags & (uint16_t)~(1U << 9)) == 0) {
+            *p++ = (row_flags & (1U << 9)) ? 0x02 : 0x00;
             continue;
         }
 
@@ -198,6 +200,10 @@ static inline int witty_cold_unpack_rows_batch(
         }
         uint8_t kind = src[pos++];
         if (kind == 0x00) {
+            continue;
+        }
+        if (kind == 0x02) {
+            headers[y].blank = 1;
             continue;
         }
         uint16_t row_flags = witty_cold_read_u16(src + pos);

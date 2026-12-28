@@ -40,6 +40,8 @@ fn C.FcInitLoadConfigAndFonts() voidptr
 
 fn C.FcConfigGetCurrent() voidptr
 
+fn C.FcConfigReference(config voidptr) voidptr
+
 fn C.FcConfigBuildFonts(config voidptr) int
 
 fn C.FcConfigDestroy(config voidptr)
@@ -142,12 +144,11 @@ pub struct Config {
 	handle voidptr = unsafe { nil }
 }
 
-// init_load_config_and_fonts initializes fontconfig and loads the default
-// configuration and system fonts.
+// init_load_config_and_fonts ensures fontconfig is initialized and returns
+// a reference to the shared default configuration instead of re-parsing XML
+// configs and font caches on every call.
 pub fn init_load_config_and_fonts() Config {
-	return Config{
-		handle: C.FcInitLoadConfigAndFonts()
-	}
+	return Config.reference_current()
 }
 
 // init_load_config initializes fontconfig and loads its configuration without
@@ -162,6 +163,25 @@ pub fn init_load_config() Config {
 pub fn Config.get_current() Config {
 	return Config{
 		handle: C.FcConfigGetCurrent()
+	}
+}
+
+// reference_current ensures fontconfig is initialized once and returns a
+// refcounted handle to fontconfig's shared current configuration.
+pub fn Config.reference_current() Config {
+	if C.FcInit() == 0 {
+		return Config{}
+	}
+	return Config{
+		handle: C.FcConfigReference(unsafe { nil })
+	}
+}
+
+// reference increments the refcount of this configuration (or the current
+// default configuration when c is nil).
+pub fn (c Config) reference() Config {
+	return Config{
+		handle: C.FcConfigReference(c.handle)
 	}
 }
 

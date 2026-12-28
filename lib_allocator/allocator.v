@@ -14,6 +14,10 @@ module lib_allocator
 fn C.witty_c_aligned_alloc(uint, u8) voidptr
 fn C.witty_c_aligned_free(voidptr)
 fn C.witty_c_aligned_size(voidptr) uint
+@[noalloc]
+fn C.witty_memfill(voidptr, int, uint)
+@[noalloc]
+fn C.witty_memcpy(voidptr, voidptr, uint)
 
 pub type AllocFn = fn (ctx voidptr, len uint, alignment u8, ret_addr uint) voidptr
 

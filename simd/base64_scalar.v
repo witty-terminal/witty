@@ -41,6 +41,7 @@ fn base64_decoder_init(alphabet []u8, pad_char ?u8) ScalarBase64Decoder {
 	return result
 }
 
+// calc_size_upper_bound returns the maximum decoded byte length for source_len base64 bytes.
 pub fn calc_size_upper_bound(source_len uint) !uint {
 	return scalar_decoder.calc_size_upper_bound(source_len)
 }
@@ -57,6 +58,7 @@ fn (decoder &ScalarBase64Decoder) calc_size_upper_bound(source_len uint) !uint {
 	return result
 }
 
+// calc_size_for_slice returns the exact decoded byte length for the given base64 slice.
 pub fn calc_size_for_slice(source []u8) !uint {
 	return scalar_decoder.calc_size_for_slice(source)
 }

@@ -219,3 +219,12 @@ fn test_lazy_build_fonts_and_font_match_equivalence() {
 		}
 	}
 }
+
+fn test_reference_current_shares_config() {
+	c1 := init_load_config_and_fonts()
+	defer { c1.destroy() }
+	c2 := Config.reference_current()
+	defer { c2.destroy() }
+	assert !isnil(c1.cval())
+	assert c1.cval() == c2.cval()
+}

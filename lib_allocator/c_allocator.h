@@ -22,10 +22,19 @@ extern size_t malloc_size(const void *ptr);
 #include <unistd.h>
 #endif
 
+#if defined(__GNUC__) || defined(__clang__)
+#define WITTY_ALLOC_RESTRICT __restrict__
+#else
+#define WITTY_ALLOC_RESTRICT
+#endif
+
 static void *witty_c_aligned_alloc(size_t len, uint8_t alignment) {
     if (alignment >= sizeof(size_t) * 8) return NULL;
     const size_t bytes = (size_t)1 << alignment;
 #if WITTY_HAS_POSIX_MEMALIGN
+    if (bytes <= sizeof(void *) * 2) {
+        return malloc(len == 0 ? 1 : len);
+    }
     void *ptr = NULL;
     const size_t effective = bytes > sizeof(size_t) ? bytes : sizeof(size_t);
     return posix_memalign(&ptr, effective, len) == 0 ? ptr : NULL;
@@ -69,6 +78,10 @@ static size_t witty_c_aligned_size(void *ptr) {
 
 static inline void witty_memfill(void *p, int val, size_t n) {
     if (p && n) memset(p, val, n);
+}
+
+static inline void witty_memcpy(void * WITTY_ALLOC_RESTRICT dst, const void * WITTY_ALLOC_RESTRICT src, size_t n) {
+    if (dst && src && n) memcpy(dst, src, n);
 }
 
 /* Decommits OS pages strictly inside [ptr + page, align_down(ptr + len, page))

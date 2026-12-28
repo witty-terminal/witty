@@ -164,15 +164,17 @@ pub fn (mut self Exec) thread_enter(mut io Termio, mut td ThreadData) ! {
 	// Setup our threadata backend state to be our own
 	td.backend = BackendThreadData{
 		exec: ExecThreadData{
-			start:            process_start
-			write_stream:     stream
-			process:          process
-			write_req_pool:   datastruct.SegmentedPool.init[xev.WriteRequest](exec_write_req_prealloc)
-			write_buf_pool:   datastruct.SegmentedPool.init[ExecWriteBuf](exec_write_req_prealloc)
-			read_thread:      read_thread
-			read_thread_pipe: pty.Fd(pipe[1])
-			read_thread_fd:   pty_fds.read
-			termios_timer:    termios_timer
+			start:                    process_start
+			write_stream:             stream
+			process:                  process
+			write_req_pool:           datastruct.SegmentedPool.init[xev.WriteRequest](exec_write_req_prealloc)
+			write_buf_pool:           datastruct.SegmentedPool.init[ExecWriteBuf](exec_write_req_prealloc)
+			read_thread:              read_thread
+			read_thread_pipe:         pty.Fd(pipe[1])
+			read_thread_fd:           pty_fds.read
+			termios_timer:            termios_timer
+			termios_last_activity_ns: i64(time.sys_mono_now())
+			termios_quiesced_ptr:     &io.termios_quiesced
 		}
 	}
 
@@ -263,6 +265,11 @@ pub fn (mut self Exec) focus_gained(mut td ThreadData, focused bool) ! {
 		execdata.termios_timer_running = true
 		execdata.termios_last_activity_ns = i64(time.sys_mono_now())
 		execdata.termios_idle_ticks = 0
+		$if !windows {
+			if execdata.termios_quiesced_ptr != unsafe { nil } {
+				C.witty_atomic_store_i32(execdata.termios_quiesced_ptr, 0)
+			}
+		}
 
 		// If we're focused, we want to start our termios timer. We
 		// only do this if it isn't already running. We use the termios
@@ -388,14 +395,45 @@ fn exec_termios_timer(td_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorK
 		}
 	}
 
-	// Repeat the timer with adaptive idle backoff.
+	// Repeat the timer with adaptive idle backoff, quiescing to 0 wakeups/s
+	// once the activity window has elapsed outside password input.
 	if exec.termios_timer_running {
-		interval_ms := exec_termios_poll_interval_ms(exec, now_ns)
-		exec.termios_timer.run(mut td.loop, &exec.termios_timer_c, interval_ms, td,
-			exec_termios_timer)
+		password_input := exec.termios_mode.canonical() && !exec.termios_mode.echo()
+		idle_quiesced := !password_input && exec.termios_idle_ticks >= 3
+			&& exec.termios_last_activity_ns > 0
+			&& (now_ns - exec.termios_last_activity_ns) >= termios_activity_window_ns
+		if idle_quiesced {
+			$if !windows {
+				if exec.termios_quiesced_ptr != unsafe { nil } {
+					C.witty_atomic_store_i32(exec.termios_quiesced_ptr, 1)
+				}
+			}
+		} else {
+			interval_ms := exec_termios_poll_interval_ms(exec, now_ns)
+			exec.termios_timer.run(mut td.loop, &exec.termios_timer_c, interval_ms, td,
+				exec_termios_timer)
+		}
 	}
 
 	return .disarm
+}
+
+fn (mut self Exec) rearm_termios_if_quiesced(mut td ThreadData) {
+	_ = self
+	$if !windows {
+		mut exec := &td.backend.exec
+		if !exec.termios_timer_running || exec.termios_timer_c.state() == .active
+			|| td.loop.stopped() {
+			return
+		}
+		if exec.termios_quiesced_ptr != unsafe { nil }
+			&& C.witty_atomic_load_i32(exec.termios_quiesced_ptr) == 0 {
+			exec.termios_last_activity_ns = i64(time.sys_mono_now())
+			exec.termios_idle_ticks = 0
+			exec.termios_timer.run(mut td.loop, &exec.termios_timer_c, termios_poll_ms,
+				td, exec_termios_timer)
+		}
+	}
 }
 
 pub fn (mut self Exec) queue_write(mut td ThreadData, data []u8, linefeed bool) ! {
@@ -408,6 +446,16 @@ pub fn (mut self Exec) queue_write(mut td ThreadData, data []u8, linefeed bool) 
 	}
 	exec.termios_last_activity_ns = i64(time.sys_mono_now())
 	exec.termios_idle_ticks = 0
+	$if !windows {
+		if exec.termios_timer_running && exec.termios_timer_c.state() != .active
+			&& !td.loop.stopped() {
+			if exec.termios_quiesced_ptr != unsafe { nil } {
+				C.witty_atomic_store_i32(exec.termios_quiesced_ptr, 0)
+			}
+			exec.termios_timer.run(mut td.loop, &exec.termios_timer_c, termios_poll_ms,
+				td, exec_termios_timer)
+		}
+	}
 
 	// We go through and chunk the data if necessary to fit into
 	// our cached buffers that we can queue to the stream.
@@ -539,6 +587,7 @@ pub mut:
 	termios_timer_running    bool = true
 	termios_last_activity_ns i64
 	termios_idle_ticks       u8
+	termios_quiesced_ptr     &i32 = unsafe { nil }
 
 	// The last known termios mode. Used for change detection
 	// to prevent unnecessary locking of expensive mutexes.

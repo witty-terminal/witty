@@ -20,6 +20,14 @@ fn C.witty_pty_ring_consume_end(ring voidptr)
 fn C.witty_pty_ring_consume_end_n(ring voidptr, count u64)
 fn C.witty_pty_ring_peek_at(ring voidptr, offset u64, out_buf &&u8, out_len &uint) int
 fn C.witty_pty_ring_has_more(ring voidptr) int
+fn C.witty_pty_ring_idle_fd(ring voidptr) int
+fn C.witty_pty_ring_set_producer_polling(ring voidptr, polling int)
+fn C.witty_pty_ring_drain_idle_pipe(ring voidptr)
+fn C.witty_pty_ring_notify_consumer_idle(ring voidptr)
+fn C.witty_pty_ring_consumer_waiting(ring voidptr) int
+fn C.witty_atomic_load_i32(ptr &i32) i32
+fn C.witty_atomic_store_i32(ptr &i32, val i32)
+fn C.witty_atomic_exchange_i32(ptr &i32, val i32) i32
 
 pub const pty_read_buf_size = 65536
 pub const pty_batch_max_bytes = 262144
@@ -41,6 +49,9 @@ fn reader_consumer_main(ring voidptr, io &Termio) {
 	for {
 		mut buf_ptr := unsafe { &u8(nil) }
 		mut buf_len := uint(0)
+		if C.witty_pty_ring_has_more(ring) == 0 {
+			C.witty_pty_ring_notify_consumer_idle(ring)
+		}
 		if C.witty_pty_ring_consume_begin(ring, &buf_ptr, &buf_len) == 0 {
 			break
 		}
@@ -80,6 +91,10 @@ fn reader_consumer_main(ring voidptr, io &Termio) {
 		C.witty_pty_ring_consume_end_n(ring, slots_consumed)
 
 		if total_bytes > 0 {
+			if C.witty_atomic_load_i32(&tio.termios_quiesced) != 0
+				&& C.witty_atomic_exchange_i32(&tio.termios_quiesced, 0) != 0 {
+				tio.mailbox.notify()
+			}
 			more := C.witty_pty_ring_has_more(ring) != 0
 			now := i64(time.sys_mono_now())
 			mut sent_wakeup := false
@@ -174,8 +189,9 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 	}
 
 	// Build up the list of fds we're going to poll. We watch for data
-	// on the pty fd and our quit notification pipe.
-	mut pollfds := [2]PollFd{}
+	// on the pty fd, our quit notification pipe, and the idle-parser wake pipe.
+	idle_fd := if ring != unsafe { nil } { C.witty_pty_ring_idle_fd(ring) } else { -1 }
+	mut pollfds := [3]PollFd{}
 	pollfds[0] = PollFd{
 		fd:      i32(fd)
 		events:  pollin
@@ -186,6 +202,12 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 		events:  pollin
 		revents: 0
 	}
+	pollfds[2] = PollFd{
+		fd:      i32(idle_fd)
+		events:  pollin
+		revents: 0
+	}
+	bridge_count := if idle_fd >= 0 { u32(3) } else { u32(2) }
 
 	mut drain_buf := if ring == unsafe { nil } {
 		[]u8{len: pty_read_buf_size}
@@ -238,7 +260,10 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 				n := C.witty_read_retry(fd, dest, uint(chunk_limit))
 				if n < 0 {
 					match C.witty_read_error_kind() {
-						// No more data, flush any buffered bytes and fall back to poll.
+						// No more data: commit immediately when the parser is idle (zero
+						// latency for interactive typing and CSI 6n DSR), or bridge up to
+						// 1 ms while the parser is busy, waking immediately via idle_pipe
+						// if the parser finishes and waits for data.
 						1 {
 							// Darwin often wakes the writer between short PTY reads.
 							// Give it a bounded chance to refill before sleeping.
@@ -246,6 +271,36 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 								if retries_left > 0 {
 									retries_left--
 									continue
+								}
+							}
+							if ring == unsafe { nil } || batch_len == 0 || batch_len >= batch_limit
+								|| C.witty_pty_ring_consumer_idle(ring) != 0 {
+								break
+							}
+							if idle_fd >= 0 {
+								C.witty_pty_ring_set_producer_polling(ring, 1)
+								if C.witty_pty_ring_consumer_waiting(ring) != 0 {
+									C.witty_pty_ring_set_producer_polling(ring, 0)
+									break
+								}
+								pollfds[0].revents = 0
+								pollfds[1].revents = 0
+								pollfds[2].revents = 0
+								bridge_res := C.witty_posix_poll(&pollfds[0], bridge_count,
+									1)
+								C.witty_pty_ring_set_producer_polling(ring, 0)
+								if bridge_res > 0 {
+									if (pollfds[1].revents & pollin) != 0 {
+										log.info('read thread got quit signal')
+										return
+									}
+									if (pollfds[2].revents & pollin) != 0 {
+										C.witty_pty_ring_drain_idle_pipe(ring)
+										break
+									}
+									if (pollfds[0].revents & pollin) != 0 {
+										continue
+									}
 								}
 							}
 							break
@@ -276,9 +331,18 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 				$if macos {
 					// A full 1 KiB PTY buffer usually has another writer chunk
 					// behind it. Short interactive reads should flush promptly.
-					retries_left = if n >= 1024 { 20 } else if batch_len > 0 { 4 } else { 0 }
+					retries_left = if n >= 1024 {
+						20
+					} else if batch_len > 0 {
+						4
+					} else {
+						0
+					}
 				}
 				batch_len += int(n)
+				if ring != unsafe { nil } && C.witty_pty_ring_consumer_waiting(ring) != 0 {
+					break
+				}
 			}
 
 			if ring != unsafe { nil } && batch_len > 0 {

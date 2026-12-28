@@ -1954,6 +1954,8 @@ pub:
 	// The maximum size of scrollback in bytes. Zero means unlimited. Any
 	// other value will be clamped to support a minimum of the active area.
 	max_scrollback uint
+	// Use compact preheat=1 initial pages (~40 KiB) for low-memory / --agent mode.
+	compact_pages bool
 	// The total storage limit for Kitty images in bytes for this
 	// screen. Kitty image storage is per-screen.
 	kitty_image_storage_limit uint = 320 * 1000 * 1000 // 320MB
@@ -2138,9 +2140,21 @@ pub fn Screen.init(cols u32, rows u32, max_scrollback uint) !Screen {
 	return Screen.init_alloc(lib_allocator.c_allocator_value(), cols, rows, max_scrollback)
 }
 
+pub fn Screen.init_options(opts ScreenOptions) !Screen {
+	return Screen.init_alloc_opts(lib_allocator.c_allocator_value(), opts)
+}
+
 pub fn Screen.init_alloc(allocator lib_allocator.Allocator, cols u32, rows u32, max_scrollback uint) !Screen {
+	return Screen.init_alloc_opts(allocator, ScreenOptions{
+		cols:           cols
+		rows:           rows
+		max_scrollback: max_scrollback
+	})
+}
+
+pub fn Screen.init_alloc_opts(allocator lib_allocator.Allocator, opts ScreenOptions) !Screen {
 	// Initialize our backing pages.
-	mut pages := PageList.init_alloc(allocator, page_list_page_allocator(), u16(cols), u16(rows), max_scrollback)!
+	mut pages := PageList.init_alloc_opts(allocator, page_list_page_allocator(), u16(opts.cols), u16(opts.rows), opts.max_scrollback, opts.compact_pages)!
 
 	// Create our tracked pin for the cursor.
 	first := pages.pages.first or { panic('page list has no pages') }
@@ -2154,7 +2168,7 @@ pub fn Screen.init_alloc(allocator lib_allocator.Allocator, cols u32, rows u32, 
 
 	return Screen{
 		pages:           pages
-		no_scrollback:   max_scrollback == 0
+		no_scrollback:   opts.max_scrollback == 0
 		cursor:          Cursor{
 			x:         0
 			y:         0
@@ -2730,6 +2744,9 @@ pub fn (mut self Screen) cursor_down_scroll() ! {
 // @memset(cells[0..cols], blank_cell) over the cursor row, starting from
 // the cursor cell minus the cursor x as the source does.
 fn (mut self Screen) cursor_row_memset(blank_cell CellData) {
+	if !blank_cell.is_zero() {
+		unsafe { self.cursor.page_row.header.blank = false }
+	}
 	cells := unsafe { &CellData(&u8(self.cursor.page_cell) - uint(self.cursor.x) * sizeof(CellData)) }
 	for x in 0 .. u32(self.pages.cols) {
 		unsafe {
@@ -3160,6 +3177,7 @@ fn (mut self Screen) erase_history() {
 pub fn (mut self Screen) clear_rows(tl Point, bl ?Point, protected bool) {
 	defer { self.assert_integrity() }
 
+	can_skip_blank := self.cursor.style_id == default_style_id
 	mut it := self.pages.page_iterator(.right_down, tl, bl)
 	for {
 		chunk := it.next() or { break }
@@ -3168,6 +3186,23 @@ pub fn (mut self Screen) clear_rows(tl Point, bl ?Point, protected bool) {
 			mut row := unsafe { &page.rows[y] }
 			cells_offset := row.header.cells_offset
 			row_cells := row.cells
+			if row.header.blank && can_skip_blank {
+				if !row.header.wrap && !row.header.wrap_continuation
+					&& row.header.semantic_prompt == .unknown && !row.header.kitty_virtual_placeholder {
+					continue
+				}
+				if !protected {
+					unsafe {
+						*row.header = PageRowHeader{
+							cells_offset: cells_offset
+							blank:        true
+							dirty:        true
+						}
+					}
+					continue
+				}
+			}
+
 			mut cells := unsafe { row.cells[..int(self.pages.cols)] }
 
 			// Clear all cells
@@ -3180,7 +3215,10 @@ pub fn (mut self Screen) clear_rows(tl Point, bl ?Point, protected bool) {
 			} else {
 				self.clear_cells(mut page, mut row, mut cells)
 				unsafe {
-					*row.header = PageRowHeader{ cells_offset: cells_offset }
+					*row.header = PageRowHeader{
+						cells_offset: cells_offset
+						blank:        can_skip_blank
+					}
 				}
 			}
 
@@ -3203,6 +3241,12 @@ pub fn (mut self Screen) clear_cells(mut page Page, mut row RowData, mut cells [
 	}
 
 	if cells.len == 0 {
+		return
+	}
+
+	blank := self.blank_cell()
+	blank_is_zero := blank.is_zero()
+	if row.header.blank && blank_is_zero {
 		return
 	}
 
@@ -3277,14 +3321,20 @@ pub fn (mut self Screen) clear_cells(mut page Page, mut row RowData, mut cells [
 		}
 	}
 
-	blank := self.blank_cell()
-	if blank.is_zero() {
+	if blank_is_zero {
 		// A default blank is all zero bits in the packed cell array.
-		unsafe { cells.reset() }
-		return
-	}
-	for i in 0 .. cells.len {
-		cells[i] = blank
+		if cells.len > 0 {
+			unsafe { cells.reset() }
+		}
+		if cells.len == int(self.pages.cols) && !row.header.styled && !row.header.grapheme
+			&& !row.header.hyperlink && !row.header.kitty_virtual_placeholder {
+			row.header.blank = true
+		}
+	} else {
+		for i in 0 .. cells.len {
+			cells[i] = blank
+		}
+		row.header.blank = false
 	}
 }
 
@@ -4928,6 +4978,7 @@ pub fn (mut self Screen) test_write_string(text string) ! {
 		match width {
 			1 {
 				unsafe {
+					self.cursor.page_row.header.blank = false
 					*self.cursor.page_cell = CellData{
 						content_tag:      .codepoint
 						codepoint:        cp
@@ -4953,6 +5004,7 @@ pub fn (mut self Screen) test_write_string(text string) ! {
 				// Need a wide spacer head
 				if self.cursor.x == u32(self.pages.cols) - 1 {
 					unsafe {
+						self.cursor.page_row.header.blank = false
 						*self.cursor.page_cell = CellData{
 							content_tag:      .codepoint
 							codepoint:        0
@@ -4975,6 +5027,7 @@ pub fn (mut self Screen) test_write_string(text string) ! {
 
 				// Write our wide char
 				unsafe {
+					self.cursor.page_row.header.blank = false
 					*self.cursor.page_cell = CellData{
 						content_tag:      .codepoint
 						codepoint:        cp
