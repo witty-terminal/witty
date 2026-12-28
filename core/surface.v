@@ -2217,6 +2217,23 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 	} else {
 		none
 	}
+	if requested := initial_size {
+		if startup := rt_surface.startup_size(requested, size_limits) {
+			self.size.screen = rendererpkg.ScreenSize{
+				width:  startup.width
+				height: startup.height
+			}
+			self.size.set_padding(explicit, derived_config.window_padding_balance)
+		} else if !isnil(rt_surface.startup_size_fn) {
+			// Window has not mapped yet (pre-init) or compositor sizes it at
+			// creation: apply the clamped initial grid before spawning the PTY.
+			self.size.screen = rendererpkg.ScreenSize{
+				width:  u32(math.min(65535, math.max(math.round(f64(requested.width) * content_scale.x), size_limits.min_width)))
+				height: u32(math.min(65535, math.max(math.round(f64(requested.height) * content_scale.y), size_limits.min_height)))
+			}
+			self.size.set_padding(explicit, derived_config.window_padding_balance)
+		}
+	}
 
 	// The mutex used to protect our renderer state.
 	self.renderer_state = RendererState{

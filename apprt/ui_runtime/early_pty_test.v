@@ -205,3 +205,54 @@ fn test_precreate_initial_pane_error_after_partial_init_has_no_double_free() ! {
 		assert core_app.surfaces.len == 0
 	}
 }
+
+fn test_precreate_initial_pane_uses_configured_grid_before_pty_spawn() ! {
+	$if !vinix ? {
+		prev_app := g_app
+		defer {
+			g_app = prev_app
+		}
+
+		mut cfg := configpkg.Config.default_config()
+		cfg.window_width = 60
+		cfg.window_height = 12
+		cfg.window_padding_x = configpkg.WindowPadding{
+			top_left:     8
+			bottom_right: 8
+		}
+		cfg.window_padding_y = configpkg.WindowPadding{
+			top_left:     8
+			bottom_right: 8
+		}
+		cfg.command = configpkg.Command(configpkg.DirectCmd{
+			direct: ['/bin/sh', '-c', 'exit 0']
+		})
+
+		mut core_app := core.App.create()!
+		defer {
+			core_app.destroy()
+		}
+		mut rt_app := &apprt.RuntimeApp{
+			config:    cfg
+			wakeup_fn: wakeup
+		}
+		mut app := &App{
+			core:    core_app
+			runtime: rt_app
+			ready:   false
+		}
+		rt_app.user_data = app
+		g_app = app
+		defer {
+			app.cleanup_preinit_pane()
+		}
+
+		app.precreate_initial_pane()!
+		assert !isnil(app.preinit_pane)
+		grid := app.preinit_pane.surface.size.grid()
+		assert grid.columns == 60
+		assert grid.rows == 12
+		assert app.preinit_pane.host.size.width == app.preinit_pane.surface.size.screen.width
+		assert app.preinit_pane.host.size.height == app.preinit_pane.surface.size.screen.height
+	}
+}

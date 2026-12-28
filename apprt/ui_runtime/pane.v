@@ -80,6 +80,10 @@ fn (mut app App) precreate_initial_pane() ! {
 	defer { app.initializing = unsafe { nil } }
 	pane.surface.init_io_with_options(&app.runtime.config, mut app.core, app.runtime, pane.host,
 		core.SurfaceInitOptions{})!
+	pane.host.size = apprt.SurfaceSize{
+		width:  pane.surface.size.screen.width
+		height: pane.surface.size.screen.height
+	}
 	app.preinit_pane = pane
 }
 
