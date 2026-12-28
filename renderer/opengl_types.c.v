@@ -1138,20 +1138,66 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		}
 	}
 
-	pub fn (mut self GLFrameState) deinit() {
+	pub fn (mut self GLFrameState) release_transient() {
 		self.fence.destroy()
 		self.target.deinit()
-		self.uniforms.deinit()
 		self.cells.deinit()
 		self.cells_bg.deinit()
 		self.grayscale.deinit()
 		self.color.deinit()
-		self.bg_image_buffer.deinit()
 		self.image_vertex_buffer.deinit()
 		if mut state := self.custom_shader_state {
 			state.deinit()
 		}
 		self.custom_shader_state = none
+		self.grayscale_modified = 0
+		self.color_modified = 0
+		self.target_config_modified = 0
+	}
+
+	pub fn (mut self GLFrameState) ensure_initialized(api &OpenGLAPI, custom_shaders bool) ! {
+		if self.uniforms.id == 0 {
+			self.uniforms = GLBuffer.init(api.uniform_buffer_options(), uint($sizeof(GLUniforms)))!
+		}
+		if self.cells.id == 0 {
+			self.cells = GLBuffer.init(api.fg_buffer_options(), uint($sizeof(CellText)))!
+		}
+		if self.cells_bg.id == 0 {
+			self.cells_bg = GLBuffer.init(api.bg_buffer_options(), uint($sizeof(CellBg)))!
+		}
+		if api.tier == .gl33 && self.cells_bg.tbo_texture == 0 {
+			self.cells_bg.init_tbo(.r32ui)!
+		}
+		if self.bg_image_buffer.id == 0 {
+			self.bg_image_buffer = GLBuffer.init(api.bg_image_buffer_options(), uint($sizeof(BgImageBuffer)))!
+			self.bg_image_buffer_modified = 0
+		}
+		if self.image_vertex_buffer.id == 0 {
+			self.image_vertex_buffer = GLBuffer.init(api.image_buffer_options(), uint($sizeof(ImageVertex)))!
+		}
+		if self.grayscale.id == 0 {
+			self.grayscale = GLTexture.init(api.atlas_texture_options(.grayscale)!, 1, 1,
+				[u8(0)])!
+			self.grayscale_modified = 0
+		}
+		if self.color.id == 0 {
+			self.color = GLTexture.init(api.atlas_texture_options(.bgra)!, 1, 1, [u8(0), 0,
+				0, 0])!
+			self.color_modified = 0
+		}
+		if custom_shaders && self.custom_shader_state == none {
+			self.custom_shader_state = GLCustomShaderState.init(api)!
+		}
+		if self.target.fbo == 0 {
+			self.target = api.init_target(1, 1)!
+			self.target_config_modified = 0
+		}
+	}
+
+	pub fn (mut self GLFrameState) deinit() {
+		self.release_transient()
+		self.uniforms.deinit()
+		self.bg_image_buffer.deinit()
 	}
 
 	pub fn (mut self GLFrameState) resize_target(api &OpenGLAPI, width uint, height uint) ! {

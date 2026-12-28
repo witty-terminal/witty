@@ -898,29 +898,187 @@ fn compact_capacity(cols u16, rows u16) PageCapacity {
 // while the underlying implementation uses the canonical u16 StyleId.
 pub struct StyleSet {
 pub mut:
-	set  GenericRefCountedSet[StoredStyle, u16, u16, StoredStyleContext]
-	base &u8 = unsafe { nil }
+	set     GenericRefCountedSet[StoredStyle, u16, u16, StoredStyleContext]
+	base    &u8 = unsafe { nil }
+	last_id u16
 }
 
 fn style_set_init(buf OffsetBuf, layout GenericRefSetLayout[u16]) StyleSet {
 	return StyleSet{ set: generic_ref_set_init[StoredStyle, u16, u16, StoredStyleContext](buf, layout, StoredStyleContext{}), base: buf.base }
 }
 
+@[direct_array_access]
 pub fn (mut self StyleSet) add(style CellStyle) !u32 {
-	return u32(self.set.add(self.base, store_style(style))!)
+	mut items := self.set.items_view(self.base)
+	mut buckets := self.set.table_view(self.base)
+	stored := store_style(style)
+
+	// Fast path: repeated/consecutive style hits the cached ID without hashing or probing.
+	if self.last_id > 0 && self.last_id < self.set.next_id {
+		mut last_item := unsafe { &items[self.last_id] }
+		if last_item.meta.ref_count > 0 && stored_style_eql(&stored, &last_item.value) {
+			last_item.meta.ref_count = ref_set_add_checked(last_item.meta.ref_count, u16(1))
+			return u32(self.last_id)
+		}
+	}
+
+	// Trim dead items from the end of the list.
+	for self.set.next_id > 1 && items[self.set.next_id - 1].meta.ref_count == 0 {
+		self.set.next_id -= 1
+		self.set.delete_item(self.base, self.set.next_id)
+	}
+
+	hash := stored.hash()
+	if self.set.layout.table_cap > 0 {
+		table_mask := u64(self.set.layout.table_mask)
+		max_probe := int(self.set.max_psl) + 1
+		for i in 0 .. max_probe {
+			p := int((hash + u64(i)) & table_mask)
+			id := buckets[p]
+			if id == 0 {
+				break
+			}
+			mut item := unsafe { &items[id] }
+			if item.meta.psl < u16(i) {
+				break
+			}
+			if item.meta.psl == u16(i) && item.meta.ref_count > 0
+				&& stored_style_eql(&stored, &item.value) {
+				item.meta.ref_count = ref_set_add_checked(item.meta.ref_count, u16(1))
+				self.last_id = id
+				return u32(id)
+			}
+		}
+	}
+
+	if self.set.psl_stats[31] > 0 {
+		return error('out of memory: psl_stats overflow')
+	}
+
+	if self.set.next_id >= u16(self.set.layout.cap) {
+		rehash_threshold := 0.9
+		if self.set.living < uint(f64(self.set.layout.cap) * rehash_threshold) {
+			return error('needs rehash')
+		}
+		return error('out of memory')
+	}
+
+	new_id := self.set.next_id
+	mut held_id := new_id
+	mut held_psl := u16(0)
+	mut held_ref := u16(0)
+	mut chosen_id := new_id
+	mut new_bucket := u16(0)
+	mut new_psl := u16(0)
+	table_mask := u64(self.set.layout.table_mask)
+
+	for i in 0 .. int(self.set.layout.table_cap) - 1 {
+		p := u16((hash + u64(i)) & table_mask)
+		id := buckets[p]
+		if id == 0 {
+			buckets[p] = held_id
+			if held_id == new_id {
+				new_bucket = p
+				new_psl = held_psl
+			} else {
+				items[held_id].meta.bucket = p
+				items[held_id].meta.psl = held_psl
+			}
+			self.set.psl_stats[held_psl] += 1
+			if held_psl > self.set.max_psl {
+				self.set.max_psl = held_psl
+			}
+			break
+		}
+
+		mut cur_item := unsafe { &items[id] }
+		item_ref := cur_item.meta.ref_count
+		item_psl := cur_item.meta.psl
+
+		if item_ref == 0 {
+			self.set.psl_stats[item_psl] -= 1
+			items[id] = GenericRefSetItem[StoredStyle, u16, u16]{
+				meta: GenericRefSetItemMeta[u16, u16]{
+					bucket: u16(~u64(0))
+				}
+			}
+			if id < new_id {
+				chosen_id = id
+			}
+			buckets[p] = held_id
+			if held_id == new_id {
+				new_bucket = p
+				new_psl = held_psl
+			} else {
+				items[held_id].meta.bucket = p
+				items[held_id].meta.psl = held_psl
+			}
+			self.set.psl_stats[held_psl] += 1
+			if held_psl > self.set.max_psl {
+				self.set.max_psl = held_psl
+			}
+			break
+		}
+
+		if item_psl < held_psl || (item_psl == held_psl && item_ref < held_ref) {
+			buckets[p] = held_id
+			if held_id == new_id {
+				new_bucket = p
+				new_psl = held_psl
+			} else {
+				items[held_id].meta.bucket = p
+				items[held_id].meta.psl = held_psl
+			}
+			self.set.psl_stats[held_psl] += 1
+			if held_psl > self.set.max_psl {
+				self.set.max_psl = held_psl
+			}
+			held_id = id
+			held_ref = item_ref
+			self.set.psl_stats[item_psl] -= 1
+			held_psl = item_psl
+		}
+
+		held_psl += 1
+	}
+
+	buckets[new_bucket] = chosen_id
+	items[chosen_id] = GenericRefSetItem[StoredStyle, u16, u16]{
+		value: stored
+		meta:  GenericRefSetItemMeta[u16, u16]{
+			bucket:    new_bucket
+			psl:       new_psl
+			ref_count: 1
+		}
+	}
+	self.set.living += 1
+	if chosen_id == self.set.next_id {
+		self.set.next_id += 1
+	}
+	self.last_id = chosen_id
+	return u32(chosen_id)
 }
 
 pub fn (mut self StyleSet) add_with_id(style CellStyle, id u32) !u32 {
 	if id == 0 || id > max_u16 { return self.add(style) }
-	return u32(self.set.add_with_id(self.base, store_style(style), u16(id))!.id)
+	res := self.set.add_with_id(self.base, store_style(style), u16(id))!.id
+	self.last_id = res
+	return u32(res)
 }
 
-pub fn (mut self StyleSet) use_style(id u32) { self.set.use_item(self.base, u16(id)) }
+@[inline]
+pub fn (mut self StyleSet) use_style(id u32) {
+	self.set.use_item(self.base, u16(id))
+	self.last_id = u16(id)
+}
 
+@[inline]
 pub fn (mut self StyleSet) use_multiple(id u32, n u16) {
 	self.set.use_multiple(self.base, u16(id), n)
+	self.last_id = u16(id)
 }
 
+@[inline]
 pub fn (mut self StyleSet) release(id u32) { self.set.release(self.base, u16(id)) }
 
 fn (mut self StyleSet) release_cells(cells []CellData) {

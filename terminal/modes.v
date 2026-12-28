@@ -189,49 +189,92 @@ pub fn build_default_modes() ModePacked {
 	}
 }
 
+@[inline; noalloc]
 fn mode_mask(mode Mode) u64 {
-	for i, entry in mode_entries {
-		if entry.mode == mode {
-			return u64(1) << i
-		}
+	return match mode {
+		.disable_keyboard { u64(1) << 0 }
+		.insert { u64(1) << 1 }
+		.send_receive_mode { u64(1) << 2 }
+		.linefeed { u64(1) << 3 }
+		.cursor_keys { u64(1) << 4 }
+		.column_132 { u64(1) << 5 }
+		.slow_scroll { u64(1) << 6 }
+		.reverse_colors { u64(1) << 7 }
+		.origin { u64(1) << 8 }
+		.wraparound { u64(1) << 9 }
+		.autorepeat { u64(1) << 10 }
+		.mouse_event_x10 { u64(1) << 11 }
+		.cursor_blinking { u64(1) << 12 }
+		.cursor_visible { u64(1) << 13 }
+		.enable_mode_3 { u64(1) << 14 }
+		.reverse_wrap { u64(1) << 15 }
+		.alt_screen_legacy { u64(1) << 16 }
+		.keypad_keys { u64(1) << 17 }
+		.enable_left_and_right_margin { u64(1) << 18 }
+		.mouse_event_normal { u64(1) << 19 }
+		.mouse_event_button { u64(1) << 20 }
+		.mouse_event_any { u64(1) << 21 }
+		.focus_event { u64(1) << 22 }
+		.mouse_format_utf8 { u64(1) << 23 }
+		.mouse_format_sgr { u64(1) << 24 }
+		.mouse_alternate_scroll { u64(1) << 25 }
+		.mouse_format_urxvt { u64(1) << 26 }
+		.mouse_format_sgr_pixels { u64(1) << 27 }
+		.ignore_keypad_with_numlock { u64(1) << 28 }
+		.alt_esc_prefix { u64(1) << 29 }
+		.alt_sends_escape { u64(1) << 30 }
+		.reverse_wrap_extended { u64(1) << 31 }
+		.alt_screen { u64(1) << 32 }
+		.save_cursor { u64(1) << 33 }
+		.alt_screen_save_cursor_clear_enter { u64(1) << 34 }
+		.bracketed_paste { u64(1) << 35 }
+		.synchronized_output { u64(1) << 36 }
+		.grapheme_cluster { u64(1) << 37 }
+		.report_color_scheme { u64(1) << 38 }
+		.in_band_size_reports { u64(1) << 39 }
+		.win32_input_mode { u64(1) << 40 }
 	}
-	panic('unreachable: mode has no entry')
 }
 
+@[inline; noalloc]
 pub fn (self ModeState) get(mode Mode) bool {
 	return (self.values.data & mode_mask(mode)) != 0
 }
 
+@[inline; noalloc]
 pub fn (mut self ModeState) set(mode Mode, val bool) {
 	mask := mode_mask(mode)
 	if val {
-		self.values.data |= mask
+		self.values.data = self.values.data | mask
 	} else {
-		self.values.data &= ~mask
+		self.values.data = self.values.data & ~mask
 	}
 }
 
+@[inline; noalloc]
 pub fn (mut self ModeState) reset() {
 	self.values = self.default
 	self.saved = ModePacked{}
 }
 
+@[inline; noalloc]
 pub fn (mut self ModeState) save(mode Mode) {
 	mask := mode_mask(mode)
 	if (self.values.data & mask) != 0 {
-		self.saved.data |= mask
+		self.saved.data = self.saved.data | mask
 	} else {
-		self.saved.data &= ~mask
+		self.saved.data = self.saved.data & ~mask
 	}
 }
 
+@[inline; noalloc]
 pub fn (mut self ModeState) restore(mode Mode) bool {
 	mask := mode_mask(mode)
 	val := (self.saved.data & mask) != 0
 	if val {
-		self.values.data |= mask
+		self.values.data = self.values.data | mask
 	} else {
-		self.values.data &= ~mask
+		self.values.data = self.values.data & ~mask
 	}
 	return val
 }
