@@ -900,7 +900,7 @@ pub mut:
 	font_grid         &font.SharedGrid = unsafe { nil }
 	font_shaper       fontshaper.NativeShaper
 	font_shaper_cache font.ShaperCache
-	ascii_rows        AsciiRows
+	narrow_rows       NarrowRows
 
 	// Whether any custom shader pipelines were successfully initialized.
 	has_custom_shaders bool
@@ -1196,7 +1196,7 @@ pub fn (mut self Renderer) set_font_grid(grid &font.SharedGrid) {
 	font_shaper_cache := font.ShaperCache.init()
 	self.font_shaper_cache.deinit()
 	self.font_shaper_cache = font_shaper_cache
-	self.ascii_rows = AsciiRows{}
+	self.narrow_rows = NarrowRows{}
 
 	// Update cell size
 	self.size.cell = CellSize{
@@ -1723,7 +1723,7 @@ pub fn (mut self Renderer) change_config(config &DerivedConfig) ! {
 	font_shaper_cache := font.ShaperCache.init()
 	self.font_shaper_cache.deinit()
 	self.font_shaper_cache = font_shaper_cache
-	self.ascii_rows = AsciiRows{}
+	self.narrow_rows = NarrowRows{}
 
 	// Set our new minimum contrast
 	self.uniforms.min_contrast = config.min_contrast
@@ -2451,8 +2451,8 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 	mut cache_slot := -1
 	if !has_selection && !has_highlights && !has_links && !preedit_on_row && cursor_x == none
 		&& cells_len == row.cells.len {
-		cache_slot = self.ascii_rows.lookup(row.cells, &state.colors)
-		if cache_slot >= 0 && self.ascii_rows.restore(cache_slot, mut self.cells, y, state.colors.background) {
+		cache_slot = self.narrow_rows.lookup(row.cells, &state.colors, self.config.bold_color != none)
+		if cache_slot >= 0 && self.narrow_rows.restore(cache_slot, mut self.cells, y, state.colors.background) {
 			return
 		}
 	}
@@ -2631,7 +2631,7 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 		}
 	}
 	if cache_slot >= 0 {
-		self.ascii_rows.store(cache_slot, self.cells.fg_rows.lists[int(y) + 1])
+		self.narrow_rows.store(cache_slot, self.cells.fg_rows.lists[int(y) + 1])
 	}
 }
 

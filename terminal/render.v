@@ -513,25 +513,34 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 				}
 			}
 		}
-		for x, page_cell in page_cells {
-			mut rcell := &rendered.cells[x]
-			rcell.raw = page_cell
-			rcell.style = CellStyle{}
-			if rcell.grapheme.len > 0 {
-				rcell.grapheme.clear()
-			}
-		}
+		// The two slices now have identical lengths. Plain rows need no
+		// style lookups or per-cell content tag checks.
 		if !row.managed_memory() {
+			for x, mut rcell in rendered.cells {
+				rcell.raw = unsafe { page_cells[x] }
+				rcell.style = CellStyle{}
+				if rcell.grapheme.len > 0 {
+					rcell.grapheme.clear()
+				}
+			}
 			continue
 		}
 
-		for x in 0 .. page_cells.len {
+		// Resolve a page-local style once per span. A style ID can refer to
+		// different colors on the next page, so never reuse it across rows.
+		mut last_id := default_style_id
+		mut last_style := CellStyle{}
+		for x, mut rcell in rendered.cells {
 			page_cell := unsafe { &page_cells[x] }
-			// Append assuming its a single-codepoint, styled cell
-			// (most common by far).
-			if page_cell.style_id > 0 {
-				rendered.cells[x].style = p.styles.get(page_cell.style_id)
+			rcell.raw = *page_cell
+			if rcell.grapheme.len > 0 {
+				rcell.grapheme.clear()
 			}
+			if page_cell.style_id != last_id {
+				last_id = page_cell.style_id
+				last_style = if last_id == default_style_id { CellStyle{} } else { p.styles.get(last_id) }
+			}
+			rcell.style = last_style
 
 			// Switch on our content tag to handle less likely cases.
 			match page_cell.content_tag {
@@ -542,11 +551,11 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 				// preallocated cell slice without cloning on every update.
 				.codepoint_grapheme {
 					if cps := p.lookup_grapheme(page_cell) {
-						rendered.cells[x].grapheme << cps
+						rcell.grapheme << cps
 					}
 				}
 				.bg_color_rgb {
-					rendered.cells[x].style = CellStyle{
+					rcell.style = CellStyle{
 						bg_color: StyleColorRgb{
 							rgb: RGB{
 								r: page_cell.color_rgb_r()
@@ -557,7 +566,7 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 					}
 				}
 				.bg_color_palette {
-					rendered.cells[x].style = CellStyle{
+					rcell.style = CellStyle{
 						bg_color: StyleColorPalette{ index: page_cell.color_palette() }
 					}
 				}
