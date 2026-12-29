@@ -300,6 +300,11 @@ pub fn (mut self CodepointResolver) get_index(cp u32, style Style, p ?Presentati
 		PresentationMode.default_(if is_emoji_presentation(cp) { .emoji } else { .text })
 	}
 
+	// Materialize TSV-deferred styled primary faces lazily on first styled lookup.
+	if style != .regular {
+		self.collection.load_deferred_style(style)
+	}
+
 	// If we can find the exact value, then return that.
 	if value := self.collection.get_index(cp, style, p_mode) {
 		return value

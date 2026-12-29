@@ -189,4 +189,52 @@ fn main() {
 			print(out)
 		}
 	}
+
+	dlopen_src := join_path(sdk, 'dlopen_probe.c')
+	dlopen_bin := join_path(sdk, 'dlopen_probe')
+	dlopen_lib := $if macos {
+		join_path(lib_dir, 'libwitty-vt.dylib')
+	} $else {
+		join_path(lib_dir, 'libwitty-vt.so')
+	}
+	probe_code := '#include <assert.h>\n#include <dlfcn.h>\n#include <string.h>\n#include <witty/witty.h>\n' +
+		'int main(int argc, char **argv) {\n' +
+		'  void *h = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);\n' +
+		'  assert(h != NULL);\n' +
+		'  uint32_t (*abi_fn)(void) = (uint32_t (*)(void))dlsym(h, "witty_vt_abi_version");\n' +
+		'  assert(abi_fn && abi_fn() == WITTY_VT_ABI_VERSION);\n' +
+		'  WittyResult (*sgr_new_fn)(const WittyAllocator *, WittySgrParser *) = dlsym(h, "ghostty_sgr_new");\n' +
+		'  void (*sgr_free_fn)(WittySgrParser) = dlsym(h, "ghostty_sgr_free");\n' +
+		'  WittyResult (*sgr_set_fn)(WittySgrParser, const uint16_t *, const char *, size_t) = dlsym(h, "ghostty_sgr_set_params");\n' +
+		'  bool (*sgr_next_fn)(WittySgrParser, WittySgrAttribute *) = dlsym(h, "ghostty_sgr_next");\n' +
+		'  WittySgrParser p = NULL;\n' +
+		'  assert(sgr_new_fn(NULL, &p) == WITTY_SUCCESS);\n' +
+		'  uint16_t c31 = 31;\n' +
+		'  assert(sgr_set_fn(p, &c31, NULL, 1) == WITTY_SUCCESS);\n' +
+		'  WittySgrAttribute attr;\n' +
+		'  assert(sgr_next_fn(p, &attr));\n' +
+		'  assert(attr.tag == 25 && attr.value.fg_8 == 1);\n' +
+		'  sgr_free_fn(p);\n' +
+		'  WittyResult (*t_new)(const WittyAllocator *, const WittyTerminalOptions *, WittyTerminal *) = dlsym(h, "witty_vt_terminal_new");\n' +
+		'  void (*t_free)(WittyTerminal) = dlsym(h, "witty_vt_terminal_free");\n' +
+		'  WittyResult (*t_feed)(WittyTerminal, const uint8_t *, size_t) = dlsym(h, "witty_vt_terminal_feed");\n' +
+		'  WittyResult (*t_dirty)(WittyTerminal, bool *, size_t) = dlsym(h, "witty_vt_terminal_dirty_rows");\n' +
+		'  WittyResult (*t_drain)(WittyTerminal, uint8_t *, size_t, size_t *) = dlsym(h, "witty_vt_terminal_drain_replies");\n' +
+		'  WittyTerminal t = NULL;\n' +
+		'  WittyTerminalOptions opts = { .cols = 20, .rows = 4 };\n' +
+		'  assert(t_new(NULL, &opts, &t) == WITTY_SUCCESS);\n' +
+		'  const char *seq = "hi\\x1b[6n";\n' +
+		'  assert(t_feed(t, (const uint8_t *)seq, strlen(seq)) == WITTY_SUCCESS);\n' +
+		'  bool flags[4] = {0};\n' +
+		'  assert(t_dirty(t, flags, 4) == WITTY_SUCCESS && flags[0]);\n' +
+		'  uint8_t rep[32]; size_t rlen = 0;\n' +
+		'  assert(t_drain(t, rep, sizeof(rep), &rlen) == WITTY_SUCCESS && rlen == 6);\n' +
+		'  t_free(t);\n' +
+		'  dlclose(h);\n' +
+		'  return 0;\n' +
+		'}\n'
+	write_file(dlopen_src, probe_code) or { fail('failed to write dlopen probe: ${err}') }
+	run_checked(['cc', '-I${join_path(sdk, 'include')}', dlopen_src, '-ldl', '-o', dlopen_bin],
+		map[string]string{}, false) or { fail(err.msg()) }
+	run_checked([dlopen_bin, dlopen_lib], map[string]string{}, true) or { fail(err.msg()) }
 }

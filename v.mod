@@ -1,5 +1,5 @@
 Module {
 	name: 'witty'
 	description: 'V language terminal emulator'
-	version: '0.0.11'
+	version: '0.0.12'
 }

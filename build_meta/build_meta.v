@@ -3,7 +3,7 @@
 // fallback. GitVersion detection runs in the build driver, including worktrees.
 module build_meta
 
-pub const version_string = $d('app_version_string', '0.0.11-dev+0000000')
+pub const version_string = $d('app_version_string', '0.0.12-dev+0000000')
 
 // Release channel of the pinned Ghostty source translated by this tree.
 pub const release_channel = $d('release_channel', 'tip')

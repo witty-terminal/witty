@@ -139,15 +139,65 @@ pub:
 // CellStyle color resolution methods
 // ============================================================
 
+// Canonical 32-bit packing for StyleColor: [tag:8 | payload:24].
+// None = 0, Palette(i) = 1 | (i << 8), Rgb(r,g,b) = 2 | (r<<8)|(g<<16)|(b<<24).
+@[inline]
+fn pack_style_color(color StyleColor) u32 {
+	return match color {
+		StyleColorNone {
+			u32(0)
+		}
+		StyleColorPalette {
+			u32(1) | (u32((color as StyleColorPalette).index) << 8)
+		}
+		StyleColorRgb {
+			rgb := (color as StyleColorRgb).rgb
+			u32(2) | (u32(rgb.r) << 8) | (u32(rgb.g) << 16) | (u32(rgb.b) << 24)
+		}
+	}
+}
+
+@[inline; noalloc]
+fn pack_stored_style_color(color StoredStyleColor) u32 {
+	return u32(color.tag) | (color.payload << 8)
+}
+
+@[inline; noalloc]
+fn packed_halves_from_u32(fg u32, bg u32, ul u32, flags u16) (u64, u64) {
+	fg64 := u64(fg)
+	bg64 := u64(bg)
+	ul64 := u64(ul)
+	low := (fg64 & 0xff) | ((bg64 & 0xff) << 8) | ((ul64 & 0xff) << 16) | ((fg64 & ~u64(0xff)) << 16) | (((bg64 >> 8) & 0xffff) << 48)
+	high := (bg64 >> 24) | (ul64 & ~u64(0xff)) | (u64(flags) << 32)
+	return low, high
+}
+
+// Returns canonical (low, high) 128-bit packed representation matching
+// Ghostty's padding-free u128 style layout.
+@[inline]
+pub fn (self &CellStyle) packed_halves() (u64, u64) {
+	return packed_halves_from_u32(pack_style_color(self.fg_color), pack_style_color(self.bg_color),
+		pack_style_color(self.underline_color), self.flags.int())
+}
+
+// Returns true if this is the default (empty) style.
+@[inline]
+pub fn (self &CellStyle) is_default() bool {
+	return (u64(self.flags.int()) | u64(pack_style_color(self.fg_color)) | u64(pack_style_color(self.bg_color)) | u64(pack_style_color(self.underline_color))) == 0
+}
+
 // Returns true if the style is equal to another style.
 @[inline]
 pub fn (self &CellStyle) eql(other &CellStyle) bool {
-	return self.flags.int() == other.flags.int()
-		&& self.fg_color.eql(other.fg_color) && self.bg_color.eql(other.bg_color)
-		&& self.underline_color.eql(other.underline_color)
+	if self.flags.int() != other.flags.int() {
+		return false
+	}
+	return pack_style_color(self.fg_color) == pack_style_color(other.fg_color)
+		&& pack_style_color(self.bg_color) == pack_style_color(other.bg_color)
+		&& pack_style_color(self.underline_color) == pack_style_color(other.underline_color)
 }
 
-@[inline]
+@[inline; noalloc]
 pub fn (self StyleColor) tag() ColorType {
 	return match self {
 		StyleColorNone { .none }
@@ -158,17 +208,7 @@ pub fn (self StyleColor) tag() ColorType {
 
 @[inline]
 pub fn (self StyleColor) eql(other StyleColor) bool {
-	return match self {
-		StyleColorNone { other is StyleColorNone }
-		StyleColorPalette {
-			other is StyleColorPalette
-				&& (self as StyleColorPalette).index == (other as StyleColorPalette).index
-		}
-		StyleColorRgb {
-			other is StyleColorRgb
-				&& (self as StyleColorRgb).rgb.eql((other as StyleColorRgb).rgb)
-		}
-	}
+	return pack_style_color(self) == pack_style_color(other)
 }
 
 // Returns the bg color for a cell with this style given the cell
@@ -177,30 +217,28 @@ pub fn (self StyleColor) eql(other StyleColor) bool {
 // Note that generally if a cell is a color-only cell, it SHOULD
 // only have the default style, but this is meant to work with the
 // default style as well.
+@[inline]
 pub fn (self &CellStyle) bg(cell &CellData, palette [256]RGB) ?RGB {
-	return match cell.content_tag {
-		.bg_color_palette {
-			palette[int(cell.color_palette())]
+	if cell.content_tag == .bg_color_palette {
+		return palette[int(cell.color_palette())]
+	}
+	if cell.content_tag == .bg_color_rgb {
+		return RGB{
+			r: cell.color_rgb_r()
+			g: cell.color_rgb_g()
+			b: cell.color_rgb_b()
 		}
-		.bg_color_rgb {
-			RGB{
-				r: cell.color_rgb_r()
-				g: cell.color_rgb_g()
-				b: cell.color_rgb_b()
-			}
-		}
-		else {
-			match self.bg_color {
-				StyleColorNone { none }
-				StyleColorPalette { palette[int((self.bg_color as StyleColorPalette).index)] }
-				StyleColorRgb { (self.bg_color as StyleColorRgb).rgb }
-			}
-		}
+	}
+	return match self.bg_color {
+		StyleColorNone { none }
+		StyleColorPalette { palette[int((self.bg_color as StyleColorPalette).index)] }
+		StyleColorRgb { (self.bg_color as StyleColorRgb).rgb }
 	}
 }
 
 // Returns the fg color for a cell with this style given the palette
 // and various configuration options.
+@[inline]
 pub fn (self &CellStyle) fg(opts &FgOpts) RGB {
 	// Note we don't pull the bold check to the top-level here because
 	// we don't want to duplicate the conditional multiple times since
@@ -220,21 +258,16 @@ pub fn (self &CellStyle) fg(opts &FgOpts) RGB {
 		}
 		StyleColorPalette {
 			idx := (self.fg_color as StyleColorPalette).index
-			if self.flags.bold() {
+			if idx < 8 && self.flags.bold() {
 				if _ := opts.bold_color {
-					// bold_is_bright: if idx < 8, use bright variant
-					bright_offset := u8(8) // bright_black offset
-					if idx < bright_offset {
-						return opts.palette[int(idx) + int(bright_offset)]
-					}
+					return opts.palette[int(idx) + 8]
 				}
 			}
 			return opts.palette[int(idx)]
 		}
 		StyleColorRgb {
 			rgb := (self.fg_color as StyleColorRgb).rgb
-			if self.flags.bold() && rgb.r == opts.default_color.r && rgb.g == opts.default_color.g
-				&& rgb.b == opts.default_color.b {
+			if self.flags.bold() && rgb.eql(opts.default_color) {
 				if bold := opts.bold_color {
 					match bold {
 						BoldColorBright {}
@@ -248,6 +281,7 @@ pub fn (self &CellStyle) fg(opts &FgOpts) RGB {
 }
 
 // Returns the underline color for this style.
+@[inline]
 pub fn (self &CellStyle) underline_color(palette [256]RGB) ?RGB {
 	return match self.underline_color {
 		StyleColorNone { none }
@@ -263,35 +297,26 @@ pub fn (self &CellStyle) underline_color(palette [256]RGB) ?RGB {
 // Hash the style for use in hash maps. Ghostty packs the three color tags,
 // their active 24-bit payloads, and the flags into a padding-free u128, folds
 // its two u64 halves, and applies an integer hash. Constructing those halves
-// explicitly preserves the same field layout without relying on V struct
-// padding or inactive tagged-union storage.
+// directly from registers avoids building temporary StoredStyle structs.
 @[inline]
 pub fn (self &CellStyle) hash() u64 {
-	return store_style(*self).hash()
+	low, high := self.packed_halves()
+	return internal_hash.int_u64(low ^ high)
 }
 
 // Page style lookups already have packed colors. Hash the payloads directly
 // instead of expanding them into sum types and immediately packing them again.
-@[inline]
+@[inline; noalloc]
 fn (self &StoredStyle) hash() u64 {
-	low := u64(self.fg_color.tag) | (u64(self.bg_color.tag) << 8) |
-		(u64(self.underline_color.tag) << 16) | (u64(self.fg_color.payload) << 24) |
-		(u64(self.bg_color.payload & 0xffff) << 48)
-	high := u64(self.bg_color.payload >> 16) | (u64(self.underline_color.payload) << 8) |
-		(u64(self.flags) << 32)
+	low, high := packed_halves_from_u32(pack_stored_style_color(self.fg_color),
+		pack_stored_style_color(self.bg_color), pack_stored_style_color(self.underline_color),
+		self.flags)
 	return internal_hash.int_u64(low ^ high)
 }
 
 @[inline]
 fn (self StyleColor) data() u64 {
-	return match self {
-		StyleColorNone { u64(0) }
-		StyleColorPalette { u64((self as StyleColorPalette).index) }
-		StyleColorRgb {
-			rgb := (self as StyleColorRgb).rgb
-			u64(rgb.r) | (u64(rgb.g) << 8) | (u64(rgb.b) << 16)
-		}
-	}
+	return u64(pack_style_color(self) >> 8)
 }
 
 // ============================================================
@@ -378,6 +403,7 @@ pub fn (self &CellStyle) format_html_with_palette(palette []RGB) string {
 // ============================================================
 
 // Returns true if two RGB colors are equal.
+@[inline; noalloc]
 pub fn (self RGB) eql(other RGB) bool {
 	return self.r == other.r && self.g == other.g && self.b == other.b
 }

@@ -227,9 +227,11 @@ fn (mut app App) pane_action(mut pane Pane, event apprt.RuntimeAction) !bool {
 		.mouse_shape {
 			if data is terminal.MouseShape {
 				pane.set_mouse_shape(data)
-				if current := app.active_pane() {
-					if current.id == pane.id {
-						update_mouse_cursor(pane.cursor)
+				if app.pointer_in_pane && app.pointer_pane_id == pane.id {
+					if current := app.active_pane() {
+						if current.id == pane.id {
+							update_mouse_cursor(pane.cursor)
+						}
 					}
 				}
 			}
@@ -239,7 +241,6 @@ fn (mut app App) pane_action(mut pane Pane, event apprt.RuntimeAction) !bool {
 				pane.hover_url = security.sanitize_uri_for_display(data.url)
 			}
 		}
-
 		.scrollbar {
 			if data is terminal.Scrollbar { pane.scrollbar = data }
 		}

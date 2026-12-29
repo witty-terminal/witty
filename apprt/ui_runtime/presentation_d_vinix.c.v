@@ -37,6 +37,8 @@ fn (mut presentation PanePresentation) close() {
 	presentation = PanePresentation{}
 }
 
+fn (mut tab Tab) release_presentation() {}
+
 fn (mut pane Pane) destroy_presentation() { pane.presentation.close() }
 
 fn (mut pane Pane) enable_presentation() {}

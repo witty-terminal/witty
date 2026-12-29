@@ -73,17 +73,21 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			}
 			has_custom_shaders = shaders.post_pipelines.len > 0
 			frames = []GLFrameState{cap: opengl_swap_chain_count}
-			for _ in 0 .. opengl_swap_chain_count {
-				frame := GLFrameState.init(&api, has_custom_shaders) or {
-					for mut initialized in frames {
-						initialized.deinit()
+			for i in 0 .. opengl_swap_chain_count {
+				if i == 1 || opengl_swap_chain_count == 1 {
+					frame := GLFrameState.init(&api, has_custom_shaders) or {
+						for mut initialized in frames {
+							initialized.deinit()
+						}
+						shaders.deinit()
+						api.deinit()
+						font_shaper.deinit()
+						return err
 					}
-					shaders.deinit()
-					api.deinit()
-					font_shaper.deinit()
-					return err
+					frames << frame
+				} else {
+					frames << GLFrameState{}
 				}
-				frames << frame
 			}
 		} else if opts.config.custom_shaders.items.len > 0 {
 			log.warn('Custom shaders require OpenGL 3.3+; software fallback active')
@@ -324,6 +328,16 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			frame_state.color_modified = self.font_grid.atlas_color.modified.load()
 		}
 
+		if image := self.bg_image {
+			if image is ImageReady && image.texture.id != 0 {
+				self.shaders.ensure_bg_image_shader()!
+			}
+		}
+		has_image_draws := self.images.kitty_placements.len > 0 || self.images.overlay_placements.len > 0
+		if has_image_draws {
+			self.shaders.ensure_image_shader()!
+		}
+
 		mut frame := self.api.begin_frame(mut frame_state.target)!
 		mut terminal_attachment := GLRenderAttachment{
 			target:      GLRenderAttachmentTarget(frame_state.target)
@@ -340,7 +354,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			surface_height)
 
 		if image := self.bg_image {
-			if image is ImageReady && image.texture.id != 0 {
+			if image is ImageReady && image.texture.id != 0 && self.shaders.bg_image.program != 0 {
 				mut bg_step := GLRenderStepFast{
 					pipeline:      &self.shaders.bg_image
 					uniforms:      frame_state.uniforms
@@ -371,8 +385,10 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			pass.step_fast(mut bg_step)
 		}
 
-		self.images.draw(&self.api, mut self.shaders.image, mut frame_state.image_vertex_buffer,
-			mut pass, .kitty_below_bg)
+		if has_image_draws && self.shaders.image.program != 0 {
+			self.images.draw(&self.api, mut self.shaders.image, mut frame_state.image_vertex_buffer,
+				mut pass, .kitty_below_bg)
+		}
 		mut cell_bg_step := GLRenderStepFast{
 			pipeline:     &self.shaders.cell_bg
 			uniforms:     frame_state.uniforms
@@ -385,8 +401,10 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		}
 		cell_bg_step.buffers[1] = frame_state.cells_bg
 		pass.step_fast(mut cell_bg_step)
-		self.images.draw(&self.api, mut self.shaders.image, mut frame_state.image_vertex_buffer,
-			mut pass, .kitty_below_text)
+		if has_image_draws && self.shaders.image.program != 0 {
+			self.images.draw(&self.api, mut self.shaders.image, mut frame_state.image_vertex_buffer,
+				mut pass, .kitty_below_text)
+		}
 		mut cell_text_step := GLRenderStepFast{
 			pipeline:      &self.shaders.cell_text
 			uniforms:      frame_state.uniforms
@@ -404,10 +422,12 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 		cell_text_step.textures[0] = frame_state.grayscale
 		cell_text_step.textures[1] = frame_state.color
 		pass.step_fast(mut cell_text_step)
-		self.images.draw(&self.api, mut self.shaders.image, mut frame_state.image_vertex_buffer,
-			mut pass, .kitty_above_text)
-		self.images.draw(&self.api, mut self.shaders.image, mut frame_state.image_vertex_buffer,
-			mut pass, .overlay)
+		if has_image_draws && self.shaders.image.program != 0 {
+			self.images.draw(&self.api, mut self.shaders.image, mut frame_state.image_vertex_buffer,
+				mut pass, .kitty_above_text)
+			self.images.draw(&self.api, mut self.shaders.image, mut frame_state.image_vertex_buffer,
+				mut pass, .overlay)
+		}
 		pass.complete()
 
 		if mut state := frame_state.custom_shader_state {

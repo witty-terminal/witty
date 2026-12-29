@@ -1,6 +1,7 @@
 module renderer
 
 import configpkg
+import glslang
 import os
 
 fn test_shader_target_source_layout_and_ordinals() {
@@ -84,4 +85,14 @@ fn test_glslang_failure_populates_source_diagnostics() {
 		return
 	}
 	assert false
+}
+
+fn test_spirv_compilation_auto_initializes_glslang() ! {
+	glslang.finalize()
+	assert !glslang.is_initialized()
+
+	src := glsl_from_shader('void mainImage(out vec4 color, in vec2 coord) { color = vec4(1); }')
+	spv := spirv_from_glsl(src)!
+	assert glslang.is_initialized()
+	assert spv.len > 4 && spv.len % 4 == 0
 }
