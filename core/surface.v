@@ -2265,6 +2265,9 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 		xdpi:   u16(x_dpi)
 		ydpi:   u16(y_dpi)
 	}
+	if self.font_size.points <= 0 || self.font_size.points != self.font_size.points {
+		return error('invalid font size: ${self.font_size.points}')
+	}
 
 	// Setup our font group. This will reuse an existing font group if
 	// it was already loaded.
