@@ -134,11 +134,52 @@ enum PointerPhase {
 	scroll
 }
 
+fn (app &App) cursor_for_pointer(x f64, y f64) (PaneCursor, int, bool) {
+	if app.dialog != none || app.palette || app.context_menu != none || app.over_find(x, y) {
+		return default_arrow_cursor(), 0, false
+	}
+	if active := app.active_pane() {
+		if agent_panel_visible(active.id) {
+			return default_arrow_cursor(), 0, false
+		}
+	}
+	if app.scrollbar_dragging {
+		return default_arrow_cursor(), 0, false
+	}
+	pane := if app.mouse_buttons != 0 {
+		app.pane_by_id(app.mouse_pane) or { return default_arrow_cursor(), 0, false }
+	} else {
+		app.pane_at(x, y) or { return default_arrow_cursor(), 0, false }
+	}
+	if app.mouse_buttons == 0 && app.runtime.config.scrollbar != .never {
+		if track := pane.scrollbar_track() {
+			if rect_contains(track, x, y) {
+				return default_arrow_cursor(), 0, false
+			}
+		}
+	}
+	return pane.cursor, pane.id, true
+}
+
+fn (mut app App) sync_pointer_cursor(x f64, y f64) PaneCursor {
+	cursor, pane_id, in_pane := app.cursor_for_pointer(x, y)
+	app.pointer_in_pane = in_pane
+	app.pointer_pane_id = pane_id
+	update_mouse_cursor(cursor)
+	return cursor
+}
+
 fn (mut app App) pointer_event(phase PointerPhase, button input.MouseButton, x f64, y f64, dx f64, dy f64, mods input.Mods) bool {
-	if app.dialog != none || app.palette || app.context_menu != none || app.over_find(x, y) { return false }
+	if app.dialog != none || app.palette || app.context_menu != none || app.over_find(x, y) {
+		if phase == .move {
+			app.sync_pointer_cursor(x, y)
+		}
+		return false
+	}
 	if app.scrollbar_dragging {
 		if mut drag_pane := app.pane_by_id(app.scrollbar_drag_pane) {
 			if phase == .move {
+				app.sync_pointer_cursor(x, y)
 				app.apply_scrollbar_drag(mut drag_pane, y)
 				return true
 			}
@@ -155,9 +196,19 @@ fn (mut app App) pointer_event(phase PointerPhase, button input.MouseButton, x f
 		}
 	}
 	mut pane := if app.mouse_buttons != 0 {
-		app.pane_by_id(app.mouse_pane) or { return false }
+		app.pane_by_id(app.mouse_pane) or {
+			if phase == .move {
+				app.sync_pointer_cursor(x, y)
+			}
+			return false
+		}
 	} else {
-		app.pane_at(x, y) or { return false }
+		app.pane_at(x, y) or {
+			if phase == .move {
+				app.sync_pointer_cursor(x, y)
+			}
+			return false
+		}
 	}
 	if app.runtime.config.scrollbar != .never {
 		if track := pane.scrollbar_track() {
@@ -179,7 +230,7 @@ fn (mut app App) pointer_event(phase PointerPhase, button input.MouseButton, x f
 					return true
 				}
 				if phase == .move && app.mouse_buttons == 0 {
-					update_mouse_cursor(default_arrow_cursor())
+					app.sync_pointer_cursor(x, y)
 					return true
 				}
 			}
@@ -192,6 +243,9 @@ fn (mut app App) pointer_event(phase PointerPhase, button input.MouseButton, x f
 			bounds := ui.bounds()
 			app.context_menu = ui.rect(math.max(0, math.min(x, bounds.width - 180)),
 				math.max(0, math.min(y, bounds.height - 160)), 180, 160)
+			app.pointer_in_pane = false
+			app.pointer_pane_id = 0
+			update_mouse_cursor(default_arrow_cursor())
 			ui.request_refresh()
 			return true
 		}
@@ -202,11 +256,16 @@ fn (mut app App) pointer_event(phase PointerPhase, button input.MouseButton, x f
 	pos := apprt.CursorPos{ x: f32(x - pane.frame.x) * scale, y: f32(y - pane.frame.y) * scale }
 	pane.host.cursor_pos = pos
 	pane.surface.cursor_pos_callback(pos, mods) or { log.warn(err.msg()) }
-	if phase == .move { update_mouse_cursor(pane.cursor) }
+	if phase == .move {
+		app.sync_pointer_cursor(x, y)
+	}
 	if phase in [.down, .up] {
 		state := if phase == .down { input.MouseButtonState.press } else { .release }
 		pane.surface.mouse_button_callback(state, button, mods) or { log.warn(err.msg()) }
-		if phase == .up { app.mouse_buttons &= ~(u32(1) << int(button)) }
+		if phase == .up {
+			app.mouse_buttons &= ~(u32(1) << int(button))
+			app.sync_pointer_cursor(x, y)
+		}
 	} else if phase == .scroll {
 		scroll_mods := scroll_mods_from_deltas(dx, dy)
 		scaled_dx, scaled_dy := scale_scroll_deltas(dx, dy, scroll_mods)

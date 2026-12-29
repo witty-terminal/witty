@@ -2040,7 +2040,7 @@ pub mut:
 
 	command_timer      ?u64
 	queue_render_count u64
-	last_bell_time ?u64
+	last_bell_time     ?u64
 
 	pressed_key          ?KeyEvent
 	last_binding_trigger u64
@@ -2363,7 +2363,11 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 			renderer_config.deinit()
 		}
 	}
-	initial_title := if title := options.title { ?string(title) } else { surface_initial_title(config, command) }
+	initial_title := if title := options.title {
+		?string(title)
+	} else {
+		surface_initial_title(config, command)
+	}
 
 	self.preinit = SurfacePreinit{
 		title:            initial_title
@@ -3358,22 +3362,24 @@ pub fn (mut self Surface) preedit_callback(preedit ?string) ! {
 		self.renderer_state.mutex.unlock()
 	}
 
+	had_preedit := self.renderer_state.preedit != none
+	has_incoming_preedit := if incoming := preedit { incoming.len > 0 } else { false }
+
 	// Clear selection when preedit changes (if configured)
-	if self.renderer_state.preedit != none || preedit != none {
+	if had_preedit || has_incoming_preedit {
 		if self.config.selection_clear_on_typing {
 			self.set_selection(none) or {}
 		}
 	}
 
-	// Always clear prior preedit
-	self.renderer_state.preedit = none
-
-	// Mark preedit dirty
-	self.renderer_state.terminal_.flags.set_dirty_preedit(true)
-
-	// If no text, just queue render to clear previous preedit display
+	// If no text, clear any previous preedit and queue a render only when a
+	// visible preedit was actually cleared (avoids stale pre-echo frames).
 	text := preedit or {
-		self.queue_render()!
+		self.renderer_state.preedit = none
+		if had_preedit {
+			self.renderer_state.terminal_.flags.set_dirty_preedit(true)
+			self.queue_render()!
+		}
 		return
 	}
 
@@ -3391,10 +3397,15 @@ pub fn (mut self Surface) preedit_callback(preedit ?string) ! {
 	}
 
 	if codepoints.len == 0 {
-		self.queue_render()!
+		self.renderer_state.preedit = none
+		if had_preedit {
+			self.renderer_state.terminal_.flags.set_dirty_preedit(true)
+			self.queue_render()!
+		}
 		return
 	}
 
+	self.renderer_state.terminal_.flags.set_dirty_preedit(true)
 	self.renderer_state.preedit = Preedit{ codepoints: codepoints }
 	self.queue_render()!
 }
@@ -3490,8 +3501,9 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 		self.hide_mouse()
 	}
 
-	// Update modifiers if changed
-	if !self.mouse.mods.equal(event.mods) {
+	// Update modifiers if binding-relevant bits changed (self.mouse.mods stores
+	// mods.binding(), so ignore lock/side bits that cannot affect mouse links).
+	if !self.mouse.mods.equal(event.mods.binding()) {
 		self.mods_changed(event.mods)
 
 		if self.renderer_state.terminal_.flags.mouse_event() == .none
@@ -3505,6 +3517,12 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 			}
 		} else if !self.mouse.mods.shift() {
 			had_over_link := self.mouse.over_link
+			if had_over_link {
+				self.mouse.over_link = false
+				self.renderer_state.mutex.lock()
+				self.renderer_state.mouse.point = none
+				self.renderer_state.mutex.unlock()
+			}
 			self.rt_app.perform_action(
 				apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
 				.mouse_shape,
@@ -3773,6 +3791,7 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 		}
 	}
 
+	mut should_render := false
 	{
 		self.renderer_state.mutex.lock()
 		defer {
@@ -3780,14 +3799,20 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 		}
 
 		if self.is_mouse_reporting() {
-			self.set_selection(none)!
+			if self.renderer_state.terminal_.screens.active.selection != none {
+				self.set_selection(none)!
+				should_render = true
+			}
 		}
 
 		mut t := self.renderer_state.terminal_
 		if t.screens.active_key == .alternate && t.flags.mouse_event() == .none
 			&& t.modes.get(.mouse_alternate_scroll) {
 			if y.delta != 0 {
-				self.set_selection(none)!
+				if t.screens.active.selection != none {
+					self.set_selection(none)!
+					should_render = true
+				}
 				seq := if t.modes.get(.cursor_keys) {
 					if y.direction() == .up_right { '\x1bOA' } else { '\x1bOB' }
 				} else {
@@ -3796,6 +3821,9 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 				for _ in uint(0) .. y.magnitude() {
 					self.queue_io(termiopkg.MessageWriteStable{ data: seq }, .locked)
 				}
+			}
+			if should_render {
+				self.queue_render()!
 			}
 			return
 		}
@@ -3819,14 +3847,20 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 				}
 				self.mouse_report(button, .press, self.mouse.mods, pos)!
 			}
+			if should_render {
+				self.queue_render()!
+			}
 			return
 		}
 
 		if y.delta != 0 {
 			t.scroll_viewport(terminal.ScrollViewport.from_delta(-y.delta))!
+			should_render = true
 		}
 	}
-	self.queue_render()!
+	if should_render {
+		self.queue_render()!
+	}
 }
 
 // content_scale_callback is called when the DPI content scale changes.
@@ -3924,7 +3958,7 @@ pub fn (mut self Surface) mouse_button_callback(button_action input.MouseButtonS
 				self.renderer_state.mutex.lock()
 				if sel := self.renderer_state.terminal_.screens.active.selection {
 					selection := terminal.Selection.init(sel.start(), sel.end(), sel.rectangle)
-					self.set_selection(selection) or {
+					self.copy_on_select_clipboards(selection) or {
 						self.renderer_state.mutex.unlock()
 						return err
 					}
@@ -5206,21 +5240,45 @@ fn (mut self Surface) activate_key_table(name string, once bool) !bool {
 // ---- Private helper methods ----
 
 fn (mut self Surface) mods_changed(mods input.Mods) {
-	if self.mouse.mods.equal(mods) {
+	binding_mods := mods.binding()
+	if self.mouse.mods.equal(binding_mods) {
 		return
 	}
-	self.mouse.mods = mods.binding()
+	prev_mods := self.mouse.mods
+	self.mouse.mods = binding_mods
 
-	// Update renderer mouse mods for link highlighting
+	// Update renderer mouse mods for link highlighting. Only force a screen
+	// rebuild / render when modifier bits can visibly alter link highlights;
+	// otherwise typing Shift/Ctrl/Alt keys would emit stale pre-echo frames.
 	self.renderer_state.mutex.lock()
-	self.renderer_state.mouse.mods = self.mouse_mods_with_capture(self.mouse.mods)
+	prev_renderer_mods := self.renderer_state.mouse.mods
+	next_renderer_mods := self.mouse_mods_with_capture(self.mouse.mods)
+	self.renderer_state.mouse.mods = next_renderer_mods
 
-	// Force screen rebuild to update link highlight state
-	self.renderer_state.terminal_.flags.set_dirty_clear(true)
+	mut links_affected := self.renderer_state.mouse.point != none || self.mouse.over_link
+	if !links_affected {
+		for link in self.config.links {
+			if link.highlight is input.LinkHighlightAlwaysMods {
+				if prev_renderer_mods.equal(link.highlight.mods)
+					|| next_renderer_mods.equal(link.highlight.mods)
+					|| prev_mods.equal(link.highlight.mods)
+					|| binding_mods.equal(link.highlight.mods) {
+					links_affected = true
+					break
+				}
+			}
+		}
+	}
+	if links_affected {
+		// Force screen rebuild to update link highlight state
+		self.renderer_state.terminal_.flags.set_dirty_clear(true)
+	}
 	self.renderer_state.mutex.unlock()
 
-	self.queue_render() or {
-		log.warn('failed to notify renderer of mods change err=${err}')
+	if links_affected {
+		self.queue_render() or {
+			log.warn('failed to notify renderer of mods change err=${err}')
+		}
 	}
 }
 
@@ -5545,6 +5603,23 @@ fn (self &Surface) mouse_mods_with_capture(mods input.Mods) input.Mods {
 	return mods
 }
 
+fn (mut self Surface) copy_on_select_clipboards(sel terminal.Selection) ! {
+	match self.config.copy_on_select {
+		.clipboard {
+			self.copy_selection_to_clipboards(sel, [.standard, .selection], .mixed)!
+		}
+		.true_ {
+			loc := if self.rt_surface.supports_clipboard(.selection) {
+				apprt.Clipboard.selection
+			} else {
+				apprt.Clipboard.standard
+			}
+			self.copy_selection_to_clipboards(sel, [loc], .mixed)!
+		}
+		.false_ {}
+	}
+}
+
 fn (mut self Surface) set_selection(sel ?terminal.Selection) ! {
 	prev := self.renderer_state.terminal_.screens.active.selection
 	self.renderer_state.terminal_.screens.active.select(sel)!
@@ -5559,20 +5634,7 @@ fn (mut self Surface) set_selection(sel ?terminal.Selection) ! {
 			return
 		}
 	}
-	match self.config.copy_on_select {
-		.clipboard {
-			self.copy_selection_to_clipboards(new_sel, [.standard, .selection], .mixed)!
-		}
-		.true_ {
-			loc := if self.rt_surface.supports_clipboard(.selection) {
-				apprt.Clipboard.selection
-			} else {
-				apprt.Clipboard.standard
-			}
-			self.copy_selection_to_clipboards(new_sel, [loc], .mixed)!
-		}
-		.false_ {}
-	}
+	self.copy_on_select_clipboards(new_sel)!
 }
 
 fn (mut self Surface) set_cell_size(size rendererpkg.CellSize) ! {
@@ -5638,10 +5700,10 @@ pub fn (mut app App) initial_window_size(config &configpkg.Config) !apprt.Initia
 	defer { app.font_grid_set.deref(key) }
 	cell := grid.cell_size()
 	size := rendererpkg.Size{
-		cell:    rendererpkg.CellSize{width: cell.width, height: cell.height}
+		cell:    rendererpkg.CellSize{ width: cell.width, height: cell.height }
 		padding: derived.scaled_padding(default_dpi, default_dpi)
 	}
-	return derived.initial_window_size(size, apprt.ContentScale{x: 1, y: 1})
+	return derived.initial_window_size(size, apprt.ContentScale{ x: 1, y: 1 })
 }
 
 fn (mut self Surface) report_initial_window_size(size apprt.InitialSize) ! {
@@ -7112,11 +7174,11 @@ fn crash_surface_dimensions(surface_ptr voidptr) crash.Dimensions {
 	surface := unsafe { &Surface(surface_ptr) }
 	grid := surface.size.grid()
 	return crash.Dimensions{
-		screen_width: surface.size.screen.width
+		screen_width:  surface.size.screen.width
 		screen_height: surface.size.screen.height
-		grid_columns: u32(grid.columns)
-		grid_rows: u32(grid.rows)
-		cell_width: surface.size.cell.width
-		cell_height: surface.size.cell.height
+		grid_columns:  u32(grid.columns)
+		grid_rows:     u32(grid.rows)
+		cell_width:    surface.size.cell.width
+		cell_height:   surface.size.cell.height
 	}
 }

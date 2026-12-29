@@ -4412,8 +4412,12 @@ pub fn (mut k Keybinds) init() {
 		key: inputpkg.TriggerKeyPhysical{ key: .paste }
 	}, inputpkg.ActionPasteFromClipboard{})
 
-	// On macOS we default to super for copy/paste.
-	copy_mods := inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
+	// On macOS we default to super for copy/paste, and ctrl+shift on Linux/Windows.
+	copy_mods := $if macos {
+		inputpkg.Mods.init(false, false, false, true, false, false, inputpkg.SideInfo{})
+	} $else {
+		inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
+	}
 	k.set.put_flags(inputpkg.Trigger{
 		key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`c`) }
 		mods: copy_mods
@@ -4584,6 +4588,10 @@ pub fn (mut k Keybinds) init() {
 			key:  inputpkg.TriggerKeyUnicode{ codepoint: u32(`a`) }
 			mods: inputpkg.Mods.init(true, true, false, false, false, false, inputpkg.SideInfo{})
 		}, inputpkg.ActionSelectAll{})
+		k.set.put(inputpkg.Trigger{
+			key:  inputpkg.TriggerKeyPhysical{ key: .insert }
+			mods: inputpkg.Mods.init(false, true, false, false, false, false, inputpkg.SideInfo{})
+		}, inputpkg.ActionCopyToClipboard{ value: .mixed })
 		k.set.put(inputpkg.Trigger{
 			key:  inputpkg.TriggerKeyPhysical{ key: .insert }
 			mods: inputpkg.Mods.init(true, false, false, false, false, false, inputpkg.SideInfo{})

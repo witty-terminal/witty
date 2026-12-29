@@ -259,6 +259,10 @@ pub mut:
 
 pub type SnapshotWriteFn = fn (ctx voidptr, data &u8, len uint) bool
 
+pub type TerminalReplyFn = fn (ctx voidptr, data &u8, len uint)
+
+pub const max_terminal_reply_bytes = uint(1024 * 1024)
+
 pub struct CHandler {
 pub mut:
 	readonly terminal.ReadonlyHandler
@@ -359,6 +363,125 @@ pub fn (mut self CHandler) vt(action terminal.ActionKey, value terminal.ActionVa
 				}
 			}
 		}
+		.device_attributes {
+			if !isnil(self.owner) && value is terminal.DeviceAttributeReq {
+				mut owner := self.owner
+				match value {
+					.primary { owner.emit_reply('\x1b[?62;22c') }
+					.secondary { owner.emit_reply('\x1b[>1;10;0c') }
+					else {}
+				}
+			}
+			return
+		}
+		.device_status {
+			if !isnil(self.owner) && value is terminal.ActionDeviceStatus {
+				mut owner := self.owner
+				match value.request {
+					.operating_status {
+						owner.emit_reply('\x1b[0n')
+					}
+					.cursor_position {
+						mut pos_x := int(owner.term.screens.active.cursor.x)
+						mut pos_y := int(owner.term.screens.active.cursor.y)
+						if owner.term.modes.get(.origin) {
+							pos_x -= int(owner.term.scrolling_region.left)
+							pos_y -= int(owner.term.scrolling_region.top)
+							if pos_x < 0 { pos_x = 0 }
+							if pos_y < 0 { pos_y = 0 }
+						}
+						resp := '\x1b[${pos_y + 1};${pos_x + 1}R'
+						owner.emit_reply(resp)
+						unsafe { resp.free() }
+					}
+					else {}
+				}
+			}
+			return
+		}
+		.request_mode {
+			if !isnil(self.owner) && value is terminal.ActionMode {
+				mut owner := self.owner
+				code := if owner.term.modes.get(value.mode) { 1 } else { 2 }
+				prefix := if terminal.mode_is_ansi(value.mode) { '' } else { '?' }
+				resp := '\x1b[${prefix}${terminal.mode_value(value.mode)};${code}\$y'
+				owner.emit_reply(resp)
+				unsafe { resp.free() }
+			}
+			return
+		}
+		.request_mode_unknown {
+			if !isnil(self.owner) && value is terminal.ActionRawMode {
+				mut owner := self.owner
+				prefix := if value.ansi { '' } else { '?' }
+				resp := '\x1b[${prefix}${value.mode};0\$y'
+				owner.emit_reply(resp)
+				unsafe { resp.free() }
+			}
+			return
+		}
+		.xtversion {
+			if !isnil(self.owner) {
+				mut owner := self.owner
+				resp := '\x1bP>|witty ${vt_version_str}\x1b\\'
+				owner.emit_reply(resp)
+				unsafe { resp.free() }
+			}
+			return
+		}
+		.kitty_keyboard_query {
+			if !isnil(self.owner) {
+				mut owner := self.owner
+				flags := owner.term.screens.active.kitty_keyboard.current()
+				resp := '\x1b[?${flags.int()}u'
+				owner.emit_reply(resp)
+				unsafe { resp.free() }
+			}
+			return
+		}
+		.size_report {
+			if !isnil(self.owner) && value is terminal.SizeReportStyle {
+				mut owner := self.owner
+				match value {
+					.csi_14_t {
+						resp := '\x1b[4;${owner.term.height_px};${owner.term.width_px}t'
+						owner.emit_reply(resp)
+						unsafe { resp.free() }
+					}
+					.csi_16_t {
+						ch := if owner.term.rows > 0 {
+							owner.term.height_px / u32(owner.term.rows)
+						} else {
+							u32(0)
+						}
+						cw := if owner.term.cols > 0 {
+							owner.term.width_px / u32(owner.term.cols)
+						} else {
+							u32(0)
+						}
+						resp := '\x1b[6;${ch};${cw}t'
+						owner.emit_reply(resp)
+						unsafe { resp.free() }
+					}
+					.csi_18_t {
+						resp := '\x1b[8;${owner.term.rows};${owner.term.cols}t'
+						owner.emit_reply(resp)
+						unsafe { resp.free() }
+					}
+					.csi_21_t {
+						title := if !isnil(owner.title_ptr) && owner.title_len > 0 {
+							unsafe { tos(owner.title_ptr, int(owner.title_len)) }
+						} else {
+							''
+						}
+						resp := '\x1b]l${title}\x1b\\'
+						owner.emit_reply(resp)
+						unsafe { resp.free() }
+					}
+				}
+			}
+			return
+		}
 		else {}
 	}
 	self.readonly.vt(action, value)!
@@ -369,20 +492,25 @@ pub type TerminalStreamC = terminal.Stream[CHandler]
 @[heap]
 pub struct TerminalHandle {
 pub mut:
-	term          terminal.Terminal
-	stream        TerminalStreamC
-	allocator     lib_allocator.Allocator
-	allocated     bool
-	init_opts     terminal.Options
-	title_ptr     &u8 = unsafe { nil }
-	title_len     uint
-	title_cap     uint
-	cwd_ptr       &u8 = unsafe { nil }
-	cwd_len       uint
-	cwd_cap       uint
-	bell_count    u64
-	stop_mask     u32
-	hit_boundary  u32
+	term         terminal.Terminal
+	stream       TerminalStreamC
+	allocator    lib_allocator.Allocator
+	allocated    bool
+	init_opts    terminal.Options
+	title_ptr    &u8 = unsafe { nil }
+	title_len    uint
+	title_cap    uint
+	cwd_ptr      &u8 = unsafe { nil }
+	cwd_len      uint
+	cwd_cap      uint
+	bell_count   u64
+	stop_mask    u32
+	hit_boundary u32
+	reply_cb     TerminalReplyFn = unsafe { nil }
+	reply_ctx    voidptr         = unsafe { nil }
+	reply_ptr    &u8             = unsafe { nil }
+	reply_len    uint
+	reply_cap    uint
 }
 
 fn (mut self TerminalHandle) copy_owned_cstr(value string, mut ptr &&u8, mut len &uint, mut cap &uint) {
@@ -533,12 +661,20 @@ pub fn terminal_free(mut handle TerminalHandle) {
 	if !isnil(handle.cwd_ptr) && handle.cwd_cap > 0 {
 		allocator.free_bytes(handle.cwd_ptr, handle.cwd_cap, 0, 0)
 	}
+	if !isnil(handle.reply_ptr) && handle.reply_cap > 0 {
+		allocator.free_bytes(handle.reply_ptr, handle.reply_cap, 0, 0)
+	}
 	handle.title_ptr = unsafe { nil }
 	handle.title_len = 0
 	handle.title_cap = 0
 	handle.cwd_ptr = unsafe { nil }
 	handle.cwd_len = 0
 	handle.cwd_cap = 0
+	handle.reply_ptr = unsafe { nil }
+	handle.reply_len = 0
+	handle.reply_cap = 0
+	handle.reply_cb = unsafe { nil }
+	handle.reply_ctx = unsafe { nil }
 	handle.allocated = false
 	if allocated {
 		lib_allocator.unregister_value_storage(ptr, sizeof(TerminalHandle))
@@ -562,8 +698,131 @@ pub fn (mut self TerminalHandle) reset() {
 	self.cwd_ptr = unsafe { nil }
 	self.cwd_len = 0
 	self.cwd_cap = 0
+	self.reply_len = 0
 	self.bell_count = 0
 	self.stream = terminal.Stream.init_alloc[CHandler](voidptr(&self.allocator), CHandler.init(mut self))
+}
+
+pub fn (mut self TerminalHandle) set_reply_callback(cb TerminalReplyFn, ctx voidptr) {
+	self.reply_cb = cb
+	self.reply_ctx = ctx
+}
+
+pub fn (mut self TerminalHandle) emit_reply(data string) {
+	if data.len == 0 {
+		return
+	}
+	if !isnil(voidptr(self.reply_cb)) {
+		self.reply_cb(self.reply_ctx, data.str, uint(data.len))
+		return
+	}
+	if self.reply_len >= max_terminal_reply_bytes || uint(data.len) > max_terminal_reply_bytes - self.reply_len {
+		return
+	}
+	need := self.reply_len + uint(data.len)
+	unsafe {
+		if need > self.reply_cap || isnil(self.reply_ptr) {
+			mut new_cap := if self.reply_cap == 0 { uint(256) } else { self.reply_cap * 2 }
+			for new_cap < need {
+				new_cap *= 2
+			}
+			if new_cap > max_terminal_reply_bytes {
+				new_cap = max_terminal_reply_bytes
+			}
+			next_ptr := self.allocator.alloc_bytes(new_cap, 0, 0)
+			if isnil(next_ptr) {
+				return
+			}
+			if !isnil(self.reply_ptr) && self.reply_len > 0 {
+				vmemcpy(next_ptr, self.reply_ptr, int(self.reply_len))
+			}
+			if !isnil(self.reply_ptr) && self.reply_cap > 0 {
+				self.allocator.free_bytes(self.reply_ptr, self.reply_cap, 0, 0)
+			}
+			self.reply_ptr = &u8(next_ptr)
+			self.reply_cap = new_cap
+		}
+		vmemcpy(&self.reply_ptr[self.reply_len], data.str, data.len)
+		self.reply_len = need
+	}
+}
+
+pub fn (mut self TerminalHandle) drain_replies(out_buf &u8, out_buf_size uint, out_len &uint) Result {
+	pending := self.reply_len
+	if !isnil(out_len) {
+		unsafe {
+			*out_len = pending
+		}
+	}
+	if pending == 0 {
+		return .success
+	}
+	if isnil(out_buf) || out_buf_size < pending {
+		return .out_of_memory
+	}
+	unsafe {
+		vmemcpy(out_buf, self.reply_ptr, int(pending))
+	}
+	self.reply_len = 0
+	return .success
+}
+
+pub fn (self &TerminalHandle) dirty_rows(out_flags &bool, len uint) Result {
+	if isnil(out_flags) {
+		return .invalid_value
+	}
+	rows := uint(self.term.rows)
+	if len < rows {
+		return .out_of_memory
+	}
+	s := self.term.screens.active
+	term_dirty := self.term.flags.dirty()
+	full_dirty := term_dirty.clear() || term_dirty.palette() || term_dirty.reverse_colors()
+		|| s.dirty.selection()
+	mut y := uint(0)
+	mut row_it := s.pages.row_iterator(.right_down, terminal.Point.new(.viewport, terminal.Coordinate{}),
+		none)
+	for y < rows {
+		row_pin := row_it.next() or { break }
+		p := &row_pin.node.data
+		rac := row_pin.row_and_cell()
+		unsafe {
+			out_flags[y] = full_dirty || p.dirty || rac.row.header.dirty
+		}
+		y++
+	}
+	for y < rows {
+		unsafe {
+			out_flags[y] = full_dirty
+		}
+		y++
+	}
+	return .success
+}
+
+pub fn (mut self TerminalHandle) clear_dirty() {
+	mut s := self.term.screens.active
+	mut last_page := &terminal.Page(unsafe { nil })
+	mut row_it := s.pages.row_iterator(.right_down, terminal.Point.new(.viewport, terminal.Coordinate{}),
+		none)
+	for {
+		row_pin := row_it.next() or { break }
+		mut p := &row_pin.node.data
+		if voidptr(p) != voidptr(last_page) {
+			if !isnil(last_page) {
+				last_page.dirty = false
+			}
+			last_page = p
+		}
+		mut rac := row_pin.row_and_cell()
+		mut row := rac.row
+		row.header.dirty = false
+	}
+	if !isnil(last_page) {
+		last_page.dirty = false
+	}
+	self.term.flags.set_dirty(terminal.Dirty{})
+	s.dirty = terminal.ScreenDirty{}
 }
 
 pub fn (mut self TerminalHandle) feed(bytes &u8, len uint) Result {
