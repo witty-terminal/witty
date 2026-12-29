@@ -5,6 +5,7 @@ import configpkg
 import core
 import datastruct
 import gg
+import input
 import os
 import renderer
 import security
@@ -587,8 +588,7 @@ fn test_reload_config_updates_font_size_and_family_live() ! {
 }
 
 fn test_strip_server_cli_flags_and_parse_ipc_open_request() ! {
-	assert strip_server_cli_flags(['witty', '--server', '--title=Main']) == ['witty',
-		'--title=Main']
+	assert strip_server_cli_flags(['witty', '--server', '--title=Main']) == ['witty', '--title=Main']
 
 	base := os.join_path(os.temp_dir(), 'witty-ipc-req-test-${os.getpid()}')
 	work_dir := os.join_path(base, 'work')
@@ -659,4 +659,281 @@ fn test_on_ime_event_routes_preedit_commit_and_clear() ! {
 	})
 	assert !pane.has_preedit
 	assert h.surf.renderer_state.preedit == none
+}
+
+fn test_multi_tab_close_clears_gl_presentation_and_reveals_remaining_tab() ! {
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+
+	// Nil-surface synthetic pane must safely release/destroy presentation without
+	// dereferencing a nil Surface or uninitialized Renderer.draw_mutex on any OS.
+	mut nil_surface_pane := &Pane{
+		id:      99
+		surface: unsafe { nil }
+		host:    &apprt.RuntimeSurface{}
+		frame:   ui.rect(0, 0, 800, 480)
+	}
+	mut nil_tab := Tab{
+		id:     99
+		tree:   datastruct.SplitTree.new[Pane](nil_surface_pane)
+		active: datastruct.handle_root
+	}
+	defer {
+		nil_tab.tree.free()
+	}
+	nil_tab.release_presentation()
+	nil_surface_pane.destroy_presentation()
+
+	mut nil_r := unsafe { &renderer.Renderer(nil) }
+	nil_r.trim_hidden_gpu_resources()
+	mut zero_r := renderer.Renderer{}
+	zero_r.trim_hidden_gpu_resources()
+	$if renderer_metal ? || ((macos || ios) && !renderer_opengl ?) {
+		nil_r.release_ui_metal_targets()
+		zero_r.release_ui_metal_targets()
+		_ = nil_r.ui_metal_target()
+		_ = zero_r.ui_metal_target()
+	}
+
+	mut mailbox2 := renderer.Mailbox.create()!
+	defer {
+		mailbox2.destroy()
+	}
+	mut wakeup2 := xev.Async.init()!
+	defer {
+		wakeup2.deinit()
+	}
+	mut term2 := terminal.Terminal.init(terminal.Options{ cols: 80, rows: 24 })!
+	defer {
+		term2.deinit()
+	}
+	mut surf2 := core.Surface{
+		app:             h.core_app
+		rt_app:          h.rt_app
+		rt_surface:      &apprt.RuntimeSurface{}
+		config:          h.derived
+		size:            h.surf.size
+		renderer_state:  core.RendererState{
+			mutex:     sync.new_mutex()
+			terminal_: &term2
+		}
+		renderer_thread: renderer.RendererThread{
+			mailbox: mailbox2
+			wakeup:  wakeup2
+		}
+	}
+	defer {
+		surf2.renderer_state.mutex.destroy()
+	}
+	mut pane2 := &Pane{
+		id:      2
+		surface: &surf2
+		host:    &apprt.RuntimeSurface{
+			content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+		}
+		frame:   ui.rect(0, 0, 800, 480)
+	}
+
+	mut mailbox3 := renderer.Mailbox.create()!
+	defer {
+		mailbox3.destroy()
+	}
+	mut wakeup3 := xev.Async.init()!
+	defer {
+		wakeup3.deinit()
+	}
+	mut term3 := terminal.Terminal.init(terminal.Options{ cols: 80, rows: 24 })!
+	defer {
+		term3.deinit()
+	}
+	mut surf3 := core.Surface{
+		app:             h.core_app
+		rt_app:          h.rt_app
+		rt_surface:      &apprt.RuntimeSurface{}
+		config:          h.derived
+		size:            h.surf.size
+		renderer_state:  core.RendererState{
+			mutex:     sync.new_mutex()
+			terminal_: &term3
+		}
+		renderer_thread: renderer.RendererThread{
+			mailbox: mailbox3
+			wakeup:  wakeup3
+		}
+	}
+	defer {
+		surf3.renderer_state.mutex.destroy()
+	}
+	mut pane3 := &Pane{
+		id:      3
+		surface: &surf3
+		host:    &apprt.RuntimeSurface{
+			content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+		}
+		frame:   ui.rect(0, 0, 800, 480)
+	}
+
+	h.app.tabs << Tab{
+		id:     2
+		tree:   datastruct.SplitTree.new[Pane](pane2)
+		active: datastruct.handle_root
+	}
+	h.app.tabs << Tab{
+		id:     3
+		tree:   datastruct.SplitTree.new[Pane](pane3)
+		active: datastruct.handle_root
+	}
+
+	// Simulate OpenGL mode (sw_image.id == 0) registering GL surface textures across 3 tabs.
+	ui.set_gl_surface_texture(h.pane.element_id(), 101, 800, 480)
+	h.app.select_pane(1, datastruct.handle_root)
+	ui.set_gl_surface_texture(pane2.element_id(), 102, 800, 480)
+	h.app.select_pane(2, datastruct.handle_root)
+	ui.set_gl_surface_texture(pane3.element_id(), 103, 800, 480)
+	assert h.app.active_tab == 2
+
+	// Drain previous mailbox messages on pane2 so we assert the reveal on close.
+	for _ in 0 .. 16 {
+		_ = mailbox2.pop() or { break }
+	}
+
+	// Close the 3rd (active) tab. destroy_presentation must clear OpenGL surface image state
+	// even when sw_image.id == 0, and tab 2 must receive a reveal VisibleMessage(true).
+	h.app.close_pane(pane3.id)
+	assert h.app.tabs.len == 2
+	assert h.app.active_tab == 1
+	active := h.app.active_pane() or {
+		assert false, 'expected remaining tab 2 active'
+		return
+	}
+	assert active.id == pane2.id
+
+	mut saw_visible_true := false
+	for _ in 0 .. 16 {
+		msg := mailbox2.pop() or { break }
+		if msg is renderer.VisibleMessage && msg.visible {
+			saw_visible_true = true
+		}
+	}
+	assert saw_visible_true
+}
+
+fn test_cursor_shape_boundaries_reset_to_arrow_outside_terminal_panes() ! {
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+	mut pane := h.app.active_pane() or {
+		assert false, 'expected active pane'
+		return
+	}
+	pane.frame = ui.rect(0, bar_height, 800, 600)
+	pane.cursor = PaneCursor{
+		shape: .ibeam
+	}
+
+	// Inside terminal pane -> pane cursor (.ibeam) and pointer tracked in pane.
+	cur_in, pid_in, in_pane := h.app.cursor_for_pointer(120, bar_height + 40)
+	assert in_pane
+	assert pid_in == pane.id
+	assert cur_in.shape == .ibeam
+
+	// Over tab bar / frame header above pane.frame -> default arrow.
+	cur_tab, pid_tab, in_tab := h.app.cursor_for_pointer(120, 8)
+	assert !in_tab
+	assert pid_tab == 0
+	assert cur_tab.shape == .arrow
+
+	// Beyond right/bottom margins -> default arrow.
+	cur_margin, pid_margin, in_margin := h.app.cursor_for_pointer(850, bar_height + 40)
+	assert !in_margin
+	assert pid_margin == 0
+	assert cur_margin.shape == .arrow
+
+	// Over scrollbar track -> default arrow.
+	h.app.runtime.config.scrollbar = .system
+	pane.scrollbar = terminal.Scrollbar{
+		total:  200
+		offset: 0
+		len:    50
+	}
+	track := pane.scrollbar_track() or {
+		assert false, 'expected scrollbar track'
+		return
+	}
+	cur_scroll, pid_scroll, in_scroll := h.app.cursor_for_pointer(track.x + 1, track.y + 10)
+	assert !in_scroll
+	assert pid_scroll == 0
+	assert cur_scroll.shape == .arrow
+	pane.scrollbar = terminal.Scrollbar{}
+
+	// Over find panel overlay -> default arrow.
+	pane.search = true
+	find_r := pane.find_rect()
+	cur_find, pid_find, in_find := h.app.cursor_for_pointer(find_r.x + 10, find_r.y + 10)
+	assert !in_find
+	assert pid_find == 0
+	assert cur_find.shape == .arrow
+	pane.search = false
+
+	// When agent command-block overlay is open -> default arrow.
+	mut agent_st := agent_state_for_pane(pane.id)
+	agent_st.open = true
+	cur_agent, pid_agent, in_agent := h.app.cursor_for_pointer(120, bar_height + 40)
+	assert !in_agent
+	assert pid_agent == 0
+	assert cur_agent.shape == .arrow
+	agent_st.open = false
+	remove_agent_state(pane.id)
+
+	// When dialog, palette, or context menu is open -> default arrow.
+	h.app.palette = true
+	cur_pal, _, in_pal := h.app.cursor_for_pointer(120, bar_height + 40)
+	assert !in_pal
+	assert cur_pal.shape == .arrow
+	h.app.palette = false
+
+	h.app.context_menu = ui.rect(50, 50, 120, 120)
+	cur_ctx, _, in_ctx := h.app.cursor_for_pointer(120, bar_height + 40)
+	assert !in_ctx
+	assert cur_ctx.shape == .arrow
+	h.app.context_menu = none
+
+	h.app.dialog = Dialog{
+		title:   'Confirm'
+		message: 'Test'
+		button:  'OK'
+	}
+	cur_dlg, _, in_dlg := h.app.cursor_for_pointer(120, bar_height + 40)
+	assert !in_dlg
+	assert cur_dlg.shape == .arrow
+	h.app.dialog = none
+
+	// pointer_event sets pointer_in_pane on pane move, resets on tab-bar move and mouse_leave.
+	assert h.app.pointer_event(.move, .unknown, 120, bar_height + 40, 0, 0, input.Mods{})
+	assert h.app.pointer_in_pane
+	assert h.app.pointer_pane_id == pane.id
+
+	assert !h.app.pointer_event(.move, .unknown, 120, 8, 0, 0, input.Mods{})
+	assert !h.app.pointer_in_pane
+	assert h.app.pointer_pane_id == 0
+
+	// .mouse_shape updates pane.cursor without marking pointer inside pane when outside.
+	h.app.pane_action(mut pane, apprt.RuntimeAction{
+		action: .mouse_shape
+		data:   terminal.MouseShape.text
+	})!
+	assert pane.cursor.shape == .ibeam
+	assert !h.app.pointer_in_pane
+
+	assert h.app.pointer_event(.move, .unknown, 120, bar_height + 40, 0, 0, input.Mods{})
+	assert h.app.pointer_in_pane
+	h.app.ready = true
+	assert !dispatch_window_event(&gg.Event{
+		typ: .mouse_leave
+	})
+	assert !h.app.pointer_in_pane
+	assert h.app.pointer_pane_id == 0
 }

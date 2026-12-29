@@ -20,9 +20,27 @@ $if (linux || windows) && !vinix ? {
 		sw_frame_gen u64
 	}
 
-	fn (mut pane Pane) destroy_presentation() {
+	fn (mut tab Tab) release_presentation() {
+		mut iterator := tab.tree.iterator()
+		for {
+			entry := iterator.next() or { break }
+			if isnil(entry.view) {
+				continue
+			}
+			mut pane := unsafe { entry.view }
+			pane.clear_presentation()
+			if !isnil(pane.surface) {
+				pane.surface.renderer.trim_hidden_gpu_resources()
+			}
+		}
+	}
+
+	fn (mut pane Pane) clear_presentation() {
+		if isnil(pane) {
+			return
+		}
+		ui.clear_surface_image(pane.element_id())
 		if pane.presentation.sw_image.id != 0 {
-			ui.clear_surface_image(pane.element_id())
 			if gfx.is_valid() {
 				gfx.destroy_image(pane.presentation.sw_image)
 			}
@@ -32,6 +50,10 @@ $if (linux || windows) && !vinix ? {
 		pane.presentation.sw_height = 0
 		pane.presentation.sw_uploaded = false
 		pane.presentation.sw_frame_gen = 0
+	}
+
+	fn (mut pane Pane) destroy_presentation() {
+		pane.clear_presentation()
 	}
 
 	fn initial_window_scale() f64 {

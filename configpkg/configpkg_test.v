@@ -4180,3 +4180,44 @@ fn test_default_aesthetic_preserves_user_and_theme_overrides() ! {
 	assert cfg.window_padding_x == WindowPadding{6, 6}
 	assert cfg.window_padding_y == WindowPadding{14, 14}
 }
+
+fn test_default_copy_paste_keybinds_match_platform() {
+	cfg := Config.default_config()
+	expected_mods := $if macos {
+		input.Mods.init(false, false, false, true, false, false, input.SideInfo{})
+	} $else {
+		input.Mods.init(true, true, false, false, false, false, input.SideInfo{})
+	}
+	copy_event := input.KeyEvent{
+		key:                 .key_c
+		mods:                expected_mods
+		unshifted_codepoint: u32(`c`)
+	}
+	paste_event := input.KeyEvent{
+		key:                 .key_v
+		mods:                expected_mods
+		unshifted_codepoint: u32(`v`)
+	}
+	copy_entry := cfg.keybind.set.get_event(copy_event) or {
+		panic('missing default copy binding')
+	}
+	assert (copy_entry.value as input.Leaf).action == input.Action(input.ActionCopyToClipboard{
+		value: .mixed
+	})
+	paste_entry := cfg.keybind.set.get_event(paste_event) or {
+		panic('missing default paste binding')
+	}
+	assert (paste_entry.value as input.Leaf).action == input.Action(input.ActionPasteFromClipboard{})
+	$if !macos {
+		ctrl_insert := input.KeyEvent{
+			key:  .insert
+			mods: input.Mods.init(false, true, false, false, false, false, input.SideInfo{})
+		}
+		ins_entry := cfg.keybind.set.get_event(ctrl_insert) or {
+			panic('missing ctrl+insert copy binding')
+		}
+		assert (ins_entry.value as input.Leaf).action == input.Action(input.ActionCopyToClipboard{
+			value: .mixed
+		})
+	}
+}
