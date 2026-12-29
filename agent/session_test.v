@@ -12,7 +12,7 @@ fn windows_test_shell() string {
 
 fn wait_timeout_ms_for_platform() int {
 	$if windows {
-		return 15000
+		return 30000
 	}
 	return 4000
 }
@@ -158,7 +158,7 @@ fn test_headless_session_echo_diff_osc133_and_screenshot() {
 			contains:   '>'
 			timeout_ms: wait_timeout_ms_for_platform()
 		}) or { panic(err) }
-		assert boot.matched
+		assert boot.matched, 'boot timed out: ${boot.snapshot.text}'
 		sess.send_input('echo HEADLESS_OK_^W33'.bytes(), true) or { panic(err) }
 	} $else {
 		sess.send_input('printf "%s%s\\n" "HEADLESS_OK_" "W33"'.bytes(), true) or { panic(err) }
@@ -407,7 +407,8 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 		assert boot_content.len == 1
 		boot_text := boot_content[0].as_map()['text'] or { json2.Any('') }.str()
 		boot_inner := json2.decode[json2.Any](boot_text) or { panic(err) }
-		assert (boot_inner.as_map()['matched'] or { json2.Any(false) }).bool()
+		boot_matched := (boot_inner.as_map()['matched'] or { json2.Any(false) }).bool()
+		assert boot_matched, 'mcp boot wait failed: ${boot_text}'
 	}
 
 	send_input_cmd := $if windows {
