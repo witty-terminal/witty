@@ -117,6 +117,11 @@ fn test_cli_session_ipc_roundtrip_and_screenshot() {
 		}
 		assert got_unsupported
 
+		boot := sess.wait(agent.WaitOptions{
+			contains:   '>'
+			timeout_ms: 15000
+		}) or { panic(err) }
+		assert boot.matched
 		sess.send_input('echo CLI_W33_^OK'.bytes(), true) or { panic(err) }
 		w := sess.wait(agent.WaitOptions{
 			contains:   'CLI_W33_OK'

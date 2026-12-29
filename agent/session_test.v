@@ -154,6 +154,11 @@ fn test_headless_session_echo_diff_osc133_and_screenshot() {
 	assert s0.command.status == 'unknown'
 
 	$if windows {
+		boot := sess.wait(WaitOptions{
+			contains:   '>'
+			timeout_ms: wait_timeout_ms_for_platform()
+		}) or { panic(err) }
+		assert boot.matched
 		sess.send_input('echo HEADLESS_OK_^W33'.bytes(), true) or { panic(err) }
 	} $else {
 		sess.send_input('printf "%s%s\\n" "HEADLESS_OK_" "W33"'.bytes(), true) or { panic(err) }
@@ -390,6 +395,14 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	}
 	assert !inspect_raw.contains('"isError":true')
 	assert inspect_raw.contains(sid)
+
+	$if windows {
+		boot_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"session_wait","arguments":{"session_id":"${sid}","contains":">","timeout_ms":${wait_timeout_ms_for_platform()}}}') or {
+			panic('missing session_wait boot response')
+		}
+		assert !boot_raw.contains('"isError":true')
+		assert boot_raw.contains('"matched":true')
+	}
 
 	send_input_cmd := $if windows {
 		'echo MCP_OK_^W33'
