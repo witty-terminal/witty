@@ -2040,7 +2040,7 @@ pub mut:
 
 	command_timer      ?u64
 	queue_render_count u64
-	last_bell_time ?u64
+	last_bell_time     ?u64
 
 	pressed_key          ?KeyEvent
 	last_binding_trigger u64
@@ -2363,7 +2363,11 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 			renderer_config.deinit()
 		}
 	}
-	initial_title := if title := options.title { ?string(title) } else { surface_initial_title(config, command) }
+	initial_title := if title := options.title {
+		?string(title)
+	} else {
+		surface_initial_title(config, command)
+	}
 
 	self.preinit = SurfacePreinit{
 		title:            initial_title
@@ -3954,7 +3958,7 @@ pub fn (mut self Surface) mouse_button_callback(button_action input.MouseButtonS
 				self.renderer_state.mutex.lock()
 				if sel := self.renderer_state.terminal_.screens.active.selection {
 					selection := terminal.Selection.init(sel.start(), sel.end(), sel.rectangle)
-					self.set_selection(selection) or {
+					self.copy_on_select_clipboards(selection) or {
 						self.renderer_state.mutex.unlock()
 						return err
 					}
@@ -5599,6 +5603,23 @@ fn (self &Surface) mouse_mods_with_capture(mods input.Mods) input.Mods {
 	return mods
 }
 
+fn (mut self Surface) copy_on_select_clipboards(sel terminal.Selection) ! {
+	match self.config.copy_on_select {
+		.clipboard {
+			self.copy_selection_to_clipboards(sel, [.standard, .selection], .mixed)!
+		}
+		.true_ {
+			loc := if self.rt_surface.supports_clipboard(.selection) {
+				apprt.Clipboard.selection
+			} else {
+				apprt.Clipboard.standard
+			}
+			self.copy_selection_to_clipboards(sel, [loc], .mixed)!
+		}
+		.false_ {}
+	}
+}
+
 fn (mut self Surface) set_selection(sel ?terminal.Selection) ! {
 	prev := self.renderer_state.terminal_.screens.active.selection
 	self.renderer_state.terminal_.screens.active.select(sel)!
@@ -5613,20 +5634,7 @@ fn (mut self Surface) set_selection(sel ?terminal.Selection) ! {
 			return
 		}
 	}
-	match self.config.copy_on_select {
-		.clipboard {
-			self.copy_selection_to_clipboards(new_sel, [.standard, .selection], .mixed)!
-		}
-		.true_ {
-			loc := if self.rt_surface.supports_clipboard(.selection) {
-				apprt.Clipboard.selection
-			} else {
-				apprt.Clipboard.standard
-			}
-			self.copy_selection_to_clipboards(new_sel, [loc], .mixed)!
-		}
-		.false_ {}
-	}
+	self.copy_on_select_clipboards(new_sel)!
 }
 
 fn (mut self Surface) set_cell_size(size rendererpkg.CellSize) ! {
@@ -5692,10 +5700,10 @@ pub fn (mut app App) initial_window_size(config &configpkg.Config) !apprt.Initia
 	defer { app.font_grid_set.deref(key) }
 	cell := grid.cell_size()
 	size := rendererpkg.Size{
-		cell:    rendererpkg.CellSize{width: cell.width, height: cell.height}
+		cell:    rendererpkg.CellSize{ width: cell.width, height: cell.height }
 		padding: derived.scaled_padding(default_dpi, default_dpi)
 	}
-	return derived.initial_window_size(size, apprt.ContentScale{x: 1, y: 1})
+	return derived.initial_window_size(size, apprt.ContentScale{ x: 1, y: 1 })
 }
 
 fn (mut self Surface) report_initial_window_size(size apprt.InitialSize) ! {
@@ -7166,11 +7174,11 @@ fn crash_surface_dimensions(surface_ptr voidptr) crash.Dimensions {
 	surface := unsafe { &Surface(surface_ptr) }
 	grid := surface.size.grid()
 	return crash.Dimensions{
-		screen_width: surface.size.screen.width
+		screen_width:  surface.size.screen.width
 		screen_height: surface.size.screen.height
-		grid_columns: u32(grid.columns)
-		grid_rows: u32(grid.rows)
-		cell_width: surface.size.cell.width
-		cell_height: surface.size.cell.height
+		grid_columns:  u32(grid.columns)
+		grid_rows:     u32(grid.rows)
+		cell_width:    surface.size.cell.width
+		cell_height:   surface.size.cell.height
 	}
 }

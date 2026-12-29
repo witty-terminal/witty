@@ -1,5 +1,6 @@
 module ui_runtime
 
+import apprt
 import os
 import security
 
@@ -93,4 +94,67 @@ fn test_clipboard_rate_limiter_throttles_burst() {
 	assert allow_osc52_read()
 	assert allow_osc52_read()
 	assert !allow_osc52_read()
+}
+
+fn test_set_clipboard_falls_back_from_failed_wayland_to_x11() ! {
+	$if linux {
+		base := os.join_path(os.temp_dir(), 'witty-clip-fallback-${os.getpid()}')
+		bin_dir := os.join_path(base, 'bin')
+		std_out := os.join_path(base, 'x11_standard.txt')
+		sel_out := os.join_path(base, 'x11_primary.txt')
+		os.rmdir_all(base) or {}
+		os.mkdir_all(bin_dir)!
+		defer {
+			os.rmdir_all(base) or {}
+		}
+
+		// Simulate wl-copy / wl-paste failing inside a dual Wayland + XWayland session.
+		wl_copy := os.join_path(bin_dir, 'wl-copy')
+		wl_paste := os.join_path(bin_dir, 'wl-paste')
+		xclip := os.join_path(bin_dir, 'xclip')
+		os.write_file(wl_copy, '#!/bin/sh\nexit 1\n')!
+		os.write_file(wl_paste, '#!/bin/sh\nexit 1\n')!
+		os.write_file(xclip, '#!/bin/sh\nsel=""\nwhile [ $# -gt 0 ]; do\n  case "$1" in\n    -selection) sel="$2"; shift 2 ;;\n    *) shift ;;\n  esac\ndone\nif [ "$sel" = "primary" ]; then\n  cat > "${sel_out}"\nelse\n  cat > "${std_out}"\nfi\n')!
+		os.chmod(wl_copy, 0o755)!
+		os.chmod(wl_paste, 0o755)!
+		os.chmod(xclip, 0o755)!
+
+		old_path := os.getenv_opt('PATH')
+		old_wl := os.getenv_opt('WAYLAND_DISPLAY')
+		old_disp := os.getenv_opt('DISPLAY')
+		os.setenv('PATH', '${bin_dir}:${old_path or { '/usr/bin:/bin' }}', true)
+		os.setenv('WAYLAND_DISPLAY', 'wayland-0', true)
+		os.setenv('DISPLAY', ':0', true)
+		defer {
+			if v := old_path { os.setenv('PATH', v, true) } else { os.unsetenv('PATH') }
+			if v := old_wl {
+				os.setenv('WAYLAND_DISPLAY', v, true)
+			} else {
+				os.unsetenv('WAYLAND_DISPLAY')
+			}
+			if v := old_disp { os.setenv('DISPLAY', v, true) } else { os.unsetenv('DISPLAY') }
+		}
+
+		mut state := clipboard_limiter_mut()
+		state.mu.lock()
+		state.osc52_write = security.RateLimiter.new(security.clipboard_default_rate_limit_events,
+			security.clipboard_default_rate_limit_window_ms)
+		state.mu.unlock()
+
+		set_clipboard(unsafe { nil }, .standard, [
+			apprt.ClipboardContent{
+				mime: 'text/plain'
+				data: 'witty-std-copy'
+			},
+		], false)!
+		assert os.read_file(std_out)! == 'witty-std-copy'
+
+		set_clipboard(unsafe { nil }, .selection, [
+			apprt.ClipboardContent{
+				mime: 'text/plain'
+				data: 'witty-sel-copy'
+			},
+		], false)!
+		assert os.read_file(sel_out)! == 'witty-sel-copy'
+	}
 }

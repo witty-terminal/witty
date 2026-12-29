@@ -89,9 +89,22 @@ fn window_event(event &gg.Event) bool {
 				app.update_preedit(none)
 				app.mouse_buttons = 0
 				app.mouse_pane = 0
+				app.pointer_in_pane = false
+				app.pointer_pane_id = 0
 				app.scrollbar_dragging = false
 				app.scrollbar_drag_pane = 0
+				update_mouse_cursor(default_arrow_cursor())
 			}
+			return false
+		}
+		.mouse_leave {
+			app.pointer_in_pane = false
+			app.pointer_pane_id = 0
+			update_mouse_cursor(default_arrow_cursor())
+			return false
+		}
+		.mouse_enter {
+			app.sync_pointer_cursor(f64(event.mouse_x), f64(event.mouse_y))
 			return false
 		}
 		.iconified, .suspended {
@@ -144,7 +157,12 @@ fn window_event(event &gg.Event) bool {
 			else {}
 		}
 	}
-	if app.dialog != none || app.palette || app.context_menu != none { return false }
+	if app.dialog != none || app.palette || app.context_menu != none {
+		if event.typ == .mouse_move {
+			app.sync_pointer_cursor(f64(event.mouse_x), f64(event.mouse_y))
+		}
+		return false
+	}
 	if event.typ == .mouse_down {
 		if mut pane := app.active_pane() {
 			pane.find_pending = false
