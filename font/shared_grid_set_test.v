@@ -390,6 +390,13 @@ fn test_shared_grid_set_default_config_skips_discover_until_fallback() ! {
 	assert grid.resolver.discover != unsafe { nil }
 }
 
+fn platform_monospace_family() string {
+	$if macos {
+		return 'Menlo'
+	}
+	return 'monospace'
+}
+
 fn test_shared_grid_set_defers_bold_italic_discovery_until_requested() ! {
 	if !Backend.selected_().has_fontconfig() && !Backend.selected_().has_coretext() {
 		return
@@ -397,11 +404,12 @@ fn test_shared_grid_set_defers_bold_italic_discovery_until_requested() ! {
 	mut set := SharedGridSet.init()!
 	defer { set.deinit() }
 
+	family := platform_monospace_family()
 	cfg := DerivedConfig{
-		font_family:             ['monospace']
-		font_family_bold:        ['monospace']
-		font_family_italic:      ['monospace']
-		font_family_bold_italic: ['monospace']
+		font_family:             [family]
+		font_family_bold:        [family]
+		font_family_italic:      [family]
+		font_family_bold_italic: [family]
 	}
 	key, mut grid := set.ref(&cfg, DesiredSize{ points: 12 })!
 	defer { set.deref(key) }
@@ -446,8 +454,9 @@ fn test_shared_grid_set_lazy_synthetic_completion_and_reload() ! {
 	mut set := SharedGridSet.init()!
 	defer { set.deinit() }
 
+	family := platform_monospace_family()
 	cfg1 := DerivedConfig{
-		font_family: ['monospace']
+		font_family: [family]
 	}
 	key1, mut grid1 := set.ref(&cfg1, DesiredSize{ points: 12 })!
 	assert grid1.resolver.collection.bold_faces.len == 0
@@ -463,10 +472,10 @@ fn test_shared_grid_set_lazy_synthetic_completion_and_reload() ! {
 
 	// Reloading with a new config (SIGUSR2 pattern) creates a clean new grid while preserving styles.
 	cfg2 := DerivedConfig{
-		font_family:             ['monospace']
-		font_family_bold:        ['monospace']
-		font_family_italic:      ['monospace']
-		font_family_bold_italic: ['monospace']
+		font_family:             [family]
+		font_family_bold:        [family]
+		font_family_italic:      [family]
+		font_family_bold_italic: [family]
 	}
 	key2, mut grid2 := set.ref(&cfg2, DesiredSize{ points: 13 })!
 	set.deref(key1)
