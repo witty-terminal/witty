@@ -9,19 +9,42 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <witty/vt.h>
+#include <witty/witty.h>
 
 _Static_assert(WITTY_VT_ABI_VERSION == 0x00010000u, "ABI version mismatch");
 _Static_assert(sizeof(GhosttyResult) == 4, "GhosttyResult size");
 _Static_assert(GHOSTTY_SGR_ATTR_UNSET == 0, "SGR UNSET");
+_Static_assert(GHOSTTY_SGR_ATTR_UNKNOWN == 1, "SGR UNKNOWN");
+_Static_assert(GHOSTTY_SGR_ATTR_BOLD == 2, "SGR BOLD");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_BOLD == 3, "SGR RESET_BOLD");
+_Static_assert(GHOSTTY_SGR_ATTR_ITALIC == 4, "SGR ITALIC");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_ITALIC == 5, "SGR RESET_ITALIC");
+_Static_assert(GHOSTTY_SGR_ATTR_FAINT == 6, "SGR FAINT");
 _Static_assert(GHOSTTY_SGR_ATTR_UNDERLINE == 7, "SGR UNDERLINE");
 _Static_assert(GHOSTTY_SGR_ATTR_RESET_UNDERLINE == 8, "SGR RESET_UNDERLINE");
 _Static_assert(GHOSTTY_SGR_ATTR_UNDERLINE_COLOR == 9, "SGR UNDERLINE_COLOR");
+_Static_assert(GHOSTTY_SGR_ATTR_UNDERLINE_COLOR_256 == 10, "SGR UNDERLINE_COLOR_256");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_UNDERLINE_COLOR == 11, "SGR RESET_UNDERLINE_COLOR");
+_Static_assert(GHOSTTY_SGR_ATTR_OVERLINE == 12, "SGR OVERLINE");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_OVERLINE == 13, "SGR RESET_OVERLINE");
+_Static_assert(GHOSTTY_SGR_ATTR_BLINK == 14, "SGR BLINK");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_BLINK == 15, "SGR RESET_BLINK");
+_Static_assert(GHOSTTY_SGR_ATTR_INVERSE == 16, "SGR INVERSE");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_INVERSE == 17, "SGR RESET_INVERSE");
+_Static_assert(GHOSTTY_SGR_ATTR_INVISIBLE == 18, "SGR INVISIBLE");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_INVISIBLE == 19, "SGR RESET_INVISIBLE");
+_Static_assert(GHOSTTY_SGR_ATTR_STRIKETHROUGH == 20, "SGR STRIKETHROUGH");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_STRIKETHROUGH == 21, "SGR RESET_STRIKETHROUGH");
 _Static_assert(GHOSTTY_SGR_ATTR_DIRECT_COLOR_FG == 22, "SGR DIRECT_COLOR_FG");
 _Static_assert(GHOSTTY_SGR_ATTR_DIRECT_COLOR_BG == 23, "SGR DIRECT_COLOR_BG");
 _Static_assert(GHOSTTY_SGR_ATTR_BG_8 == 24, "SGR BG_8");
 _Static_assert(GHOSTTY_SGR_ATTR_FG_8 == 25, "SGR FG_8 must be 25");
 _Static_assert(WITTY_SGR_ATTR_FG_8 == 25, "WITTY SGR FG_8 must be 25");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_FG == 26, "SGR RESET_FG");
+_Static_assert(GHOSTTY_SGR_ATTR_RESET_BG == 27, "SGR RESET_BG");
+_Static_assert(GHOSTTY_SGR_ATTR_BRIGHT_BG_8 == 28, "SGR BRIGHT_BG_8");
+_Static_assert(GHOSTTY_SGR_ATTR_BRIGHT_FG_8 == 29, "SGR BRIGHT_FG_8");
+_Static_assert(GHOSTTY_SGR_ATTR_BG_256 == 30, "SGR BG_256");
 _Static_assert(GHOSTTY_SGR_ATTR_FG_256 == 31, "SGR FG_256");
 _Static_assert(sizeof(GhosttySgrUnknown) == 4 * sizeof(void *), "SgrUnknown layout");
 _Static_assert(sizeof(GhosttySgrAttributeValue) == 64, "SgrAttributeValue layout");
@@ -117,15 +140,24 @@ typedef struct {
   WittyResult (*terminal_feed)(WittyTerminal, const uint8_t *, size_t);
   WittyResult (*terminal_write_until)(WittyTerminal, const uint8_t *, size_t, uint32_t, WittyWriteResult *);
   WittyResult (*memory_usage)(WittyTerminal, WittyMemoryUsage *);
+  void (*terminal_set_reply_callback)(WittyTerminal, WittyTerminalReplyFn, void *);
+  size_t (*terminal_reply_pending)(WittyTerminal);
+  WittyResult (*terminal_drain_replies)(WittyTerminal, uint8_t *, size_t, size_t *);
+  WittyResult (*terminal_dirty_rows)(WittyTerminal, bool *, size_t);
+  void (*terminal_clear_dirty)(WittyTerminal);
   WittyResult (*terminal_resize)(WittyTerminal, uint16_t, uint16_t);
   void (*terminal_get_size)(WittyTerminal, uint16_t *, uint16_t *);
   WittyScreen (*terminal_active_screen)(WittyTerminal);
   WittyResult (*terminal_get_cursor)(WittyTerminal, WittyTerminalCursor *);
   const char *(*terminal_get_title)(WittyTerminal, size_t *);
+  const char *(*terminal_title)(WittyTerminal, size_t *);
   const char *(*terminal_get_cwd)(WittyTerminal, size_t *);
+  const char *(*terminal_cwd)(WittyTerminal, size_t *);
   bool (*terminal_get_mode)(WittyTerminal, uint16_t, bool, bool *);
   WittyResult (*terminal_get_modes)(WittyTerminal, WittyTerminalModes *);
+  WittyResult (*terminal_modes)(WittyTerminal, WittyTerminalModes *);
   size_t (*terminal_scrollback_rows)(WittyTerminal);
+  size_t (*terminal_scrollback)(WittyTerminal);
   size_t (*terminal_total_rows)(WittyTerminal);
   WittyResult (*terminal_scroll_viewport)(WittyTerminal, int32_t);
   WittyResult (*terminal_scroll_to_top)(WittyTerminal);
@@ -194,15 +226,24 @@ static void load_api(void *lib, VtApi *api) {
   LOAD_SYM(api, lib, terminal_feed, "witty_vt_terminal_feed");
   LOAD_SYM(api, lib, terminal_write_until, "witty_vt_terminal_write_until");
   LOAD_SYM(api, lib, memory_usage, "witty_vt_memory_usage");
+  LOAD_SYM(api, lib, terminal_set_reply_callback, "witty_vt_terminal_set_reply_callback");
+  LOAD_SYM(api, lib, terminal_reply_pending, "witty_vt_terminal_reply_pending");
+  LOAD_SYM(api, lib, terminal_drain_replies, "witty_vt_terminal_drain_replies");
+  LOAD_SYM(api, lib, terminal_dirty_rows, "witty_vt_terminal_dirty_rows");
+  LOAD_SYM(api, lib, terminal_clear_dirty, "witty_vt_terminal_clear_dirty");
   LOAD_SYM(api, lib, terminal_resize, "witty_vt_terminal_resize");
   LOAD_SYM(api, lib, terminal_get_size, "witty_vt_terminal_get_size");
   LOAD_SYM(api, lib, terminal_active_screen, "witty_vt_terminal_active_screen");
   LOAD_SYM(api, lib, terminal_get_cursor, "witty_vt_terminal_get_cursor");
   LOAD_SYM(api, lib, terminal_get_title, "witty_vt_terminal_get_title");
+  LOAD_SYM(api, lib, terminal_title, "witty_vt_terminal_title");
   LOAD_SYM(api, lib, terminal_get_cwd, "witty_vt_terminal_get_cwd");
+  LOAD_SYM(api, lib, terminal_cwd, "witty_vt_terminal_cwd");
   LOAD_SYM(api, lib, terminal_get_mode, "witty_vt_terminal_get_mode");
   LOAD_SYM(api, lib, terminal_get_modes, "witty_vt_terminal_get_modes");
+  LOAD_SYM(api, lib, terminal_modes, "witty_vt_terminal_modes");
   LOAD_SYM(api, lib, terminal_scrollback_rows, "witty_vt_terminal_scrollback_rows");
+  LOAD_SYM(api, lib, terminal_scrollback, "witty_vt_terminal_scrollback");
   LOAD_SYM(api, lib, terminal_total_rows, "witty_vt_terminal_total_rows");
   LOAD_SYM(api, lib, terminal_scroll_viewport, "witty_vt_terminal_scroll_viewport");
   LOAD_SYM(api, lib, terminal_scroll_to_top, "witty_vt_terminal_scroll_to_top");
@@ -790,6 +831,87 @@ static void test_write_until_memory_and_snapshot(const VtApi *api, const WittyAl
 }
 
 typedef struct {
+  char buf[256];
+  size_t len;
+} ReplyCapture;
+
+static void capture_reply_cb(void *ctx, const uint8_t *data, size_t len) {
+  ReplyCapture *cap = (ReplyCapture *)ctx;
+  size_t copy = len;
+  if (cap->len + copy >= sizeof(cap->buf)) {
+    copy = sizeof(cap->buf) - 1 - cap->len;
+  }
+  if (copy > 0) {
+    memcpy(cap->buf + cap->len, data, copy);
+    cap->len += copy;
+    cap->buf[cap->len] = '\0';
+  }
+}
+
+static void test_replies_dirty_rows_and_aliases(const VtApi *api, const WittyAllocator *alloc) {
+  WittyTerminalOptions opts = {
+    .cols = 20,
+    .rows = 4,
+    .max_scrollback_bytes = 256 * 1024,
+  };
+  WittyTerminal term = NULL;
+  assert(api->terminal_new(alloc, &opts, &term) == WITTY_SUCCESS);
+
+  // Aliases title / cwd / modes / scrollback
+  const char *meta = "\x1b]0;AliasTitle\x07\x1b]7;file://h/p\x07\x1b[?2004hL0\r\nL1\r\nL2\r\nL3\r\nL4";
+  assert(api->terminal_feed(term, (const uint8_t *)meta, strlen(meta)) == WITTY_SUCCESS);
+
+  size_t tlen = 0, clen = 0;
+  assert(strcmp(api->terminal_title(term, &tlen), "AliasTitle") == 0 && tlen == 10);
+  assert(strcmp(api->terminal_cwd(term, &clen), "file://h/p") == 0 && clen == 10);
+  WittyTerminalModes m = {0};
+  assert(api->terminal_modes(term, &m) == WITTY_SUCCESS && m.bracketed_paste);
+  assert(api->terminal_scrollback(term) == api->terminal_scrollback_rows(term));
+  assert(api->terminal_scrollback(term) >= 1);
+
+  // Direct terminal dirty_rows + clear_dirty
+  bool dflags[4] = {false};
+  assert(api->terminal_dirty_rows(term, dflags, 4) == WITTY_SUCCESS);
+  assert(dflags[0] && dflags[3]);
+  api->terminal_clear_dirty(term);
+  assert(api->terminal_dirty_rows(term, dflags, 4) == WITTY_SUCCESS);
+  for (int i = 0; i < 4; i++) assert(!dflags[i]);
+
+  assert(api->terminal_feed(term, (const uint8_t *)"\x1b[2;1HX", 7) == WITTY_SUCCESS);
+  assert(api->terminal_dirty_rows(term, dflags, 4) == WITTY_SUCCESS);
+  assert(!dflags[0] && dflags[1] && !dflags[2] && dflags[3]);
+
+  // Buffered reply drain: DA1, DSR CPR, DECRPM, XTVERSION, Kitty query
+  const char *queries = "\x1b[c\x1b[6n\x1b[?2004$p\x1b[>0q\x1b[?u";
+  assert(api->terminal_feed(term, (const uint8_t *)queries, strlen(queries)) == WITTY_SUCCESS);
+  size_t pending = api->terminal_reply_pending(term);
+  assert(pending > 0);
+  size_t probe_len = 0;
+  assert(api->terminal_drain_replies(term, NULL, 0, &probe_len) == WITTY_OUT_OF_MEMORY);
+  assert(probe_len == pending);
+  char rbuf[256];
+  size_t drained = 0;
+  assert(api->terminal_drain_replies(term, (uint8_t *)rbuf, sizeof(rbuf) - 1, &drained) == WITTY_SUCCESS);
+  assert(drained == pending);
+  rbuf[drained] = '\0';
+  assert(strstr(rbuf, "\x1b[?62;22c") != NULL);
+  assert(strstr(rbuf, "\x1b[2;2R") != NULL);
+  assert(strstr(rbuf, "\x1b[?2004;1$y") != NULL);
+  assert(strstr(rbuf, "\x1bP>|witty 0.1.0\x1b\\") != NULL);
+  assert(strstr(rbuf, "\x1b[?0u") != NULL);
+  assert(api->terminal_reply_pending(term) == 0);
+
+  // Callback reply delivery
+  ReplyCapture cap = {0};
+  api->terminal_set_reply_callback(term, capture_reply_cb, &cap);
+  assert(api->terminal_feed(term, (const uint8_t *)"\x1b[5n", 4) == WITTY_SUCCESS);
+  assert(cap.len == 4 && strcmp(cap.buf, "\x1b[0n") == 0);
+  assert(api->terminal_reply_pending(term) == 0);
+
+  api->terminal_free(term);
+}
+
+typedef struct {
   const VtApi *api;
   const WittyAllocator *alloc;
   int thread_id;
@@ -831,6 +953,7 @@ int main(int argc, char **argv) {
   test_sgr_tags(&api, &alloc);
   test_terminal_size_limits(&api, &alloc);
   test_write_until_memory_and_snapshot(&api, &alloc);
+  test_replies_dirty_rows_and_aliases(&api, &alloc);
   run_terminal_exercise(&api, &alloc, 0);
 
   pthread_t threads[4];

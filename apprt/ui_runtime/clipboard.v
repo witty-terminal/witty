@@ -467,7 +467,8 @@ fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.Clip
 	$if linux {
 		if text == '' && os.getenv('WAYLAND_DISPLAY').len > 0 {
 			text = wayland_clipboard_read(clipboard) or { '' }
-		} else if text == '' && os.getenv('DISPLAY').len > 0 {
+		}
+		if text == '' && os.getenv('DISPLAY').len > 0 {
 			text = x11_clipboard_read(clipboard) or { '' }
 		}
 	}
@@ -526,7 +527,8 @@ fn set_clipboard(data voidptr, clipboard apprt.Clipboard, contents []apprt.Clipb
 			$if linux {
 				if !ok && os.getenv('WAYLAND_DISPLAY').len > 0 {
 					ok = wayland_clipboard_write(clipboard, validated)
-				} else if !ok && os.getenv('DISPLAY').len > 0 {
+				}
+				if !ok && os.getenv('DISPLAY').len > 0 {
 					ok = x11_clipboard_write(clipboard, validated)
 				}
 			}

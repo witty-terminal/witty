@@ -46,7 +46,7 @@ fn create_hb_shaper_with_font(font_req HbTestFont) !HbTestShaper {
 		size:    font.DesiredSize{ points: 12, xdpi: 72, ydpi: 72 }
 	}
 	load_options := collection.load_options or { return error('missing load options') }
-	for face_data in [data, font.embedded_emoji, font.embedded_emoji_text] {
+	for face_data in [data, font.embedded_emoji_bytes(), font.embedded_emoji_text_bytes()] {
 		collection.add(font.Face.init_mem(lib, face_data, load_options.face_options())!, font.AddOptions{
 			style:           .regular
 			fallback:        false
@@ -921,8 +921,8 @@ fn test_hb_programming_ligatures_jetbrains_mono() {
 fn test_hb_zwj_vs16_and_vs15_emoji_presentation() {
 	mut td := create_hb_shaper_with_embedded_list([
 		font.embedded_regular,
-		font.embedded_emoji,
-		font.embedded_emoji_text,
+		font.embedded_emoji_bytes(),
+		font.embedded_emoji_text_bytes(),
 	], []) or { return }
 	defer { td.deinit() }
 
