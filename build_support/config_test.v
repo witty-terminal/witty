@@ -14,7 +14,8 @@ fn test_config_source_defaults_and_cross_target_decisions() ! {
 	assert linux.i18n && linux.simd && !linux.sentry
 	assert linux.emit_exe && linux.emit_themes && linux.emit_terminfo && linux.emit_termcap
 	assert !linux.strip && !linux.pie && !linux.emit_xcframework
-	mac := init_config(root, ['-Dtarget=aarch64-macos', '-Dversion-string=${base_version}', '-Doptimize=ReleaseSafe'])!
+	mac := init_config(root, ['-Dtarget=aarch64-macos', '-Dversion-string=${base_version}',
+		'-Doptimize=ReleaseSafe'])!
 	assert mac.target.minimum == '13.0'
 	assert mac.app_runtime == 'ui' && mac.renderer == 'metal' && mac.font_backend == 'coretext'
 	assert mac.emit_macos_app == host_target().darwin() && !mac.emit_xcframework
@@ -50,12 +51,12 @@ fn test_config_source_defaults_and_cross_target_decisions() ! {
 fn test_config_source_artifacts_overrides_and_retargeting() ! {
 	root := @VMODROOT
 	cfg := init_config(root, ['--system', '-Dtarget=x86_64-linux-gnu', '-Dversion-string=2.1.0-beta.1',
-		'-Doptimize=ReleaseSmall', '-Demit-bench', '-Demit-docs=false',
-		'-fsys=glslang', 'run', '--', '+version'])!
+		'-Doptimize=ReleaseSmall', '-Demit-bench', '-Demit-docs=false', '-fsys=glslang', 'run',
+		'--', '+version'])!
 	assert cfg.strip && cfg.pie && !cfg.emit_docs && cfg.emit_bench
 	assert cfg.system_libraries['glslang'] && cfg.system_libraries['freetype']
 	assert cfg.steps == ['run'] && cfg.run_args == ['+version']
-	retargeted := cfg.retarget(Target{arch: 'aarch64', os: 'ios', minimum: '17.0', abi: 'simulator', cpu: 'apple_a17'})
+	retargeted := cfg.retarget(Target{ arch: 'aarch64', os: 'ios', minimum: '17.0', abi: 'simulator', cpu: 'apple_a17' })
 	assert retargeted.target.os == 'ios' && cfg.target.os == 'linux'
 	assert retargeted.renderer == cfg.renderer && retargeted.version == cfg.version
 	entry := retargeted.change_entrypoint(.webgen_config)
@@ -71,18 +72,18 @@ fn test_config_rejects_invalid_build_options() {
 		['-Dtarget=x86_64-windows-gnu', '-Drenderer=metal'],
 		['-Dtarget=aarch64-macos', '-Drenderer=opengl'],
 		['-Dtarget=aarch64-macos', '-Dapp-runtime=none', '-Demit-macos-app'],
-		['-Dtarget=aarch64-vinix', '-Drenderer=opengl'],
-		['-Dtarget=aarch64-vinix', '-Dflatpak'],
+		['-Dtarget=aarch64-vinix', '-Drenderer=opengl'], ['-Dtarget=aarch64-vinix', '-Dflatpak'],
 		['-Dtarget=wasm32-freestanding', '-Drenderer=software'],
-		['-Dtarget=aarch64-macos', '-Dwayland=true'],
-		['-Dtarget=x86_64-linux-gnu', '-Dwayland=maybe'],
-		['-Dtarget=x86_64-linux-gnu', '-Dlto=maybe'],
-		['-Dtarget=x86_64-linux-gnu', '-Dpgo=invalid'],
+		['-Dtarget=aarch64-macos', '-Dwayland=true'], ['-Dtarget=x86_64-linux-gnu', '-Dwayland=maybe'],
+		['-Dtarget=x86_64-linux-gnu', '-Dlto=maybe'], ['-Dtarget=x86_64-linux-gnu', '-Dpgo=invalid'],
 		['-Dtarget=x86_64-linux-gnu', '-Dpgo=use', '-Dpgo-profile='],
-		['-Dtarget=wasm32-freestanding', '-Dlto=thin'],
-		['-Dtarget=aarch64-vinix', '-Dpgo=generate'],
+		['-Dtarget=wasm32-freestanding', '-Dlto=thin'], ['-Dtarget=aarch64-vinix', '-Dpgo=generate'],
 		['-Dtarget=x86_64-vinix-gnu']] {
-		if _ := init_config(@VMODROOT, args) { assert false } else { assert err.msg().len > 0 }
+		if _ := init_config(@VMODROOT, args) {
+			assert false
+		} else {
+			assert err.msg().len > 0
+		}
 	}
 }
 
@@ -91,14 +92,30 @@ fn test_wayland_option_and_x11_fallback_detection() ! {
 	wl_on := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dwayland=true'])!
 	assert wl_on.wayland
 	assert 'sokol_wayland' in wl_on.options(.exe)!
+	assert 'sw_wayland' !in wl_on.options(.exe)!
 	assert 'sokol_wayland' !in wl_on.options(.lib)!
 
 	wl_off := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dwayland=false'])!
 	assert !wl_off.wayland
 	assert 'sokol_wayland' !in wl_off.options(.exe)!
+	assert 'sw_wayland' !in wl_off.options(.exe)!
 
 	wl_sw := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Drenderer=software', '-Dwayland=true'])!
+	assert wl_sw.wayland
 	assert 'sokol_wayland' !in wl_sw.options(.exe)!
+	assert 'sw_wayland' in wl_sw.options(.exe)!
+	assert 'sw_wayland' !in wl_sw.options(.lib)!
+
+	wl_sw_off := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Drenderer=software',
+		'-Dwayland=false'])!
+	assert !wl_sw_off.wayland
+	assert 'sokol_wayland' !in wl_sw_off.options(.exe)!
+	assert 'sw_wayland' !in wl_sw_off.options(.exe)!
+
+	wl_sw_auto := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Drenderer=software'])!
+	assert wl_sw_auto.wayland
+	assert 'sokol_wayland' !in wl_sw_auto.options(.exe)!
+	assert 'sw_wayland' in wl_sw_auto.options(.exe)!
 
 	tmp := os.join_path(os.temp_dir(), 'witty-wayland-probe-${os.getpid()}')
 	sapp_dir := os.join_path(tmp, 'vlib', 'sokol', 'sapp')
@@ -116,7 +133,7 @@ fn test_wayland_option_and_x11_fallback_detection() ! {
 fn test_release_c_backend_pic_and_gc_sections() ! {
 	root := @VMODROOT
 	cfg := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast', '-Dstrip=true'])!
-	driver := Driver{cfg: cfg}
+	driver := Driver{ cfg: cfg }
 	args := driver.v_backend_arguments(.exe, NativeDeps{}, 'c')!
 	assert '-ffunction-sections' in args
 	assert '-fdata-sections' in args
@@ -158,7 +175,7 @@ fn test_fastc_noalloc_backend_selection() ! {
 		mode:        .debug
 		app_runtime: 'ui'
 	}
-	driver := Driver{cfg: cfg}
+	driver := Driver{ cfg: cfg }
 
 	// Older FastC parser rejection falls back to C backend.
 	os.write_file(fn_file, "module fastc\nfn foo() { return g.unsupported('fastc parser does not support @[noalloc]') }\n")!
@@ -210,20 +227,20 @@ fn test_lto_and_pgo_options_and_flags() ! {
 	thin := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast', '-Dlto=thin'])!
 	assert thin.lto == .thin
 	assert '-O3' in thin.native_arguments()
-	assert (Driver{cfg: thin}).app_backend() == 'c'
+	assert (Driver{ cfg: thin }).app_backend() == 'c'
 
 	full := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dlto=full'])!
 	assert full.lto == .full
-	assert (Driver{cfg: full}).app_backend() == 'c'
+	assert (Driver{ cfg: full }).app_backend() == 'c'
 
 	gen := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dpgo=generate'])!
 	assert gen.pgo == .generate
 	assert gen.pgo_profile == os.join_path(os.abs_path(root), '.witty-build', 'pgo', 'raw')
-	assert (Driver{cfg: gen}).app_backend() == 'c'
+	assert (Driver{ cfg: gen }).app_backend() == 'c'
 
 	custom_prof := os.join_path(os.abs_path(os.temp_dir()), 'witty-test-custom.profdata')
-	use_cfg := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast',
-		'-Dlto=thin', '-Dpgo=use', '-Dpgo-profile=${custom_prof}'])!
+	use_cfg := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Doptimize=ReleaseFast', '-Dlto=thin',
+		'-Dpgo=use', '-Dpgo-profile=${custom_prof}'])!
 	assert use_cfg.lto == .thin && use_cfg.pgo == .use && use_cfg.pgo_profile == os.abs_path(custom_prof)
 	assert '-O3' in use_cfg.native_arguments()
 

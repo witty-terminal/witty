@@ -500,3 +500,121 @@ fn test_style_bg_cell_rgb() {
 	assert cell.color_rgb_g() == 20
 	assert cell.color_rgb_b() == 30
 }
+
+fn test_style_packed_halves_hash_and_store_roundtrip_exhaustive() {
+	empty := CellStyle{}
+	assert empty.is_default()
+	el, eh := empty.packed_halves()
+	assert el == 0 && eh == 0
+	assert empty.hash() == store_style(empty).hash()
+
+	underlines := [UnderlineStyle.none, .single, .double, .curly, .dotted, .dashed]
+	for idx in 0 .. 256 {
+		u := u8(idx)
+		ul_style := underlines[idx % underlines.len]
+		flags := StyleFlags.init((idx & 1) != 0, (idx & 2) != 0, (idx & 4) != 0,
+			(idx & 8) != 0, (idx & 16) != 0, (idx & 32) != 0, (idx & 64) != 0,
+			(idx & 128) != 0, ul_style)
+		samples := [
+			CellStyle{
+				flags:           flags
+				fg_color:        StyleColorPalette{ index: u }
+				bg_color:        StyleColorRgb{ rgb: RGB{ r: u, g: u8(255 - u), b: u8(u ^ 0x55) } }
+				underline_color: StyleColorPalette{ index: u8(255 - u) }
+			},
+			CellStyle{
+				flags:           flags
+				fg_color:        StyleColorRgb{ rgb: RGB{ r: u8(u ^ 0xaa), g: u, b: u8(idx * 3) } }
+				bg_color:        StyleColorPalette{ index: u }
+				underline_color: StyleColorRgb{ rgb: RGB{ r: 1, g: u, b: 254 } }
+			},
+			CellStyle{
+				flags:    flags
+				fg_color: StyleColorNone{}
+				bg_color: StyleColorNone{}
+			},
+		]
+		for s in samples {
+			stored := store_style(s)
+			restored := stored.style()
+			assert s.eql(&restored)
+			assert s.hash() == stored.hash()
+			lo1, hi1 := s.packed_halves()
+			lo2, hi2 := restored.packed_halves()
+			assert lo1 == lo2 && hi1 == hi2
+			if flags.int() != 0 || !(s.fg_color is StyleColorNone) || !(s.bg_color is StyleColorNone) {
+				assert !s.is_default()
+			}
+		}
+	}
+
+	// Verify distinct RGB values never collapse under packed hashing/equality.
+	a := CellStyle{
+		fg_color:        StyleColorRgb{ rgb: RGB{ r: 12, g: 34, b: 56 } }
+		bg_color:        StyleColorRgb{ rgb: RGB{ r: 78, g: 90, b: 123 } }
+		underline_color: StyleColorRgb{ rgb: RGB{ r: 200, g: 210, b: 220 } }
+	}
+	b := CellStyle{
+		fg_color:        StyleColorRgb{ rgb: RGB{ r: 12, g: 34, b: 56 } }
+		bg_color:        StyleColorRgb{ rgb: RGB{ r: 78, g: 90, b: 124 } }
+		underline_color: StyleColorRgb{ rgb: RGB{ r: 200, g: 210, b: 220 } }
+	}
+	assert !a.eql(&b)
+	assert a.hash() != b.hash()
+	assert a.fg_color.data() == u64(12 | (34 << 8) | (56 << 16))
+	assert StyleColor(StyleColorPalette{ index: 199 }).data() == u64(199)
+	assert StyleColor(StyleColorNone{}).data() == u64(0)
+}
+
+fn test_style_fg_bg_underline_resolution_fast_paths() {
+	mut palette := [256]RGB{}
+	for i in 0 .. 256 {
+		palette[i] = RGB{ r: u8(i), g: u8(255 - i), b: u8(i ^ 0x33) }
+	}
+	def := RGB{ r: 10, g: 20, b: 30 }
+	bold_rgb := RGB{ r: 250, g: 251, b: 252 }
+	opts := FgOpts{
+		default_color: def
+		palette:       palette
+		bold_color:    BoldColorColor{ color: bold_rgb }
+	}
+
+	// Bold palette >= 8 must NOT shift by +8; palette < 8 MUST shift by +8.
+	p_high := CellStyle{
+		fg_color: StyleColorPalette{ index: 200 }
+		flags:    StyleFlags.init(true, false, false, false, false, false, false, false, .none)
+	}
+	assert p_high.fg(&opts) == palette[200]
+	p_low := CellStyle{
+		fg_color: StyleColorPalette{ index: 3 }
+		flags:    StyleFlags.init(true, false, false, false, false, false, false, false, .none)
+	}
+	assert p_low.fg(&opts) == palette[11]
+
+	// Bold RGB matching default_color uses bold_color; non-matching RGB stays unchanged.
+	rgb_def := CellStyle{
+		fg_color: StyleColorRgb{ rgb: def }
+		flags:    StyleFlags.init(true, false, false, false, false, false, false, false, .none)
+	}
+	assert rgb_def.fg(&opts) == bold_rgb
+	rgb_other := CellStyle{
+		fg_color: StyleColorRgb{ rgb: RGB{ r: 1, g: 2, b: 3 } }
+		flags:    StyleFlags.init(true, false, false, false, false, false, false, false, .none)
+	}
+	assert rgb_other.fg(&opts) == RGB{ r: 1, g: 2, b: 3 }
+
+	// bg() cell-only fast paths vs style fallback.
+	bg_style := CellStyle{
+		bg_color: StyleColorPalette{ index: 9 }
+	}
+	cp_cell := CellData{}
+	assert (CellStyle{}).bg(&cp_cell, palette) == none
+	bg_cp := bg_style.bg(&cp_cell, palette) or { panic('expected bg palette') }
+	assert bg_cp == palette[9]
+	pal_cell := CellData.from_color_payload(.bg_color_palette, 42)
+	bg_pal := bg_style.bg(&pal_cell, palette) or { panic('expected cell bg palette') }
+	assert bg_pal == palette[42]
+	rgb_cell := CellData.from_color_payload(.bg_color_rgb, u32(7) | (u32(8) << 8) | (u32(9) << 16))
+	bg_rgb := bg_style.bg(&rgb_cell, palette) or { panic('expected cell bg rgb') }
+	assert bg_rgb == RGB{ r: 7, g: 8, b: 9 }
+}

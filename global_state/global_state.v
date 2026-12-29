@@ -10,12 +10,7 @@ import internal_os
 import cli_args
 import crash
 import log
-import oniguruma
 import xev
-
-$if !vinix ? {
-	import glslang
-}
 
 // Global process state. This is initialized in main() for exe artifacts
 // and by ghostty_init() for lib artifacts. This should ONLY be used by
@@ -348,6 +343,16 @@ pub fn (mut self GlobalState) init_args(args []string) ! {
 	// As early as possible, initialize our resource limits.
 	self.rlimits = ResourceLimits.new()
 
+	// Lightweight CLI informational queries exit immediately after printing
+	// metadata and do not need crash handlers, locale/gettext setup, or
+	// resource directory probing. glslang and oniguruma also initialize
+	// lazily on first shader compilation / regex compilation.
+	if action := self.action {
+		if action in [.version, .help, .list_actions, .list_colors, .crash_report, .boo] {
+			return
+		}
+	}
+
 	// Initialize the source native local-only crash capture.
 	crash.initialize_with_info(crash.BuildInfo{
 		release:      build_meta.version_string
@@ -360,12 +365,6 @@ pub fn (mut self GlobalState) init_args(args []string) ! {
 	// Locale affects libc, gettext, and every child shell, so initialize it
 	// before loading translated resources or starting an application runtime.
 	internal_os.ensure_locale()!
-
-	// Initialize linked glslang before any custom-shader compilation.
-	$if !vinix ? { glslang.initialize()! }
-
-	// Initialize Oniguruma for regular-expression link matching.
-	oniguruma.init([oniguruma.Encoding.utf8()])!
 
 	// Find our resources directory once for the app so every launch
 	// hereafter can use this cached value.

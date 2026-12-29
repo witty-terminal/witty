@@ -2394,3 +2394,238 @@ fn test_surface_init_io_secondary_surface_preserves_host_size() ! {
 	assert surf.size.screen.width == 1024
 	assert surf.size.screen.height == 768
 }
+
+fn mock_supports_selection_clipboard(_ voidptr, loc apprt.Clipboard) bool {
+	return loc in [.standard, .selection]
+}
+
+fn test_mouse_release_copies_selection_to_clipboards() ! {
+	mut surf := make_test_surface()
+	surf.size = make_test_size()
+	mut runtime := apprt.RuntimeSurface{
+		content_scale:         apprt.ContentScale{ x: 1.0, y: 1.0 }
+		cursor_pos:            apprt.CursorPos{ x: 5, y: 5 }
+		supports_clipboard_fn: mock_supports_selection_clipboard
+	}
+	surf.rt_surface = &runtime
+	surf.renderer_state.terminal_.print_string('hello world') or { panic(err) }
+
+	// Case 1: copy_on_select = .true_ (supports .selection -> writes .selection on release).
+	surf.config.copy_on_select = .true_
+	start := surface_active_pin(&surf, 0, 0)
+	end := surface_active_pin(&surf, 4, 0)
+	surf.renderer_state.terminal_.screens.active.select(terminal.Selection.init(start, end, false))!
+	assert runtime.clipboards[.selection].len == 0
+	assert runtime.clipboards[.standard].len == 0
+
+	assert surf.mouse_button_callback(.release, .left, input.Mods{})! || true
+	assert runtime.clipboards[.selection].len == 2
+	assert runtime.clipboards[.selection][0].data == 'hello'
+
+	// Case 2: copy_on_select = .clipboard (writes both .standard and .selection on release).
+	runtime.clipboards.clear()
+	surf.config.copy_on_select = .clipboard
+	end_world := surface_active_pin(&surf, 10, 0)
+	surf.renderer_state.terminal_.screens.active.select(terminal.Selection.init(start, end_world, false))!
+	_ = surf.mouse_button_callback(.release, .left, input.Mods{})!
+	assert runtime.clipboards[.standard].len == 2
+	assert runtime.clipboards[.standard][0].data == 'hello world'
+	assert runtime.clipboards[.selection].len == 2
+	assert runtime.clipboards[.selection][0].data == 'hello world'
+}
+
+fn test_input_avoids_stale_pre_echo_renders_across_100_keys_and_mods() ! {
+	mut runtime_app := apprt.RuntimeApp{}
+	mut runtime_surface := apprt.RuntimeSurface{
+		cursor_pos: apprt.CursorPos{ x: 6, y: 6 }
+	}
+	mut surf := make_test_surface()
+	surf.size = make_test_size()
+	surf.rt_app = &runtime_app
+	surf.rt_surface = &runtime_surface
+	surf.config.selection_clear_on_typing = true
+	surf.config.scroll_to_bottom_keystroke = true
+	defer {
+		surf.config.deinit()
+		surf.renderer_state.terminal_.deinit()
+		surf.renderer_state.mutex.destroy()
+		surf.renderer_thread.wakeup.deinit()
+		surf.renderer_thread.mailbox.destroy()
+	}
+
+	before := surf.queue_render_count
+	lock_and_side_mods := input.Mods.init(false, false, false, false, true, true, input.SideInfo.init(.right,
+		.left, .left, .left))
+	shift_mods := input.Mods.init(true, false, false, false, false, false, input.SideInfo.init(.left,
+		.left, .left, .left))
+	ctrl_mods := input.Mods.init(false, true, false, false, false, false, input.SideInfo.init(.left,
+		.left, .left, .left))
+
+	// Idle preedit clears and zero-width preedits must be silent no-ops.
+	surf.preedit_callback(none)!
+	surf.preedit_callback('')!
+	surf.preedit_callback(rune(0x0301).str())!
+	assert surf.queue_render_count == before
+	assert surf.renderer_state.terminal_.flags.int() & (u32(1) << 18) == 0
+
+	// 100 realistic keystrokes mixing lowercase, Shift transitions, Ctrl, and
+	// lock/side modifier bits must produce zero stale pre-echo renders.
+	for i in 0 .. 25 {
+		_ = i
+		assert surf.key_callback(KeyEvent{
+			action: .press
+			key:    .shift_left
+			mods:   shift_mods
+		})! == .ignored
+		assert surf.key_callback(KeyEvent{
+			action:              .press
+			key:                 .key_h
+			mods:                shift_mods
+			unshifted_codepoint: u32(`h`)
+			utf8:                'H'
+		})! == .consumed
+		assert surf.key_callback(KeyEvent{
+			action: .release
+			key:    .shift_left
+			mods:   input.Mods{}
+		})! == .ignored
+		assert surf.key_callback(KeyEvent{
+			action:              .press
+			key:                 .key_i
+			mods:                lock_and_side_mods
+			unshifted_codepoint: u32(`i`)
+			utf8:                'i'
+		})! == .consumed
+		assert surf.key_callback(KeyEvent{
+			action:              .press
+			key:                 .key_c
+			mods:                ctrl_mods
+			unshifted_codepoint: u32(`c`)
+		})! == .consumed
+	}
+	assert surf.io.messages.len == 75
+	assert surf.queue_render_count == before
+	assert surf.renderer_state.terminal_.flags.int() & (u32(1) << 17) == 0
+
+	// Sub-cell precision scroll without a full line delta must not queue a render;
+	// scroll_to_bottom when already at bottom is also a no-op.
+	surf.scroll_callback(0.0, 0.1, input.ScrollMods.init(true, .none_))!
+	surf.renderer_state.mutex.lock()
+	surf.scroll_to_bottom()!
+	surf.renderer_state.mutex.unlock()
+	assert surf.queue_render_count == before
+
+	// Active preedit transitions must still queue renders, then return to quiet.
+	surf.preedit_callback('a')!
+	assert surf.queue_render_count == before + 1
+	surf.preedit_callback(none)!
+	assert surf.queue_render_count == before + 2
+	surf.preedit_callback(none)!
+	assert surf.queue_render_count == before + 2
+
+	// Modifier changes over an active link hover must still dirty_clear + render.
+	surf.mouse.over_link = true
+	surf.mods_changed(shift_mods)
+	assert surf.renderer_state.terminal_.flags.int() & (u32(1) << 17) != 0
+	assert surf.queue_render_count == before + 3
+}
+
+fn test_derived_config_defers_link_regex_compilation_until_first_lookup() ! {
+	mut cfg := Config.default_config()
+	assert cfg.link.links.len > 0
+
+	mut derived := DerivedConfig.from_config(&cfg)!
+	assert !derived.has_compiled_links()
+	assert derived.links.len == 0
+	assert derived.link_specs_len() == cfg.link.links.len
+	derived.deinit()
+
+	mut app := App.create()!
+	defer {
+		app.destroy()
+	}
+	cfg.command = configpkg.Command(configpkg.DirectCmd{
+		direct: ['/bin/sh', '-c', 'exit 0']
+	})
+	mut rt_app := apprt.RuntimeApp{
+		config:          cfg
+		actions_handled: true
+	}
+	mut rt_surface := apprt.RuntimeSurface{
+		content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+		size:          apprt.SurfaceSize{ width: 800, height: 600 }
+	}
+	mut surf := Surface{}
+	surf.init_io_with_options(&cfg, mut app, &rt_app, &rt_surface, SurfaceInitOptions{})!
+	defer {
+		surf.deinit()
+	}
+
+	assert !surf.config.has_compiled_links()
+	assert surf.config.links.len == 0
+	assert surf.config.link_specs_len() == cfg.link.links.len
+
+	// Modifier presses (including hover-link Ctrl/Super) must not eagerly trigger
+	// Oniguruma regex compilation.
+	surf.mods_changed(input.ctrl_or_super_mods(input.Mods{}))
+	assert !surf.config.has_compiled_links()
+
+	// Printing a URL and looking it up compiles links on demand and matches.
+	surf.renderer_state.mutex.lock()
+	mut stream := surf.renderer_state.terminal_.vt_stream()
+	stream.next_slice('visit https://witty.sh now'.bytes())!
+	matched := surf.link_at_pos(apprt.CursorPos{
+		x: f32(surf.size.padding.left + 8 * surf.size.cell.width)
+		y: f32(surf.size.padding.top)
+	}) or {
+		surf.renderer_state.mutex.unlock()
+		assert false, 'expected lazy link regex compile to match URL'
+		return
+	}
+	matched_url := surf.renderer_state.terminal_.screens.active.selection_string(terminal.SelectionString{
+		sel:  matched.selection
+		trim: false
+	})!
+	surf.renderer_state.mutex.unlock()
+	assert matched_url == 'https://witty.sh'
+	assert surf.config.has_compiled_links()
+	assert surf.config.links.len == cfg.link.links.len
+
+	// Reloading config resets compiled regexes cleanly until next lookup.
+	mut reloaded := Config.default_config()
+	reloaded.command = configpkg.Command(configpkg.DirectCmd{
+		direct: ['/bin/sh', '-c', 'exit 0']
+	})
+	reloaded.link = configpkg.RepeatableLink{
+		links: [
+			input.Link{
+				regex:     r'issue-[0-9]+'
+				action:    .open
+				highlight: input.LinkHighlightAlways{}
+			},
+		]
+	}
+	surf.update_config(&reloaded)!
+	assert !surf.config.has_compiled_links()
+	assert surf.config.links.len == 0
+	assert surf.config.link_specs_len() == 1
+
+	surf.renderer_state.mutex.lock()
+	mut reloaded_stream := surf.renderer_state.terminal_.vt_stream()
+	reloaded_stream.next_slice(' issue-42'.bytes())!
+	reloaded_match := surf.link_at_pos(apprt.CursorPos{
+		x: f32(surf.size.padding.left + 29 * surf.size.cell.width)
+		y: f32(surf.size.padding.top)
+	}) or {
+		surf.renderer_state.mutex.unlock()
+		assert false, 'expected reloaded lazy link regex compile to match issue-42'
+		return
+	}
+	reloaded_url := surf.renderer_state.terminal_.screens.active.selection_string(terminal.SelectionString{
+		sel:  reloaded_match.selection
+		trim: false
+	})!
+	surf.renderer_state.mutex.unlock()
+	assert reloaded_url == 'issue-42'
+	assert surf.config.has_compiled_links()
+}

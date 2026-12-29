@@ -81,9 +81,10 @@ fn test_all_linked_encoding_constants() {
 		Encoding.iso_8859_4(), Encoding.iso_8859_5(), Encoding.iso_8859_6(), Encoding.iso_8859_7(),
 		Encoding.iso_8859_8(), Encoding.iso_8859_9(), Encoding.iso_8859_10(), Encoding.iso_8859_11(),
 		Encoding.iso_8859_13(), Encoding.iso_8859_14(), Encoding.iso_8859_15(), Encoding.iso_8859_16(),
-		Encoding.utf8(), Encoding.utf16_be(), Encoding.utf16_le(), Encoding.utf32_be(), Encoding.utf32_le(),
-		Encoding.euc_jp(), Encoding.euc_tw(), Encoding.euc_kr(), Encoding.euc_cn(), Encoding.sjis(),
-		Encoding.koi8_r(), Encoding.cp1251(), Encoding.big5(), Encoding.gb18030()])!
+		Encoding.utf8(), Encoding.utf16_be(), Encoding.utf16_le(), Encoding.utf32_be(),
+		Encoding.utf32_le(), Encoding.euc_jp(), Encoding.euc_tw(), Encoding.euc_kr(),
+		Encoding.euc_cn(), Encoding.sjis(), Encoding.koi8_r(), Encoding.cp1251(), Encoding.big5(),
+		Encoding.gb18030()])!
 	deinit()
 }
 
@@ -92,8 +93,8 @@ fn test_all_syntax_constants() {
 	init([Encoding.utf8()])!
 	defer { deinit() }
 	for syntax in [Syntax.default_(), Syntax.asis(), Syntax.posix_basic(), Syntax.posix_extended(),
-		Syntax.emacs(), Syntax.grep(), Syntax.gnu_regex(), Syntax.java(), Syntax.perl(), Syntax.perl_ng(),
-		Syntax.ruby(), Syntax.oniguruma()] {
+		Syntax.emacs(), Syntax.grep(), Syntax.gnu_regex(), Syntax.java(), Syntax.perl(),
+		Syntax.perl_ng(), Syntax.ruby(), Syntax.oniguruma()] {
 		mut regex := Regex.init('foo', Options{}, Encoding.utf8(), syntax, none)!
 		regex.deinit()
 	}
@@ -148,4 +149,22 @@ fn test_region_native_layout_and_borrowed_ranges() {
 	defer { advanced.deinit() }
 	assert regex.search_advanced('xfoo barz', 1, 8, mut advanced, Options{})! == 1
 	assert advanced.starts() == [i32(1), 1, 5]
+}
+
+fn test_regex_init_lazily_initializes_oniguruma() ! {
+	deinit()
+	assert !is_initialized()
+
+	mut regex := Regex.init('witty', Options{}, Encoding.utf8(), Syntax.default_(), none)!
+	defer {
+		regex.deinit()
+		deinit()
+	}
+	assert is_initialized()
+	mut region := regex.search('hello witty', Options{})!
+	defer {
+		region.deinit()
+	}
+	assert region.starts() == [i32(6)]
+	assert region.ends() == [i32(11)]
 }

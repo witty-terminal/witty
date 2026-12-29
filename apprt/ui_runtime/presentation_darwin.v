@@ -25,22 +25,28 @@ fn (mut tab Tab) release_presentation() {
 	mut iterator := tab.tree.iterator()
 	for {
 		entry := iterator.next() or { break }
+		if isnil(entry.view) { continue }
 		mut pane := unsafe { entry.view }
 		pane.release_presentation()
 	}
 }
 
 fn (mut pane Pane) release_presentation() {
+	if isnil(pane) { return }
 	pane.clear_presentation()
-	pane.surface.renderer.release_ui_metal_targets()
+	if !isnil(pane.surface) {
+		pane.surface.renderer.release_ui_metal_targets()
+	}
 }
 
 fn (mut pane Pane) destroy_presentation() {
+	if isnil(pane) { return }
 	renderer.wait_for_ui_metal_readers()
 	pane.clear_presentation()
 }
 
 fn (mut pane Pane) clear_presentation() {
+	if isnil(pane) { return }
 	ui.clear_surface_image(pane.element_id())
 	pane.presentation.deinit()
 	pane.presentation = PanePresentation{}

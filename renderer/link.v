@@ -8,14 +8,42 @@ import terminal
 // The link configuration needed for renderers.
 pub struct Link {
 pub mut:
-	// The regular expression pattern to match the link against.
+	// The regular expression pattern to match the link against (compiled lazily).
 	regex oniguruma.Regex
+	// Raw link specification retained until regex compilation is required.
+	spec     input.Link
+	compiled bool
+	failed   bool
 	// The situations in which the link should be highlighted.
 	highlight input.LinkHighlight
 }
 
+pub fn (mut self Link) ensure_compiled() !oniguruma.Regex {
+	if self.compiled {
+		return self.regex
+	}
+	if self.failed {
+		return error('link regex previously failed to compile')
+	}
+	if self.spec.regex.len == 0 {
+		self.compiled = true
+		return self.regex
+	}
+	regex := self.spec.oni_regex() or {
+		self.failed = true
+		return err
+	}
+	self.regex = regex
+	self.compiled = true
+	return self.regex
+}
+
 pub fn (mut self Link) deinit() {
-	self.regex.deinit()
+	if self.compiled || self.spec.regex.len == 0 {
+		self.regex.deinit()
+	}
+	self.compiled = false
+	self.failed = false
 }
 
 // A set of links. This provides a higher level API for renderers
@@ -26,24 +54,28 @@ pub mut:
 	links []Link
 }
 
-// Returns the slice of links from the configuration.
+// Returns the slice of links from the configuration without eagerly compiling
+// Oniguruma regular expressions until a matching pass needs them.
 pub fn LinkSet.from_config(config []input.Link) !LinkSet {
-	mut links := []Link{}
+	mut links := []Link{cap: config.len}
 	for link in config {
-		regex := link.oni_regex() or {
-			for mut compiled in links {
-				compiled.deinit()
-			}
-			return err
-		}
 		links << Link{
-			regex: regex
+			spec:      link.clone()
 			highlight: link.highlight
 		}
 	}
 	return LinkSet{
 		links: links
 	}
+}
+
+pub fn (self &LinkSet) has_compiled_links() bool {
+	for link in self.links {
+		if link.compiled {
+			return true
+		}
+	}
+	return false
 }
 
 pub fn (mut self LinkSet) deinit() {
@@ -126,9 +158,10 @@ pub fn (mut self LinkSet) render_cell_map(mut result terminal.CellSet, render_st
 			}
 		}
 
+		regex := link.ensure_compiled()!
 		mut offset := 0
 		for offset < str.len {
-			mut region := link.regex.search(str[offset..], oniguruma.Options{}) or {
+			mut region := regex.search(str[offset..], oniguruma.Options{}) or {
 				if oniguruma.is_error(err, .mismatch) {
 					break
 				}
