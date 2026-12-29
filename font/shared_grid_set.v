@@ -119,19 +119,25 @@ pub fn (mut self SharedGridSet) ref(config &DerivedConfig, font_size DesiredSize
 	styles.set(.italic, !config.font_style_italic.is_false())
 	styles.set(.bold_italic, !config.font_style_bold_italic.is_false())
 
-	// Init our resolver which just requires setting fields.
-	mut discover := &Discover(unsafe { nil })
+	// Keep discovery lazy until a missing glyph, codepoint override, or
+	// deferred non-regular style actually needs Fontconfig/CoreText.
+	mut discover := if self.font_discover_initialized {
+		&self.font_discover
+	} else {
+		&Discover(unsafe { nil })
+	}
+	mut discover_fn := DiscoverInitFn(unsafe { nil })
+	mut discover_ctx := unsafe { nil }
 	if self.font_lib.backend.has_coretext() || self.font_lib.backend.has_fontconfig() {
-		discover = self.discover() or {
-			c.deinit()
-			key.deinit()
-			return err
-		}
+		discover_fn = shared_grid_set_ensure_discover
+		discover_ctx = voidptr(self)
 	}
 	mut resolver := CodepointResolver{
 		collection:    c
 		styles:        styles
 		discover:      discover
+		discover_fn:   discover_fn
+		discover_ctx:  discover_ctx
 		codepoint_map: key.codepoint_map
 	}
 
@@ -175,53 +181,34 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 	c.load_options = load_options
 	c.metric_modifiers = key.metric_modifiers
 
-	if key.descriptors.len > 0
-		&& (self.font_lib.backend.has_coretext() || self.font_lib.backend.has_fontconfig()) {
-		// Search configured families in priority order for every style.
-		mut disco := self.discover()!
-		for style in [Style.regular, .bold, .italic, .bold_italic] {
-			for desc in key.descriptors_for_style(style) {
-				if add_discovered_face(mut c, disco, desc, AddOptions{
-					style:           style
-					fallback:        false
-					size_adjustment: .none_
-				})!
-				{
-					continue
-				}
-
-				// Variable fonts sometimes omit the bold/italic symbolic trait even
-				// though their axes can produce the requested style. Retry without
-				// the trait filter in that case, exactly as Ghostty does.
-				if style != .regular && desc.variations.len > 0 {
-					mut retry := desc.clone()
-					retry.bold = false
-					retry.italic = false
-					if add_discovered_face(mut c, disco, retry, AddOptions{
-						style:           style
-						fallback:        false
-						size_adjustment: .none_
-					})!
-					{
-						continue
-					}
-				}
-
-				log.warn('font-family ${style} not found: ${desc.family or { '' }}')
-			}
-		}
+	has_discovery_backend := self.font_lib.backend.has_coretext()
+		|| self.font_lib.backend.has_fontconfig()
+	regular_descriptors := key.descriptors_for_style(.regular)
+	if regular_descriptors.len > 0 && has_discovery_backend {
+		// Discover only .regular synchronously so initial grid metrics can be
+		// computed without blocking startup on bold/italic/bold_italic queries.
+		mut disco := self.discover_locked()!
+		discover_style_descriptors(mut c, disco, .regular, regular_descriptors)!
 	}
-
-	// Complete our styles to ensure we have something to satisfy every
-	// possible style request. We do this before adding our built-in font
-	// because we want to ensure our built-in styles are fallbacks to
-	// the configured styles.
-	c.complete_styles(config.font_synthetic_style)!
 
 	// Our built-in font will be used as a backup. If no configured regular
 	// face exists yet, load the embedded regular face eagerly so grid metrics
-	// can be computed; defer the remaining fallback faces until first miss.
+	// can be computed; defer the remaining styles and fallback faces until first miss.
 	used_embedded_primary := c.regular_faces.len == 0
+	c.pending_style_discovery.synthetic = config.font_synthetic_style
+	c.pending_style_discovery.has_synthetic = true
+	c.pending_style_discovery.used_embedded_primary = used_embedded_primary
+	if has_discovery_backend {
+		for style in [Style.bold, .italic, .bold_italic] {
+			style_descs := key.descriptors_for_style(style)
+			if !used_embedded_primary || style_descs.len > 0 {
+				c.pending_style_discovery.descriptors[int(style)] = style_descs.clone()
+				c.pending_style_discovery.pending[int(style)] = true
+			}
+		}
+	} else if !used_embedded_primary {
+		c.complete_styles(config.font_synthetic_style)!
+	}
 	embedded_text_adjustment := if used_embedded_primary {
 		SizeAdjustment.none_
 	} else {
@@ -258,7 +245,7 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 					value: 700
 				},
 			]
-			opts: AddOptions{
+			opts:       AddOptions{
 				style:           .bold
 				fallback:        true
 				size_adjustment: embedded_text_adjustment
@@ -288,7 +275,7 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 					value: 700
 				},
 			]
-			opts: AddOptions{
+			opts:       AddOptions{
 				style:           .bold_italic
 				fallback:        true
 				size_adjustment: embedded_text_adjustment
@@ -300,34 +287,23 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 			kind:    .symbols
 			data_fn: embedded_symbols_nerd_font_bytes
 			opts:    AddOptions{
-				style:    .regular
-				fallback: true
+				style:           .regular
+				fallback:        true
 				// No size adjustment for the symbols font.
 				size_adjustment: .none_
 			}
 		})
 
-		// Prefer the platform emoji face on macOS. Other targets use the
-		// bundled color and text emoji faces.
+		// Prefer the platform emoji face on macOS, deferred until an emoji
+		// fallback lookup actually runs. Other targets use the bundled
+		// color and text emoji faces.
 		mut add_embedded_emoji := true
 		$if macos {
-			if self.font_lib.backend.has_coretext() || self.font_lib.backend.has_fontconfig() {
+			if has_discovery_backend {
 				add_embedded_emoji = false
-				mut disco := self.discover()!
-				emoji_value := disco.discover_first(Descriptor{
+				c.pending_platform_emoji = Descriptor{
 					family: 'Apple Color Emoji'
 					size:   size.points
-				})!
-				if emoji_value.has_value {
-					mut deferred := emoji_value.face
-					c.add_deferred(deferred, AddOptions{
-						style:           .regular
-						fallback:        true
-						size_adjustment: .none_
-					}) or {
-						deferred.deinit()
-						return err
-					}
 				}
 			}
 		}
@@ -358,12 +334,64 @@ fn (mut self SharedGridSet) collection(key &Key, size DesiredSize, config &Deriv
 
 // Initialize discovery once for the lifetime of the set. Fontconfig in
 // particular is not safe to repeatedly tear down and initialize.
-fn (mut self SharedGridSet) discover() !&Discover {
+// Caller must hold self.lock.
+fn (mut self SharedGridSet) discover_locked() !&Discover {
 	if !self.font_discover_initialized {
 		self.font_discover = Discover.init_backend(self.font_lib.backend)
 		self.font_discover_initialized = true
 	}
 	return &self.font_discover
+}
+
+fn (mut self SharedGridSet) ensure_discover() !&Discover {
+	self.lock.lock()
+	defer { self.lock.unlock() }
+	return self.discover_locked()!
+}
+
+fn shared_grid_set_ensure_discover(ctx voidptr) !&Discover {
+	if ctx == unsafe { nil } {
+		return error('missing shared grid set')
+	}
+	mut set := unsafe { &SharedGridSet(ctx) }
+	return set.ensure_discover()
+}
+
+fn discover_style_descriptors(mut collection Collection, disco &Discover, style Style, descriptors []Descriptor) ! {
+	lo_size := if lo := collection.load_options { lo.size.points } else { f32(0) }
+	for base_desc in descriptors {
+		mut desc := base_desc.clone()
+		if lo_size > 0 {
+			desc.size = lo_size
+		}
+		if add_discovered_face(mut collection, disco, desc, AddOptions{
+			style:           style
+			fallback:        false
+			size_adjustment: .none_
+		})!
+		{
+			continue
+		}
+
+		// Variable fonts sometimes omit the bold/italic symbolic trait even
+		// though their axes can produce the requested style. Retry without
+		// the trait filter in that case, exactly as Ghostty does.
+		if style != .regular && desc.variations.len > 0 {
+			mut retry := desc.clone()
+			retry.bold = false
+			retry.italic = false
+			if add_discovered_face(mut collection, disco, retry, AddOptions{
+				style:           style
+				fallback:        false
+				size_adjustment: .none_
+			})!
+			{
+				continue
+			}
+		}
+
+		log.warn('font-family ${style} not found: ${desc.family or { '' }}')
+	}
 }
 
 // Add the first discovery result as a deferred face. Ownership transfers to

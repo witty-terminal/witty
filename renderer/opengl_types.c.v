@@ -3,7 +3,11 @@ module renderer
 import log
 
 $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {
+	import crypto.sha256
+	import dl
+	import encoding.binary
 	import opengl
+	import os
 	import sokol.gfx
 
 	// OpenGL sub-types: Buffer, Frame, RenderPass, Pipeline, Sampler, Target, Texture.
@@ -636,7 +640,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 	}
 
 	pub fn GLPipeline.init_with_tier(opts GLPipelineOptions, tier opengl.GLShaderTier) !GLPipeline {
-		program := opengl.Program.create_vf(opts.vertex_source, opts.fragment_source)!
+		program := create_gl_program_cached(opts.vertex_source, opts.fragment_source, tier)!
 		program_binding := program.use() or {
 			program.destroy()
 			return err
@@ -1369,14 +1373,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			shaders.deinit()
 			return err
 		}
-		shaders.image = gl_builtin_pipeline(gl_image_vertex_shader_raw, gl_image_fragment_shader_raw, gl_image_attributes(), uint($sizeof(ImageVertex)), .per_instance, true, effective) or {
-			shaders.deinit()
-			return err
-		}
-		shaders.bg_image = gl_builtin_pipeline(gl_bg_image_vertex_shader_raw, gl_bg_image_fragment_shader_raw, gl_bg_image_attributes(), uint($sizeof(BgImageBuffer)), .per_instance, true, effective) or {
-			shaders.deinit()
-			return err
-		}
+		// image and bg_image pipelines are deferred until first image/bg-image draw.
 		for source in custom_shaders {
 			pipeline := GLPipeline.init_with_tier(GLPipelineOptions{
 				vertex_source:   gl_full_screen_vertex_shader
@@ -1392,6 +1389,29 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			shaders.post_pipelines << pipeline
 		}
 		return shaders
+	}
+
+	pub fn (mut self GLShaders) ensure_image_shader() ! {
+		if self.defunct {
+			return error('OpenGL shaders are defunct')
+		}
+		if self.image.program != 0 {
+			return
+		}
+		self.image = gl_builtin_pipeline(gl_image_vertex_shader_raw, gl_image_fragment_shader_raw,
+			gl_image_attributes(), uint($sizeof(ImageVertex)), .per_instance, true, self.tier)!
+	}
+
+	pub fn (mut self GLShaders) ensure_bg_image_shader() ! {
+		if self.defunct {
+			return error('OpenGL shaders are defunct')
+		}
+		if self.bg_image.program != 0 {
+			return
+		}
+		self.bg_image = gl_builtin_pipeline(gl_bg_image_vertex_shader_raw, gl_bg_image_fragment_shader_raw,
+			gl_bg_image_attributes(), uint($sizeof(BgImageBuffer)), .per_instance, true,
+			self.tier)!
 	}
 
 	pub fn (mut self GLShaders) deinit() {
@@ -1466,5 +1486,279 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			GLVertexAttribute{ scalar_type: .f32_, count: 1, offset: __offsetof(BgImageBuffer, opacity) },
 			GLVertexAttribute{ scalar_type: .u8_, count: 1, offset: __offsetof(BgImageBuffer, info) },
 		]
+	}
+
+	const gl_program_binary_retrievable_hint = u32(0x8257)
+	const gl_program_binary_length = u32(0x8741)
+	const gl_num_program_binary_formats = u32(0x87fe)
+	const gl_link_status = u32(0x8b82)
+	const gl_shader_cache_magic = 'WTYGLSH1'
+	const gl_shader_cache_header_len = 48
+	const gl_shader_cache_max_bytes = 32 * 1024 * 1024
+
+	fn C.witty_glGetIntegerv(pname u32, data &i32)
+	fn C.witty_glGetProgramiv(program u32, pname u32, params &int)
+
+	$if windows {
+		fn C.wglGetProcAddress(name &char) voidptr
+	}
+
+	type GlProgramParameteriFn = fn (program u32, pname u32, value int)
+	type GlGetProgramBinaryFn = fn (program u32, buf_size int, length &int, binary_format &u32, binary voidptr)
+	type GlProgramBinaryFn = fn (program u32, binary_format u32, binary voidptr, length int)
+	type WittyGlGetCtxFn = fn () voidptr
+	type WittyGlProcLookupFn = fn (&char) voidptr
+
+	struct GLProgramBinaryApi {
+		program_parameter_i GlProgramParameteriFn = unsafe { nil }
+		get_program_binary  GlGetProgramBinaryFn  = unsafe { nil }
+		program_binary      GlProgramBinaryFn     = unsafe { nil }
+	}
+
+	fn gl_program_binary_proc_valid(ptr voidptr) bool {
+		if ptr == unsafe { nil } {
+			return false
+		}
+		addr := u64(ptr)
+		return addr > 3 && addr != ~u64(0)
+	}
+
+	fn GLProgramBinaryApi.load() ?GLProgramBinaryApi {
+		caps := opengl.capabilities()
+		if caps.major == 0 {
+			return none
+		}
+		supports_binary := caps.major > 4 || (caps.major == 4 && caps.minor >= 1)
+			|| opengl.has_extension('GL_ARB_get_program_binary')
+		if !supports_binary {
+			return none
+		}
+		mut num_formats := i32(0)
+		C.witty_glGetIntegerv(gl_num_program_binary_formats, &num_formats)
+		opengl.get_error() or { return none }
+		if num_formats <= 0 {
+			return none
+		}
+
+		mut p_param := unsafe { nil }
+		mut p_get := unsafe { nil }
+		mut p_set := unsafe { nil }
+		$if windows {
+			p_param = C.wglGetProcAddress(c'glProgramParameteri')
+			p_get = C.wglGetProcAddress(c'glGetProgramBinary')
+			p_set = C.wglGetProcAddress(c'glProgramBinary')
+		} $else $if linux || freebsd {
+			mut resolved := false
+			egl_lib := dl.open('libEGL.so.1', dl.rtld_lazy)
+			if egl_lib != unsafe { nil } {
+				p_ctx := dl.sym(egl_lib, 'eglGetCurrentContext')
+				p_proc := dl.sym(egl_lib, 'eglGetProcAddress')
+				if p_ctx != unsafe { nil } && p_proc != unsafe { nil }
+					&& WittyGlGetCtxFn(p_ctx)() != unsafe { nil } {
+					lookup := WittyGlProcLookupFn(p_proc)
+					p_param = lookup(c'glProgramParameteri')
+					p_get = lookup(c'glGetProgramBinary')
+					p_set = lookup(c'glProgramBinary')
+					resolved = true
+				}
+				dl.close(egl_lib)
+			}
+			if !resolved {
+				gl_lib := dl.open('libGL.so.1', dl.rtld_lazy)
+				if gl_lib != unsafe { nil } {
+					mut p_proc := dl.sym(gl_lib, 'glXGetProcAddressARB')
+					if p_proc == unsafe { nil } {
+						p_proc = dl.sym(gl_lib, 'glXGetProcAddress')
+					}
+					if p_proc != unsafe { nil } {
+						lookup := WittyGlProcLookupFn(p_proc)
+						p_param = lookup(c'glProgramParameteri')
+						p_get = lookup(c'glGetProgramBinary')
+						p_set = lookup(c'glProgramBinary')
+					}
+					dl.close(gl_lib)
+				}
+			}
+		}
+		if !gl_program_binary_proc_valid(p_param) || !gl_program_binary_proc_valid(p_get)
+			|| !gl_program_binary_proc_valid(p_set) {
+			return none
+		}
+		return GLProgramBinaryApi{
+			program_parameter_i: GlProgramParameteriFn(p_param)
+			get_program_binary:  GlGetProgramBinaryFn(p_get)
+			program_binary:      GlProgramBinaryFn(p_set)
+		}
+	}
+
+	pub fn gl_shader_cache_dir() ?string {
+		if no_cache := os.getenv_opt('NO_CACHE') {
+			val := no_cache.trim_space().to_lower()
+			if val !in ['', '0', 'false', 'no'] {
+				return none
+			}
+		}
+		if os.getenv('WITTY_GL_SHADER_CACHE').trim_space() == '0' {
+			return none
+		}
+		xdg := os.getenv('XDG_CACHE_HOME').trim_space()
+		if xdg.len > 0 {
+			return os.join_path(xdg, 'witty', 'shaders')
+		}
+		home := os.home_dir().trim_space()
+		if home.len == 0 {
+			return none
+		}
+		return os.join_path(home, '.cache', 'witty', 'shaders')
+	}
+
+	pub fn gl_shader_cache_key(vendor string, gl_renderer string, gl_version string, tier opengl.GLShaderTier, vsrc string, fsrc string) string {
+		mut h := sha256.new()
+		parts := [
+			'witty-gl-prog-v1',
+			vendor,
+			gl_renderer,
+			gl_version,
+			tier.str(),
+			vsrc,
+			fsrc,
+		]
+		for part in parts {
+			mut len_buf := []u8{len: 4}
+			binary.little_endian_put_u32(mut len_buf, u32(part.len))
+			h.write(len_buf) or {}
+			h.write(part.bytes()) or {}
+		}
+		return h.sum([]).hex()
+	}
+
+	pub fn encode_gl_program_binary_cache(binary_format u32, payload []u8) ![]u8 {
+		if payload.len == 0 || payload.len > gl_shader_cache_max_bytes {
+			return error('invalid shader binary payload size')
+		}
+		mut out := []u8{len: gl_shader_cache_header_len + payload.len}
+		for i, b in gl_shader_cache_magic.bytes() {
+			out[i] = b
+		}
+		binary.little_endian_put_u32(mut out[8..12], binary_format)
+		binary.little_endian_put_u32(mut out[12..16], u32(payload.len))
+		digest := sha256.sum(payload)
+		for i in 0 .. 32 {
+			out[16 + i] = digest[i]
+		}
+		copy(mut out[gl_shader_cache_header_len..], payload)
+		return out
+	}
+
+	pub fn decode_gl_program_binary_cache(data []u8) !(u32, []u8) {
+		if data.len <= gl_shader_cache_header_len {
+			return error('shader cache entry truncated')
+		}
+		magic := gl_shader_cache_magic.bytes()
+		for i in 0 .. magic.len {
+			if data[i] != magic[i] {
+				return error('invalid shader cache magic')
+			}
+		}
+		bin_format := binary.little_endian_u32(data[8..12])
+		bin_len := binary.little_endian_u32(data[12..16])
+		if bin_len == 0 || bin_len > u32(gl_shader_cache_max_bytes) {
+			return error('invalid shader cache binary length')
+		}
+		if data.len != gl_shader_cache_header_len + int(bin_len) {
+			return error('shader cache file size mismatch')
+		}
+		payload := data[gl_shader_cache_header_len..].clone()
+		digest := sha256.sum(payload)
+		for i in 0 .. 32 {
+			if data[16 + i] != digest[i] {
+				return error('shader cache checksum mismatch')
+			}
+		}
+		return bin_format, payload
+	}
+
+	fn save_gl_program_binary_cache(bin_api GLProgramBinaryApi, program_id u32, cache_path string) {
+		mut bin_len := int(0)
+		C.witty_glGetProgramiv(program_id, gl_program_binary_length, &bin_len)
+		opengl.get_error() or { return }
+		if bin_len <= 0 || bin_len > gl_shader_cache_max_bytes {
+			return
+		}
+		mut buf := []u8{len: bin_len}
+		mut actual_len := int(0)
+		mut bin_fmt := u32(0)
+		bin_api.get_program_binary(program_id, bin_len, &actual_len, &bin_fmt, buf.data)
+		opengl.get_error() or { return }
+		if actual_len <= 0 || actual_len > bin_len {
+			return
+		}
+		encoded := encode_gl_program_binary_cache(bin_fmt, buf[..actual_len]) or { return }
+		dir := os.dir(cache_path)
+		os.mkdir_all(dir) or { return }
+		tmp_path := '${cache_path}.tmp.${os.getpid()}'
+		os.write_bytes(tmp_path, encoded) or {
+			os.rm(tmp_path) or {}
+			return
+		}
+		os.mv(tmp_path, cache_path) or { os.rm(tmp_path) or {} }
+	}
+
+	fn create_gl_program_cached(vsrc string, fsrc string, tier opengl.GLShaderTier) !opengl.Program {
+		cache_dir := gl_shader_cache_dir() or { return opengl.Program.create_vf(vsrc, fsrc) }
+		bin_api := GLProgramBinaryApi.load() or { return opengl.Program.create_vf(vsrc, fsrc) }
+
+		key := gl_shader_cache_key(opengl.get_string(opengl.gl_vendor),
+			opengl.get_string(opengl.gl_renderer), opengl.get_string(opengl.gl_version), tier,
+			vsrc, fsrc)
+		cache_path := os.join_path(cache_dir, '${key}.bin')
+
+		if os.is_file(cache_path) {
+			if raw := os.read_bytes(cache_path) {
+				if fmt, payload := decode_gl_program_binary_cache(raw) {
+					prog := opengl.Program.create()!
+					bin_api.program_binary(prog.id, fmt, payload.data, payload.len)
+					if _ := opengl.get_error() {
+						mut link_ok := int(0)
+						C.witty_glGetProgramiv(prog.id, gl_link_status, &link_ok)
+						if link_ok == 1 {
+							return prog
+						}
+					}
+					prog.destroy()
+				}
+			}
+			os.rm(cache_path) or {}
+		}
+
+		vs := opengl.Shader.create(opengl.shader_type_vertex)!
+		defer {
+			vs.destroy()
+		}
+		vs.set_source_and_compile(vsrc)!
+
+		fs := opengl.Shader.create(opengl.shader_type_fragment)!
+		defer {
+			fs.destroy()
+		}
+		fs.set_source_and_compile(fsrc)!
+
+		prog := opengl.Program.create()!
+		bin_api.program_parameter_i(prog.id, gl_program_binary_retrievable_hint, 1)
+		opengl.get_error() or {}
+		prog.attach_shader(vs) or {
+			prog.destroy()
+			return err
+		}
+		prog.attach_shader(fs) or {
+			prog.destroy()
+			return err
+		}
+		prog.link() or {
+			prog.destroy()
+			return err
+		}
+		save_gl_program_binary_cache(bin_api, prog.id, cache_path)
+		return prog
 	}
 }
