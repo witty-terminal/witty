@@ -124,18 +124,18 @@ fn test_visual_parity_color_vs_text_emoji_atlases() {
 		}
 	})
 	c.add_pending_embedded(PendingEmbeddedFace{
-		kind: .emoji_color
-		data: embedded_emoji
-		opts: AddOptions{
+		kind:    .emoji_color
+		data_fn: embedded_emoji_bytes
+		opts:    AddOptions{
 			style:           .regular
 			fallback:        true
 			size_adjustment: .none_
 		}
 	})
 	c.add_pending_embedded(PendingEmbeddedFace{
-		kind: .emoji_text
-		data: embedded_emoji_text
-		opts: AddOptions{
+		kind:    .emoji_text
+		data_fn: embedded_emoji_text_bytes
+		opts:    AddOptions{
 			style:           .regular
 			fallback:        true
 			size_adjustment: .none_

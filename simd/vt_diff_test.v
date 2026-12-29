@@ -165,6 +165,45 @@ fn test_vt_decode_differential_vector_boundaries_and_edge_cases() {
 		assert gr == er
 		assert out[..int(gr.decoded)] == eo
 	}
+
+	// Short UTF-8, overlong, surrogate, C0/0x7f/C1, and invalid byte spans (< 32 bytes)
+	// embedded at the head of larger buffers (>= 32..4096 bytes) before ESC at offsets 1..65.
+	short_heads := [
+		'\u2801\u28ff'.bytes(), // Braille U+2800..U+28FF
+		'\u250c\u2500\u2510'.bytes(), // Box drawing
+		'a\u00e9\u20ac\U0001f680'.bytes(), // 1+2+3+4-byte UTF-8
+		[u8(0xc0), 0xaf, 0xe0, 0x80, 0x80], // overlongs
+		[u8(0xed), 0xa0, 0x80, 0xf4, 0x90, 0x80, 0x80], // surrogate + >U+10FFFF
+		[u8(0x00), 0x07, 0x1f, 0x7f, 0xc2, 0x80, 0xff], // C0 + DEL + C1 + invalid
+	]
+	padding := '\x1b[38;2;1;2;3m' + 'X'.repeat(128)
+	for head in short_heads {
+		for total_tail in [0, 16, 32, 64, 512] {
+			mut case_buf := head.clone()
+			case_buf << padding.bytes()
+			if total_tail > 0 {
+				case_buf << []u8{len: total_tail, init: u8(`Z`)}
+			}
+			er, eo := ref_utf8_decode_until_control_seq(case_buf)
+			gr := utf8_decode_until_control_seq(case_buf, mut out)
+			assert gr == er
+			assert out[..int(gr.decoded)] == eo
+		}
+	}
+	// Sweep ESC position from 0..66 inside a large Braille/ASCII buffer.
+	for esc_pos in 0 .. 67 {
+		mut sweep := []u8{len: 256}
+		for idx := 0; idx + 2 < sweep.len; idx += 3 {
+			sweep[idx] = 0xe2
+			sweep[idx + 1] = 0xa0
+			sweep[idx + 2] = u8(0x80 + (idx % 64))
+		}
+		sweep[esc_pos] = 0x1b
+		er, eo := ref_utf8_decode_until_control_seq(sweep)
+		gr := utf8_decode_until_control_seq(sweep, mut out)
+		assert gr == er
+		assert out[..int(gr.decoded)] == eo
+	}
 }
 
 fn test_vt_decode_differential_prng_fuzz() {
