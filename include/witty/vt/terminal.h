@@ -219,6 +219,46 @@ GhosttyResult witty_vt_terminal_write_until(WittyTerminal term,
                                             uint32_t boundary_mask,
                                             WittyWriteResult* out);
 
+typedef void (*WittyTerminalReplyFn)(void* ctx, const uint8_t* data, size_t len);
+
+/**
+ * Register a callback invoked synchronously whenever the terminal emits a VT
+ * query response (DA1/DA2, DSR/CPR, DECRPM, XTVERSION, Kitty keyboard query,
+ * size report). Pass NULL to buffer replies internally for draining via
+ * witty_vt_terminal_drain_replies().
+ */
+void witty_vt_terminal_set_reply_callback(WittyTerminal term,
+                                          WittyTerminalReplyFn cb,
+                                          void* ctx);
+
+/**
+ * Return the number of buffered reply bytes waiting to be drained.
+ */
+size_t witty_vt_terminal_reply_pending(WittyTerminal term);
+
+/**
+ * Drain buffered VT query reply bytes into `out_buf`.
+ * Returns WITTY_OUT_OF_MEMORY and writes the required byte count into `*out_len`
+ * without consuming buffered bytes if `out_buf == NULL` or `out_buf_size < pending`.
+ */
+GhosttyResult witty_vt_terminal_drain_replies(WittyTerminal term,
+                                              uint8_t* out_buf,
+                                              size_t out_buf_size,
+                                              size_t* out_len);
+
+/**
+ * Read active viewport dirty-row flags directly from the terminal screen.
+ * `len` must be at least the viewport row count (`out_dirty_flags[0..rows-1]`).
+ */
+GhosttyResult witty_vt_terminal_dirty_rows(WittyTerminal term,
+                                           bool* out_dirty_flags,
+                                           size_t len);
+
+/**
+ * Clear active viewport and terminal dirty flags.
+ */
+void witty_vt_terminal_clear_dirty(WittyTerminal term);
+
 /**
  * Query honest resident/cold/placement memory usage accounting for `term`.
  *
@@ -251,12 +291,14 @@ GhosttyResult witty_vt_terminal_get_cursor(WittyTerminal term,
  * Valid until the next call to witty_vt_terminal_feed, reset, or free.
  */
 const char* witty_vt_terminal_get_title(WittyTerminal term, size_t* out_len);
+const char* witty_vt_terminal_title(WittyTerminal term, size_t* out_len);
 
 /**
  * Borrow the current working directory URI/path (set by OSC 7).
  * Valid until the next call to witty_vt_terminal_feed, reset, or free.
  */
 const char* witty_vt_terminal_get_cwd(WittyTerminal term, size_t* out_len);
+const char* witty_vt_terminal_cwd(WittyTerminal term, size_t* out_len);
 
 bool witty_vt_terminal_get_mode(WittyTerminal term,
                                 uint16_t mode,
@@ -265,8 +307,11 @@ bool witty_vt_terminal_get_mode(WittyTerminal term,
 
 GhosttyResult witty_vt_terminal_get_modes(WittyTerminal term,
                                           WittyTerminalModes* out);
+GhosttyResult witty_vt_terminal_modes(WittyTerminal term,
+                                      WittyTerminalModes* out);
 
 size_t witty_vt_terminal_scrollback_rows(WittyTerminal term);
+size_t witty_vt_terminal_scrollback(WittyTerminal term);
 
 size_t witty_vt_terminal_total_rows(WittyTerminal term);
 

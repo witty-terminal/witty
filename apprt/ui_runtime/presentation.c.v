@@ -24,13 +24,21 @@ $if (linux || windows) && !vinix ? {
 		mut iterator := tab.tree.iterator()
 		for {
 			entry := iterator.next() or { break }
+			if isnil(entry.view) {
+				continue
+			}
 			mut pane := unsafe { entry.view }
 			pane.clear_presentation()
-			pane.surface.renderer.trim_hidden_gpu_resources()
+			if !isnil(pane.surface) {
+				pane.surface.renderer.trim_hidden_gpu_resources()
+			}
 		}
 	}
 
 	fn (mut pane Pane) clear_presentation() {
+		if isnil(pane) {
+			return
+		}
 		ui.clear_surface_image(pane.element_id())
 		if pane.presentation.sw_image.id != 0 {
 			if gfx.is_valid() {

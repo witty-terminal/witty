@@ -269,3 +269,51 @@ fn test_lib_vt_write_until_memory_usage_dirty_iter_and_snapshot() {
 	assert magic == terminal_c.snapshot_magic
 	witty_vt_snapshot_free_export(unsafe { nil }, snap_buf, snap_len)
 }
+
+fn test_lib_vt_replies_dirty_rows_and_aliases() {
+	mut term := voidptr(unsafe { nil })
+	opts := terminal_c.TerminalOptionsC{
+		cols:                 16
+		rows:                 3
+		max_scrollback_bytes: 256 * 1024
+	}
+	assert witty_vt_terminal_new_export(unsafe { nil }, &opts, &term) == .success
+	defer { witty_vt_terminal_free_export(term) }
+
+	seq := '\x1b]0;T1\x07\x1b]7;/tmp\x07\x1b[?2004hA\r\nB\r\nC\r\nD'
+	assert witty_vt_terminal_feed_export(term, seq.str, uint(seq.len)) == .success
+
+	mut tlen := uint(0)
+	assert unsafe { cstring_to_vstring(witty_vt_terminal_title_export(term, &tlen)) } == 'T1'
+	assert tlen == 2
+	mut clen := uint(0)
+	assert unsafe { cstring_to_vstring(witty_vt_terminal_cwd_export(term, &clen)) } == '/tmp'
+	assert clen == 4
+	mut modes := terminal_c.TerminalModesC{}
+	assert witty_vt_terminal_modes_export(term, &modes) == .success && modes.bracketed_paste
+	assert witty_vt_terminal_scrollback_export(term) == witty_vt_terminal_scrollback_rows_export(term)
+	assert witty_vt_terminal_scrollback_export(term) >= 1
+
+	mut dirty := []bool{len: 3}
+	assert witty_vt_terminal_dirty_rows_export(term, unsafe { &dirty[0] }, 3) == .success
+	assert dirty[0] && dirty[2]
+	witty_vt_terminal_clear_dirty_export(term)
+	assert witty_vt_terminal_dirty_rows_export(term, unsafe { &dirty[0] }, 3) == .success
+	assert dirty == [false, false, false]
+
+	queries := '\x1b[c\x1b[6n\x1b[?2004$p\x1b[>0q\x1b[?u'
+	assert witty_vt_terminal_feed_export(term, queries.str, uint(queries.len)) == .success
+	pending := witty_vt_terminal_reply_pending_export(term)
+	assert pending > 0
+	mut rbuf := []u8{len: int(pending) + 1}
+	mut drained := uint(0)
+	assert witty_vt_terminal_drain_replies_export(term, unsafe { &rbuf[0] }, pending, &drained) == .success
+	assert drained == pending
+	reply_str := rbuf[..int(drained)].bytestr()
+	assert reply_str.contains('\x1b[?62;22c')
+	assert reply_str.contains('\x1b[3;2R')
+	assert reply_str.contains('\x1b[?2004;1$y')
+	assert reply_str.contains('\x1bP>|witty 0.1.0\x1b\\')
+	assert reply_str.contains('\x1b[?0u')
+	assert witty_vt_terminal_reply_pending_export(term) == 0
+}

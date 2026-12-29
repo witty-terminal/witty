@@ -2395,6 +2395,45 @@ fn test_surface_init_io_secondary_surface_preserves_host_size() ! {
 	assert surf.size.screen.height == 768
 }
 
+fn mock_supports_selection_clipboard(_ voidptr, loc apprt.Clipboard) bool {
+	return loc in [.standard, .selection]
+}
+
+fn test_mouse_release_copies_selection_to_clipboards() ! {
+	mut surf := make_test_surface()
+	surf.size = make_test_size()
+	mut runtime := apprt.RuntimeSurface{
+		content_scale:         apprt.ContentScale{ x: 1.0, y: 1.0 }
+		cursor_pos:            apprt.CursorPos{ x: 5, y: 5 }
+		supports_clipboard_fn: mock_supports_selection_clipboard
+	}
+	surf.rt_surface = &runtime
+	surf.renderer_state.terminal_.print_string('hello world') or { panic(err) }
+
+	// Case 1: copy_on_select = .true_ (supports .selection -> writes .selection on release).
+	surf.config.copy_on_select = .true_
+	start := surface_active_pin(&surf, 0, 0)
+	end := surface_active_pin(&surf, 4, 0)
+	surf.renderer_state.terminal_.screens.active.select(terminal.Selection.init(start, end, false))!
+	assert runtime.clipboards[.selection].len == 0
+	assert runtime.clipboards[.standard].len == 0
+
+	assert surf.mouse_button_callback(.release, .left, input.Mods{})! || true
+	assert runtime.clipboards[.selection].len == 2
+	assert runtime.clipboards[.selection][0].data == 'hello'
+
+	// Case 2: copy_on_select = .clipboard (writes both .standard and .selection on release).
+	runtime.clipboards.clear()
+	surf.config.copy_on_select = .clipboard
+	end_world := surface_active_pin(&surf, 10, 0)
+	surf.renderer_state.terminal_.screens.active.select(terminal.Selection.init(start, end_world, false))!
+	_ = surf.mouse_button_callback(.release, .left, input.Mods{})!
+	assert runtime.clipboards[.standard].len == 2
+	assert runtime.clipboards[.standard][0].data == 'hello world'
+	assert runtime.clipboards[.selection].len == 2
+	assert runtime.clipboards[.selection][0].data == 'hello world'
+}
+
 fn test_input_avoids_stale_pre_echo_renders_across_100_keys_and_mods() ! {
 	mut runtime_app := apprt.RuntimeApp{}
 	mut runtime_surface := apprt.RuntimeSurface{

@@ -43,6 +43,8 @@ mut:
 	pending_key           ?input.KeyEvent
 	mouse_pane            int
 	mouse_buttons         u32
+	pointer_in_pane       bool
+	pointer_pane_id       int
 	scrollbar_dragging    bool
 	scrollbar_drag_pane   int
 	scrollbar_drag_offset f64
@@ -77,7 +79,7 @@ fn linux_display_error(display string, wayland_display string, has_wayland bool)
 }
 
 fn check_display_available() ! {
-	$if linux && !vinix ? && !headless ? && !ui_headless ? {
+	$if linux && !vinix ?&& !headless ?&& !ui_headless ? {
 		has_wayland := $if sokol_wayland ? { true } $else { false }
 		if msg := linux_display_error(os.getenv('DISPLAY'), os.getenv('WAYLAND_DISPLAY'),
 			has_wayland) {
@@ -100,7 +102,11 @@ pub fn run_server(mut terminal core.App, class_override string) ! {
 fn run_with_server_mode(mut terminal core.App, path string, delay f64, server_mode bool, class_override string) ! {
 	check_display_available()!
 	internal_os.init_global_domain() or { log.warn('i18n initialization failed: ${err}') }
-	raw_args := if server_mode { strip_server_cli_flags(internal_os.process_args()) } else { internal_os.process_args() }
+	raw_args := if server_mode {
+		strip_server_cli_flags(internal_os.process_args())
+	} else {
+		internal_os.process_args()
+	}
 	mut config := configpkg.Config.load_argv(raw_args) or { config_load_failure(err) }
 	if class_override.len > 0 {
 		config.class = class_override
