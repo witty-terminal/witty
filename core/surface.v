@@ -1828,12 +1828,22 @@ pub mut:
 	title                            ?string
 	title_report                     bool
 	links                            []DerivedConfigLink
+	links_lazy                       &LazyLinksState = unsafe { nil }
 	link_previews                    configpkg.LinkPreviews
 	scroll_to_bottom_keystroke       bool
 	font                             DerivedFontConfig
 }
 
 pub type DerivedFontConfig = font.DerivedConfig
+
+@[heap]
+struct LazyLinksState {
+mut:
+	mu       &sync.Mutex = unsafe { nil }
+	specs    []input.Link
+	compiled bool
+	failed   bool
+}
 
 pub struct DerivedConfigLink {
 pub:
@@ -1842,20 +1852,91 @@ pub:
 	highlight input.LinkHighlight
 }
 
-pub fn DerivedConfig.from_config(config &Config) !DerivedConfig {
-	mut links := []DerivedConfigLink{cap: config.link.links.len}
-	for link in config.link.links {
+fn (mut self DerivedConfig) ensure_links_compiled() []DerivedConfigLink {
+	if self.links.len > 0 {
+		return self.links
+	}
+	if isnil(self.links_lazy) {
+		return self.links
+	}
+	self.links_lazy.mu.lock()
+	defer {
+		self.links_lazy.mu.unlock()
+	}
+	if self.links.len > 0 || self.links_lazy.compiled || self.links_lazy.failed
+		|| self.links_lazy.specs.len == 0 {
+		self.links_lazy.compiled = true
+		return self.links
+	}
+	mut compiled := []DerivedConfigLink{cap: self.links_lazy.specs.len}
+	for link in self.links_lazy.specs {
 		regex := link.oni_regex() or {
-			for mut compiled in links {
-				compiled.regex.deinit()
+			for mut entry in compiled {
+				entry.regex.deinit()
 			}
-			return err
+			log.warn('failed to compile link regex err=${err}')
+			self.links_lazy.failed = true
+			return self.links
 		}
-		links << DerivedConfigLink{
+		compiled << DerivedConfigLink{
 			regex:     regex
 			action:    link.action
 			highlight: link.highlight
 		}
+	}
+	self.links = compiled
+	self.links_lazy.compiled = true
+	return self.links
+}
+
+fn (self &DerivedConfig) has_compiled_links() bool {
+	return self.links.len > 0 || (!isnil(self.links_lazy) && self.links_lazy.compiled)
+}
+
+fn (self &DerivedConfig) link_specs_len() int {
+	if self.links.len > 0 {
+		return self.links.len
+	}
+	if !isnil(self.links_lazy) {
+		return self.links_lazy.specs.len
+	}
+	return 0
+}
+
+fn (self &DerivedConfig) has_always_mods_highlight_change(prev_renderer_mods input.Mods, next_renderer_mods input.Mods, prev_mods input.Mods, binding_mods input.Mods) bool {
+	if self.links.len > 0 {
+		for link in self.links {
+			if link.highlight is input.LinkHighlightAlwaysMods {
+				if prev_renderer_mods.equal(link.highlight.mods)
+					|| next_renderer_mods.equal(link.highlight.mods)
+					|| prev_mods.equal(link.highlight.mods)
+					|| binding_mods.equal(link.highlight.mods) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !isnil(self.links_lazy) {
+		for link in self.links_lazy.specs {
+			if link.highlight is input.LinkHighlightAlwaysMods {
+				if prev_renderer_mods.equal(link.highlight.mods)
+					|| next_renderer_mods.equal(link.highlight.mods)
+					|| prev_mods.equal(link.highlight.mods)
+					|| binding_mods.equal(link.highlight.mods) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+pub fn DerivedConfig.from_config(config &Config) !DerivedConfig {
+	specs := config.link.links.map(it.clone())
+	links_lazy := &LazyLinksState{
+		mu:    sync.new_mutex()
+		specs: specs
 	}
 	return DerivedConfig{
 		original_font_size:               config.font_size
@@ -1899,7 +1980,8 @@ pub fn DerivedConfig.from_config(config &Config) !DerivedConfig {
 		window_width:                     config.window_width
 		title:                            config.title
 		title_report:                     config.title_report
-		links:                            links
+		links:                            []DerivedConfigLink{}
+		links_lazy:                       links_lazy
 		link_previews:                    config.link_previews
 		scroll_to_bottom_keystroke:       config.scroll_to_bottom.keystroke()
 		font:                             font.DerivedConfig.init(config)!
@@ -1912,6 +1994,14 @@ pub fn (mut self DerivedConfig) deinit() {
 		link.regex.deinit()
 	}
 	self.links = []
+	if !isnil(self.links_lazy) {
+		if !isnil(self.links_lazy.mu) {
+			self.links_lazy.mu.destroy()
+			self.links_lazy.mu = unsafe { nil }
+		}
+		self.links_lazy.specs = []
+		self.links_lazy = unsafe { nil }
+	}
 	self.selection_word_chars = []
 	self.clipboard_codepoint_map.map.deinit()
 	self.key_remaps.deinit()
@@ -2174,6 +2264,9 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 		points: derived_config.original_font_size
 		xdpi:   u16(x_dpi)
 		ydpi:   u16(y_dpi)
+	}
+	if self.font_size.points <= 0 || self.font_size.points != self.font_size.points {
+		return error('invalid font size: ${self.font_size.points}')
 	}
 
 	// Setup our font group. This will reuse an existing font group if
@@ -5257,17 +5350,8 @@ fn (mut self Surface) mods_changed(mods input.Mods) {
 
 	mut links_affected := self.renderer_state.mouse.point != none || self.mouse.over_link
 	if !links_affected {
-		for link in self.config.links {
-			if link.highlight is input.LinkHighlightAlwaysMods {
-				if prev_renderer_mods.equal(link.highlight.mods)
-					|| next_renderer_mods.equal(link.highlight.mods)
-					|| prev_mods.equal(link.highlight.mods)
-					|| binding_mods.equal(link.highlight.mods) {
-					links_affected = true
-					break
-				}
-			}
-		}
+		links_affected = self.config.has_always_mods_highlight_change(prev_renderer_mods,
+			next_renderer_mods, prev_mods, binding_mods)
 	}
 	if links_affected {
 		// Force screen rebuild to update link highlight state
@@ -6770,7 +6854,7 @@ fn (mut self Surface) start_clipboard_request(loc apprt.Clipboard, req apprt.Cli
 	return self.rt_surface.clipboard_request(loc, req)!
 }
 
-fn (self &Surface) link_at_pos(pos apprt.CursorPos) ?Link {
+fn (mut self Surface) link_at_pos(pos apprt.CursorPos) ?Link {
 	if pos.x < 0 || pos.y < 0 {
 		return none
 	}
@@ -6805,8 +6889,9 @@ fn (self &Surface) link_at_pos(pos apprt.CursorPos) ?Link {
 	return self.link_at_pin(pin, mouse_mods)
 }
 
-fn (self &Surface) link_at_pin(pin Pin, mouse_mods ?input.Mods) ?Link {
-	if self.config.links.len == 0 {
+fn (mut self Surface) link_at_pin(pin Pin, mouse_mods ?input.Mods) ?Link {
+	links := self.config.ensure_links_compiled()
+	if links.len == 0 {
 		return none
 	}
 	screen := self.renderer_state.terminal_.screens.active
@@ -6824,7 +6909,7 @@ fn (self &Surface) link_at_pin(pin Pin, mouse_mods ?input.Mods) ?Link {
 	defer {
 		strmap.deinit()
 	}
-	for link_cfg in self.config.links {
+	for link_cfg in links {
 		if mods := mouse_mods {
 			match link_cfg.highlight {
 				input.LinkHighlightAlways, input.LinkHighlightHover {}

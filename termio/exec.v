@@ -158,7 +158,15 @@ pub fn (mut self Exec) thread_enter(mut io Termio, mut td ThreadData) ! {
 	}
 
 	// Start our read thread
-	read_thread := spawn_reader(pty_fds.read, pipe[0], io)
+	mut read_thread_done := &WindowsReaderQuitFlag(unsafe { nil })
+	$if windows {
+		read_thread_done = &WindowsReaderQuitFlag{}
+	}
+	read_thread := $if windows {
+		spawn_reader_windows(pty_fds.read, pipe[0], io, read_thread_done)
+	} $else {
+		spawn_reader(pty_fds.read, pipe[0], io)
+	}
 	ok = true
 
 	// Setup our threadata backend state to be our own
@@ -172,6 +180,7 @@ pub fn (mut self Exec) thread_enter(mut io Termio, mut td ThreadData) ! {
 			read_thread:              read_thread
 			read_thread_pipe:         pty.Fd(pipe[1])
 			read_thread_fd:           pty_fds.read
+			read_thread_done:         read_thread_done
 			termios_timer:            termios_timer
 			termios_last_activity_ns: i64(time.sys_mono_now())
 			termios_quiesced_ptr:     &io.termios_quiesced
@@ -225,10 +234,25 @@ pub fn (mut self Exec) thread_exit(mut td ThreadData) {
 			}
 		}
 		// Interrupt the blocking ReadFile before joining so the reader can
-		// inspect the quit pipe. ERROR_NOT_FOUND means no request is pending.
-		if !C.CancelIoEx(exec.read_thread_fd, unsafe { nil }) {
-			code := C.GetLastError()
-			if code != 1168 { log.warn('error interrupting read thread err=${code}') }
+		// inspect the quit pipe. Retry on ERROR_NOT_FOUND (1168) until the
+		// reader observes the quit byte and exits to close the startup TOCTOU race.
+		for attempt := 0; attempt < 200; attempt++ {
+			if exec.read_thread_done != unsafe { nil }
+				&& C.witty_atomic_load_i32(&exec.read_thread_done.done) != 0 {
+				break
+			}
+			if !C.CancelIoEx(exec.read_thread_fd, unsafe { nil }) {
+				code := C.GetLastError()
+				if code != 1168 {
+					log.warn('error interrupting read thread err=${code}')
+					break
+				}
+			}
+			if exec.read_thread_done != unsafe { nil }
+				&& C.witty_atomic_load_i32(&exec.read_thread_done.done) != 0 {
+				break
+			}
+			C.Sleep(1)
 		}
 	} $else {
 		quit_byte := [u8(`x`)]
@@ -546,6 +570,12 @@ pub mut:
 	bytes [64]u8
 }
 
+@[heap]
+struct WindowsReaderQuitFlag {
+mut:
+	done i32
+}
+
 // The thread local data for the exec implementation.
 pub struct ExecThreadData {
 pub mut:
@@ -580,6 +610,7 @@ pub mut:
 	read_thread      ?thread
 	read_thread_pipe pty.Fd
 	read_thread_fd   pty.Fd
+	read_thread_done &WindowsReaderQuitFlag = unsafe { nil }
 
 	// The timer to detect termios state changes.
 	termios_timer            xev.Timer
