@@ -661,6 +661,165 @@ fn test_on_ime_event_routes_preedit_commit_and_clear() ! {
 	assert h.surf.renderer_state.preedit == none
 }
 
+fn test_multi_tab_close_clears_gl_presentation_and_reveals_remaining_tab() ! {
+	mut h := new_ux_test_harness()!
+	defer {
+		h.close()
+	}
+
+	// Nil-surface synthetic pane must safely release/destroy presentation without
+	// dereferencing a nil Surface or uninitialized Renderer.draw_mutex on any OS.
+	mut nil_surface_pane := &Pane{
+		id:      99
+		surface: unsafe { nil }
+		host:    &apprt.RuntimeSurface{}
+		frame:   ui.rect(0, 0, 800, 480)
+	}
+	mut nil_tab := Tab{
+		id:     99
+		tree:   datastruct.SplitTree.new[Pane](nil_surface_pane)
+		active: datastruct.handle_root
+	}
+	defer {
+		nil_tab.tree.free()
+	}
+	nil_tab.release_presentation()
+	nil_surface_pane.destroy_presentation()
+
+	mut nil_r := unsafe { &renderer.Renderer(nil) }
+	nil_r.trim_hidden_gpu_resources()
+	mut zero_r := renderer.Renderer{}
+	zero_r.trim_hidden_gpu_resources()
+	$if renderer_metal ? || ((macos || ios) && !renderer_opengl ?) {
+		nil_r.release_ui_metal_targets()
+		zero_r.release_ui_metal_targets()
+		_ = nil_r.ui_metal_target()
+		_ = zero_r.ui_metal_target()
+	}
+
+	mut mailbox2 := renderer.Mailbox.create()!
+	defer {
+		mailbox2.destroy()
+	}
+	mut wakeup2 := xev.Async.init()!
+	defer {
+		wakeup2.deinit()
+	}
+	mut term2 := terminal.Terminal.init(terminal.Options{ cols: 80, rows: 24 })!
+	defer {
+		term2.deinit()
+	}
+	mut surf2 := core.Surface{
+		app:             h.core_app
+		rt_app:          h.rt_app
+		rt_surface:      &apprt.RuntimeSurface{}
+		config:          h.derived
+		size:            h.surf.size
+		renderer_state:  core.RendererState{
+			mutex:     sync.new_mutex()
+			terminal_: &term2
+		}
+		renderer_thread: renderer.RendererThread{
+			mailbox: mailbox2
+			wakeup:  wakeup2
+		}
+	}
+	defer {
+		surf2.renderer_state.mutex.destroy()
+	}
+	mut pane2 := &Pane{
+		id:      2
+		surface: &surf2
+		host:    &apprt.RuntimeSurface{
+			content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+		}
+		frame:   ui.rect(0, 0, 800, 480)
+	}
+
+	mut mailbox3 := renderer.Mailbox.create()!
+	defer {
+		mailbox3.destroy()
+	}
+	mut wakeup3 := xev.Async.init()!
+	defer {
+		wakeup3.deinit()
+	}
+	mut term3 := terminal.Terminal.init(terminal.Options{ cols: 80, rows: 24 })!
+	defer {
+		term3.deinit()
+	}
+	mut surf3 := core.Surface{
+		app:             h.core_app
+		rt_app:          h.rt_app
+		rt_surface:      &apprt.RuntimeSurface{}
+		config:          h.derived
+		size:            h.surf.size
+		renderer_state:  core.RendererState{
+			mutex:     sync.new_mutex()
+			terminal_: &term3
+		}
+		renderer_thread: renderer.RendererThread{
+			mailbox: mailbox3
+			wakeup:  wakeup3
+		}
+	}
+	defer {
+		surf3.renderer_state.mutex.destroy()
+	}
+	mut pane3 := &Pane{
+		id:      3
+		surface: &surf3
+		host:    &apprt.RuntimeSurface{
+			content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+		}
+		frame:   ui.rect(0, 0, 800, 480)
+	}
+
+	h.app.tabs << Tab{
+		id:     2
+		tree:   datastruct.SplitTree.new[Pane](pane2)
+		active: datastruct.handle_root
+	}
+	h.app.tabs << Tab{
+		id:     3
+		tree:   datastruct.SplitTree.new[Pane](pane3)
+		active: datastruct.handle_root
+	}
+
+	// Simulate OpenGL mode (sw_image.id == 0) registering GL surface textures across 3 tabs.
+	ui.set_gl_surface_texture(h.pane.element_id(), 101, 800, 480)
+	h.app.select_pane(1, datastruct.handle_root)
+	ui.set_gl_surface_texture(pane2.element_id(), 102, 800, 480)
+	h.app.select_pane(2, datastruct.handle_root)
+	ui.set_gl_surface_texture(pane3.element_id(), 103, 800, 480)
+	assert h.app.active_tab == 2
+
+	// Drain previous mailbox messages on pane2 so we assert the reveal on close.
+	for _ in 0 .. 16 {
+		_ = mailbox2.pop() or { break }
+	}
+
+	// Close the 3rd (active) tab. destroy_presentation must clear OpenGL surface image state
+	// even when sw_image.id == 0, and tab 2 must receive a reveal VisibleMessage(true).
+	h.app.close_pane(pane3.id)
+	assert h.app.tabs.len == 2
+	assert h.app.active_tab == 1
+	active := h.app.active_pane() or {
+		assert false, 'expected remaining tab 2 active'
+		return
+	}
+	assert active.id == pane2.id
+
+	mut saw_visible_true := false
+	for _ in 0 .. 16 {
+		msg := mailbox2.pop() or { break }
+		if msg is renderer.VisibleMessage && msg.visible {
+			saw_visible_true = true
+		}
+	}
+	assert saw_visible_true
+}
+
 fn test_cursor_shape_boundaries_reset_to_arrow_outside_terminal_panes() ! {
 	mut h := new_ux_test_harness()!
 	defer {

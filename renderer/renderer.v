@@ -1216,6 +1216,9 @@ pub fn (mut self Renderer) set_surface_visible(visible bool) {
 // hidden surface. Callers on desktop UI must invoke this on the thread owning
 // the active OpenGL context.
 pub fn (mut self Renderer) trim_hidden_gpu_resources() {
+	if isnil(self) {
+		return
+	}
 	if self.draw_mutex != unsafe { nil } {
 		self.draw_mutex.lock()
 	}
