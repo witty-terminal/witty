@@ -400,8 +400,14 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 		boot_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"session_wait","arguments":{"session_id":"${sid}","contains":">","timeout_ms":${wait_timeout_ms_for_platform()}}}') or {
 			panic('missing session_wait boot response')
 		}
-		assert !boot_raw.contains('"isError":true')
-		assert boot_raw.contains('"matched":true')
+		boot_doc := json2.decode[json2.Any](boot_raw) or { panic(err) }
+		boot_res := boot_doc.as_map()['result'] or { panic('missing result') }.as_map()
+		assert !(boot_res['isError'] or { json2.Any(false) }).bool()
+		boot_content := boot_res['content'] or { panic('missing content') }.as_array()
+		assert boot_content.len == 1
+		boot_text := boot_content[0].as_map()['text'] or { json2.Any('') }.str()
+		boot_inner := json2.decode[json2.Any](boot_text) or { panic(err) }
+		assert (boot_inner.as_map()['matched'] or { json2.Any(false) }).bool()
 	}
 
 	send_input_cmd := $if windows {
