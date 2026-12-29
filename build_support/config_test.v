@@ -318,6 +318,8 @@ fn test_lto_and_pgo_options_and_flags() ! {
 	assert matching_cxx_compiler('gcc') == 'g++'
 	assert matching_cxx_compiler('/usr/bin/x86_64-linux-gnu-gcc-14') == '/usr/bin/x86_64-linux-gnu-g++-14'
 	assert matching_cxx_compiler('clang') == 'clang++'
+	assert matching_cxx_compiler(r'C:\msys64\mingw64\bin\gcc.exe') == r'C:\msys64\mingw64\bin\g++.exe'
+	assert matching_cxx_compiler(r'C:\LLVM\bin\clang') == r'C:\LLVM\bin\clang++'
 
 	assert pgo_default_lto('gcc', .none) == .full
 	assert pgo_default_lto('clang', .none) == .thin

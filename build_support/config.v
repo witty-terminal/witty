@@ -448,19 +448,22 @@ pub fn matching_cxx_compiler(cc string) string {
 	if cc.len == 0 {
 		return 'clang++'
 	}
-	dir := os.dir(cc)
-	base := os.file_name(cc)
+	slash_idx := cc.last_index_u8(`/`)
+	backslash_idx := cc.last_index_u8(`\\`)
+	sep_idx := if slash_idx > backslash_idx { slash_idx } else { backslash_idx }
+	prefix := if sep_idx >= 0 { cc[..sep_idx + 1] } else { '' }
+	base := if sep_idx >= 0 { cc[sep_idx + 1..] } else { cc }
 	mut cxx_base := base
 	if base.contains('clang') && !base.contains('clang++') {
 		cxx_base = base.replace('clang', 'clang++')
 	} else if base.contains('gcc') {
 		cxx_base = base.replace('gcc', 'g++')
-	} else if base == 'cc' {
-		cxx_base = 'c++'
+	} else if base == 'cc' || base == 'cc.exe' {
+		cxx_base = base.replace('cc', 'c++')
 	} else {
 		return 'clang++'
 	}
-	return if dir != '' && dir != '.' { os.join_path(dir, cxx_base) } else { cxx_base }
+	return prefix + cxx_base
 }
 
 pub fn pgo_compile_and_link_flags(pgo PgoMode, profile_path string, cc string, os_tag string) !([]string, []string) {
