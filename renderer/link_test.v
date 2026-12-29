@@ -60,6 +60,51 @@ fn test_render_cell_map_hover() ! {
 	assert result[u64(1) << 32 | 1]
 }
 
+fn test_render_cell_map_defers_regex_compile_until_active_highlight() ! {
+	mut state := link_test_state()!
+	defer {
+		state.deinit()
+	}
+	ctrl_mods := input.Mods.init(false, true, false, false, false, false, input.SideInfo{})
+	mut links := LinkSet.from_config([
+		input.Link{
+			regex:     'AB'
+			action:    .open
+			highlight: input.LinkHighlightHoverMods{
+				mods: ctrl_mods
+			}
+		},
+		input.Link{
+			regex:     'EF'
+			action:    .open
+			highlight: input.LinkHighlightAlwaysMods{
+				mods: input.Mods.init(true, false, false, false, false, false, input.SideInfo{})
+			}
+		},
+	])!
+	defer {
+		links.deinit()
+	}
+	assert links.links.len == 2
+	assert !links.has_compiled_links()
+
+	// When neither hover nor modifier state matches, no regex should compile.
+	mut result := terminal.CellSet{}
+	links.render_cell_map(mut result, &state, none, input.Mods{})!
+	assert result.len == 0
+	assert !links.has_compiled_links()
+
+	// Hovering over 'AB' with Ctrl held compiles only the matching rule.
+	links.render_cell_map(mut result, &state, terminal.Coordinate{ x: 1, y: 0 }, ctrl_mods)!
+	assert links.links[0].compiled
+	assert !links.links[1].compiled
+	assert result[u64(0) << 32 | 1]
+	assert result[u64(0) << 32 | 2]
+
+	links.deinit()
+	assert !links.has_compiled_links()
+}
+
 fn test_render_cell_map_modifiers() ! {
 	mut state := link_test_state()!
 	defer {
@@ -67,8 +112,8 @@ fn test_render_cell_map_modifiers() ! {
 	}
 	mut links := LinkSet.from_config([
 		input.Link{
-			regex: 'EF'
-			action: .open
+			regex:     'EF'
+			action:    .open
 			highlight: input.LinkHighlightAlwaysMods{
 				mods: input.Mods.init(false, true, false, false, false, false, input.SideInfo{})
 			}
