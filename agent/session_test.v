@@ -396,12 +396,14 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	assert !inspect_raw.contains('"isError":true')
 	assert inspect_raw.contains(sid)
 
+	boot_req := '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"session_wait","arguments":{"session_id":"${sid}","contains":">","timeout_ms":${wait_timeout_ms_for_platform()}}}}'
+	_ = json2.decode[json2.Any](boot_req) or { panic('invalid boot_req JSON: ${err}') }
 	$if windows {
-		boot_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"session_wait","arguments":{"session_id":"${sid}","contains":">","timeout_ms":${wait_timeout_ms_for_platform()}}}') or {
+		boot_raw := srv.handle_jsonrpc(boot_req) or {
 			panic('missing session_wait boot response')
 		}
 		boot_doc := json2.decode[json2.Any](boot_raw) or { panic(err) }
-		boot_res := boot_doc.as_map()['result'] or { panic('missing result') }.as_map()
+		boot_res := boot_doc.as_map()['result'] or { panic('missing result in: ${boot_raw}') }.as_map()
 		assert !(boot_res['isError'] or { json2.Any(false) }).bool()
 		boot_content := boot_res['content'] or { panic('missing content') }.as_array()
 		assert boot_content.len == 1
@@ -421,9 +423,13 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 	}
 	assert !send_raw.contains('"isError":true')
 
-	wait_ok := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"session_wait","arguments":{"session_id":"${sid}","contains":"MCP_OK_W33","timeout_ms":${wait_timeout_ms_for_platform()}}}') or {
+	wait_req := '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"session_wait","arguments":{"session_id":"${sid}","contains":"MCP_OK_W33","timeout_ms":${wait_timeout_ms_for_platform()}}}}'
+	_ = json2.decode[json2.Any](wait_req) or { panic('invalid wait_req JSON: ${err}') }
+	wait_ok := srv.handle_jsonrpc(wait_req) or {
 		panic('missing session_wait response')
 	}
+	assert !wait_ok.contains('"error"')
+	assert !wait_ok.contains('"isError":true')
 	assert wait_ok.contains('MCP_OK_W33')
 
 	screen_raw := srv.handle_jsonrpc('{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"terminal_screen","arguments":{"session_id":"${sid}","diff":true,"since_seq":0}}}') or {
