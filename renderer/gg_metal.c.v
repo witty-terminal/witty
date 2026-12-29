@@ -143,8 +143,17 @@ $if macos && !renderer_opengl ? {
 	}
 
 	pub fn (mut r Renderer) ui_metal_target() MetalTarget {
-		r.draw_mutex.lock()
-		defer { r.draw_mutex.unlock() }
+		if isnil(r) || r.frames.len == 0 {
+			return MetalTarget{}
+		}
+		if r.draw_mutex != unsafe { nil } {
+			r.draw_mutex.lock()
+		}
+		defer {
+			if r.draw_mutex != unsafe { nil } {
+				r.draw_mutex.unlock()
+			}
+		}
 		mut target := r.frames[r.frame_index].target
 		if target.ui_texture != unsafe { nil } {
 			target.texture = target.ui_texture
@@ -155,8 +164,17 @@ $if macos && !renderer_opengl ? {
 	// Release a UI pane's offscreen render targets after the window's last read.
 	// UI draws each pane synchronously on the window thread.
 	pub fn (mut r Renderer) release_ui_metal_targets() {
-		r.draw_mutex.lock()
-		defer { r.draw_mutex.unlock() }
+		if isnil(r) {
+			return
+		}
+		if r.draw_mutex != unsafe { nil } {
+			r.draw_mutex.lock()
+		}
+		defer {
+			if r.draw_mutex != unsafe { nil } {
+				r.draw_mutex.unlock()
+			}
+		}
 		for mut frame in r.frames {
 			frame.target.deinit()
 			frame.target = MetalTarget{}

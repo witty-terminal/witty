@@ -598,6 +598,66 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ?|| ( !renderer_metal ?
 			assert abs_diff_u8(shot_revealed.rgba[0], 40) <= 1
 			assert abs_diff_u8(shot_revealed.rgba[1], 44) <= 1
 			assert abs_diff_u8(shot_revealed.rgba[2], 52) <= 1
+
+			// Multi-tab lifecycle: creating 3 independent OpenGL renderers and closing
+			// the 3rd must leave earlier tabs' texture targets valid with zero GL errors.
+			derived2 := DerivedConfig.init(&cfg_witty)!
+			mut render2 := Renderer.init(RendererOpts{
+				config:    derived2
+				font_grid: &grid
+				size:      Size{
+					screen: ScreenSize{ width: 32, height: 24 }
+					cell:   CellSize{ width: 8, height: 12 }
+				}
+			})!
+			mut render2_alive := true
+			defer {
+				if render2_alive {
+					render2.deinit()
+				}
+			}
+			render2.api.texture_output = true
+			render2.update_frame(&state, false)!
+			render2.draw_frame(true)!
+			t2 := render2.api.texture_target or {
+				return error('expected texture_target for renderer 2')
+			}
+
+			derived3 := DerivedConfig.init(&cfg_witty)!
+			mut render3 := Renderer.init(RendererOpts{
+				config:    derived3
+				font_grid: &grid
+				size:      Size{
+					screen: ScreenSize{ width: 32, height: 24 }
+					cell:   CellSize{ width: 8, height: 12 }
+				}
+			})!
+			render3.api.texture_output = true
+			render3.update_frame(&state, false)!
+			render3.draw_frame(true)!
+			t3 := render3.api.texture_target or {
+				render3.deinit()
+				return error('expected texture_target for renderer 3')
+			}
+			t1 := render.api.texture_target or {
+				render3.deinit()
+				return error('expected texture_target for renderer 1')
+			}
+			assert t1.texture != 0 && t2.texture != 0 && t3.texture != 0
+			assert t1.texture != t2.texture && t2.texture != t3.texture && t1.texture != t3.texture
+
+			// Deinit 3rd renderer (simulating closing tab 3) then redraw remaining tab 2.
+			render3.deinit()
+			opengl.get_error()!
+			render2.mark_dirty()
+			render2.update_frame(&state, false)!
+			render2.draw_frame(true)!
+			shot2 := render2.screenshot_frame()!
+			assert shot2.rgba[3] == 255
+			assert abs_diff_u8(shot2.rgba[0], 40) <= 1
+			render2.deinit()
+			render2_alive = false
+			opengl.get_error()!
 		}
 	}
 }
