@@ -1,6 +1,11 @@
 module global_state
 
+import oniguruma
 import os
+
+$if !vinix ? {
+	import glslang
+}
 
 struct GenericDetectIterator {
 	values []string
@@ -130,5 +135,33 @@ fn test_logging_env_uses_packed_boolean_parser() {
 		assert false, 'unknown logging field must fail'
 	} else {
 		assert err.msg() == 'invalid value'
+	}
+}
+
+fn test_init_args_defers_glslang_and_oniguruma() ! {
+	mut state := GlobalState{}
+	oniguruma.deinit()
+	assert !oniguruma.is_initialized()
+	$if !vinix ? {
+		glslang.finalize()
+		assert !glslang.is_initialized()
+	}
+
+	state.init_args(['--version'])!
+	defer {
+		state.deinit()
+	}
+	assert (state.action or { panic('expected version action') }) == .version
+	assert !oniguruma.is_initialized()
+	$if !vinix ? {
+		assert !glslang.is_initialized()
+	}
+	state.deinit()
+
+	state.init_args([]string{})!
+	assert state.action == none
+	assert !oniguruma.is_initialized()
+	$if !vinix ? {
+		assert !glslang.is_initialized()
 	}
 }

@@ -115,7 +115,7 @@ pub fn spirv_from_glsl(src string) ![]u8 {
 
 // Direct translation of the source shader/program API sequence and logs.
 pub fn spirv_from_glsl_logged(src string, mut diagnostics SpirvLog) ![]u8 {
-	$if test { glslang.initialize()! }
+	glslang.initialize()!
 	input := C.glslang_input_t{
 		language:                C.GLSLANG_SOURCE_GLSL
 		stage:                   C.GLSLANG_STAGE_FRAGMENT

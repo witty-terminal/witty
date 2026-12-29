@@ -347,3 +347,21 @@ fn test_embedded_input_key_conversion_rejects_invalid_action() {
 	assert key.mods == 3
 	assert key.text or { '' } == 'x'
 }
+
+fn test_desktop_backend_dispatch_gating() {
+	assert software_renderer_requested('software', '', false)
+	assert software_renderer_requested('', 'SOFTWARE', false)
+	assert software_renderer_requested('', '', true)
+	assert !software_renderer_requested('opengl', 'software', false)
+	assert !software_renderer_requested('', 'opengl', false)
+
+	// Pure -d sw_wayland build always selects sw_wayland directly.
+	assert select_desktop_backend(true, false, false) == .sw_wayland
+	assert select_desktop_backend(true, true, false) == .sw_wayland
+
+	// Hybrid build selects sw_wayland only when software renderer + Wayland are active.
+	assert select_desktop_backend(false, true, true) == .sw_wayland
+	assert select_desktop_backend(false, false, true) == .ui_runtime
+	assert select_desktop_backend(false, true, false) == .ui_runtime
+	assert select_desktop_backend(false, false, false) == .ui_runtime
+}

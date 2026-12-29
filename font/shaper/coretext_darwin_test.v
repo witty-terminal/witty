@@ -75,7 +75,7 @@ fn create_shaper_with_font(font_req TestFont) !TestShaper {
 			size_adjustment: .none_
 		})!
 	}
-	collection.add(font.Face.init_mem(lib, font.embedded_emoji_text, load_options.face_options())!, font.AddOptions{
+	collection.add(font.Face.init_mem(lib, font.embedded_emoji_text_bytes(), load_options.face_options())!, font.AddOptions{
 		style:           .regular
 		fallback:        false
 		size_adjustment: .none_
