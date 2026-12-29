@@ -143,12 +143,12 @@ fn test_get_index_basic() {
 	mut c := make_regular_collection() or { panic(err) }
 	lo := c.load_options or { panic('missing load options') }
 	if !lo.library.backend.has_coretext() {
-		c.add(Face.init_mem(lo.library, embedded_emoji, lo.face_options()) or { panic(err) }, AddOptions{
+		c.add(Face.init_mem(lo.library, embedded_emoji_bytes(), lo.face_options()) or { panic(err) }, AddOptions{
 			style:           .regular
 			size_adjustment: .none_
 		}) or { panic(err) }
 	}
-	c.add(Face.init_mem(lo.library, embedded_emoji_text, lo.face_options()) or { panic(err) }, AddOptions{
+	c.add(Face.init_mem(lo.library, embedded_emoji_text_bytes(), lo.face_options()) or { panic(err) }, AddOptions{
 		style:           .regular
 		size_adjustment: .none_
 	}) or { panic(err) }
@@ -272,7 +272,7 @@ fn test_get_index_style_fallback() {
 fn test_get_presentation() {
 	mut c := make_regular_collection_backend(.fontconfig_freetype) or { panic(err) }
 	lo := c.load_options or { panic('missing load options') }
-	emoji_idx := c.add(Face.init_mem(lo.library, embedded_emoji, lo.face_options()) or {
+	emoji_idx := c.add(Face.init_mem(lo.library, embedded_emoji_bytes(), lo.face_options()) or {
 		panic(err)
 	}, AddOptions{
 		style:           .regular

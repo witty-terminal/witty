@@ -1,5 +1,8 @@
 module oniguruma
 
+import sync
+import sync.stdatomic
+
 // Ghostty uses the same system dependency when system integration is enabled.
 $if managed_native ? {
 	$if !system_oniguruma ? {
@@ -317,35 +320,95 @@ pub struct Encoding {
 }
 
 pub fn Encoding.ascii() Encoding { return Encoding{ handle: C.witty_onig_encoding_ascii() } }
-pub fn Encoding.iso_8859_1() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_1() } }
-pub fn Encoding.iso_8859_2() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_2() } }
-pub fn Encoding.iso_8859_3() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_3() } }
-pub fn Encoding.iso_8859_4() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_4() } }
-pub fn Encoding.iso_8859_5() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_5() } }
-pub fn Encoding.iso_8859_6() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_6() } }
-pub fn Encoding.iso_8859_7() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_7() } }
-pub fn Encoding.iso_8859_8() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_8() } }
-pub fn Encoding.iso_8859_9() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_9() } }
-pub fn Encoding.iso_8859_10() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_10() } }
-pub fn Encoding.iso_8859_11() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_11() } }
-pub fn Encoding.iso_8859_13() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_13() } }
-pub fn Encoding.iso_8859_14() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_14() } }
-pub fn Encoding.iso_8859_15() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_15() } }
-pub fn Encoding.iso_8859_16() Encoding { return Encoding{ handle: C.witty_onig_encoding_iso_8859_16() } }
+
+pub fn Encoding.iso_8859_1() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_1() }
+}
+
+pub fn Encoding.iso_8859_2() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_2() }
+}
+
+pub fn Encoding.iso_8859_3() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_3() }
+}
+
+pub fn Encoding.iso_8859_4() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_4() }
+}
+
+pub fn Encoding.iso_8859_5() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_5() }
+}
+
+pub fn Encoding.iso_8859_6() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_6() }
+}
+
+pub fn Encoding.iso_8859_7() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_7() }
+}
+
+pub fn Encoding.iso_8859_8() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_8() }
+}
+
+pub fn Encoding.iso_8859_9() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_9() }
+}
+
+pub fn Encoding.iso_8859_10() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_10() }
+}
+
+pub fn Encoding.iso_8859_11() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_11() }
+}
+
+pub fn Encoding.iso_8859_13() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_13() }
+}
+
+pub fn Encoding.iso_8859_14() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_14() }
+}
+
+pub fn Encoding.iso_8859_15() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_15() }
+}
+
+pub fn Encoding.iso_8859_16() Encoding {
+	return Encoding{ handle: C.witty_onig_encoding_iso_8859_16() }
+}
+
 pub fn Encoding.utf8() Encoding { return Encoding{ handle: C.witty_onig_encoding_utf8() } }
+
 pub fn Encoding.utf16_be() Encoding { return Encoding{ handle: C.witty_onig_encoding_utf16_be() } }
+
 pub fn Encoding.utf16_le() Encoding { return Encoding{ handle: C.witty_onig_encoding_utf16_le() } }
+
 pub fn Encoding.utf32_be() Encoding { return Encoding{ handle: C.witty_onig_encoding_utf32_be() } }
+
 pub fn Encoding.utf32_le() Encoding { return Encoding{ handle: C.witty_onig_encoding_utf32_le() } }
+
 pub fn Encoding.euc_jp() Encoding { return Encoding{ handle: C.witty_onig_encoding_euc_jp() } }
+
 pub fn Encoding.euc_tw() Encoding { return Encoding{ handle: C.witty_onig_encoding_euc_tw() } }
+
 pub fn Encoding.euc_kr() Encoding { return Encoding{ handle: C.witty_onig_encoding_euc_kr() } }
+
 pub fn Encoding.euc_cn() Encoding { return Encoding{ handle: C.witty_onig_encoding_euc_cn() } }
+
 pub fn Encoding.sjis() Encoding { return Encoding{ handle: C.witty_onig_encoding_sjis() } }
+
 pub fn Encoding.koi8() Encoding { return Encoding{ handle: C.witty_onig_encoding_koi8() } }
+
 pub fn Encoding.koi8_r() Encoding { return Encoding{ handle: C.witty_onig_encoding_koi8_r() } }
+
 pub fn Encoding.cp1251() Encoding { return Encoding{ handle: C.witty_onig_encoding_cp1251() } }
+
 pub fn Encoding.big5() Encoding { return Encoding{ handle: C.witty_onig_encoding_big5() } }
+
 pub fn Encoding.gb18030() Encoding { return Encoding{ handle: C.witty_onig_encoding_gb18030() } }
 
 pub struct Syntax {
@@ -353,16 +416,29 @@ pub struct Syntax {
 }
 
 pub fn Syntax.default_() Syntax { return Syntax{ handle: C.witty_onig_syntax_default_() } }
+
 pub fn Syntax.asis() Syntax { return Syntax{ handle: C.witty_onig_syntax_asis() } }
+
 pub fn Syntax.posix_basic() Syntax { return Syntax{ handle: C.witty_onig_syntax_posix_basic() } }
-pub fn Syntax.posix_extended() Syntax { return Syntax{ handle: C.witty_onig_syntax_posix_extended() } }
+
+pub fn Syntax.posix_extended() Syntax {
+	return Syntax{ handle: C.witty_onig_syntax_posix_extended() }
+}
+
 pub fn Syntax.emacs() Syntax { return Syntax{ handle: C.witty_onig_syntax_emacs() } }
+
 pub fn Syntax.grep() Syntax { return Syntax{ handle: C.witty_onig_syntax_grep() } }
+
 pub fn Syntax.gnu_regex() Syntax { return Syntax{ handle: C.witty_onig_syntax_gnu_regex() } }
+
 pub fn Syntax.java() Syntax { return Syntax{ handle: C.witty_onig_syntax_java() } }
+
 pub fn Syntax.perl() Syntax { return Syntax{ handle: C.witty_onig_syntax_perl() } }
+
 pub fn Syntax.perl_ng() Syntax { return Syntax{ handle: C.witty_onig_syntax_perl_ng() } }
+
 pub fn Syntax.ruby() Syntax { return Syntax{ handle: C.witty_onig_syntax_ruby() } }
+
 pub fn Syntax.oniguruma() Syntax { return Syntax{ handle: C.witty_onig_syntax_oniguruma() } }
 
 pub struct ErrorInfo {
@@ -372,8 +448,47 @@ pub mut:
 	par_end  &u8 = unsafe { nil }
 }
 
+struct OnigInitState {
+mut:
+	mu          sync.Mutex
+	initialized i32
+}
+
+const onig_init_state = &OnigInitState{}
+
+fn onig_state_mut() &OnigInitState {
+	return unsafe { &OnigInitState(onig_init_state) }
+}
+
+pub fn is_initialized() bool {
+	return stdatomic.load_i32(&onig_init_state.initialized) != 0
+}
+
+fn ensure_default_initialized() ! {
+	if stdatomic.load_i32(&onig_init_state.initialized) != 0 {
+		return
+	}
+	mut state := onig_state_mut()
+	state.mu.lock()
+	defer {
+		state.mu.unlock()
+	}
+	if stdatomic.load_i32(&state.initialized) != 0 {
+		return
+	}
+	mut utf8_handle := Encoding.utf8().handle
+	result := unsafe { C.witty_onig_initialize(&utf8_handle, 1) }
+	_ = convert_error(result)!
+	stdatomic.store_i32(&state.initialized, 1)
+}
+
 // init initializes Oniguruma for the encodings that the process will use.
 pub fn init(encodings []Encoding) ! {
+	mut state := onig_state_mut()
+	state.mu.lock()
+	defer {
+		state.mu.unlock()
+	}
 	mut values := []voidptr{cap: encodings.len}
 	for encoding in encodings {
 		values << encoding.handle
@@ -384,10 +499,20 @@ pub fn init(encodings []Encoding) ! {
 		unsafe { C.witty_onig_initialize(&values[0], uint(values.len)) }
 	}
 	_ = convert_error(result)!
+	stdatomic.store_i32(&state.initialized, 1)
 }
 
 pub fn deinit() {
+	mut state := onig_state_mut()
+	state.mu.lock()
+	defer {
+		state.mu.unlock()
+	}
+	if stdatomic.load_i32(&state.initialized) == 0 {
+		return
+	}
 	_ = C.onig_end()
+	stdatomic.store_i32(&state.initialized, 0)
 }
 
 pub fn error_string(mut buffer []u8, code int) ![]u8 {
@@ -404,6 +529,7 @@ mut:
 }
 
 pub fn Regex.init(pattern string, options Options, encoding Encoding, syntax Syntax, error_info ?&ErrorInfo) !Regex {
+	ensure_default_initialized()!
 	mut value := voidptr(unsafe { nil })
 	mut error_par := voidptr(unsafe { nil })
 	mut error_par_end := voidptr(unsafe { nil })

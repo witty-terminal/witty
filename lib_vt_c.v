@@ -750,6 +750,51 @@ fn witty_vt_memory_usage_export(raw voidptr, out &terminal_c.MemoryUsageC) termi
 	return handle.memory_usage(out)
 }
 
+@[export: 'witty_vt_terminal_set_reply_callback']
+fn witty_vt_terminal_set_reply_callback_export(raw voidptr, cb terminal_c.TerminalReplyFn, ctx voidptr) {
+	if isnil(raw) {
+		return
+	}
+	mut handle := unsafe { &terminal_c.TerminalHandle(raw) }
+	handle.set_reply_callback(cb, ctx)
+}
+
+@[export: 'witty_vt_terminal_reply_pending']
+fn witty_vt_terminal_reply_pending_export(raw voidptr) uint {
+	if isnil(raw) {
+		return 0
+	}
+	handle := unsafe { &terminal_c.TerminalHandle(raw) }
+	return handle.reply_len
+}
+
+@[export: 'witty_vt_terminal_drain_replies']
+fn witty_vt_terminal_drain_replies_export(raw voidptr, out_buf &u8, out_buf_size uint, out_len &uint) terminal_c.Result {
+	if isnil(raw) {
+		return .invalid_value
+	}
+	mut handle := unsafe { &terminal_c.TerminalHandle(raw) }
+	return handle.drain_replies(out_buf, out_buf_size, out_len)
+}
+
+@[export: 'witty_vt_terminal_dirty_rows']
+fn witty_vt_terminal_dirty_rows_export(raw voidptr, out_dirty_flags &bool, len uint) terminal_c.Result {
+	if isnil(raw) {
+		return .invalid_value
+	}
+	handle := unsafe { &terminal_c.TerminalHandle(raw) }
+	return handle.dirty_rows(out_dirty_flags, len)
+}
+
+@[export: 'witty_vt_terminal_clear_dirty']
+fn witty_vt_terminal_clear_dirty_export(raw voidptr) {
+	if isnil(raw) {
+		return
+	}
+	mut handle := unsafe { &terminal_c.TerminalHandle(raw) }
+	handle.clear_dirty()
+}
+
 @[export: 'witty_vt_terminal_resize']
 fn witty_vt_terminal_resize_export(raw voidptr, cols u16, rows u16) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
@@ -821,6 +866,11 @@ fn witty_vt_terminal_get_title_export(raw voidptr, out_len &uint) &char {
 	return &char(handle.title_ptr)
 }
 
+@[export: 'witty_vt_terminal_title']
+fn witty_vt_terminal_title_export(raw voidptr, out_len &uint) &char {
+	return witty_vt_terminal_get_title_export(raw, out_len)
+}
+
 @[export: 'witty_vt_terminal_get_cwd']
 fn witty_vt_terminal_get_cwd_export(raw voidptr, out_len &uint) &char {
 	if isnil(raw) {
@@ -841,6 +891,11 @@ fn witty_vt_terminal_get_cwd_export(raw voidptr, out_len &uint) &char {
 		return &char(unsafe { nil })
 	}
 	return &char(handle.cwd_ptr)
+}
+
+@[export: 'witty_vt_terminal_cwd']
+fn witty_vt_terminal_cwd_export(raw voidptr, out_len &uint) &char {
+	return witty_vt_terminal_get_cwd_export(raw, out_len)
 }
 
 @[export: 'witty_vt_terminal_get_mode']
@@ -864,6 +919,11 @@ fn witty_vt_terminal_get_modes_export(raw voidptr, out &terminal_c.TerminalModes
 	return .success
 }
 
+@[export: 'witty_vt_terminal_modes']
+fn witty_vt_terminal_modes_export(raw voidptr, out &terminal_c.TerminalModesC) terminal_c.Result {
+	return witty_vt_terminal_get_modes_export(raw, out)
+}
+
 @[export: 'witty_vt_terminal_scrollback_rows']
 fn witty_vt_terminal_scrollback_rows_export(raw voidptr) uint {
 	if isnil(raw) {
@@ -871,6 +931,11 @@ fn witty_vt_terminal_scrollback_rows_export(raw voidptr) uint {
 	}
 	handle := unsafe { &terminal_c.TerminalHandle(raw) }
 	return handle.scrollback_rows()
+}
+
+@[export: 'witty_vt_terminal_scrollback']
+fn witty_vt_terminal_scrollback_export(raw voidptr) uint {
+	return witty_vt_terminal_scrollback_rows_export(raw)
 }
 
 @[export: 'witty_vt_terminal_total_rows']

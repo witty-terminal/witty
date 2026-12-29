@@ -3,7 +3,6 @@ module ui_runtime
 import apprt
 import configpkg
 import core
-import input
 import os
 import ui
 
@@ -167,15 +166,10 @@ fn test_precreate_initial_pane_error_after_partial_init_has_no_double_free() ! {
 		}
 
 		mut cfg := configpkg.Config.default_config()
-		// Invalid link regex fails inside init_io_with_options without leaking or
-		// triggering a second Surface.deinit() from precreate_initial_pane().
-		cfg.link.links = [
-			input.Link{
-				regex:     '['
-				action:    .open
-				highlight: input.LinkHighlight(input.LinkHighlightHover{})
-			},
-		]
+		// Non-positive font size fails deterministically inside init_io_with_options
+		// across all platforms without triggering a second Surface.deinit() from
+		// precreate_initial_pane().
+		cfg.font_size = -1.0
 
 		mut core_app := core.App.create()!
 		defer {

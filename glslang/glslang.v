@@ -1,5 +1,8 @@
 module glslang
 
+import sync
+import sync.stdatomic
+
 $if !system_glslang ? {
 	#flag -I@VMODROOT/thirdparty/glslang
 	#flag -I@VMODROOT/thirdparty/glslang/override
@@ -7,6 +10,7 @@ $if !system_glslang ? {
 $if !managed_native ? {
 	#flag @VMODROOT/.witty-build/native/libglslang.a
 }
+
 #flag darwin -lc++
 #flag linux -lstdc++
 #flag freebsd -lstdc++
@@ -50,11 +54,52 @@ pub fn C.glslang_program_SPIRV_get_ptr(program voidptr) &u32
 pub fn C.glslang_program_get_info_log(program voidptr) &char
 pub fn C.glslang_program_get_info_debug_log(program voidptr) &char
 
+struct GlslangInitState {
+mut:
+	mu          sync.Mutex
+	initialized i32
+}
+
+const glslang_init_state = &GlslangInitState{}
+
+fn glslang_state_mut() &GlslangInitState {
+	return unsafe { &GlslangInitState(glslang_init_state) }
+}
+
+pub fn is_initialized() bool {
+	return stdatomic.load_i32(&glslang_init_state.initialized) != 0
+}
+
 // pkg/glslang/init.zig. Initialization is process setup, not a PATH tool.
+// Guarded with an atomic fast-path and mutex so lazy callers across threads
+// initialize glslang exactly once per active lifecycle.
 pub fn initialize() ! {
-	if C.glslang_initialize_process() == 0 { return error('GlslangInitFailed') }
+	if stdatomic.load_i32(&glslang_init_state.initialized) != 0 {
+		return
+	}
+	mut state := glslang_state_mut()
+	state.mu.lock()
+	defer {
+		state.mu.unlock()
+	}
+	if stdatomic.load_i32(&state.initialized) != 0 {
+		return
+	}
+	if C.glslang_initialize_process() == 0 {
+		return error('GlslangInitFailed')
+	}
+	stdatomic.store_i32(&state.initialized, 1)
 }
 
 pub fn finalize() {
+	mut state := glslang_state_mut()
+	state.mu.lock()
+	defer {
+		state.mu.unlock()
+	}
+	if stdatomic.load_i32(&state.initialized) == 0 {
+		return
+	}
 	C.glslang_finalize_process()
+	stdatomic.store_i32(&state.initialized, 0)
 }
