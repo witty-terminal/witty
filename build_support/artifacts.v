@@ -610,7 +610,7 @@ fn (d Driver) link_library(object string, output string, deps NativeDeps, vt boo
 				exp_lines << '_' + sym
 			}
 			write_if_changed(exp_path, exp_lines.join('\n') + '\n')!
-			command << ['-Wl,-exported_symbols_list,' + exp_path]
+			command << ['-Wl,-exported_symbols_list,' + exp_path, '-Wl,-undefined,error']
 			inputs << exp_path
 		}
 	} else if vt && d.cfg.target.os != 'windows' {
