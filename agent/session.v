@@ -739,7 +739,11 @@ pub fn (mut s HeadlessSession) send_input(data []u8, linefeed bool) ! {
 	}
 	mut payload := data.bytestr()
 	if linefeed {
-		payload += '\n'
+		$if windows {
+			payload += '\r'
+		} $else {
+			payload += '\n'
+		}
 	}
 	if payload.len == 0 {
 		return

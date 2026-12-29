@@ -586,6 +586,7 @@ pub fn run_session_command(args []string) !int {
 			sid := resolve_cli_session_id(&parsed)!
 			text := parsed.flags['text'] or { parsed.positional.join(' ') }
 			enter := parsed.bool_flags['enter'] || parsed.bool_flags['linefeed']
+				|| parsed.bool_flags['newline']
 			resp := agent.send_session_rpc(sid, agent.SessionRpcRequest{
 				op:       'send'
 				input:    text
