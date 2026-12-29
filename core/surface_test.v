@@ -2529,3 +2529,103 @@ fn test_input_avoids_stale_pre_echo_renders_across_100_keys_and_mods() ! {
 	assert surf.renderer_state.terminal_.flags.int() & (u32(1) << 17) != 0
 	assert surf.queue_render_count == before + 3
 }
+
+fn test_derived_config_defers_link_regex_compilation_until_first_lookup() ! {
+	mut cfg := Config.default_config()
+	assert cfg.link.links.len > 0
+
+	mut derived := DerivedConfig.from_config(&cfg)!
+	assert !derived.has_compiled_links()
+	assert derived.links.len == 0
+	assert derived.link_specs_len() == cfg.link.links.len
+	derived.deinit()
+
+	mut app := App.create()!
+	defer {
+		app.destroy()
+	}
+	cfg.command = configpkg.Command(configpkg.DirectCmd{
+		direct: ['/bin/sh', '-c', 'exit 0']
+	})
+	mut rt_app := apprt.RuntimeApp{
+		config:          cfg
+		actions_handled: true
+	}
+	mut rt_surface := apprt.RuntimeSurface{
+		content_scale: apprt.ContentScale{ x: 1.0, y: 1.0 }
+		size:          apprt.SurfaceSize{ width: 800, height: 600 }
+	}
+	mut surf := Surface{}
+	surf.init_io_with_options(&cfg, mut app, &rt_app, &rt_surface, SurfaceInitOptions{})!
+	defer {
+		surf.deinit()
+	}
+
+	assert !surf.config.has_compiled_links()
+	assert surf.config.links.len == 0
+	assert surf.config.link_specs_len() == cfg.link.links.len
+
+	// Modifier presses (including hover-link Ctrl/Super) must not eagerly trigger
+	// Oniguruma regex compilation.
+	surf.mods_changed(input.ctrl_or_super_mods(input.Mods{}))
+	assert !surf.config.has_compiled_links()
+
+	// Printing a URL and looking it up compiles links on demand and matches.
+	surf.renderer_state.mutex.lock()
+	mut stream := surf.renderer_state.terminal_.vt_stream()
+	stream.next_slice('visit https://witty.sh now'.bytes())!
+	matched := surf.link_at_pos(apprt.CursorPos{
+		x: f32(surf.size.padding.left + 8 * surf.size.cell.width)
+		y: f32(surf.size.padding.top)
+	}) or {
+		surf.renderer_state.mutex.unlock()
+		assert false, 'expected lazy link regex compile to match URL'
+		return
+	}
+	matched_url := surf.renderer_state.terminal_.screens.active.selection_string(terminal.SelectionString{
+		sel:  matched.selection
+		trim: false
+	})!
+	surf.renderer_state.mutex.unlock()
+	assert matched_url == 'https://witty.sh'
+	assert surf.config.has_compiled_links()
+	assert surf.config.links.len == cfg.link.links.len
+
+	// Reloading config resets compiled regexes cleanly until next lookup.
+	mut reloaded := Config.default_config()
+	reloaded.command = configpkg.Command(configpkg.DirectCmd{
+		direct: ['/bin/sh', '-c', 'exit 0']
+	})
+	reloaded.link = configpkg.RepeatableLink{
+		links: [
+			input.Link{
+				regex:     r'issue-[0-9]+'
+				action:    .open
+				highlight: input.LinkHighlightAlways{}
+			},
+		]
+	}
+	surf.update_config(&reloaded)!
+	assert !surf.config.has_compiled_links()
+	assert surf.config.links.len == 0
+	assert surf.config.link_specs_len() == 1
+
+	surf.renderer_state.mutex.lock()
+	mut reloaded_stream := surf.renderer_state.terminal_.vt_stream()
+	reloaded_stream.next_slice(' issue-42'.bytes())!
+	reloaded_match := surf.link_at_pos(apprt.CursorPos{
+		x: f32(surf.size.padding.left + 29 * surf.size.cell.width)
+		y: f32(surf.size.padding.top)
+	}) or {
+		surf.renderer_state.mutex.unlock()
+		assert false, 'expected reloaded lazy link regex compile to match issue-42'
+		return
+	}
+	reloaded_url := surf.renderer_state.terminal_.screens.active.selection_string(terminal.SelectionString{
+		sel:  reloaded_match.selection
+		trim: false
+	})!
+	surf.renderer_state.mutex.unlock()
+	assert reloaded_url == 'issue-42'
+	assert surf.config.has_compiled_links()
+}
