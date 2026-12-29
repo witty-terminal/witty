@@ -8,6 +8,29 @@ import renderer
 import sync
 import terminal
 
+fn test_sw_wayland_startup_gating() {
+	old_wl := os.getenv_opt('WAYLAND_DISPLAY')
+	defer {
+		if value := old_wl {
+			os.setenv('WAYLAND_DISPLAY', value, true)
+		} else {
+			os.unsetenv('WAYLAND_DISPLAY')
+		}
+	}
+	os.unsetenv('WAYLAND_DISPLAY')
+	assert !is_supported()
+
+	os.setenv('WAYLAND_DISPLAY', '  ', true)
+	assert !is_supported()
+
+	os.setenv('WAYLAND_DISPLAY', 'wayland-1', true)
+	$if linux && !vinix ? {
+		assert is_supported()
+	} $else {
+		assert !is_supported()
+	}
+}
+
 fn test_window_metadata_helpers() {
 	mut cfg := configpkg.Config.default()
 	assert default_window_class().starts_with('com.witty_terminal.witty')

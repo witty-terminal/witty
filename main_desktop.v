@@ -1,8 +1,15 @@
 module main
 
+$if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ?&& linux && !vinix ?&& (sw_wayland ?|| sokol_wayland ?) {
+	import apprt.sw_wayland
+}
+
+$if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ?&& !(linux && !vinix ?&& sw_wayland ?&& !sokol_wayland ?) {
+	import apprt.ui_runtime
+}
+
 $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 	import apprt
-	import apprt.ui_runtime
 	import cli
 	import core
 	import global_state
@@ -92,16 +99,81 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 			app.destroy()
 		}
 
-		if server_mode {
-			ui_runtime.run_server(mut app, '') or {
-				desktop_startup_error('Witty: ${err}')
+		$if linux && !vinix ?&& sw_wayland ?&& !sokol_wayland ? {
+			if server_mode {
+				sw_wayland.run_server(mut app, '') or {
+					desktop_startup_error('Witty: ${err}')
+				}
+			} else {
+				sw_wayland.run(mut app, screenshot.path, screenshot.delay) or {
+					desktop_startup_error('Witty: ${err}')
+				}
 			}
-		} else {
-			ui_runtime.run(mut app, screenshot.path, screenshot.delay) or {
-				desktop_startup_error('Witty: ${err}')
+		} $else $if linux && !vinix ?&& (sw_wayland ?|| sokol_wayland ?) {
+			software_req := software_renderer_requested(screenshot.renderer_mode,
+				os.getenv('WITTY_RENDERER'), $if renderer_software ? { true } $else { false })
+			backend := select_desktop_backend(false, sw_wayland.is_supported(), software_req)
+			if backend == .sw_wayland {
+				if server_mode {
+					sw_wayland.run_server(mut app, '') or {
+						desktop_startup_error('Witty: ${err}')
+					}
+				} else {
+					sw_wayland.run(mut app, screenshot.path, screenshot.delay) or {
+						desktop_startup_error('Witty: ${err}')
+					}
+				}
+			} else {
+				if server_mode {
+					ui_runtime.run_server(mut app, '') or {
+						desktop_startup_error('Witty: ${err}')
+					}
+				} else {
+					ui_runtime.run(mut app, screenshot.path, screenshot.delay) or {
+						desktop_startup_error('Witty: ${err}')
+					}
+				}
+			}
+		} $else {
+			if server_mode {
+				ui_runtime.run_server(mut app, '') or {
+					desktop_startup_error('Witty: ${err}')
+				}
+			} else {
+				ui_runtime.run(mut app, screenshot.path, screenshot.delay) or {
+					desktop_startup_error('Witty: ${err}')
+				}
 			}
 		}
 	}
 } $else $if (linux || macos || windows) && !app_runtime_none ?&& !test {
 	$compile_error('Build Witty with make (Windows: Git Bash and MinGW). See README.md for the patched V compiler and native dependencies.')
+}
+
+enum DesktopBackend {
+	ui_runtime
+	sw_wayland
+}
+
+fn software_renderer_requested(renderer_mode string, env_renderer string, build_software bool) bool {
+	if renderer_mode == 'software' {
+		return true
+	}
+	if renderer_mode == 'opengl' {
+		return false
+	}
+	if build_software {
+		return true
+	}
+	return env_renderer.trim_space().to_lower() == 'software'
+}
+
+fn select_desktop_backend(pure_sw_wayland bool, sw_wayland_available bool, software_requested bool) DesktopBackend {
+	if pure_sw_wayland {
+		return .sw_wayland
+	}
+	if sw_wayland_available && software_requested {
+		return .sw_wayland
+	}
+	return .ui_runtime
 }

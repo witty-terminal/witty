@@ -253,7 +253,7 @@ pub fn init_config(root string, args []string) !Config {
 	wayland := match wayland_opt {
 		'true', '1' { true }
 		'false', '0' { false }
-		else { target.os == 'linux' && runtime == 'ui' && renderer != 'software' && sokol_wayland_x11_fallback_supported(compiler) }
+		else { target.os == 'linux' && runtime == 'ui' && (renderer == 'software' || sokol_wayland_x11_fallback_supported(compiler)) }
 	}
 	lto_opt := options['lto'] or { 'false' }
 	lto := match lto_opt {
@@ -370,8 +370,14 @@ pub fn (cfg Config) options(artifact Artifact) ![]string {
 	args << ['-d', if cfg.i18n { 'i18n' } else { 'no_i18n' }]
 	args << ['-d', 'font_backend_${cfg.font_backend}', '-d', 'renderer_${cfg.renderer}',
 		'-d', 'app_runtime_${cfg.app_runtime}', '-d', 'exe_entrypoint_${cfg.entrypoint}']
-	if cfg.target.os == 'linux' && artifact == .exe && cfg.app_runtime == 'ui' && cfg.renderer != 'software' {
-		args << linux_wayland_options(cfg.wayland)
+	if cfg.target.os == 'linux' && artifact == .exe && cfg.app_runtime == 'ui' {
+		if cfg.renderer == 'software' {
+			if cfg.wayland {
+				args << ['-d', 'sw_wayland']
+			}
+		} else {
+			args << linux_wayland_options(cfg.wayland)
+		}
 	}
 	if cfg.pie && artifact == .exe { args << ['-cflags', '-fPIE', '-ldflags', '-pie'] }
 	if cfg.steps == ['fastc'] { return args }

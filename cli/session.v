@@ -46,7 +46,11 @@ pub fn has_gui_display_env() bool {
 	$if linux && !vinix ? {
 		display := os.getenv('DISPLAY').trim_space()
 		wayland := os.getenv('WAYLAND_DISPLAY').trim_space()
-		has_wayland := $if sokol_wayland ? { true } $else { false }
+		pure_sw_wayland := $if sw_wayland ?&& !sokol_wayland ? { true } $else { false }
+		if pure_sw_wayland {
+			return wayland.len > 0
+		}
+		has_wayland := $if sokol_wayland ?|| sw_wayland ? { true } $else { false }
 		return display.len > 0 || (has_wayland && wayland.len > 0)
 	}
 	return true
@@ -58,7 +62,11 @@ pub fn gui_display_error() ?string {
 			return none
 		}
 		wayland := os.getenv('WAYLAND_DISPLAY').trim_space()
-		has_wayland := $if sokol_wayland ? { true } $else { false }
+		pure_sw_wayland := $if sw_wayland ?&& !sokol_wayland ? { true } $else { false }
+		if pure_sw_wayland {
+			return 'WAYLAND_DISPLAY is not set and this binary was built for pure Wayland software rendering (-d sw_wayland); run under Wayland or use --headless or --agent'
+		}
+		has_wayland := $if sokol_wayland ?|| sw_wayland ? { true } $else { false }
 		if !has_wayland && wayland.len > 0 {
 			return 'WAYLAND_DISPLAY is set, but DISPLAY is unset and this binary was built without native Wayland support (-Dwayland=true)'
 		}
