@@ -7286,3 +7286,108 @@ fn test_overwrite_hyperlink_clears_row_flag() {
 		assert !row.cells[x].has_hyperlink
 	}
 }
+
+fn test_row_blank_zero_dirty_churn_and_non_masking() {
+	mut t := create_test_terminal(20, 5) or { panic(err) }
+	defer { t.deinit() }
+
+	t.clear_dirty()
+	t.erase_display(.complete, false)
+	for y in 0 .. 5 {
+		assert !t.is_dirty(active_point(0, y))
+	}
+	t.set_cursor_pos(2, 3)
+	t.clear_dirty()
+	t.erase_line(.complete, false)
+	t.erase_line(.right, false)
+	t.erase_line(.left, false)
+	t.erase_chars(5)
+	assert !t.is_dirty(active_point(0, 1))
+
+	// Styled cell, wide char, and hyperlink must clear blank and be erased cleanly.
+	t.set_cursor_pos(1, 1)
+	t.print_string('漢') or { panic(err) }
+	assert !active_row(&t, 0).header.blank
+	t.set_cursor_pos(1, 2) // spacer tail
+	t.erase_line(.right, false)
+	assert active_row(&t, 0).cells[0].is_zero()
+	assert active_row(&t, 0).cells[1].is_zero()
+	assert t.plain_string() or { '' } == ''
+}
+
+fn test_alt_screen_top_anchored_scroll_region_avoids_grow() {
+	mut t := create_test_terminal(10, 6) or { panic(err) }
+	defer { t.deinit() }
+	mut s := t.vt_stream()
+	defer { s.deinit() }
+
+	s.next_slice('\x1b[?1049h\x1b[1;1Hrow0\x1b[2;1Hrow1\x1b[3;1Hrow2\x1b[4;1Hrow3\x1b[5;1Hrow4\x1b[6;1Hrow5'.bytes()) or {
+		panic(err)
+	}
+	assert t.screens.active.no_scrollback
+	before_rows := t.screens.active.pages.total_rows
+	assert before_rows == 6
+
+	s.next_slice('\x1b[1;4r\x1b[1S\x1b[4;1H\n'.bytes()) or { panic(err) }
+	assert t.screens.active.pages.total_rows == before_rows
+	assert (t.plain_string() or { '' }) == 'row2\nrow3\n\n\nrow4\nrow5'
+}
+
+fn test_bulk_print_with_open_hyperlink_and_cjk_prose_parity() {
+	mut t_bulk := create_test_terminal(40, 6) or { panic(err) }
+	defer { t_bulk.deinit() }
+	mut s_bulk := t_bulk.vt_stream()
+	defer { s_bulk.deinit() }
+
+	mut t_char := create_test_terminal(40, 6) or { panic(err) }
+	defer { t_char.deinit() }
+	mut s_char := t_char.vt_stream()
+	defer { s_char.deinit() }
+
+	payload := '\x1b[38;2;120;200;80m\x1b]8;;https://example.com/rg\x07path/to/file.v:42\x1b]8;;\x07 日本語とASCII mixed prose 漢字!\r\n'.bytes()
+	s_bulk.next_slice(payload) or { panic(err) }
+	for b in payload {
+		s_char.next(b) or { panic(err) }
+	}
+	assert (t_bulk.plain_string() or { '' }) == (t_char.plain_string() or { '' })
+	row_b := active_row(&t_bulk, 0)
+	row_c := active_row(&t_char, 0)
+	for x in 0 .. 40 {
+		assert row_b.cells[x].codepoint == row_c.cells[x].codepoint
+		assert row_b.cells[x].wide == row_c.cells[x].wide
+		assert row_b.cells[x].has_hyperlink == row_c.cells[x].has_hyperlink
+	}
+}
+
+fn test_print_codepoint_run_marks_kitty_virtual_placeholder() {
+	mut t := create_test_terminal(20, 4) or { panic(err) }
+	defer { t.deinit() }
+	mut s := t.vt_stream()
+	defer { s.deinit() }
+
+	t.screens.active.kitty_images.dirty = false
+	// Stream 4 consecutive U+10EEEE (UTF-8: F4 8E BB AE) so Stream routes via vt_print_codepoint_run (decoded.len >= 4).
+	placeholder_utf8 := [u8(0xf4), 0x8e, 0xbb, 0xae]
+	mut payload := []u8{}
+	for _ in 0 .. 4 {
+		payload << placeholder_utf8
+	}
+	s.next_slice(payload) or { panic(err) }
+
+	row := active_row(&t, 0)
+	assert row.header.kitty_virtual_placeholder
+	assert t.screens.active.kitty_images.dirty
+	for x in 0 .. 4 {
+		assert row.cells[x].codepoint == kitty_unicode_placeholder
+	}
+
+	// Also exercise Terminal.print_codepoint_run directly on row 1.
+	t.set_cursor_pos(2, 1)
+	t.screens.active.kitty_images.dirty = false
+	t.print_codepoint_run([kitty_unicode_placeholder, kitty_unicode_placeholder]) or { panic(err) }
+	row1 := active_row(&t, 1)
+	assert row1.header.kitty_virtual_placeholder
+	assert t.screens.active.kitty_images.dirty
+	assert row1.cells[0].codepoint == kitty_unicode_placeholder
+	assert row1.cells[1].codepoint == kitty_unicode_placeholder
+}

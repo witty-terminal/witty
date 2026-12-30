@@ -116,3 +116,18 @@ fn test_osc_terminator_defaults_to_st_when_final_byte_is_absent() {
 	assert Terminator.st.string() == '\x1b\\'
 	assert Terminator.bel.string() == '\x07'
 }
+
+fn test_osc_next_slice_matches_byte_by_byte() {
+	mut p_byte := Parser.init(unsafe { nil })
+	mut p_slice := Parser.init(unsafe { nil })
+	payload := '2;hello/world/with_very_long_window_title_0123456789abcdef'.bytes()
+	for b in payload {
+		p_byte.next(b)
+	}
+	p_slice.next_slice(payload)
+
+	c_byte := p_byte.end(0x07) or { panic('byte parse failed') }
+	c_slice := p_slice.end(0x07) or { panic('slice parse failed') }
+	assert (c_byte as ChangeWindowTitle).value == (c_slice as ChangeWindowTitle).value
+	assert p_slice.buffered() == p_byte.buffered()
+}

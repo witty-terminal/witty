@@ -955,15 +955,45 @@ pub fn (mut self StyleSet) add(style CellStyle) !u32 {
 		return error('out of memory: psl_stats overflow')
 	}
 
+	mut new_id := self.set.next_id
 	if self.set.next_id >= u16(self.set.layout.cap) {
-		rehash_threshold := 0.9
-		if self.set.living < uint(f64(self.set.layout.cap) * rehash_threshold) {
-			return error('needs rehash')
+		if self.set.living < uint(f64(self.set.layout.cap) * 0.9) {
+			mut dead_id := u16(0)
+			limit := int(self.set.next_id)
+			mut start := int(self.set.dead_scan_hint)
+			if start < 1 || start >= limit {
+				start = 1
+			}
+			for i in start .. limit {
+				if items[i].meta.ref_count == 0 {
+					dead_id = u16(i)
+					break
+				}
+			}
+			if dead_id == 0 && start > 1 {
+				for i in 1 .. start {
+					if items[i].meta.ref_count == 0 {
+						dead_id = u16(i)
+						break
+					}
+				}
+			}
+			if dead_id > 0 {
+				self.set.dead_scan_hint = if int(dead_id) + 1 < limit {
+					u16(int(dead_id) + 1)
+				} else {
+					u16(1)
+				}
+				self.set.delete_item(self.base, dead_id)
+				new_id = dead_id
+			} else {
+				return error('needs rehash')
+			}
+		} else {
+			return error('out of memory')
 		}
-		return error('out of memory')
 	}
 
-	new_id := self.set.next_id
 	mut held_id := new_id
 	mut held_psl := u16(0)
 	mut held_ref := u16(0)
@@ -1586,8 +1616,10 @@ pub fn (mut self Page) reinit() {
 	mut existing_rows := unsafe { self.rows }
 	buf := OffsetBuf.init(unsafe { &u8(memory.data) })
 	layout := Page.layout(self.capacity)
+	assert layout.total_size <= uint(memory.len)
 	unsafe { vmemset(memory.data, 0, memory.len) }
 	self = Page.init_buf_with_rows(buf, layout, mut existing_rows)
+	self.memory = memory
 }
 
 // Verifies the integrity of the page data. This is not fast,
@@ -2244,10 +2276,45 @@ pub fn (mut self Page) move_cells(src_row_idx uint, src_left uint, dst_row_idx u
 	}
 	dst_row.header.blank = false
 
-	// If src has no managed memory, this is very fast.
-	if !src_row.managed_memory() {
-		for i in 0 .. len {
-			dst_row.cells[dst_left + i] = src_row.cells[src_left + i]
+	// If src has no graphemes or hyperlinks, styles are page-local IDs so we
+	// can single-copy the entire cell span directly.
+	if !src_row.header.grapheme && !src_row.header.hyperlink {
+		if len > 0 {
+			if src_row_idx == dst_row_idx {
+				unsafe {
+					C.memmove(&dst_row.cells[dst_left], &src_row.cells[src_left],
+						len * sizeof(CellData))
+				}
+			} else {
+				unsafe {
+					vmemcpy(&dst_row.cells[dst_left], &src_row.cells[src_left],
+						int(len) * int(sizeof(CellData)))
+				}
+			}
+		}
+		if src_row.header.styled && !dst_row.header.styled {
+			if len == uint(self.size.cols) {
+				dst_row.header.styled = true
+			} else {
+				for i in 0 .. len {
+					if dst_row.cells[dst_left + i].style_id != default_style_id {
+						dst_row.header.styled = true
+						break
+					}
+				}
+			}
+		}
+		if src_row.header.kitty_virtual_placeholder && !dst_row.header.kitty_virtual_placeholder {
+			if len == uint(self.size.cols) {
+				dst_row.header.kitty_virtual_placeholder = true
+			} else {
+				for i in 0 .. len {
+					if dst_row.cells[dst_left + i].codepoint() == kitty_unicode_placeholder {
+						dst_row.header.kitty_virtual_placeholder = true
+						break
+					}
+				}
+			}
 		}
 	} else {
 		// Source has graphemes or hyperlinks...
@@ -2275,14 +2342,12 @@ pub fn (mut self Page) move_cells(src_row_idx uint, src_left uint, dst_row_idx u
 				dst_row.header.kitty_virtual_placeholder = true
 			}
 		}
-	}
-
-	// The destination row has styles if any of the cells are styled.
-	if !dst_row.header.styled {
-		for i in 0 .. len {
-			if dst_row.cells[dst_left + i].style_id != default_style_id {
-				dst_row.header.styled = true
-				break
+		if src_row.header.styled && !dst_row.header.styled {
+			for i in 0 .. len {
+				if dst_row.cells[dst_left + i].style_id != default_style_id {
+					dst_row.header.styled = true
+					break
+				}
 			}
 		}
 	}
@@ -2290,8 +2355,8 @@ pub fn (mut self Page) move_cells(src_row_idx uint, src_left uint, dst_row_idx u
 	// Clear source row cells. We can NOT use clear_cells here because
 	// clear_cells will garbage collect our styles and graphemes but we
 	// moved them above.
-	for i in 0 .. len {
-		src_row.cells[src_left + i] = CellData{}
+	if len > 0 {
+		unsafe { vmemset(&src_row.cells[src_left], 0, int(len) * int(sizeof(CellData))) }
 	}
 	if len == uint(self.size.cols) {
 		src_row.header.grapheme = false

@@ -44,17 +44,16 @@ The summarizer checks matching input digests and cursor replies. Workload sizes 
 
 ## Measured results
 
-On 28 December 2026 we tested [Witty b75b35fb](https://github.com/witty-terminal/witty/commit/b75b35fb5a98fe3f414f13787e6434f044bd949b) and Ghostty 1.4.0 on an Apple M5 Max with 128 GB of RAM and macOS 27.2. Both Witty builds used V 0.5.3 (c77c1d7), Clang, ReleaseFast, CoreText and Metal. The local builds reused existing native libraries and bundle resources. Identify the builds by their source commits because the binaries share a version label. The machine was in use during the tests. Each live terminal was in front at all four focus checks per round. Focus was uncontrolled during the separate captured replays.
+On 28 December 2026 we tested [Witty b75b35fb](https://github.com/witty-terminal/witty/commit/b75b35fb5a98fe3f414f13787e6434f044bd949b) and Ghostty 1.4.0 on an Apple M5 Max with 128 GB of RAM and macOS 27.2. Witty used V 0.5.3 (c77c1d7), Clang, ReleaseFast, CoreText and Metal. The local build reused existing native libraries and bundle resources. The machine was in use during the tests. Each live terminal was in front at all four focus checks per round. Focus was uncontrolled during the separate captured replays.
 
 ### Live radare2 scrolling
 
-We ran four rounds with rotating launch order. Each terminal hosted a fresh r2 process via a PTY relay. After 16 warm-up steps, the relay timed 64 cursor queries, a separate 192-step paced pass and 480 unpaced steps. The query timer started after the relay read a complete graph update from r2. The unpaced rate includes r2 generating the next screen. All three builds received identical output within each phase, with nine distinct views. [Live timings](live-r2.json)
+We ran four rounds with rotating launch order. Each terminal hosted a fresh r2 process via a PTY relay. After 16 warm-up steps, the relay timed 64 cursor queries, a separate 192-step paced pass and 480 unpaced steps. The query timer started after the relay read a complete graph update from r2. The unpaced rate includes r2 generating the next screen. Both terminals received identical output within each phase, with nine distinct views. [Live timings](live-r2.json)
 
-Witty had the lower median reply time in two rounds and Ghostty in two. A separate one-round check of the packaged live runner later measured 242 µs for Witty and 165 µs for Ghostty. The four-round table reports the original three-build comparison. The small lead in that comparison did not hold under every condition.
+Witty had the lower median reply time in two rounds and Ghostty in two. A separate one-round check of the packaged live runner later measured 242 µs for Witty and 165 µs for Ghostty. The small lead in the four-round comparison did not hold under every condition.
 
 | Terminal | Median (µs) | P95 (µs) | CPU (ms/update) | Live burst (updates/s) |
 | --- | ---: | ---: | ---: | ---: |
-| Witty 92885d59 | 207.9 | 263.2 | 2.552 | 2394 |
 | Witty b75b35fb | 161.0 | 235.7 | 1.25 | 3022 |
 | Ghostty 1.4.0 | 169.2 | 218.6 | 1.042 | 2914 |
 

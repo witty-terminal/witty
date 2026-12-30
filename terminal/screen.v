@@ -2567,13 +2567,16 @@ pub fn (mut self Screen) cursor_down(n u32) {
 }
 
 // Move the cursor to some absolute horizontal position.
+@[inline]
 pub fn (mut self Screen) cursor_horizontal_absolute(x u32) {
 	assert x < u32(self.pages.cols)
 	defer { self.assert_integrity() }
 
+	if self.cursor.x == x {
+		return
+	}
 	self.cursor.page_pin.x = u16(x)
-	page_rac := self.cursor.page_pin.row_and_cell()
-	self.cursor.page_cell = page_rac.cell
+	self.cursor.page_cell = unsafe { &self.cursor.page_row.cells[int(x)] }
 	self.cursor.x = x
 }
 
@@ -3250,48 +3253,51 @@ pub fn (mut self Screen) clear_cells(mut page Page, mut row RowData, mut cells [
 		return
 	}
 
-	row_idx := page.row_index(row)
-	left := cell_index(row, unsafe { &cells[0] })
-
 	$if !prod {
+		row_idx_check := page.row_index(row)
+		left_check := cell_index(row, unsafe { &cells[0] })
 		// Our row and cells should be within the page.
-		assert row_idx < uint(page.size.rows)
-		assert left + uint(cells.len) <= uint(page.get_cells(row).len)
+		assert row_idx_check < uint(page.size.rows)
+		assert left_check + uint(cells.len) <= uint(page.get_cells(row).len)
 	}
 
 	// If we have managed memory (styles, graphemes, or hyperlinks)
 	// in this row then we go cell by cell and clear them if present.
-	if row.header.grapheme {
-		for i, cell in cells {
-			if cell.has_grapheme() {
-				page.clear_grapheme(row_idx, left + uint(i))
+	if row.header.grapheme || row.header.hyperlink {
+		row_idx := page.row_index(row)
+		left := cell_index(row, unsafe { &cells[0] })
+		if row.header.grapheme {
+			for i, cell in cells {
+				if cell.has_grapheme() {
+					page.clear_grapheme(row_idx, left + uint(i))
+				}
+			}
+
+			// If we have no left/right scroll region we can be sure
+			// that we've cleared all the graphemes, so we clear the
+			// flag, otherwise we ask the page to update the flag.
+			if cells.len == int(self.pages.cols) {
+				row.header.grapheme = false
+			} else {
+				page.update_row_grapheme_flag(row)
 			}
 		}
 
-		// If we have no left/right scroll region we can be sure
-		// that we've cleared all the graphemes, so we clear the
-		// flag, otherwise we ask the page to update the flag.
-		if cells.len == int(self.pages.cols) {
-			row.header.grapheme = false
-		} else {
-			page.update_row_grapheme_flag(row)
-		}
-	}
-
-	if row.header.hyperlink {
-		for i, cell in cells {
-			if cell.has_hyperlink {
-				page.clear_hyperlink(row_idx, left + uint(i))
+		if row.header.hyperlink {
+			for i, cell in cells {
+				if cell.has_hyperlink {
+					page.clear_hyperlink(row_idx, left + uint(i))
+				}
 			}
-		}
 
-		// If we have no left/right scroll region we can be sure
-		// that we've cleared all the hyperlinks, so we clear the
-		// flag, otherwise we ask the page to update the flag.
-		if cells.len == int(self.pages.cols) {
-			row.header.hyperlink = false
-		} else {
-			page.update_row_hyperlink_flag(row)
+			// If we have no left/right scroll region we can be sure
+			// that we've cleared all the hyperlinks, so we clear the
+			// flag, otherwise we ask the page to update the flag.
+			if cells.len == int(self.pages.cols) {
+				row.header.hyperlink = false
+			} else {
+				page.update_row_hyperlink_flag(row)
+			}
 		}
 	}
 
@@ -3697,6 +3703,9 @@ pub fn (mut self Screen) set_attribute(attr SgrAttribute) ! {
 
 	match attr {
 		SgrUnset {
+			if self.cursor.style_id == default_style_id && self.cursor.style.default() {
+				return
+			}
 			self.cursor.style = CellStyle{}
 		}
 		SgrBold {

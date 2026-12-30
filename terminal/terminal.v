@@ -2169,6 +2169,12 @@ pub fn (mut self Terminal) print_ascii_run(run []u32) ! {
 	if self.modes.get(.insert) || self.screens.active.cursor.hyperlink_id > 0
 		|| self.screens.active.charset.single_shift != none
 		|| (gl_set != .utf8 && gl_set != .ascii) {
+		if self.screens.active.cursor.hyperlink_id > 0 && !self.modes.get(.insert)
+			&& self.screens.active.charset.single_shift == none
+			&& (gl_set == .utf8 || gl_set == .ascii) {
+			self.print_ascii_run_slow(run)!
+			return
+		}
 		for cp in run {
 			self.print(cp)!
 		}
@@ -2283,6 +2289,109 @@ pub fn (mut self Terminal) print_ascii_run(run []u32) ! {
 	}
 }
 
+@[direct_array_access; noinline]
+fn (mut self Terminal) print_ascii_run_slow(run []u32) ! {
+	defer { self.screens.active.assert_integrity() }
+
+	mut pos := 0
+	for pos < run.len {
+		right_limit := if self.screens.active.cursor.x > self.scrolling_region.right {
+			self.cols
+		} else {
+			self.scrolling_region.right + 1
+		}
+
+		if self.screens.active.cursor.pending_wrap || self.screens.active.cursor.x + 1 >= right_limit {
+			self.print(run[pos])!
+			pos++
+			continue
+		}
+
+		mut row := self.screens.active.cursor.page_row
+		avail := int(right_limit - 1 - self.screens.active.cursor.x)
+		mut chunk := if run.len - pos < avail { run.len - pos } else { avail }
+
+		cur_style_id := self.screens.active.cursor.style_id
+		cur_hl_id := self.screens.active.cursor.hyperlink_id
+		is_prot := self.screens.active.cursor.is_protected
+		sem := self.screens.active.cursor.semantic_content
+		mut cptr := self.screens.active.cursor.page_cell
+		mut written := 0
+
+		mut page := &self.screens.active.cursor.page_pin.node.data
+		mut row_idx := uint(0)
+		cur_x := uint(self.screens.active.cursor.x)
+		if cur_hl_id > 0 {
+			row_idx = page.row_index(row)
+			hl_cap := page.hyperlink_capacity()
+			hl_cnt := page.hyperlink_count()
+			avail_hl := if hl_cap > hl_cnt { int(hl_cap - hl_cnt) } else { 0 }
+			if avail_hl < chunk {
+				chunk = avail_hl
+			}
+		}
+		mut style_uses := u16(0)
+		mut hl_uses := u16(0)
+		for written < chunk {
+			if cptr.wide != .narrow || cptr.has_grapheme() || cptr.has_hyperlink {
+				break
+			}
+			if cptr.style_id != cur_style_id {
+				if cptr.style_id != default_style_id {
+					assert row.header.styled
+					page.styles.release(cptr.style_id)
+				}
+				if cur_style_id != default_style_id {
+					style_uses++
+				}
+			}
+			if cur_hl_id > 0 {
+				page.hyperlink_map.put(page.cell_key_at(row_idx, cur_x + uint(written)),
+					u16(cur_hl_id))
+				hl_uses++
+			}
+			unsafe {
+				*cptr = CellData{
+					content_tag:      .codepoint
+					codepoint:        run[pos + written]
+					style_id:         cur_style_id
+					wide:             .narrow
+					is_protected:     is_prot
+					semantic_content: sem
+					has_hyperlink:    cur_hl_id > 0
+				}
+				cptr = &CellData(&u8(cptr) + sizeof(CellData))
+			}
+			written++
+		}
+		if style_uses > 0 {
+			page.styles.use_multiple(cur_style_id, style_uses)
+			row.header.styled = true
+		}
+		if hl_uses > 0 {
+			page.hyperlink_set.use_multiple(HyperlinkId(cur_hl_id), hl_uses)
+			row.header.hyperlink = true
+		}
+
+		if written == 0 {
+			self.print(run[pos])!
+			pos++
+			continue
+		}
+
+		self.screens.active.cursor_mark_dirty()
+		row.header.blank = false
+		self.screens.active.cursor_right(u32(written))
+		self.previous_char = run[pos + written - 1]
+		pos += written
+
+		if written < chunk {
+			self.print(run[pos])!
+			pos++
+		}
+	}
+}
+
 // Print a contiguous run of printable ASCII bytes (0x20..0x7E) directly into
 // grid cells without expanding u8 slices into temporary u32 codepoints.
 @[direct_array_access]
@@ -2295,6 +2404,12 @@ pub fn (mut self Terminal) print_ascii_bytes(run []u8) ! {
 	if self.modes.get(.insert) || self.screens.active.cursor.hyperlink_id > 0
 		|| self.screens.active.charset.single_shift != none
 		|| (gl_set != .utf8 && gl_set != .ascii) {
+		if self.screens.active.cursor.hyperlink_id > 0 && !self.modes.get(.insert)
+			&& self.screens.active.charset.single_shift == none
+			&& (gl_set == .utf8 || gl_set == .ascii) {
+			self.print_ascii_bytes_slow(run)!
+			return
+		}
 		for b in run {
 			self.print(u32(b))!
 		}
@@ -2404,6 +2519,396 @@ pub fn (mut self Terminal) print_ascii_bytes(run []u8) ! {
 
 		if written < chunk {
 			self.print(u32(run[pos]))!
+			pos++
+		}
+	}
+}
+
+@[direct_array_access; noinline]
+fn (mut self Terminal) print_ascii_bytes_slow(run []u8) ! {
+	defer { self.screens.active.assert_integrity() }
+
+	mut pos := 0
+	for pos < run.len {
+		right_limit := if self.screens.active.cursor.x > self.scrolling_region.right {
+			self.cols
+		} else {
+			self.scrolling_region.right + 1
+		}
+
+		if self.screens.active.cursor.pending_wrap || self.screens.active.cursor.x + 1 >= right_limit {
+			self.print(u32(run[pos]))!
+			pos++
+			continue
+		}
+
+		mut row := self.screens.active.cursor.page_row
+		avail := int(right_limit - 1 - self.screens.active.cursor.x)
+		mut chunk := if run.len - pos < avail { run.len - pos } else { avail }
+
+		cur_style_id := self.screens.active.cursor.style_id
+		cur_hl_id := self.screens.active.cursor.hyperlink_id
+		is_prot := self.screens.active.cursor.is_protected
+		sem := self.screens.active.cursor.semantic_content
+		mut cptr := self.screens.active.cursor.page_cell
+		mut written := 0
+
+		mut page := &self.screens.active.cursor.page_pin.node.data
+		mut row_idx := uint(0)
+		cur_x := uint(self.screens.active.cursor.x)
+		if cur_hl_id > 0 {
+			row_idx = page.row_index(row)
+			hl_cap := page.hyperlink_capacity()
+			hl_cnt := page.hyperlink_count()
+			avail_hl := if hl_cap > hl_cnt { int(hl_cap - hl_cnt) } else { 0 }
+			if avail_hl < chunk {
+				chunk = avail_hl
+			}
+		}
+		mut style_uses := u16(0)
+		mut hl_uses := u16(0)
+		for written < chunk {
+			if cptr.wide != .narrow || cptr.has_grapheme() || cptr.has_hyperlink {
+				break
+			}
+			if cptr.style_id != cur_style_id {
+				if cptr.style_id != default_style_id {
+					assert row.header.styled
+					page.styles.release(cptr.style_id)
+				}
+				if cur_style_id != default_style_id {
+					style_uses++
+				}
+			}
+			if cur_hl_id > 0 {
+				page.hyperlink_map.put(page.cell_key_at(row_idx, cur_x + uint(written)),
+					u16(cur_hl_id))
+				hl_uses++
+			}
+			unsafe {
+				*cptr = CellData{
+					content_tag:      .codepoint
+					codepoint:        u32(run[pos + written])
+					style_id:         cur_style_id
+					wide:             .narrow
+					is_protected:     is_prot
+					semantic_content: sem
+					has_hyperlink:    cur_hl_id > 0
+				}
+				cptr = &CellData(&u8(cptr) + sizeof(CellData))
+			}
+			written++
+		}
+		if style_uses > 0 {
+			page.styles.use_multiple(cur_style_id, style_uses)
+			row.header.styled = true
+		}
+		if hl_uses > 0 {
+			page.hyperlink_set.use_multiple(HyperlinkId(cur_hl_id), hl_uses)
+			row.header.hyperlink = true
+		}
+
+		if written == 0 {
+			self.print(u32(run[pos]))!
+			pos++
+			continue
+		}
+
+		self.screens.active.cursor_mark_dirty()
+		row.header.blank = false
+		self.screens.active.cursor_right(u32(written))
+		self.previous_char = u32(run[pos + written - 1])
+		pos += written
+
+		if written < chunk {
+			self.print(u32(run[pos]))!
+			pos++
+		}
+	}
+}
+
+// Print a contiguous run of mixed narrow/wide printable Unicode codepoints
+// (CJK prose, accented text, ASCII) without per-codepoint state checks,
+// falling back to print() on mode 2027, combining marks, margins, and wraps.
+@[direct_array_access]
+pub fn (mut self Terminal) print_codepoint_run(run []u32) ! {
+	if run.len == 0 || self.status_display != .main {
+		return
+	}
+
+	gl_set := self.screens.active.charset.charsets.get(self.screens.active.charset.gl)
+	if self.modes.get(.insert) || self.modes.get(.grapheme_cluster)
+		|| self.screens.active.charset.single_shift != none
+		|| (gl_set != .utf8 && gl_set != .ascii) {
+		for cp in run {
+			self.print(cp)!
+		}
+		return
+	}
+
+	defer { self.screens.active.assert_integrity() }
+
+	mut pos := 0
+	for pos < run.len {
+		right_limit := if self.screens.active.cursor.x > self.scrolling_region.right {
+			self.cols
+		} else {
+			self.scrolling_region.right + 1
+		}
+
+		if self.screens.active.cursor.pending_wrap || self.screens.active.cursor.x + 1 >= right_limit {
+			self.print(run[pos])!
+			pos++
+			continue
+		}
+
+		mut row := self.screens.active.cursor.page_row
+		mut page := &self.screens.active.cursor.page_pin.node.data
+		avail := int(right_limit - 1 - self.screens.active.cursor.x)
+		cur_style_id := self.screens.active.cursor.style_id
+		cur_hl_id := self.screens.active.cursor.hyperlink_id
+		is_prot := self.screens.active.cursor.is_protected
+		sem := self.screens.active.cursor.semantic_content
+		mut cptr := self.screens.active.cursor.page_cell
+		mut col_adv := 0
+		mut style_uses := u16(0)
+		mut hl_uses := u16(0)
+		mut last_cp := u32(0)
+
+		if cur_hl_id == 0 && !row.header.hyperlink && !row.header.grapheme {
+			row_styled := row.header.styled
+			for pos < run.len && col_adv < avail {
+				cp := run[pos]
+				width := if cp <= 0xFF { u32(1) } else { u32(unicode.get(cp).width()) }
+				if width == 1 {
+					if cptr.wide != .narrow {
+						break
+					}
+					if row_styled {
+						if cptr.style_id != cur_style_id {
+							if cptr.style_id != default_style_id {
+								page.styles.release(cptr.style_id)
+							}
+							if cur_style_id != default_style_id {
+								style_uses++
+							}
+						}
+					} else if cur_style_id != default_style_id {
+						style_uses++
+					}
+					if cp == kitty_unicode_placeholder {
+						row.header.kitty_virtual_placeholder = true
+						self.screens.active.kitty_images.dirty = true
+					}
+					unsafe {
+						*cptr = CellData{
+							content_tag:      .codepoint
+							codepoint:        cp
+							style_id:         cur_style_id
+							wide:             .narrow
+							is_protected:     is_prot
+							semantic_content: sem
+							has_hyperlink:    false
+						}
+						cptr = &CellData(&u8(cptr) + sizeof(CellData))
+					}
+					col_adv++
+					pos++
+					last_cp = cp
+				} else if width == 2 {
+					if col_adv + 2 > avail {
+						break
+					}
+					mut cptr1 := unsafe { &CellData(&u8(cptr) + sizeof(CellData)) }
+					if cptr.wide != .narrow || cptr1.wide != .narrow {
+						break
+					}
+					if row_styled {
+						if cptr.style_id != cur_style_id {
+							if cptr.style_id != default_style_id {
+								page.styles.release(cptr.style_id)
+							}
+							if cur_style_id != default_style_id {
+								style_uses++
+							}
+						}
+						if cptr1.style_id != cur_style_id {
+							if cptr1.style_id != default_style_id {
+								page.styles.release(cptr1.style_id)
+							}
+							if cur_style_id != default_style_id {
+								style_uses++
+							}
+						}
+					} else if cur_style_id != default_style_id {
+						style_uses += 2
+					}
+					unsafe {
+						*cptr = CellData{
+							content_tag:      .codepoint
+							codepoint:        cp
+							style_id:         cur_style_id
+							wide:             .wide
+							is_protected:     is_prot
+							semantic_content: sem
+							has_hyperlink:    false
+						}
+						*cptr1 = CellData{
+							content_tag:      .codepoint
+							codepoint:        0
+							style_id:         cur_style_id
+							wide:             .spacer_tail
+							is_protected:     is_prot
+							semantic_content: sem
+							has_hyperlink:    false
+						}
+						cptr = &CellData(&u8(cptr1) + sizeof(CellData))
+					}
+					col_adv += 2
+					pos++
+					last_cp = cp
+				} else {
+					break
+				}
+			}
+		} else {
+			cur_x := uint(self.screens.active.cursor.x)
+			mut row_idx := uint(0)
+			mut avail_hl := avail
+			if cur_hl_id > 0 {
+				row_idx = page.row_index(row)
+				hl_cap := page.hyperlink_capacity()
+				hl_cnt := page.hyperlink_count()
+				avail_hl = if hl_cap > hl_cnt { int(hl_cap - hl_cnt) } else { 0 }
+			}
+
+			for pos < run.len && col_adv < avail {
+				cp := run[pos]
+				width := if cp <= 0xFF { u32(1) } else { u32(unicode.get(cp).width()) }
+				if width == 1 {
+					if cptr.wide != .narrow || cptr.has_grapheme() || cptr.has_hyperlink {
+						break
+					}
+					if cur_hl_id > 0 && int(hl_uses) >= avail_hl {
+						break
+					}
+					if cptr.style_id != cur_style_id {
+						if cptr.style_id != default_style_id {
+							assert row.header.styled
+							page.styles.release(cptr.style_id)
+						}
+						if cur_style_id != default_style_id {
+							style_uses++
+						}
+					}
+					if cur_hl_id > 0 {
+						page.hyperlink_map.put(page.cell_key_at(row_idx, cur_x + uint(col_adv)),
+							u16(cur_hl_id))
+						hl_uses++
+					}
+					if cp == kitty_unicode_placeholder {
+						row.header.kitty_virtual_placeholder = true
+						self.screens.active.kitty_images.dirty = true
+					}
+					unsafe {
+						*cptr = CellData{
+							content_tag:      .codepoint
+							codepoint:        cp
+							style_id:         cur_style_id
+							wide:             .narrow
+							is_protected:     is_prot
+							semantic_content: sem
+							has_hyperlink:    cur_hl_id > 0
+						}
+						cptr = &CellData(&u8(cptr) + sizeof(CellData))
+					}
+					col_adv++
+					pos++
+					last_cp = cp
+				} else if width == 2 {
+					if col_adv + 2 > avail {
+						break
+					}
+					if cur_hl_id > 0 && int(hl_uses) + 2 > avail_hl {
+						break
+					}
+					mut cptr1 := unsafe { &CellData(&u8(cptr) + sizeof(CellData)) }
+					if cptr.wide != .narrow || cptr.has_grapheme() || cptr.has_hyperlink
+						|| cptr1.wide != .narrow || cptr1.has_grapheme() || cptr1.has_hyperlink {
+						break
+					}
+					if cptr.style_id != cur_style_id {
+						if cptr.style_id != default_style_id {
+							assert row.header.styled
+							page.styles.release(cptr.style_id)
+						}
+						if cur_style_id != default_style_id {
+							style_uses++
+						}
+					}
+					if cptr1.style_id != cur_style_id {
+						if cptr1.style_id != default_style_id {
+							assert row.header.styled
+							page.styles.release(cptr1.style_id)
+						}
+						if cur_style_id != default_style_id {
+							style_uses++
+						}
+					}
+					if cur_hl_id > 0 {
+						page.hyperlink_map.put(page.cell_key_at(row_idx, cur_x + uint(col_adv)),
+							u16(cur_hl_id))
+						page.hyperlink_map.put(page.cell_key_at(row_idx, cur_x + uint(col_adv) + 1),
+							u16(cur_hl_id))
+						hl_uses += 2
+					}
+					unsafe {
+						*cptr = CellData{
+							content_tag:      .codepoint
+							codepoint:        cp
+							style_id:         cur_style_id
+							wide:             .wide
+							is_protected:     is_prot
+							semantic_content: sem
+							has_hyperlink:    cur_hl_id > 0
+						}
+						*cptr1 = CellData{
+							content_tag:      .codepoint
+							codepoint:        0
+							style_id:         cur_style_id
+							wide:             .spacer_tail
+							is_protected:     is_prot
+							semantic_content: sem
+							has_hyperlink:    cur_hl_id > 0
+						}
+						cptr = &CellData(&u8(cptr1) + sizeof(CellData))
+					}
+					col_adv += 2
+					pos++
+					last_cp = cp
+				} else {
+					break
+				}
+			}
+		}
+
+		if col_adv > 0 {
+			if style_uses > 0 {
+				page.styles.use_multiple(cur_style_id, style_uses)
+				row.header.styled = true
+			}
+			if hl_uses > 0 {
+				page.hyperlink_set.use_multiple(HyperlinkId(cur_hl_id), hl_uses)
+				row.header.hyperlink = true
+			}
+			self.screens.active.cursor_mark_dirty()
+			row.header.blank = false
+			self.screens.active.cursor_right(u32(col_adv))
+			self.previous_char = last_cp
+		}
+
+		if pos < run.len {
+			self.print(run[pos])!
 			pos++
 		}
 	}
@@ -2807,6 +3312,12 @@ pub fn (mut self Terminal) invoke_charset(active ActiveSlot, slot CharsetSlot, s
 pub fn (mut self Terminal) carriage_return() {
 	// Always reset pending wrap state
 	self.screens.active.cursor.pending_wrap = false
+
+	// Fast path when origin mode is off and left margin is column 0.
+	if self.scrolling_region.left == 0 {
+		self.screens.active.cursor_horizontal_absolute(0)
+		return
+	}
 
 	// In origin mode we always move to the left margin
 	target := if self.modes.get(.origin) {
@@ -3246,9 +3757,12 @@ pub fn (mut self Terminal) index() ! {
 		&& screen.cursor.x >= self.scrolling_region.left
 		&& screen.cursor.x <= self.scrolling_region.right {
 		if screen.kitty_images.placements.len == 0 {
-			// If our scrolling region is at the top, we create scrollback.
+			// If our scrolling region is at the top and we keep scrollback (or it spans
+			// the entire screen), scroll above; on no_scrollback top-anchored sub-regions,
+			// fall through to in-place erase_row_bounded without growing PageList.
 			if self.scrolling_region.top == 0 && self.scrolling_region.left == 0
-				&& self.scrolling_region.right == self.cols - 1 {
+				&& self.scrolling_region.right == self.cols - 1
+				&& (!screen.no_scrollback || self.scrolling_region.bottom == self.rows - 1) {
 				screen.cursor_scroll_above()!
 				return
 			}
@@ -3489,8 +4003,17 @@ pub fn (mut self Terminal) scroll_up(count uint) ! {
 	old_wrap := self.screens.active.cursor.pending_wrap
 
 	// If our scroll region is at the top and we have no left/right
-	// margins then we move the scrolled out text into the scrollback.
+	// margins then we move the scrolled out text into the scrollback
+	// unless we are on a no_scrollback screen with a bottom sub-margin.
 	if shifts_window {
+		if self.screens.active.no_scrollback && region.bottom < self.rows - 1 {
+			self.screens.active.kitty_images.dirty = true
+			self.screens.active.cursor_absolute(0, 0)
+			self.delete_lines(adjusted_count)
+			self.screens.active.cursor_absolute(u32(old_x), u32(old_y))
+			self.screens.active.cursor.pending_wrap = old_wrap
+			return
+		}
 		self.screens.active.kitty_images.dirty = true
 		// Move cursor to bottom and scroll
 		self.screens.active.cursor_absolute(0, u32(self.scrolling_region.bottom))
@@ -4070,9 +4593,14 @@ pub fn (mut self Terminal) delete_chars(count_req uint) {
 
 pub fn (mut self Terminal) erase_chars(count_req uint) {
 	mut erow := self.screens.active.cursor.page_row
-	if erow.header.blank && self.screens.active.cursor.style_id == default_style_id {
-		self.screens.active.cursor_reset_wrap()
-		self.screens.active.cursor_mark_dirty()
+	if erow.header.blank && !erow.managed_memory()
+		&& self.screens.active.cursor.style.bg_color is StyleColorNone {
+		if erow.header.wrap {
+			self.screens.active.cursor_reset_wrap()
+			self.screens.active.cursor_mark_dirty()
+		} else {
+			self.screens.active.cursor.pending_wrap = false
+		}
 		return
 	}
 	remaining := uint(self.cols - self.screens.active.cursor.x)
@@ -4125,6 +4653,7 @@ pub fn (mut self Terminal) erase_line(mode EraseLine, protected_req bool) {
 	// Get our start/end positions depending on mode.
 	mut start := u32(0)
 	mut end := u32(0)
+	mut wrap_changed := false
 	match mode {
 		.right {
 			mut x := self.screens.active.cursor.x
@@ -4136,6 +4665,7 @@ pub fn (mut self Terminal) erase_line(mode EraseLine, protected_req bool) {
 			}
 
 			// Reset our row's soft-wrap.
+			wrap_changed = self.screens.active.cursor.page_row.header.wrap
 			self.screens.active.cursor_reset_wrap()
 
 			start = x
@@ -4168,16 +4698,19 @@ pub fn (mut self Terminal) erase_line(mode EraseLine, protected_req bool) {
 	// a valid mode at this point.
 	self.screens.active.cursor.pending_wrap = false
 
-	// We always mark our row as dirty
-	self.screens.active.cursor_mark_dirty()
-
 	// Start of our cells
 	mut page := &self.screens.active.cursor.page_pin.node.data
 	mut row := self.screens.active.cursor.page_row
-	if row.header.blank && self.screens.active.cursor.style_id == default_style_id {
-		self.screens.active.cursor.pending_wrap = false
+	if row.header.blank && !row.managed_memory()
+		&& self.screens.active.cursor.style.bg_color is StyleColorNone {
+		if wrap_changed {
+			self.screens.active.cursor_mark_dirty()
+		}
 		return
 	}
+
+	// We always mark our row as dirty when modifying cells.
+	self.screens.active.cursor_mark_dirty()
 	mut cells := unsafe { row.cells[int(start)..int(end)] }
 
 	// We respect protected attributes if explicitly requested (probably

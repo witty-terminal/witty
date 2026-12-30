@@ -351,6 +351,11 @@ pub fn (self &HyperlinkSet) lookup(link &Hyperlink) ?HyperlinkId {
 
 pub fn (mut self HyperlinkSet) use_link(id HyperlinkId) { self.set.use_item(self.base, u16(id)) }
 
+@[inline]
+pub fn (mut self HyperlinkSet) use_multiple(id HyperlinkId, n u16) {
+	self.set.use_multiple(self.base, u16(id), n)
+}
+
 pub fn (mut self HyperlinkSet) release(id HyperlinkId) { self.set.release(self.base, u16(id)) }
 
 pub fn (self &HyperlinkSet) get(id HyperlinkId) Hyperlink {

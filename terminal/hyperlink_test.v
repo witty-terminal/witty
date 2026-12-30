@@ -117,7 +117,7 @@ fn test_hyperlink_set_release_and_reuse() {
 	assert set.string_used() == used
 }
 
-fn test_hyperlink_set_reports_out_of_memory_and_needs_rehash() {
+fn test_hyperlink_set_reports_out_of_memory_and_reclaims_dead_ids() {
 	layout := page_set_layout(4, hyperlink_set_item_size, 8)
 	mut full := HyperlinkSet.init_bounded(layout, bitmap_allocator_layout(uint(string_bytes_default), string_chunk))
 	assert full.capacity() == 2
@@ -132,12 +132,10 @@ fn test_hyperlink_set_reports_out_of_memory_and_needs_rehash() {
 	assert full_error == 'set out of memory'
 
 	full.release(first)
-	mut rehash_error := ''
-	_ := full.add(implicit_link(3, 'https://three.example')) or {
-		rehash_error = err.msg()
-		u32(0)
-	}
-	assert rehash_error == 'set needs rehash'
+	reused := full.add(implicit_link(3, 'https://three.example')) or { panic(err) }
+	assert reused == first
+	assert full.get(reused).uri == 'https://three.example'
+	assert full.count() == 2
 }
 
 fn test_hyperlink_set_lookup() {

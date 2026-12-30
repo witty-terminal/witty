@@ -4634,6 +4634,7 @@ fn (mut self PageList) next_grow_capacity(last_page &PageNode) PageCapacity {
 	p := &last_page.data
 	high_util := p.styles.count() * 4 > uint(last_cap.styles)
 		|| p.grapheme_alloc.used_bytes() * 4 > uint(last_cap.grapheme_bytes)
+		|| p.grapheme_count() * 4 > p.grapheme_capacity()
 		|| p.hyperlink_count() * 4 > uint(last_cap.hyperlink_bytes) / hyperlink_set_item_size
 		|| p.hyperlink_set.string_used() * 4 > uint(last_cap.string_bytes)
 	if high_util {
@@ -4798,6 +4799,8 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 					// Reuse the fixed-size pooled allocation directly.
 					pruned.data.capacity = cap
 					pruned.data.reinit()
+					pruned.data.memory = lib_allocator.borrowed_array[u8](pruned.data.memory.data,
+						int(self.pool_page_size), int(self.pool_page_size))
 					pruned.data.size.rows = 1
 					self.page_serial_min = pruned.serial + 1
 					pruned.serial = self.page_serial
@@ -5682,16 +5685,18 @@ pub fn (mut self PageList) scroll_clear() ! {
 		for i in 0 .. int(page.data.size.rows) {
 			reverse_i := int(page.data.size.rows) - i - 1
 			row := page.data.rows[reverse_i]
-			cells := row.cells[..int(self.cols)]
-			for cell in cells {
-				if !cell.is_empty() {
-					non_empty = uint(self.rows) - n
-					done = true
+			if !row.header.blank || row.managed_memory() {
+				cells := row.cells[..int(self.cols)]
+				for cell in cells {
+					if !cell.is_empty() {
+						non_empty = uint(self.rows) - n
+						done = true
+						break
+					}
+				}
+				if done {
 					break
 				}
-			}
-			if done {
-				break
 			}
 
 			n += 1
@@ -6196,6 +6201,12 @@ mut:
 	last_dst_page     &Page = unsafe { nil }
 	last_src_style_id u32
 	last_dst_style_id u32
+	// Cached per-page tracked-pin presence to skip pin scans on pinless rows.
+	pin_scan_node     &PageNode = unsafe { nil }
+	pin_scan_has_pins bool
+	// Finished warm source pages recycled directly during resize_cols().
+	recycled_nodes    [4]&PageNode
+	recycled_count    int
 }
 
 fn ReflowCursor.init(node &PageNode) ReflowCursor {
@@ -6257,30 +6268,52 @@ fn (mut self ReflowCursor) cursor_new_page(mut list PageList, cap PageCapacity) 
 	new_rows := self.new_rows
 
 	needed_len := list.backing_size_for(cap)
-	mut archived := list.try_archive_old_hot_page(needed_len)
 	mut node := &PageNode(unsafe { nil })
-	if mut a := archived {
-		if buf := a.recycled {
-			node = list.create_page_from_buffer_with_rows(cap, buf, list.pool_page_size,
-				mut a.rows)!
+	if needed_len == list.pool_page_size && self.recycled_count > 0 {
+		self.recycled_count--
+		mut reused := self.recycled_nodes[self.recycled_count]
+		self.recycled_nodes[self.recycled_count] = unsafe { nil }
+		if !isnil(list.cold_cache) {
+			list.cold_cache.release_node(reused)
+		}
+		reused.cold = unsafe { nil }
+		reused.prev = none
+		reused.next = none
+		reused.warm_dirty = false
+		reused.serial = list.page_serial
+		list.page_serial += 1
+		reused.gen = list.next_node_gen
+		list.next_node_gen += 1
+		reused.data.capacity = cap
+		reused.data.reinit()
+		reused.data.memory = lib_allocator.borrowed_array[u8](reused.data.memory.data,
+			int(list.pool_page_size), int(list.pool_page_size))
+		node = reused
+	} else {
+		mut archived := list.try_archive_old_hot_page(needed_len)
+		if mut a := archived {
+			if buf := a.recycled {
+				node = list.create_page_from_buffer_with_rows(cap, buf, list.pool_page_size,
+					mut a.rows)!
+			} else {
+				free_unmanaged_rows(mut a.rows)
+				node = list.create_page(cap)!
+			}
 		} else {
-			free_unmanaged_rows(mut a.rows)
 			node = list.create_page(cap)!
 		}
-	} else {
-		node = list.create_page(cap)!
 	}
 	node.data.size.rows = 1
 	list.pages.insert_after(self.node, node)
 	list.index_append(mut node)
 
-	old := ReflowCursor.init(node)
-	self.x = old.x
-	self.y = old.y
-	self.pending_wrap = old.pending_wrap
-	self.node = old.node
-	self.total_rows = old.total_rows
+	self.x = 0
+	self.y = 0
+	self.pending_wrap = false
+	self.node = node
+	self.total_rows = uint(node.data.size.rows)
 	self.new_rows = new_rows
+	self.last_dst_page = unsafe { nil }
 }
 
 // Performs cursor_scroll or cursor_new_page as necessary depending on if
@@ -6369,21 +6402,36 @@ fn (mut self ReflowCursor) reflow_row(mut list PageList, row Pin, cursor_pin &Pi
 	src_y := row.y
 	cells := src_row.cells[..int(src_page.size.cols)]
 
+	// Cache tracked-pin presence per source page so pinless rows skip pin scans.
+	if voidptr(self.pin_scan_node) != voidptr(row.node) {
+		self.pin_scan_node = row.node
+		mut has_page_pins := false
+		for p in list.tracked_pins_storage {
+			if voidptr(p.node) == voidptr(row.node) {
+				has_page_pins = true
+				break
+			}
+		}
+		self.pin_scan_has_pins = has_page_pins
+	}
+
 	// Handle tracked pin adjustments once per row and note whether this row has pins.
 	mut row_has_pins := false
 	dst_x := if self.new_rows > 0 || self.pending_wrap { u16(0) } else { self.x }
 	mut min_pin_cols := u16(0)
-	for mut p in list.tracked_pins_storage {
-		if voidptr(p.node) != voidptr(row.node) || p.y != src_y {
-			continue
-		}
-		row_has_pins = true
-		if voidptr(p) == voidptr(cursor_pin) {
-			if p.x >= min_pin_cols {
+	if self.pin_scan_has_pins {
+		for mut p in list.tracked_pins_storage {
+			if voidptr(p.node) != voidptr(row.node) || p.y != src_y {
+				continue
+			}
+			row_has_pins = true
+			if voidptr(p) == voidptr(cursor_pin) {
+				if p.x >= min_pin_cols {
+					min_pin_cols = p.x + 1
+				}
+			} else if p.x + 1 > min_pin_cols {
 				min_pin_cols = p.x + 1
 			}
-		} else if p.x + 1 > min_pin_cols {
-			min_pin_cols = p.x + 1
 		}
 	}
 
@@ -6505,14 +6553,13 @@ fn (mut self ReflowCursor) reflow_row(mut list PageList, row Pin, cursor_pin &Pi
 				}
 			}
 		} else {
-			// Bulk narrow run copy with style-ID memoization when no pins need remapping.
+			// Bulk narrow and wide+spacer run copy with style-ID memoization on pinless rows.
 			c0 := unsafe { &cells[x] }
-			if c0.content_tag == .codepoint && !c0.has_hyperlink && c0.wide == .narrow
-				&& c0.codepoint != kitty_unicode_placeholder {
+			if c0.content_tag == .codepoint && !c0.has_hyperlink && c0.codepoint != kitty_unicode_placeholder {
 				mut dst_page := &self.node.data
 				dst_cols := int(dst_page.size.cols)
 				avail := dst_cols - int(self.x)
-				if avail > 0 {
+				if c0.wide == .narrow && avail > 0 {
 					src_sid := c0.style_id
 					mut max_run := int(cols_len) - x
 					if avail < max_run {
@@ -6527,7 +6574,7 @@ fn (mut self ReflowCursor) reflow_row(mut list PageList, row Pin, cursor_pin &Pi
 						}
 						run++
 					}
-					if run >= 4 {
+					if run >= 2 || src_sid != default_style_id {
 						mut dst_sid := default_style_id
 						mut style_ok := true
 						if src_sid != default_style_id {
@@ -6569,6 +6616,84 @@ fn (mut self ReflowCursor) reflow_row(mut list PageList, row Pin, cursor_pin &Pi
 							dst_row.header.blank = false
 							x += run
 							new_x := int(self.x) + run
+							if new_x >= dst_cols {
+								self.x = u16(dst_cols - 1)
+								self.pending_wrap = true
+							} else {
+								self.x = u16(new_x)
+							}
+							continue
+						}
+					}
+				} else if c0.wide == .wide && dst_cols > 1 && avail >= 2
+					&& x + 1 < int(cols_len) {
+					src_sid := c0.style_id
+					c1 := unsafe { &cells[x + 1] }
+					if c1.content_tag == .codepoint && !c1.has_hyperlink
+						&& c1.wide == .spacer_tail && c1.style_id == src_sid
+						&& c1.codepoint != kitty_unicode_placeholder {
+						mut max_pairs := (int(cols_len) - x) / 2
+						avail_pairs := avail / 2
+						if avail_pairs < max_pairs {
+							max_pairs = avail_pairs
+						}
+						mut pairs := 1
+						for pairs < max_pairs {
+							px := x + pairs * 2
+							w0 := unsafe { &cells[px] }
+							w1 := unsafe { &cells[px + 1] }
+							if w0.content_tag != .codepoint || w0.has_hyperlink
+								|| w0.wide != .wide || w0.style_id != src_sid
+								|| w0.codepoint == kitty_unicode_placeholder
+								|| w1.content_tag != .codepoint || w1.has_hyperlink
+								|| w1.wide != .spacer_tail || w1.style_id != src_sid
+								|| w1.codepoint == kitty_unicode_placeholder {
+								break
+							}
+							pairs++
+						}
+						cells_count := pairs * 2
+						mut dst_sid := default_style_id
+						mut style_ok := true
+						if src_sid != default_style_id {
+							if voidptr(self.last_src_page) == voidptr(src_page)
+								&& voidptr(self.last_dst_page) == voidptr(dst_page)
+								&& self.last_src_style_id == src_sid {
+								dst_sid = self.last_dst_style_id
+								dst_page.styles.use_multiple(dst_sid, u16(cells_count))
+							} else {
+								src_style := src_page.styles.get(src_sid)
+								if add_res := dst_page.styles.add_with_id(src_style, src_sid) {
+									dst_sid = add_res
+									if cells_count > 1 {
+										dst_page.styles.use_multiple(dst_sid, u16(cells_count - 1))
+									}
+									self.last_src_page = unsafe { src_page }
+									self.last_dst_page = dst_page
+									self.last_src_style_id = src_sid
+									self.last_dst_style_id = dst_sid
+								} else {
+									style_ok = false
+								}
+							}
+						}
+						if style_ok {
+							mut dst_row := &dst_page.rows[int(self.y)]
+							unsafe {
+								vmemcpy(&dst_row.cells[int(self.x)], &cells[x],
+									cells_count * int(sizeof(CellData)))
+							}
+							if src_sid != default_style_id {
+								if dst_sid != src_sid {
+									for k in 0 .. cells_count {
+										dst_row.cells[int(self.x) + k].style_id = dst_sid
+									}
+								}
+								dst_row.header.styled = true
+							}
+							dst_row.header.blank = false
+							x += cells_count
+							new_x := int(self.x) + cells_count
 							if new_x >= dst_cols {
 								self.x = u16(dst_cols - 1)
 								self.pending_wrap = true
@@ -7577,6 +7702,14 @@ fn (mut self PageList) resize_cols(cols u16, cursor ?PageResizeCursor) ! {
 
 	// Reflow all our rows.
 	mut reflow_cursor := ReflowCursor.init(first_rewritten_node)
+	defer {
+		for ri in 0 .. reflow_cursor.recycled_count {
+			if !isnil(reflow_cursor.recycled_nodes[ri]) {
+				self.destroy_node(reflow_cursor.recycled_nodes[ri])
+			}
+		}
+		reflow_cursor.recycled_count = 0
+	}
 	for {
 		row := it.next() or { break }
 		reflow_cursor.reflow_row(mut self, row, preserved_pin) or {
@@ -7595,10 +7728,18 @@ fn (mut self PageList) resize_cols(cols u16, cursor ?PageResizeCursor) ! {
 			return err
 		}
 
-		// Once we're done reflowing a page, destroy it immediately. The old
-		// pages are already orphaned from self.pages, so no unlink is needed.
+		// Once we're done reflowing a page, recycle warm standard pages into
+		// ReflowCursor or destroy immediately. The old pages are orphaned from
+		// self.pages, so no unlink is needed.
 		if int(row.y) == int(row.node.data.size.rows) - 1 {
-			self.destroy_node(row.node)
+			if isnil(row.node.cold) && !isnil(row.node.data.memory.data)
+				&& uint(row.node.data.memory.len) == self.pool_page_size
+				&& reflow_cursor.recycled_count < 4 {
+				reflow_cursor.recycled_nodes[reflow_cursor.recycled_count] = row.node
+				reflow_cursor.recycled_count++
+			} else {
+				self.destroy_node(row.node)
+			}
 		}
 	}
 

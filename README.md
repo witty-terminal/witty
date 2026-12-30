@@ -8,11 +8,10 @@ Website and documentation: [https://witty-terminal.github.io/](https://witty-ter
 
 ## radare2 graph scrolling
 
-On an Apple M5 Max running macOS 27.2, Witty cut median terminal response time by **23%** and CPU time per update by **51%** while scrolling a live radare2 6.2.6 `VV` graph. Witty had a lower median and higher burst rate than Ghostty in this run. Ghostty had a lower P95 and used less CPU.
+On an Apple M5 Max running macOS 27.2, Witty replied in a median of **161 µs** while scrolling a live radare2 6.2.6 `VV` graph. Witty had a lower median and higher burst rate than Ghostty in this run. Ghostty had a lower P95 and used less CPU.
 
 | Terminal | Median reply | P95 reply | CPU per update | Live burst |
 | --- | ---: | ---: | ---: | ---: |
-| Witty [92885d59](https://github.com/witty-terminal/witty/commit/92885d5919972df3dff8a0c387c809a02541ce2c) | 208 µs | 263 µs | 2.55 ms | 2,394 updates/s |
 | Witty [b75b35fb](https://github.com/witty-terminal/witty/commit/b75b35fb5a98fe3f414f13787e6434f044bd949b) | 161 µs | 236 µs | 1.25 ms | 3,022 updates/s |
 | Ghostty 1.4.0 | 169 µs | 219 µs | 1.04 ms | 2,914 updates/s |
 

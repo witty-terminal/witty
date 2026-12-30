@@ -357,3 +357,27 @@ fn test_rcs_robin_hood_displacement_updates_stored_psl() {
 	assert set.items[displaced_id].meta.psl == 1
 	assert set.lookup(displaced) or { panic('displaced style missing') } == displaced_id
 }
+
+fn test_rcs_reclaims_dead_ids_in_place_without_needs_rehash() {
+	l := RefCountedSetLayout.init(16)
+	mut set := RefCountedSet.init(l)
+	mut ids := []u16{}
+	max_items := int(l.cap) - 1
+	for i in 0 .. max_items {
+		s := CellStyle{
+			fg_color: StyleColorPalette{ index: u8(i + 1) }
+		}
+		ids << set.add(s)!
+	}
+
+	// Release >10% of slots at low indices so next_id stays at cap.
+	set.release(ids[0])
+	set.release(ids[1])
+	extra := CellStyle{
+		fg_color: StyleColorRgb{ rgb: RGB{ r: 250, g: 100, b: 50 } }
+	}
+	reused := set.add(extra)!
+	assert reused == ids[0]
+	assert set.lookup(extra) or { panic('reused style missing') } == reused
+	assert set.ref_count(reused) == 1
+}
