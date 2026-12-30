@@ -541,7 +541,7 @@ fn test_no_display_preflight_guard_checks_display_and_wayland_env() {
 	}
 	assert no_disp_err.contains('no display server found')
 
-	$if sokol_wayland ? {
+	$if sokol_wayland ?|| sw_wayland_fallback ? {
 		assert has_linux_display_env('', 'wayland-1')
 	} $else {
 		assert !has_linux_display_env('', 'wayland-1')
