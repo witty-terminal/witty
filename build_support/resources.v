@@ -2,6 +2,7 @@ module build_support
 
 import buildcfg
 import os
+import time
 
 pub struct Driver {
 pub:
@@ -184,6 +185,33 @@ pub fn (d Driver) install_resources() ! {
 		for editor in ['share/vim/vimfiles', 'share/nvim/site'] { d.install_text('${editor}/${relative}', text)! }
 	}
 	if linux { d.install_linux_resources()! }
+	d.install_licenses()!
+}
+
+fn (d Driver) install_licenses() ! {
+	for name in ['LICENSE', 'NOTICE'] {
+		src := os.join_path(d.cfg.root, name)
+		if !os.is_file(src) {
+			continue
+		}
+		text := os.read_file(src)!
+		dst := os.join_path(d.cfg.prefix, 'share', 'licenses', 'witty', name)
+		d.install_text('share/licenses/witty/${name}', text)!
+		$if !windows {
+			os.chmod(dst, 0o644) or {}
+		}
+	}
+}
+
+fn metainfo_release_date() string {
+	epoch_str := os.getenv('SOURCE_DATE_EPOCH').trim_space()
+	if epoch_str.len > 0 {
+		epoch := epoch_str.i64()
+		if epoch > 0 {
+			return time.unix(epoch).custom_format('YYYY-MM-DD')
+		}
+	}
+	return time.utc().custom_format('YYYY-MM-DD')
 }
 
 pub fn desktop_executable_value(cfg Config) string {
@@ -208,15 +236,35 @@ fn (d Driver) install_linux_resources() ! {
 		'com.witty_terminal.witty.metainfo.xml.in': 'share/metainfo/${app_id}.metainfo.xml'
 	}
 	exec_value := desktop_executable_value(d.cfg)
+	release_version := d.cfg.version.all_before('+').all_before('-')
+	release_type := if d.cfg.version.contains('-') { 'development' } else { 'stable' }
+	release_date := metainfo_release_date()
 	for source, destination in templates {
 		text := os.read_file(os.join_path(d.cfg.root, 'build_assets', 'dist', 'linux', source))!
 		d.install_text(destination, text.replace('@NAME@', name).replace('@APPID@', app_id)
-			.replace('@EXECUTABLE@', exec_value))!
+			.replace('@EXECUTABLE@', exec_value)
+			.replace('@VERSION@', release_version)
+			.replace('@RELEASE_TYPE@', release_type)
+			.replace('@RELEASE_DATE@', release_date))!
 	}
-	for source, destination in {
-		'witty_dolphin.desktop': 'share/kio/servicemenus/com.witty_terminal.witty.desktop'
-		'witty_nautilus.py': 'share/nautilus-python/extensions/witty.py'
-	} { d.install_file(os.join_path(d.cfg.root, 'build_assets', 'dist', 'linux', source), destination)! }
+	dolphin_src := os.join_path(d.cfg.root, 'build_assets', 'dist', 'linux', 'witty_dolphin.desktop')
+	dolphin_dst := 'share/kio/servicemenus/com.witty_terminal.witty.desktop'
+	d.install_text(dolphin_dst, os.read_file(dolphin_src)!)!
+	$if !windows {
+		os.chmod(os.join_path(d.cfg.prefix, dolphin_dst), 0o644) or {}
+	}
+	d.install_file(os.join_path(d.cfg.root, 'build_assets', 'dist', 'linux', 'witty_nautilus.py'),
+		'share/nautilus-python/extensions/witty.py')!
+	for unit in ['witty-server.service', 'witty-server.socket'] {
+		unit_src := os.join_path(d.cfg.root, 'build_assets', 'dist', 'linux', unit)
+		if os.is_file(unit_src) {
+			unit_dst := 'lib/systemd/user/${unit}'
+			d.install_text(unit_dst, os.read_file(unit_src)!)!
+			$if !windows {
+				os.chmod(os.join_path(d.cfg.prefix, unit_dst), 0o644) or {}
+			}
+		}
+	}
 	mut icons := {'16': '16x16', '32': '32x32', '64': '64x64', '128': '128x128', '256': '256x256', '512': '512x512'}
 	if !d.cfg.flatpak { icons['1024'] = '1024x1024' }
 	for source, size in icons {

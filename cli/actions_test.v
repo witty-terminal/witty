@@ -211,9 +211,34 @@ fn test_show_config_changes_only_false_outputs_every_field() {
 	assert output.contains('config-default-files = true\n')
 }
 
-fn test_show_config_rejects_config_and_unknown_options() {
-	show_config_output(['--font-size=19']) or {
+fn test_show_config_accepts_config_flags_and_app_id_alias() {
+	output := show_config_output(['+show-config', '--config-default-files=false', '--font-size=19',
+		'--class=com.example.term'])!
+	assert output.contains('config-default-files = false\n')
+	assert output.contains('font-size = 19.0\n')
+	assert output.contains('class = com.example.term\n')
+
+	alias_output := show_config_output(['--config-default-files=false', '--app-id=com.example.wl'])!
+	assert alias_output.contains('class = com.example.wl\n')
+
+	dir := os.join_path(os.temp_dir(), 'witty-cli-show-${os.getpid()}')
+	os.mkdir_all(dir)!
+	defer { os.rmdir_all(dir) or {} }
+	cfg_path := os.join_path(dir, 'custom.conf')
+	os.write_file(cfg_path, 'font-size = 21\n')!
+	file_output := show_config_output(['--config-default-files=false',
+		'--config-file=${cfg_path}'])!
+	assert file_output.contains('font-size = 21.0\n')
+}
+
+fn test_show_config_rejects_unknown_options_and_bare_fields() {
+	show_config_output(['--no-such-option=1']) or {
 		assert err.msg() == 'invalid field'
+		show_config_output(['bare-token']) or {
+			assert err.msg() == 'invalid field'
+			return
+		}
+		assert false
 		return
 	}
 	assert false

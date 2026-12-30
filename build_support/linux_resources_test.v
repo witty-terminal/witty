@@ -28,7 +28,8 @@ fn test_linux_desktop_and_hicolor_icons_install() ! {
 					os:   'linux'
 					abi:  'gnu'
 				}
-				mode: mode
+				mode:    mode
+				version: '0.0.15'
 			}
 		}
 		driver.install_linux_resources()!
@@ -53,4 +54,43 @@ fn test_linux_desktop_and_hicolor_icons_install() ! {
 		'com.witty_terminal.witty.svg')
 	svg := os.read_file(svg_path)!
 	assert svg.contains('<svg') && svg.contains('</svg>')
+	assert svg.contains('width="64"') && svg.contains('height="64"')
+
+	metainfo_release := os.read_file(os.join_path(prefix, 'share', 'metainfo',
+		'com.witty_terminal.witty.metainfo.xml'))!
+	assert metainfo_release.contains('<releases>')
+	assert !metainfo_release.contains('@VERSION@')
+	assert !metainfo_release.contains('@RELEASE_TYPE@')
+	assert !metainfo_release.contains('@RELEASE_DATE@')
+	assert metainfo_release.contains('date="')
+
+	dolphin_path := os.join_path(prefix, 'share', 'kio', 'servicemenus',
+		'com.witty_terminal.witty.desktop')
+	assert os.is_file(dolphin_path)
+	$if !windows {
+		assert (os.stat(dolphin_path)!.mode & 0o777) == 0o644
+	}
+	for unit in ['witty-server.service', 'witty-server.socket'] {
+		unit_path := os.join_path(prefix, 'lib', 'systemd', 'user', unit)
+		assert os.is_file(unit_path)
+		$if !windows {
+			assert (os.stat(unit_path)!.mode & 0o777) == 0o644
+		}
+	}
+
+	driver := Driver{
+		cfg: Config{
+			root:   @VMODROOT
+			prefix: prefix
+			target: Target{
+				arch: 'x86_64'
+				os:   'linux'
+				abi:  'gnu'
+			}
+			mode: .release_fast
+		}
+	}
+	driver.install_licenses()!
+	assert os.is_file(os.join_path(prefix, 'share', 'licenses', 'witty', 'LICENSE'))
+	assert os.is_file(os.join_path(prefix, 'share', 'licenses', 'witty', 'NOTICE'))
 }

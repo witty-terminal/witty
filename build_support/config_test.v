@@ -91,9 +91,16 @@ fn test_wayland_option_and_x11_fallback_detection() ! {
 	root := @VMODROOT
 	wl_on := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dwayland=true'])!
 	assert wl_on.wayland
-	assert 'sokol_wayland' in wl_on.options(.exe)!
+	if sokol_wayland_x11_fallback_supported(wl_on.compiler) {
+		assert 'sokol_wayland' in wl_on.options(.exe)!
+		assert 'sw_wayland_fallback' !in wl_on.options(.exe)!
+	} else {
+		assert 'sw_wayland_fallback' in wl_on.options(.exe)!
+		assert 'sokol_wayland' !in wl_on.options(.exe)!
+	}
 	assert 'sw_wayland' !in wl_on.options(.exe)!
 	assert 'sokol_wayland' !in wl_on.options(.lib)!
+	assert 'sw_wayland_fallback' !in wl_on.options(.lib)!
 
 	wl_off := init_config(root, ['-Dtarget=x86_64-linux-gnu', '-Dwayland=false'])!
 	assert !wl_off.wayland
@@ -139,6 +146,7 @@ fn test_release_c_backend_pic_and_gc_sections() ! {
 	assert '-fdata-sections' in args
 	assert '-fno-asynchronous-unwind-tables' in args
 	assert args.any(it.contains('-Wl,--gc-sections'))
+	assert args.any(it.contains('-Wl,-z,relro,-z,now'))
 }
 
 fn test_fastc_noalloc_backend_selection() ! {

@@ -225,6 +225,9 @@ fn (d Driver) v_backend_arguments(artifact Artifact, deps NativeDeps, backend st
 			} else if d.cfg.target.os != 'windows' {
 				args << ['-cflags', '-ffunction-sections', '-cflags', '-fdata-sections',
 					'-ldflags', '-Wl,--gc-sections']
+				if d.cfg.target.os == 'linux' {
+					args << ['-ldflags', '-Wl,-z,relro,-z,now']
+				}
 				if d.cfg.strip {
 					args << ['-cflags', '-fno-asynchronous-unwind-tables']
 				}
@@ -457,7 +460,7 @@ fn (d Driver) build_vt_overlapped(background bool, while_compiling ...fn () !) !
 		pc :=
 			'prefix=\x24{pcfiledir}/../..\nincludedir=\x24{prefix}/include\nlibdir=\x24{prefix}/lib\n\n' +
 			'Name: libwitty-vt\nURL: https://github.com/witty-terminal/witty\nDescription: Witty VT library\n' +
-			'Version: ${pc_version}\nCflags: -I\x24{includedir}\nLibs: -L\x24{libdir} -lwitty-vt'
+			'Version: ${pc_version}\nCflags: -I\x24{includedir}\nLibs: -L\x24{libdir} -lwitty-vt\n'
 		d.install_text('share/pkgconfig/libwitty-vt.pc', pc)!
 		if d.cfg.target.darwin() && (linked || !os.exists(output + '.dSYM')) {
 			checked_process(d.cfg.root, ['dsymutil', output, '-o', output + '.dSYM'])!
@@ -674,7 +677,7 @@ fn (d Driver) link_library(object string, output string, deps NativeDeps, vt boo
 			compiler:  cc_tool
 			arguments: sync_args
 		}, ['-fPIC'])!
-		command << [helper, '-Wl,-z,defs']
+		command << [helper, '-Wl,-z,defs', '-Wl,-z,relro,-z,now']
 		inputs << helper
 	}
 	if !d.cfg.target.darwin() && d.cfg.target.os != 'windows' {

@@ -34,5 +34,8 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <translation type="gettext">com.witty_terminal.witty</translation>
+  <releases>
+    <release version="@VERSION@" type="@RELEASE_TYPE@" date="@RELEASE_DATE@" />
+  </releases>
 
 </component>

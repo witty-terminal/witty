@@ -1,8 +1,12 @@
 [Desktop Entry]
-Type=Service
-ServiceTypes=KonqPopupMenu/Plugin
-MimeType=inode/directory
-Actions=RunWittyDir
+Type=Application
+Name=Open Witty Here
+Icon=com.witty_terminal.witty
+Exec=witty --working-directory=%F
+MimeType=inode/directory;
+NoDisplay=true
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+Actions=RunWittyDir;
 
 [Desktop Action RunWittyDir]
 Name=Open Witty Here

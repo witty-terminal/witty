@@ -364,4 +364,12 @@ fn test_desktop_backend_dispatch_gating() {
 	assert select_desktop_backend(false, false, true) == .ui_runtime
 	assert select_desktop_backend(false, true, false) == .ui_runtime
 	assert select_desktop_backend(false, false, false) == .ui_runtime
+
+	// Hybrid fallback build uses sw_wayland when software is requested OR when
+	// DISPLAY is unset on pure Wayland without sokol_wayland.
+	assert select_desktop_backend_hybrid(true, false, false, false) == .sw_wayland
+	assert select_desktop_backend_hybrid(true, true, true, false) == .sw_wayland
+	assert select_desktop_backend_hybrid(true, false, true, false) == .ui_runtime
+	assert select_desktop_backend_hybrid(true, false, false, true) == .ui_runtime
+	assert select_desktop_backend_hybrid(false, false, false, false) == .ui_runtime
 }

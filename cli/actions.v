@@ -372,11 +372,13 @@ pub fn (opts ShowConfigOptions) help() ! {
 }
 
 pub fn show_config_output(args []string) !string {
-	opts := parse_show_config_options(args)!
+	action_flags, config_flags := split_show_config_args(args)
+	opts := parse_show_config_options(action_flags)!
+	validate_show_config_cli_flags(config_flags)!
 	config := if opts.default_ {
 		configpkg.Config.default_config()
 	} else {
-		configpkg.Config.load_args([])!
+		configpkg.Config.load_args(config_flags)!
 	}
 	return config.format_config_with_docs(!opts.default_ && opts.changes_only, opts.docs)
 }
@@ -384,6 +386,36 @@ pub fn show_config_output(args []string) !string {
 pub fn run_show_config(args []string) !int {
 	print(show_config_output(args)!)
 	return 0
+}
+
+fn split_show_config_args(args []string) ([]string, []string) {
+	mut action_flags := []string{}
+	mut config_flags := []string{}
+	for arg in args {
+		if arg.starts_with('+') || arg in ['-h', '--help', '--default', '--changes-only', '--docs']
+			|| arg.starts_with('--default=') || arg.starts_with('--changes-only=')
+			|| arg.starts_with('--docs=') {
+			action_flags << arg
+		} else {
+			config_flags << arg
+		}
+	}
+	return action_flags, config_flags
+}
+
+fn validate_show_config_cli_flags(args []string) ! {
+	for arg in args {
+		if !arg.starts_with('--') {
+			return error('invalid field')
+		}
+		mut key := arg[2..]
+		if eq := key.index('=') {
+			key = key[..eq]
+		}
+		if !configpkg.is_config_key(key) {
+			return error('invalid field')
+		}
+	}
 }
 
 fn parse_show_config_options(args []string) !ShowConfigOptions {

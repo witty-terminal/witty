@@ -45,6 +45,7 @@ pub fn (d Driver) install() ! {
 				executable = d.build_executable(deps)!
 			}
 			d.install_file(executable, 'bin/' + os.base(executable))!
+			d.install_linux_client()!
 		})!
 		d.install_docs()!
 		if d.cfg.emit_webdata { d.install_webdata()! }
@@ -60,6 +61,7 @@ pub fn (d Driver) install() ! {
 			deps := d.build_native_dependencies(false)!
 			executable := d.build_executable(deps)!
 			d.install_file(executable, 'bin/' + os.base(executable))!
+			d.install_linux_client()!
 			dylib_intl := os.join_path(d.native_dir(), 'libintl.dylib')
 			if d.cfg.target.darwin() && os.is_file(dylib_intl) {
 				d.install_file(dylib_intl, 'lib/libintl.dylib')!
@@ -89,6 +91,35 @@ pub fn (d Driver) install() ! {
 			os.mkdir_all(d.cfg.prefix)!
 			checked_process(d.cfg.root, ['cp', '-R', app, d.cfg.prefix])!
 		}
+	}
+}
+
+// install_linux_client compiles and installs the libc-only wittyclient launcher.
+fn (d Driver) install_linux_client() ! {
+	if d.cfg.target.os != 'linux' {
+		return
+	}
+	src := os.join_path(d.cfg.root, 'cmd', 'wittyclient', 'wittyclient.c')
+	if !os.is_file(src) {
+		return
+	}
+	output := d.cache_path('artifacts', 'wittyclient')
+	os.mkdir_all(os.dir(output))!
+	cc := d.cfg.target_tool('CC', 'cc')
+	mut cmd := [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+		'-fno-asynchronous-unwind-tables', '-Wl,-z,relro,-z,now']
+	if compiler_family(cc) == 'clang' && d.cfg.target.arch != host_target().arch {
+		abi := if d.cfg.target.abi == '' { 'gnu' } else { d.cfg.target.abi }
+		cmd << ['-target', '${d.cfg.target.arch}-unknown-linux-${abi}']
+	}
+	cmd << ['-o', output, src]
+	checked_process(d.cfg.root, cmd)!
+	if d.cfg.strip {
+		checked_process(d.cfg.root, [d.cfg.target_tool('STRIP', 'strip'), output])!
+	}
+	d.install_file(output, 'bin/wittyclient')!
+	$if !windows {
+		os.chmod(os.join_path(d.cfg.prefix, 'bin', 'wittyclient'), 0o755) or {}
 	}
 }
 

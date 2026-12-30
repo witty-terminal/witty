@@ -64,7 +64,7 @@ pub fn has_linux_display_env_for_backend(display string, wayland_display string,
 }
 
 pub fn has_linux_display_env(display string, wayland_display string) bool {
-	has_wayland := $if sokol_wayland ? { true } $else { false }
+	has_wayland := $if sokol_wayland ?|| sw_wayland_fallback ? { true } $else { false }
 	return has_linux_display_env_for_backend(display, wayland_display, has_wayland)
 }
 
@@ -80,7 +80,7 @@ fn linux_display_error(display string, wayland_display string, has_wayland bool)
 
 fn check_display_available() ! {
 	$if linux && !vinix ?&& !headless ?&& !ui_headless ? {
-		has_wayland := $if sokol_wayland ? { true } $else { false }
+		has_wayland := $if sokol_wayland ?|| sw_wayland_fallback ? { true } $else { false }
 		if msg := linux_display_error(os.getenv('DISPLAY'), os.getenv('WAYLAND_DISPLAY'),
 			has_wayland) {
 			return error(msg)

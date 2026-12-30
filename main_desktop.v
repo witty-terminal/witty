@@ -1,6 +1,6 @@
 module main
 
-$if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ?&& linux && !vinix ?&& (sw_wayland ?|| sokol_wayland ?) {
+$if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ?&& linux && !vinix ?&& (sw_wayland ?|| sokol_wayland ?|| sw_wayland_fallback ?) {
 	import apprt.sw_wayland
 }
 
@@ -129,10 +129,13 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 					desktop_startup_error('Witty: ${err}')
 				}
 			}
-		} $else $if linux && !vinix ?&& (sw_wayland ?|| sokol_wayland ?) {
+		} $else $if linux && !vinix ?&& (sw_wayland ?|| sokol_wayland ?|| sw_wayland_fallback ?) {
 			software_req := software_renderer_requested(screenshot.renderer_mode,
 				os.getenv('WITTY_RENDERER'), $if renderer_software ? { true } $else { false })
-			backend := select_desktop_backend(false, sw_wayland.is_supported(), software_req)
+			has_sokol_wl := $if sokol_wayland ? { true } $else { false }
+			has_x11 := os.getenv('DISPLAY').trim_space().len > 0
+			backend := select_desktop_backend_hybrid(sw_wayland.is_supported(), software_req,
+				has_x11, has_sokol_wl)
 			if backend == .sw_wayland {
 				if server_mode {
 					sw_wayland.run_server(mut app, '') or {
@@ -193,6 +196,13 @@ fn select_desktop_backend(pure_sw_wayland bool, sw_wayland_available bool, softw
 		return .sw_wayland
 	}
 	if sw_wayland_available && software_requested {
+		return .sw_wayland
+	}
+	return .ui_runtime
+}
+
+fn select_desktop_backend_hybrid(sw_wayland_available bool, software_requested bool, has_x11 bool, has_sokol_wayland bool) DesktopBackend {
+	if sw_wayland_available && (software_requested || (!has_x11 && !has_sokol_wayland)) {
 		return .sw_wayland
 	}
 	return .ui_runtime

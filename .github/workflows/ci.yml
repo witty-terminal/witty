@@ -284,9 +284,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang pkg-config gettext \
             libfreetype-dev libharfbuzz-dev libfontconfig-dev libonig-dev libglib2.0-dev \
-            libx11-dev libxi-dev libxcursor-dev libxrandr-dev libwayland-dev wayland-protocols \
+            libx11-dev libxi-dev libxcursor-dev libxrandr-dev libwayland-dev wayland-protocols libxkbcommon-dev \
             libegl-dev libgl-dev libgl1-mesa-dri \
-            python3-pil xauth xclip xdotool xvfb
+            desktop-file-utils pandoc python3-pil xauth xclip xdotool xvfb
       - name: Install V
         run: bash .github/scripts/install-v.sh
       - name: Verify toolchain doctor, version sync, and xfail hygiene
@@ -311,7 +311,7 @@ jobs:
           test -s "$RUNNER_TEMP/witty.1.md"
           test -s "$RUNNER_TEMP/witty.vim"
       - name: Build
-        run: v run .github/scripts/ci_build.vsh install
+        run: v run .github/scripts/ci_build.vsh install -Dwayland=true
       - name: Check relocated VT SDK
         run: v run .github/scripts/check_vt.vsh "$RUNNER_TEMP/witty"
       - name: Verify installed executable and libwitty-vt
@@ -320,6 +320,19 @@ jobs:
           exe="$RUNNER_TEMP/witty/bin/witty"
           vt_lib="$RUNNER_TEMP/witty/lib/libwitty-vt.so"
           test -x "$exe"
+          test -x "$RUNNER_TEMP/witty/bin/wittyclient"
+          test -f "$RUNNER_TEMP/witty/lib/systemd/user/witty-server.service"
+          test -f "$RUNNER_TEMP/witty/lib/systemd/user/witty-server.socket"
+          test -f "$RUNNER_TEMP/witty/share/licenses/witty/LICENSE"
+          test -f "$RUNNER_TEMP/witty/share/man/man1/witty.1"
+          test -f "$RUNNER_TEMP/witty/share/man/man5/witty.5"
+          desktop_file=$(find "$RUNNER_TEMP/witty/share/applications" -maxdepth 1 -name 'com.witty_terminal.witty*.desktop' | head -n 1)
+          test -n "$desktop_file"
+          desktop-file-validate "$desktop_file"
+          desktop-file-validate "$RUNNER_TEMP/witty/share/kio/servicemenus/com.witty_terminal.witty.desktop"
+          test "$(stat -c '%a' "$RUNNER_TEMP/witty/share/kio/servicemenus/com.witty_terminal.witty.desktop")" = "644"
+          test "$(tail -c 1 "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc" | wc -l)" -eq 1
+          "$exe" +show-config --config-default-files=false >/dev/null
           test -f "$vt_lib"
           test -f "$RUNNER_TEMP/witty/include/witty/vt.h"
           test -f "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
@@ -330,6 +343,8 @@ jobs:
             printf '%s\n' "$ldd_exe"
             exit 1
           fi
+          grep -q 'libwayland-client\.so\.0' <<< "$ldd_exe" || { printf 'Missing libwayland-client.so.0:\n%s\n' "$ldd_exe"; exit 1; }
+          grep -q 'libX11\.so\.6' <<< "$ldd_exe" || { printf 'Missing libX11.so.6:\n%s\n' "$ldd_exe"; exit 1; }
           ldd_vt=$(ldd -r "$vt_lib" 2>&1)
           printf '%s\n' "$ldd_vt"
           if grep -qE 'undefined symbol|not found' <<< "$ldd_vt"; then
@@ -423,7 +438,7 @@ jobs:
                 printf 'Release binary has a symbol table (not stripped): %s\n' "$binary"
                 exit 1
               fi
-            done < <(printf '%s\n' "$exe"; find "$RUNNER_TEMP/witty/lib" -type f -name '*.so*')
+            done < <(printf '%s\n' "$exe" "$RUNNER_TEMP/witty/bin/wittyclient"; find "$RUNNER_TEMP/witty/lib" -type f -name '*.so*')
           fi
       - name: Capture Linux terminal screenshots
         run: |

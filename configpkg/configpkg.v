@@ -7968,7 +7968,7 @@ fn (mut c Config) apply_kv(key string, value string) {
 		'title' {
 			c.title = value
 		}
-		'class' {
+		'class', 'app-id' {
 			c.class = value
 		}
 		'x11-instance-name' {
@@ -9191,7 +9191,10 @@ fn (mut c Config) apply_kv_missing(key string) {
 	}
 }
 
-fn is_config_key(key string) bool {
+pub fn is_config_key(key string) bool {
+	if key == 'app-id' {
+		return true
+	}
 	normalized_key := key.replace('-', '_')
 	$for field in Config.fields {
 		if field.name == normalized_key

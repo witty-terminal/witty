@@ -254,7 +254,12 @@ pub fn init_config(root string, args []string) !Config {
 	wayland := match wayland_opt {
 		'true', '1' { true }
 		'false', '0' { false }
-		else { target.os == 'linux' && runtime == 'ui' && (renderer == 'software' || sokol_wayland_x11_fallback_supported(compiler)) }
+		else {
+			target.os == 'linux' && runtime == 'ui' && (renderer == 'software'
+				|| sokol_wayland_x11_fallback_supported(compiler)
+				|| (target.arch == host_target().arch && target.abi != 'musl'
+					&& pkg_config_exists(root, 'wayland-client')))
+		}
 	}
 	lto_opt := options['lto'] or { 'false' }
 	lto := match lto_opt {
@@ -386,8 +391,12 @@ pub fn (cfg Config) options(artifact Artifact) ![]string {
 			if cfg.wayland {
 				args << ['-d', 'sw_wayland']
 			}
-		} else {
-			args << linux_wayland_options(cfg.wayland)
+		} else if cfg.wayland {
+			if sokol_wayland_x11_fallback_supported(cfg.compiler) {
+				args << linux_wayland_options(true)
+			} else {
+				args << ['-d', 'sw_wayland_fallback']
+			}
 		}
 	}
 	if cfg.pie && artifact == .exe { args << ['-cflags', '-fPIE', '-ldflags', '-pie'] }
