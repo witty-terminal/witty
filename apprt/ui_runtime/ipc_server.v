@@ -9,14 +9,15 @@ import sync
 
 struct IpcServerState {
 mut:
-	server_fd    int = -1
-	stop_read_fd int = -1
-	stop_write_fd int = -1
-	socket_path  string
-	running      bool
-	mu           &sync.Mutex = unsafe { nil }
-	pending      []apprt.IpcAction
-	worker       ?thread
+	server_fd       int = -1
+	stop_read_fd    int = -1
+	stop_write_fd   int = -1
+	socket_path     string
+	socket_managed  bool
+	running         bool
+	mu              &sync.Mutex = unsafe { nil }
+	pending         []apprt.IpcAction
+	worker          ?thread
 }
 
 fn (mut s IpcServerState) init_sync() {
@@ -58,13 +59,24 @@ $if !windows && !vinix ? {
 	fn C.witty_ipc_wait_accept(server_fd int, stop_read_fd int) int
 
 	fn (mut app App) start_ipc_server(class_name string, wake fn ()) ! {
-		valid_class := apprt.validate_ipc_class(class_name)!
-		sock_path := apprt.ipc_socket_path(valid_class)!
-		fd := apprt.listen_secure_ipc_socket(sock_path)!
+		mut fd := -1
+		mut sock_path := ''
+		mut managed := false
+		if activated_fd := apprt.systemd_listen_fd() {
+			fd = activated_fd
+		} else {
+			valid_class := apprt.validate_ipc_class(class_name)!
+			sock_path = apprt.ipc_socket_path(valid_class)!
+			fd = apprt.listen_secure_ipc_socket(sock_path)!
+			managed = true
+		}
 		mut rfd := -1
 		mut wfd := -1
 		if C.witty_ipc_open_stop_pipe(&rfd, &wfd) != 0 {
 			os.fd_close(fd)
+			if managed && sock_path.len > 0 {
+				os.rm(sock_path) or {}
+			}
 			return error('failed to open IPC stop pipe')
 		}
 		app.ipc_server.init_sync()
@@ -72,6 +84,7 @@ $if !windows && !vinix ? {
 		app.ipc_server.stop_read_fd = rfd
 		app.ipc_server.stop_write_fd = wfd
 		app.ipc_server.socket_path = sock_path
+		app.ipc_server.socket_managed = managed
 		app.ipc_server.running = true
 		app.ipc_server.worker = spawn ipc_accept_loop(&app, wake)
 	}
@@ -133,9 +146,10 @@ $if !windows && !vinix ? {
 			os.fd_close(app.ipc_server.stop_write_fd)
 			app.ipc_server.stop_write_fd = -1
 		}
-		if app.ipc_server.socket_path.len > 0 {
+		if app.ipc_server.socket_managed && app.ipc_server.socket_path.len > 0 {
 			os.rm(app.ipc_server.socket_path) or {}
 			app.ipc_server.socket_path = ''
+			app.ipc_server.socket_managed = false
 		}
 	}
 } $else {

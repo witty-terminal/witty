@@ -1,0 +1,12 @@
+[Unit]
+Description=Witty terminal server socket
+Documentation=https://github.com/witty-terminal/witty
+
+[Socket]
+ListenStream=%t/witty/com.witty_terminal.witty.sock
+DirectoryMode=0700
+SocketMode=0600
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

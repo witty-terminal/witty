@@ -16,6 +16,12 @@ typedef struct WittyWlRect {
 	int32_t height;
 } WittyWlRect;
 
+/* Bitmask returned by witty_wl_display_poll_step() (>0 on wakeup/IPC, 0 idle, <0 error). */
+enum {
+	WITTY_WL_POLL_WAKE = 1,
+	WITTY_WL_POLL_IPC = 2
+};
+
 typedef struct WittyWlCallbacks {
 	void *user_data;
 	void (*on_configure)(void *ud, int32_t width, int32_t height, bool activated, bool fullscreen, bool maximized);
@@ -78,9 +84,29 @@ void *witty_wl_shm_mmap(int fd, uint64_t size_bytes);
 void witty_wl_shm_munmap(void *ptr, uint64_t size_bytes);
 void witty_wl_close_fd(int fd);
 
-/* Wayland display/window API. */
+/* Shared multi-window Wayland display connection API. */
+void *witty_wl_display_init(char *err_buf, int err_buf_len);
+void witty_wl_display_deinit(void *disp);
+void witty_wl_display_set_ipc_fd(void *disp, int ipc_fd);
+void witty_wl_display_wakeup(void *disp);
+int witty_wl_display_poll_step(void *disp, int32_t timeout_ms);
+uint32_t witty_wl_display_window_count(void *disp);
+int32_t witty_wl_display_int_scale(void *disp);
+int32_t witty_wl_display_refresh_mhz(void *disp);
+bool witty_wl_display_term_signal_install(void *disp);
+void witty_wl_display_term_signal_uninstall(void);
+bool witty_wl_display_term_signal_take_pending(void);
+
+/* Per-window API sharing a single WittyWlDisplay connection. */
+void *witty_wl_window_create(void *disp, const char *app_id, const char *title, int32_t width, int32_t height, bool fullscreen, bool decorated, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len);
+void witty_wl_window_destroy(void *win);
+void *witty_wl_window_display(void *win);
+
+/* Legacy single-window wrappers (own a private WittyWlDisplay). */
 void *witty_wl_init(const char *app_id, const char *title, int32_t width, int32_t height, bool fullscreen, bool decorated, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len);
 void witty_wl_deinit(void *win);
+
+/* Window operations. */
 void witty_wl_set_title(void *win, const char *title);
 void witty_wl_set_fullscreen(void *win, bool fullscreen);
 void witty_wl_set_maximized(void *win, bool maximized);

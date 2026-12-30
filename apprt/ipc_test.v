@@ -202,3 +202,26 @@ fn test_ipc_socket_permissions_and_peer_uid_verification() {
 		}
 	}
 }
+
+fn test_ipc_socket_override_and_systemd_env_validation() ! {
+	orig := ipc_socket_override()
+	defer {
+		set_ipc_socket_override(orig) or {}
+	}
+	set_ipc_socket_override('/tmp/witty-custom-test.sock')!
+	assert ipc_socket_override() == '/tmp/witty-custom-test.sock'
+	assert ipc_socket_path('com.witty_terminal.witty')! == '/tmp/witty-custom-test.sock'
+	set_ipc_socket_override('')!
+	assert ipc_socket_override() == ''
+
+	if _ := set_ipc_socket_override('/' + 'a'.repeat(120) + '.sock') {
+		assert false, 'expected sun_path length error'
+	}
+
+	assert parse_systemd_listen_fds_env('1234', '1', 1234)
+	assert parse_systemd_listen_fds_env(' 1234 ', '2', 1234)
+	assert !parse_systemd_listen_fds_env('1234', '1', 9999)
+	assert !parse_systemd_listen_fds_env('1234', '0', 1234)
+	assert !parse_systemd_listen_fds_env('', '1', 1234)
+	assert !parse_systemd_listen_fds_env('1234', '', 1234)
+}

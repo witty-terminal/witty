@@ -295,3 +295,24 @@ fn test_screenshot_subcommand_routing_and_bounds_validation() {
 	assert (run_screen_command(['--text', '--limit=2', '--max-bytes=128', '-e', shell_exe, shell_flag,
 		lines_cmd]) or { panic(err) }) == 0
 }
+
+fn test_extract_socket_flag() ! {
+	sock1, rest1 := extract_socket_flag(['--server', '--socket=/tmp/a.sock', '--title=hi'])!
+	assert sock1 == '/tmp/a.sock'
+	assert rest1 == ['--server', '--title=hi']
+
+	sock2, rest2 := extract_socket_flag(['--socket', '/tmp/b.sock', '-e', 'echo', '--socket=/no'])!
+	assert sock2 == '/tmp/b.sock'
+	assert rest2 == ['-e', 'echo', '--socket=/no']
+
+	sock3, rest3 := extract_socket_flag(['--server'])!
+	assert sock3 == ''
+	assert rest3 == ['--server']
+
+	if _, _ := extract_socket_flag(['--socket=']) {
+		assert false, 'empty --socket= must fail'
+	}
+	if _, _ := extract_socket_flag(['--socket']) {
+		assert false, 'missing --socket value must fail'
+	}
+}

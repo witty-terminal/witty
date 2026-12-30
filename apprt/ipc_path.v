@@ -1,8 +1,28 @@
+@[has_globals]
 module apprt
 
 import buildcfg
 import crypto.sha256
 import os
+
+__global g_ipc_socket_override = ''
+
+// set_ipc_socket_override configures an explicit Unix domain socket path
+// (for example via `--socket=/path/to/witty.sock`). Passing '' clears it.
+pub fn set_ipc_socket_override(path string) ! {
+	if path.len == 0 {
+		g_ipc_socket_override = ''
+		return
+	}
+	if path.len > ipc_max_unix_path_len || path.contains_u8(0) {
+		return error('IPC socket path invalid or exceeds sun_path limit')
+	}
+	g_ipc_socket_override = path
+}
+
+pub fn ipc_socket_override() string {
+	return g_ipc_socket_override
+}
 
 // default_ipc_class returns the canonical application instance class used for
 // single-instance Unix domain socket IPC.
@@ -26,9 +46,13 @@ pub fn ipc_socket_dir() string {
 }
 
 // ipc_socket_path validates class with validate_ipc_class and builds a
-// bounded Unix socket path inside ipc_socket_dir().
+// bounded Unix socket path inside ipc_socket_dir(), or returns the explicit
+// override configured by set_ipc_socket_override().
 pub fn ipc_socket_path(class string) !string {
 	valid := validate_ipc_class(class)!
+	if g_ipc_socket_override.len > 0 {
+		return g_ipc_socket_override
+	}
 	dir := ipc_socket_dir()
 	direct := os.join_path(dir, '${valid}.sock')
 	if direct.len <= ipc_max_unix_path_len {

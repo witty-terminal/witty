@@ -52,6 +52,23 @@ $if linux && !vinix ? {
 	fn C.witty_wl_shm_mmap(fd i32, size_bytes u64) voidptr
 	fn C.witty_wl_shm_munmap(ptr voidptr, size_bytes u64)
 	fn C.witty_wl_close_fd(fd i32)
+
+	fn C.witty_wl_display_init(err_buf &char, err_buf_len i32) voidptr
+	fn C.witty_wl_display_deinit(disp voidptr)
+	fn C.witty_wl_display_set_ipc_fd(disp voidptr, ipc_fd i32)
+	fn C.witty_wl_display_wakeup(disp voidptr)
+	fn C.witty_wl_display_poll_step(disp voidptr, timeout_ms i32) i32
+	fn C.witty_wl_display_window_count(disp voidptr) u32
+	fn C.witty_wl_display_int_scale(disp voidptr) i32
+	fn C.witty_wl_display_refresh_mhz(disp voidptr) i32
+	fn C.witty_wl_display_term_signal_install(disp voidptr) bool
+	fn C.witty_wl_display_term_signal_uninstall()
+	fn C.witty_wl_display_term_signal_take_pending() bool
+
+	fn C.witty_wl_window_create(disp voidptr, app_id &char, title &char, width i32, height i32, fullscreen bool, decorated bool, opaque bool, cbs &C.WittyWlCallbacks, err_buf &char, err_buf_len i32) voidptr
+	fn C.witty_wl_window_destroy(win voidptr)
+	fn C.witty_wl_window_display(win voidptr) voidptr
+
 	fn C.witty_wl_init(app_id &char, title &char, width i32, height i32, fullscreen bool, decorated bool, opaque bool, cbs &C.WittyWlCallbacks, err_buf &char, err_buf_len i32) voidptr
 	fn C.witty_wl_deinit(win voidptr)
 	fn C.witty_wl_set_title(win voidptr, title &char)
@@ -75,6 +92,7 @@ $if linux && !vinix ? {
 	struct SwPane {
 		id int
 	mut:
+		win          &SwWindow        = unsafe { nil }
 		surface      &core.Surface
 		host         &apprt.RuntimeSurface
 		surface_ref  &core.SurfaceRef = unsafe { nil }
@@ -110,47 +128,63 @@ $if linux && !vinix ? {
 	}
 
 	@[heap]
-	struct SwWaylandApp {
+	struct SwWindow {
+		id int
 	mut:
-		core              &core.App
-		runtime           &apprt.RuntimeApp
-		win               voidptr = unsafe { nil }
-		tabs              []SwTab
-		active_tab        int
-		next_id           int
-		initializing      &SwPane = unsafe { nil }
-		logical_w         i32     = 800
-		logical_h         i32     = 600
-		scale             f64     = 1.0
-		refresh_hz        u16     = 60
-		focused           bool    = true
-		fullscreen        bool
-		maximized         bool
-		quit_ordered      bool
-		needs_render      bool = true
-		force_present     bool = true
-		present_pending   bool
-		canvas            []u32
-		canvas_w          u32
-		canvas_h          u32
-		pointer_x         f64
-		pointer_y         f64
-		mouse_buttons     u32
-		screenshot        string
-		screenshot_delay  f64
-		capture_started   bool
-		capture_deadline  i64
-		capture_complete  bool
-		failure           ?IError
-		server_mode       bool
-		clipboard_limiter SwClipboardLimiter
+		app             &SwWaylandApp = unsafe { nil }
+		wl_win          voidptr       = unsafe { nil }
+		tabs            []SwTab
+		active_tab      int
+		initializing    &SwPane = unsafe { nil }
+		logical_w       i32     = 800
+		logical_h       i32     = 600
+		scale           f64     = 1.0
+		focused         bool    = true
+		fullscreen      bool
+		maximized       bool
+		closed          bool
+		needs_render    bool = true
+		force_present   bool = true
+		present_pending bool
+		pointer_x       f64
+		pointer_y       f64
+		mouse_buttons   u32
+		title           string = 'Witty'
+		app_id          string
+		opaque          bool = true
 	}
 
-	fn (app &SwWaylandApp) active_pane() ?&SwPane {
-		if app.tabs.len == 0 || app.active_tab < 0 || app.active_tab >= app.tabs.len {
+	@[heap]
+	struct SwWaylandApp {
+	mut:
+		core               &core.App
+		runtime            &apprt.RuntimeApp
+		disp               voidptr = unsafe { nil }
+		windows            []&SwWindow
+		next_id            int
+		next_win_id        int
+		refresh_hz         u16 = 60
+		quit_ordered       bool
+		canvas             []u32
+		last_drawn_win_id  int
+		screenshot         string
+		screenshot_delay   f64
+		capture_started    bool
+		capture_deadline   i64
+		capture_complete   bool
+		failure            ?IError
+		server_mode        bool
+		ipc_fd             int = -1
+		ipc_socket_path    string
+		ipc_socket_managed bool
+		clipboard_limiter  SwClipboardLimiter
+	}
+
+	fn (w &SwWindow) active_pane() ?&SwPane {
+		if w.tabs.len == 0 || w.active_tab < 0 || w.active_tab >= w.tabs.len {
 			return none
 		}
-		tab := &app.tabs[app.active_tab]
+		tab := &w.tabs[w.active_tab]
 		node := tab.tree.nodes[tab.active.idx()]
 		if node is datastruct.Leaf[SwPane] {
 			return node.view
@@ -158,23 +192,37 @@ $if linux && !vinix ? {
 		return none
 	}
 
-	fn (app &SwWaylandApp) pane_for_target(target apprt.Target) ?&SwPane {
+	fn (app &SwWaylandApp) find_pane_for_target(target apprt.Target) ?(&SwWindow, &SwPane) {
 		if target is apprt.SurfaceTarget {
-			if !isnil(app.initializing) && voidptr(app.initializing.surface) == target.surface {
-				return app.initializing
-			}
-			for tab in app.tabs {
-				mut iterator := tab.tree.iterator()
-				for {
-					entry := iterator.next() or { break }
-					if voidptr(entry.view.surface) == target.surface {
-						return entry.view
+			for w in app.windows {
+				if !isnil(w.initializing) && voidptr(w.initializing.surface) == target.surface {
+					return w, w.initializing
+				}
+				for tab in w.tabs {
+					mut iterator := tab.tree.iterator()
+					for {
+						entry := iterator.next() or { break }
+						if voidptr(entry.view.surface) == target.surface {
+							return w, entry.view
+						}
 					}
 				}
 			}
 			return none
 		}
-		return app.active_pane()
+		if app.windows.len > 0 {
+			mut fallback := app.windows[app.windows.len - 1]
+			for w in app.windows {
+				if w.focused {
+					fallback = w
+					break
+				}
+			}
+			if pane := fallback.active_pane() {
+				return fallback, pane
+			}
+		}
+		return none
 	}
 
 	fn sw_sanitize_scale(scale f64) f64 {
@@ -190,11 +238,11 @@ $if linux && !vinix ? {
 		return scale
 	}
 
-	fn (app &SwWaylandApp) pixel_size() (u32, u32) {
-		s := sw_sanitize_scale(app.scale)
-		w := u32(math.max(1, math.round(f64(app.logical_w) * s)))
-		h := u32(math.max(1, math.round(f64(app.logical_h) * s)))
-		return w, h
+	fn (w &SwWindow) pixel_size() (u32, u32) {
+		s := sw_sanitize_scale(w.scale)
+		pw := u32(math.max(1, math.round(f64(w.logical_w) * s)))
+		ph := u32(math.max(1, math.round(f64(w.logical_h) * s)))
+		return pw, ph
 	}
 
 	// translate_xkb_keysym maps an XKB keysym to Witty's layout-independent Key.
@@ -380,47 +428,56 @@ $if linux && !vinix ? {
 		if ud == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
+		mut w := unsafe { &SwWindow(ud) }
 		if width > 0 {
-			app.logical_w = width
+			w.logical_w = width
 		}
 		if height > 0 {
-			app.logical_h = height
+			w.logical_h = height
 		}
-		app.fullscreen = fullscreen
-		app.maximized = maximized
-		if app.focused != activated {
-			app.focused = activated
-			app.core.focus_event(activated)
-			if pane := app.active_pane() {
+		w.fullscreen = fullscreen
+		w.maximized = maximized
+		if w.focused != activated {
+			w.focused = activated
+			if !isnil(w.app) {
+				mut any_focused := false
+				for win in w.app.windows {
+					if win.focused {
+						any_focused = true
+						break
+					}
+				}
+				w.app.core.focus_event(any_focused)
+			}
+			if pane := w.active_pane() {
 				mut p := unsafe { pane }
 				p.surface.focus_callback(activated) or { log.warn(err.msg()) }
 			}
 		}
-		app.sync_active_pane_size()
-		app.needs_render = true
-		app.force_present = true
+		w.sync_active_pane_size()
+		w.needs_render = true
+		w.force_present = true
 	}
 
 	fn sw_on_close(ud voidptr) {
 		if ud == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
-		app.quit_ordered = true
+		mut w := unsafe { &SwWindow(ud) }
+		w.closed = true
 	}
 
 	fn sw_on_scale(ud voidptr, scale f64) {
 		if ud == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
+		mut w := unsafe { &SwWindow(ud) }
 		clamped := sw_sanitize_scale(scale)
-		if math.abs(app.scale - clamped) > 0.001 {
-			app.scale = clamped
-			app.sync_active_pane_size()
-			app.needs_render = true
-			app.force_present = true
+		if math.abs(w.scale - clamped) > 0.001 {
+			w.scale = clamped
+			w.sync_active_pane_size()
+			w.needs_render = true
+			w.force_present = true
 		}
 	}
 
@@ -428,7 +485,11 @@ $if linux && !vinix ? {
 		if ud == unsafe { nil } || refresh_mhz <= 0 {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
+		mut w := unsafe { &SwWindow(ud) }
+		if isnil(w.app) {
+			return
+		}
+		mut app := w.app
 		hz := u16((refresh_mhz + 500) / 1000)
 		clamped := if hz < 60 {
 			u16(60)
@@ -439,11 +500,13 @@ $if linux && !vinix ? {
 		}
 		if app.refresh_hz != clamped {
 			app.refresh_hz = clamped
-			for mut tab in app.tabs {
-				mut iterator := tab.tree.iterator()
-				for {
-					entry := iterator.next() or { break }
-					entry.view.surface.renderer_thread.set_refresh_rate(clamped)
+			for mut win in app.windows {
+				for mut tab in win.tabs {
+					mut iterator := tab.tree.iterator()
+					for {
+						entry := iterator.next() or { break }
+						entry.view.surface.renderer_thread.set_refresh_rate(clamped)
+					}
 				}
 			}
 		}
@@ -454,14 +517,12 @@ $if linux && !vinix ? {
 			return
 		}
 		_ = keycode
-		mut app := unsafe { &SwWaylandApp(ud) }
+		mut w := unsafe { &SwWindow(ud) }
 		text := if state == 1 && utf8 != unsafe { nil } && utf8_len > 0 {
 			unsafe { tos(utf8, utf8_len).clone() }
 		} else {
 			''
 		}
-		// Control characters produced by Ctrl+key are synthesized by CoreSurface key encoding;
-		// avoid duplicating literal ASCII C0 control strings unless plain text.
 		clean_text := if text.len == 1 && text[0] < 32 { '' } else { text }
 		ev := input.KeyEvent{
 			action:              if state == 0 {
@@ -477,14 +538,14 @@ $if linux && !vinix ? {
 			utf8:                clean_text
 			unshifted_codepoint: unshifted_cp
 		}
-		if app.core.key_event(mut app.runtime, ev) {
-			app.needs_render = true
+		if !isnil(w.app) && w.app.core.key_event(mut w.app.runtime, ev) {
+			w.needs_render = true
 			return
 		}
-		if pane := app.active_pane() {
+		if pane := w.active_pane() {
 			mut p := unsafe { pane }
 			p.surface.key_callback(ev) or { log.warn(err.msg()) }
-			app.needs_render = true
+			w.needs_render = true
 		}
 	}
 
@@ -492,12 +553,12 @@ $if linux && !vinix ? {
 		if ud == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
-		app.pointer_x = x
-		app.pointer_y = y
-		if pane := app.active_pane() {
+		mut w := unsafe { &SwWindow(ud) }
+		w.pointer_x = x
+		w.pointer_y = y
+		if pane := w.active_pane() {
 			mut p := unsafe { pane }
-			s := f32(sw_sanitize_scale(app.scale))
+			s := f32(sw_sanitize_scale(w.scale))
 			pos := apprt.CursorPos{
 				x: f32(x) * s
 				y: f32(y) * s
@@ -511,21 +572,21 @@ $if linux && !vinix ? {
 		if ud == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
+		mut w := unsafe { &SwWindow(ud) }
 		btn := translate_evdev_button(button)
 		if btn == .unknown {
 			return
 		}
 		if pressed {
-			app.mouse_buttons |= u32(1) << int(btn)
+			w.mouse_buttons |= u32(1) << int(btn)
 		} else {
-			app.mouse_buttons &= ~(u32(1) << int(btn))
+			w.mouse_buttons &= ~(u32(1) << int(btn))
 		}
-		if pane := app.active_pane() {
+		if pane := w.active_pane() {
 			mut p := unsafe { pane }
 			st := if pressed { input.MouseButtonState.press } else { .release }
 			p.surface.mouse_button_callback(st, btn, input.Mods{}) or { log.warn(err.msg()) }
-			app.needs_render = true
+			w.needs_render = true
 		}
 	}
 
@@ -533,12 +594,12 @@ $if linux && !vinix ? {
 		if ud == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
-		if pane := app.active_pane() {
+		mut w := unsafe { &SwWindow(ud) }
+		if pane := w.active_pane() {
 			mut p := unsafe { pane }
 			smods := input.ScrollMods.init(precision, .none_)
 			p.surface.scroll_callback(dx, dy, smods) or { log.warn(err.msg()) }
-			app.needs_render = true
+			w.needs_render = true
 		}
 	}
 
@@ -546,16 +607,16 @@ $if linux && !vinix ? {
 		if ud == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
-		app.mouse_buttons = 0
+		mut w := unsafe { &SwWindow(ud) }
+		w.mouse_buttons = 0
 	}
 
 	fn sw_on_ime_preedit(ud voidptr, text &char, len i32) {
 		if ud == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
-		if pane := app.active_pane() {
+		mut w := unsafe { &SwWindow(ud) }
+		if pane := w.active_pane() {
 			mut p := unsafe { pane }
 			preedit := if text != unsafe { nil } && len > 0 {
 				?string(unsafe { tos(text, len).clone() })
@@ -568,9 +629,9 @@ $if linux && !vinix ? {
 			p.has_preedit = preedit != none
 			p.surface.preedit_callback(preedit) or { log.warn(err.msg()) }
 			if p.has_preedit {
-				app.sync_ime_rect()
+				w.sync_ime_rect()
 			}
-			app.needs_render = true
+			w.needs_render = true
 		}
 	}
 
@@ -578,9 +639,9 @@ $if linux && !vinix ? {
 		if ud == unsafe { nil } || text == unsafe { nil } || len <= 0 {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
+		mut w := unsafe { &SwWindow(ud) }
 		commit := unsafe { tos(text, len).clone() }
-		if pane := app.active_pane() {
+		if pane := w.active_pane() {
 			mut p := unsafe { pane }
 			if p.has_preedit {
 				p.has_preedit = false
@@ -590,7 +651,7 @@ $if linux && !vinix ? {
 				action: .press
 				utf8:   commit
 			}) or { log.warn(err.msg()) }
-			app.needs_render = true
+			w.needs_render = true
 		}
 	}
 
@@ -598,9 +659,9 @@ $if linux && !vinix ? {
 		if ud == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(ud) }
-		if app.present_pending {
-			app.needs_render = true
+		mut w := unsafe { &SwWindow(ud) }
+		if w.present_pending {
+			w.needs_render = true
 		}
 	}
 
@@ -609,33 +670,33 @@ $if linux && !vinix ? {
 			return
 		}
 		app := unsafe { &SwWaylandApp(ud) }
-		if app.win != unsafe { nil } {
-			C.witty_wl_wakeup(app.win)
+		if app.disp != unsafe { nil } {
+			C.witty_wl_display_wakeup(app.disp)
 		}
 	}
 
-	fn (mut app SwWaylandApp) sync_ime_rect() {
-		if app.win == unsafe { nil } {
+	fn (mut w SwWindow) sync_ime_rect() {
+		if w.wl_win == unsafe { nil } {
 			return
 		}
-		pane := app.active_pane() or { return }
+		pane := w.active_pane() or { return }
 		pos := pane.surface.ime_point()
-		s := sw_sanitize_scale(app.scale)
-		C.witty_wl_set_ime_rect(app.win, i32(math.round(pos.x / s)), i32(math.round(pos.y / s)),
+		s := sw_sanitize_scale(w.scale)
+		C.witty_wl_set_ime_rect(w.wl_win, i32(math.round(pos.x / s)), i32(math.round(pos.y / s)),
 			i32(math.max(2.0, math.round(pos.width / s))),
 			i32(math.max(1.0, math.round(pos.height / s))))
 	}
 
-	fn (mut app SwWaylandApp) sync_active_pane_size() {
-		pane := app.active_pane() or { return }
+	fn (mut w SwWindow) sync_active_pane_size() {
+		pane := w.active_pane() or { return }
 		mut p := unsafe { pane }
-		s := sw_sanitize_scale(app.scale)
+		s := sw_sanitize_scale(w.scale)
 		if p.host.content_scale.x != f32(s) {
 			p.host.content_scale = apprt.ContentScale{ x: f32(s), y: f32(s) }
 			p.surface.content_scale_callback(p.host.content_scale) or { log.warn(err.msg()) }
 		}
-		w, h := app.pixel_size()
-		sz := apprt.SurfaceSize{ width: w, height: h }
+		pw, ph := w.pixel_size()
+		sz := apprt.SurfaceSize{ width: pw, height: ph }
 		if p.host.size != sz {
 			p.host.size = sz
 			p.surface.size_callback(sz) or { log.warn(err.msg()) }
@@ -643,12 +704,12 @@ $if linux && !vinix ? {
 	}
 
 	fn sw_startup_size(data voidptr, size apprt.InitialSize, minimum apprt.SizeLimit) ?apprt.SurfaceSize {
-		mut app := unsafe { &SwWaylandApp(data) }
-		s := sw_sanitize_scale(app.scale)
+		mut w := unsafe { &SwWindow(data) }
+		s := sw_sanitize_scale(w.scale)
 		req_w := u32(math.min(65535, math.max(math.round(f64(size.width) * s), minimum.min_width)))
 		req_h := u32(math.min(65535, math.max(math.round(f64(size.height) * s), minimum.min_height)))
-		app.logical_w = i32(math.max(1, math.round(f64(req_w) / s)))
-		app.logical_h = i32(math.max(1, math.round(f64(req_h) / s)))
+		w.logical_w = i32(math.max(1, math.round(f64(req_w) / s)))
+		w.logical_h = i32(math.max(1, math.round(f64(req_h) / s)))
 		return apprt.SurfaceSize{ width: req_w, height: req_h }
 	}
 
@@ -657,8 +718,8 @@ $if linux && !vinix ? {
 		if data == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(data) }
-		app.quit_ordered = true
+		mut w := unsafe { &SwWindow(data) }
+		w.closed = true
 	}
 
 	fn sw_supports_clipboard(_ voidptr, clipboard apprt.Clipboard) bool {
@@ -673,11 +734,12 @@ $if linux && !vinix ? {
 		if data == unsafe { nil } {
 			return false
 		}
-		mut app := unsafe { &SwWaylandApp(data) }
-		pane := app.active_pane() or { return false }
+		mut w := unsafe { &SwWindow(data) }
+		mut app := w.app
+		pane := w.active_pane() or { return false }
 		mut p := unsafe { pane }
 		is_osc52 := request.tag() != .paste
-		if is_osc52 {
+		if is_osc52 && !isnil(app) {
 			app.clipboard_limiter.mu.lock()
 			allowed := app.clipboard_limiter.osc52_read.allow_now()
 			app.clipboard_limiter.mu.unlock()
@@ -687,9 +749,9 @@ $if linux && !vinix ? {
 		}
 
 		mut text := ''
-		if clipboard == .standard && app.win != unsafe { nil } {
+		if clipboard == .standard && w.wl_win != unsafe { nil } {
 			mut buf := []u8{len: 1048576}
-			n := C.witty_wl_clipboard_read(app.win, &char(buf.data), i32(buf.len))
+			n := C.witty_wl_clipboard_read(w.wl_win, &char(buf.data), i32(buf.len))
 			if n > 0 {
 				text = buf[..int(n)].bytestr()
 			}
@@ -723,24 +785,27 @@ $if linux && !vinix ? {
 		if data == unsafe { nil } {
 			return
 		}
-		mut app := unsafe { &SwWaylandApp(data) }
+		mut w := unsafe { &SwWindow(data) }
+		mut app := w.app
 		for content in contents {
 			if !content.mime.starts_with('text/plain') {
 				continue
 			}
-			app.clipboard_limiter.mu.lock()
-			allowed := app.clipboard_limiter.osc52_write.allow_now()
-			app.clipboard_limiter.mu.unlock()
-			if !allowed {
-				return error('clipboard write rate limit exceeded')
+			if !isnil(app) {
+				app.clipboard_limiter.mu.lock()
+				allowed := app.clipboard_limiter.osc52_write.allow_now()
+				app.clipboard_limiter.mu.unlock()
+				if !allowed {
+					return error('clipboard write rate limit exceeded')
+				}
 			}
 			validated := security.validate_clipboard_payload(content.data, security.ClipboardValidationOptions{
 				allow_escape:         false
 				reject_control_chars: true
 				reject_nul:           true
 			})!
-			if clipboard == .standard && app.win != unsafe { nil } {
-				if C.witty_wl_clipboard_write(app.win, &char(validated.str), i32(validated.len)) {
+			if clipboard == .standard && w.wl_win != unsafe { nil } {
+				if C.witty_wl_clipboard_write(w.wl_win, &char(validated.str), i32(validated.len)) {
 					return
 				}
 			}
@@ -772,74 +837,88 @@ $if linux && !vinix ? {
 		}
 		mut app := unsafe { &SwWaylandApp(data) }
 		match action.action {
-			.quit, .close_window, .close_all_windows {
+			.quit, .close_all_windows {
 				app.quit_ordered = true
 				return true
 			}
-			.new_tab {
-				app.create_tab()!
-				app.needs_render = true
-				app.force_present = true
-				return true
-			}
-			.close_tab {
-				app.close_active_tab()
-				app.needs_render = true
-				app.force_present = true
-				return true
-			}
-			.goto_tab {
-				if action.data is apprt.GotoTab && app.tabs.len > 0 {
-					next_tab := match action.data {
-						.previous { (app.active_tab + app.tabs.len - 1) % app.tabs.len }
-						.next { (app.active_tab + 1) % app.tabs.len }
-						.last { app.tabs.len - 1 }
-						else { int(action.data) }
-					}
-					if next_tab >= 0 && next_tab < app.tabs.len && next_tab != app.active_tab {
-						app.select_tab(next_tab)
-					}
-					return true
-				}
-			}
-			.toggle_fullscreen {
-				app.fullscreen = !app.fullscreen
-				if app.win != unsafe { nil } {
-					C.witty_wl_set_fullscreen(app.win, app.fullscreen)
-				}
-				return true
-			}
-			.toggle_maximize {
-				app.maximized = !app.maximized
-				if app.win != unsafe { nil } {
-					C.witty_wl_set_maximized(app.win, app.maximized)
-				}
-				return true
-			}
-			.config_change {
-				if app.win != unsafe { nil } {
-					C.witty_wl_set_opaque(app.win, effective_window_opaque(&app.runtime.config))
-				}
-				app.force_present = true
-				app.needs_render = true
-				return true
-			}
-			.render {
-				app.needs_render = true
+			.new_window {
+				mut opts := app.runtime.config.clone()
+				_ = app.open_window(&opts, '', '', app.runtime.config.fullscreen && app.windows.len == 0)!
 				return true
 			}
 			else {}
 		}
 
-		mut pane := app.pane_for_target(action.target) or { return false }
+		mut w, mut pane := app.find_pane_for_target(action.target) or { return false }
 		match action.action {
+			.close_window {
+				w.closed = true
+				return true
+			}
+			.new_tab {
+				mut cfg := app.runtime.config.clone()
+				app.create_tab_in_window(mut w, &cfg)!
+				w.needs_render = true
+				w.force_present = true
+				return true
+			}
+			.close_tab {
+				app.close_active_tab(mut w)
+				w.needs_render = true
+				w.force_present = true
+				return true
+			}
+			.goto_tab {
+				if action.data is apprt.GotoTab && w.tabs.len > 0 {
+					next_tab := match action.data {
+						.previous { (w.active_tab + w.tabs.len - 1) % w.tabs.len }
+						.next { (w.active_tab + 1) % w.tabs.len }
+						.last { w.tabs.len - 1 }
+						else { int(action.data) }
+					}
+					if next_tab >= 0 && next_tab < w.tabs.len && next_tab != w.active_tab {
+						w.select_tab(next_tab)
+					}
+					return true
+				}
+			}
+			.toggle_fullscreen {
+				w.fullscreen = !w.fullscreen
+				if w.wl_win != unsafe { nil } {
+					C.witty_wl_set_fullscreen(w.wl_win, w.fullscreen)
+				}
+				return true
+			}
+			.toggle_maximize {
+				w.maximized = !w.maximized
+				if w.wl_win != unsafe { nil } {
+					C.witty_wl_set_maximized(w.wl_win, w.maximized)
+				}
+				return true
+			}
+			.config_change {
+				opaque := effective_window_opaque(&app.runtime.config)
+				for mut win in app.windows {
+					win.opaque = opaque
+					if win.wl_win != unsafe { nil } {
+						C.witty_wl_set_opaque(win.wl_win, opaque)
+					}
+					win.force_present = true
+					win.needs_render = true
+				}
+				return true
+			}
+			.render {
+				w.needs_render = true
+				return true
+			}
 			.set_title {
 				if action.data is apprt.SetTitle {
 					pane.title = action.data.title.clone()
 					pane.host.title = pane.title
-					if active := app.active_pane() {
-						if active.id == pane.id && app.win != unsafe { nil } {
-							C.witty_wl_set_title(app.win, &char(pane.title.str))
+					if active := w.active_pane() {
+						if active.id == pane.id && w.wl_win != unsafe { nil } {
+							C.witty_wl_set_title(w.wl_win, &char(pane.title.str))
 						}
 					}
 					return true
@@ -848,22 +927,22 @@ $if linux && !vinix ? {
 			.mouse_shape {
 				if action.data is terminal.MouseShape {
 					pane.cursor_shape = map_cursor_shape(action.data)
-					if active := app.active_pane() {
-						if active.id == pane.id && app.win != unsafe { nil } {
-							C.witty_wl_set_cursor_shape(app.win, pane.cursor_shape)
+					if active := w.active_pane() {
+						if active.id == pane.id && w.wl_win != unsafe { nil } {
+							C.witty_wl_set_cursor_shape(w.wl_win, pane.cursor_shape)
 						}
 					}
 					return true
 				}
 			}
 			.mouse_visibility {
-				if action.data is apprt.MouseVisibility && app.win != unsafe { nil } {
-					C.witty_wl_set_cursor_visible(app.win, action.data == .visible)
+				if action.data is apprt.MouseVisibility && w.wl_win != unsafe { nil } {
+					C.witty_wl_set_cursor_visible(w.wl_win, action.data == .visible)
 					return true
 				}
 			}
 			.show_child_exited {
-				app.quit_ordered = true
+				w.closed = true
 				return true
 			}
 			else {}
@@ -871,36 +950,36 @@ $if linux && !vinix ? {
 		return false
 	}
 
-	fn (mut app SwWaylandApp) select_tab(index int) {
-		if index < 0 || index >= app.tabs.len || index == app.active_tab {
+	fn (mut w SwWindow) select_tab(index int) {
+		if index < 0 || index >= w.tabs.len || index == w.active_tab {
 			return
 		}
-		if prev := app.active_pane() {
+		if prev := w.active_pane() {
 			mut pp := unsafe { prev }
 			pp.surface.focus_callback(false) or { log.warn(err.msg()) }
 			pp.surface.occlusion_callback(false) or { log.warn(err.msg()) }
 		}
-		app.active_tab = index
-		if cur := app.active_pane() {
+		w.active_tab = index
+		if cur := w.active_pane() {
 			mut cp := unsafe { cur }
 			cp.surface.occlusion_callback(true) or { log.warn(err.msg()) }
-			cp.surface.focus_callback(app.focused) or { log.warn(err.msg()) }
-			if app.win != unsafe { nil } {
-				C.witty_wl_set_title(app.win, &char(cp.title.str))
-				C.witty_wl_set_cursor_shape(app.win, cp.cursor_shape)
+			cp.surface.focus_callback(w.focused) or { log.warn(err.msg()) }
+			if w.wl_win != unsafe { nil } {
+				C.witty_wl_set_title(w.wl_win, &char(cp.title.str))
+				C.witty_wl_set_cursor_shape(w.wl_win, cp.cursor_shape)
 			}
-			app.sync_active_pane_size()
+			w.sync_active_pane_size()
 		}
-		app.force_present = true
-		app.needs_render = true
+		w.force_present = true
+		w.needs_render = true
 	}
 
-	fn (mut app SwWaylandApp) close_active_tab() {
-		if app.tabs.len == 0 {
-			app.quit_ordered = true
+	fn (mut app SwWaylandApp) close_active_tab(mut w SwWindow) {
+		if w.tabs.len == 0 {
+			w.closed = true
 			return
 		}
-		mut tab := app.tabs[app.active_tab]
+		mut tab := w.tabs[w.active_tab]
 		mut iterator := tab.tree.iterator()
 		for {
 			entry := iterator.next() or { break }
@@ -913,34 +992,35 @@ $if linux && !vinix ? {
 			}
 		}
 		tab.tree.free()
-		app.tabs.delete(app.active_tab)
-		if app.tabs.len == 0 {
-			app.quit_ordered = true
+		w.tabs.delete(w.active_tab)
+		if w.tabs.len == 0 {
+			w.closed = true
 			return
 		}
-		if app.active_tab >= app.tabs.len {
-			app.active_tab = app.tabs.len - 1
+		if w.active_tab >= w.tabs.len {
+			w.active_tab = w.tabs.len - 1
 		}
-		if cur := app.active_pane() {
+		if cur := w.active_pane() {
 			mut cp := unsafe { cur }
 			cp.surface.occlusion_callback(true) or { log.warn(err.msg()) }
-			cp.surface.focus_callback(app.focused) or { log.warn(err.msg()) }
+			cp.surface.focus_callback(w.focused) or { log.warn(err.msg()) }
 		}
-		app.sync_active_pane_size()
+		w.sync_active_pane_size()
 	}
 
-	fn (mut app SwWaylandApp) create_tab() ! {
+	fn (mut app SwWaylandApp) create_tab_in_window(mut w SwWindow, cfg_in &configpkg.Config) ! {
 		app.next_id++
-		w, h := app.pixel_size()
-		s := f32(sw_sanitize_scale(app.scale))
+		pw, ph := w.pixel_size()
+		s := f32(sw_sanitize_scale(w.scale))
 		mut pane := &SwPane{
 			id:      app.next_id
+			win:     w
 			surface: &core.Surface{}
 			host:    &apprt.RuntimeSurface{
 				content_scale:         apprt.ContentScale{ x: s, y: s }
-				size:                  apprt.SurfaceSize{ width: w, height: h }
+				size:                  apprt.SurfaceSize{ width: pw, height: ph }
 				renderer_shares_gg:    false
-				user_data:             app
+				user_data:             w
 				close_fn:              sw_close_surface
 				startup_size_fn:       sw_startup_size
 				set_clipboard_fn:      sw_clipboard_write
@@ -953,30 +1033,96 @@ $if linux && !vinix ? {
 			core_surface: pane.surface
 			rt_app:       app.runtime
 		}
-		app.initializing = pane
+		w.initializing = pane
 		defer {
-			app.initializing = unsafe { nil }
+			w.initializing = unsafe { nil }
 		}
-		mut cfg := app.runtime.config.clone()
+		mut cfg := cfg_in.clone()
 		pane.surface.init_with_options(&cfg, mut app.core, app.runtime, pane.host, core.SurfaceInitOptions{})!
 		pane.surface.renderer.enable_software_fallback()
 		pane.surface.renderer_thread.set_refresh_rate(app.refresh_hz)
 		app.core.add_surface(pane.surface_ref)
 
-		if prev := app.active_pane() {
+		if prev := w.active_pane() {
 			mut pp := unsafe { prev }
 			pp.surface.focus_callback(false) or { log.warn(err.msg()) }
 			pp.surface.occlusion_callback(false) or { log.warn(err.msg()) }
 		}
-		app.tabs << SwTab{
+		w.tabs << SwTab{
 			id:   pane.id
 			tree: datastruct.SplitTree.new[SwPane](pane)
 		}
-		app.active_tab = app.tabs.len - 1
+		w.active_tab = w.tabs.len - 1
 	}
 
-	fn (mut app SwWaylandApp) destroy_all() {
-		for mut tab in app.tabs {
+	fn (mut app SwWaylandApp) open_window(cfg_in &configpkg.Config, app_id_override string, title_override string, fullscreen bool) !&SwWindow {
+		mut init_w := i32(800)
+		mut init_h := i32(600)
+		if app.screenshot == '' && !fullscreen && cfg_in.window_width > 0 && cfg_in.window_height > 0 {
+			if sz := app.core.initial_window_size(cfg_in) {
+				init_w = i32(math.max(1, sz.width))
+				init_h = i32(math.max(1, sz.height))
+			}
+		}
+		app_id := if app_id_override.len > 0 { app_id_override } else { effective_window_app_id(cfg_in) }
+		title := if title_override.len > 0 { title_override } else { effective_window_title(cfg_in) }
+		opaque := effective_window_opaque(cfg_in)
+		decorated := cfg_in.window_decoration != .none_
+
+		app.next_win_id++
+		mut w := &SwWindow{
+			id:        app.next_win_id
+			app:       app
+			logical_w: init_w
+			logical_h: init_h
+			scale:     f64(C.witty_wl_display_int_scale(app.disp))
+			title:     title
+			app_id:    app_id
+			opaque:    opaque
+		}
+
+		cbs := C.WittyWlCallbacks{
+			user_data:         w
+			on_configure:      voidptr(sw_on_configure)
+			on_close:          voidptr(sw_on_close)
+			on_scale:          voidptr(sw_on_scale)
+			on_output_refresh: voidptr(sw_on_output_refresh)
+			on_key:            voidptr(sw_on_key)
+			on_pointer_motion: voidptr(sw_on_pointer_motion)
+			on_pointer_button: voidptr(sw_on_pointer_button)
+			on_pointer_axis:   voidptr(sw_on_pointer_axis)
+			on_pointer_leave:  voidptr(sw_on_pointer_leave)
+			on_ime_preedit:    voidptr(sw_on_ime_preedit)
+			on_ime_commit:     voidptr(sw_on_ime_commit)
+			on_frame_done:     voidptr(sw_on_frame_done)
+		}
+
+		mut err_buf := [256]char{}
+		w.wl_win = C.witty_wl_window_create(app.disp, &char(app_id.str), &char(title.str),
+			init_w, init_h, fullscreen, decorated, opaque, &cbs, &err_buf[0], 256)
+		if w.wl_win == unsafe { nil } {
+			msg := unsafe { cstring_to_vstring(&err_buf[0]) }
+			return error(msg)
+		}
+
+		app.create_tab_in_window(mut w, cfg_in) or {
+			C.witty_wl_window_destroy(w.wl_win)
+			w.wl_win = unsafe { nil }
+			return err
+		}
+		app.windows << w
+		app.draw_and_present_window(mut w) or {
+			log.warn('initial draw failed for window ${w.id}: ${err}')
+		}
+		return w
+	}
+
+	fn (mut app SwWaylandApp) destroy_window(idx int) {
+		if idx < 0 || idx >= app.windows.len {
+			return
+		}
+		mut w := app.windows[idx]
+		for mut tab in w.tabs {
 			mut iterator := tab.tree.iterator()
 			for {
 				entry := iterator.next() or { break }
@@ -990,48 +1136,163 @@ $if linux && !vinix ? {
 			}
 			tab.tree.free()
 		}
-		app.tabs.clear()
-		if app.win != unsafe { nil } {
-			C.witty_wl_deinit(app.win)
-			app.win = unsafe { nil }
+		w.tabs.clear()
+		if w.wl_win != unsafe { nil } {
+			C.witty_wl_window_destroy(w.wl_win)
+			w.wl_win = unsafe { nil }
+		}
+		if app.last_drawn_win_id == w.id {
+			app.last_drawn_win_id = 0
+		}
+		app.windows.delete(idx)
+	}
+
+	fn (mut app SwWaylandApp) reap_closed_windows() {
+		for i := app.windows.len - 1; i >= 0; i-- {
+			if app.windows[i].closed {
+				app.destroy_window(i)
+			}
 		}
 	}
 
-	fn (mut app SwWaylandApp) draw_and_present() ! {
-		pane := app.active_pane() or { return }
-		mut p := unsafe { pane }
-		w, h := app.pixel_size()
-		if w == 0 || h == 0 {
+	fn (mut app SwWaylandApp) start_ipc_listener(class_name string) ! {
+		if activated_fd := apprt.systemd_listen_fd() {
+			app.ipc_fd = activated_fd
+			app.ipc_socket_path = ''
+			app.ipc_socket_managed = false
+			C.witty_wl_display_set_ipc_fd(app.disp, app.ipc_fd)
 			return
 		}
-		resized := app.canvas_w != w || app.canvas_h != h
-		if resized {
-			count := int(w) * int(h)
-			if app.canvas.len != count {
-				app.canvas = []u32{len: count}
+		valid_class := apprt.validate_ipc_class(class_name)!
+		sock_path := apprt.ipc_socket_path(valid_class)!
+		fd := apprt.listen_secure_ipc_socket(sock_path)!
+		app.ipc_fd = fd
+		app.ipc_socket_path = sock_path
+		app.ipc_socket_managed = true
+		C.witty_wl_display_set_ipc_fd(app.disp, app.ipc_fd)
+	}
+
+	fn (mut app SwWaylandApp) stop_ipc_listener() {
+		if app.disp != unsafe { nil } {
+			C.witty_wl_display_set_ipc_fd(app.disp, -1)
+		}
+		if app.ipc_fd >= 0 {
+			os.fd_close(app.ipc_fd)
+			app.ipc_fd = -1
+		}
+		if app.ipc_socket_managed && app.ipc_socket_path.len > 0 {
+			os.rm(app.ipc_socket_path) or {}
+			app.ipc_socket_path = ''
+			app.ipc_socket_managed = false
+		}
+	}
+
+	fn (mut app SwWaylandApp) open_window_from_ipc(ipc_args ?[]string) ! {
+		mut cfg := app.runtime.config.clone()
+		mut app_id_override := ''
+		mut title_override := ''
+		if raw := ipc_args {
+			parsed := apprt.parse_client_launch_args(raw)!
+			if cls := parsed.class {
+				valid_cls := apprt.validate_ipc_class(cls)!
+				cfg.class = valid_cls
+				app_id_override = valid_cls
 			}
-			app.canvas_w = w
-			app.canvas_h = h
-			app.force_present = true
+			if wd := parsed.working_directory {
+				if wd.len > 0 {
+					canon := security.canonicalize_path(wd)!
+					if !os.is_dir(canon) {
+						return error('IPC working directory does not exist: ${canon}')
+					}
+					cfg.working_directory = canon
+				}
+			}
+			if t := parsed.title {
+				sanitized := security.sanitize_uri_for_display(t)
+				if sanitized.len > 0 {
+					cfg.title = sanitized
+					title_override = sanitized
+				}
+			}
+			if cmd_args := parsed.command_args {
+				if cmd_args.len > 0 {
+					cfg.command = configpkg.Command(configpkg.DirectCmd{
+						direct: cmd_args
+					})
+				}
+			}
 		}
-		app.sync_active_pane_size()
-		drawn := p.surface.renderer.draw_software_frame(app.canvas.data, w, h, resized || app.force_present)
-		if !drawn && !app.present_pending && !app.force_present {
+		_ = app.open_window(&cfg, app_id_override, title_override, false)!
+	}
+
+	fn (mut app SwWaylandApp) accept_pending_ipc() {
+		if app.ipc_fd < 0 {
 			return
 		}
-		opaque := effective_window_opaque(&app.runtime.config)
-		if app.win != unsafe { nil } {
-			rc := C.witty_wl_present_bgra(app.win, app.canvas.data, w, h, app.logical_w,
-				app.logical_h, opaque)
+		client_fd := apprt.accept_secure_ipc_client(app.ipc_fd) or {
+			log.warn('rejected IPC client: ${err}')
+			return
+		}
+		action := apprt.recv_ipc_action(client_fd) or {
+			os.fd_close(client_fd)
+			log.warn('rejected invalid IPC frame: ${err}')
+			return
+		}
+		os.fd_close(client_fd)
+		apprt.validate_ipc_action(action) or {
+			log.warn('rejected invalid IPC action: ${err}')
+			return
+		}
+		app.open_window_from_ipc(action.new_window.arguments) or {
+			log.warn('failed to open server window from IPC: ${err}')
+		}
+	}
+
+	fn (mut app SwWaylandApp) destroy_all() {
+		app.stop_ipc_listener()
+		for app.windows.len > 0 {
+			app.destroy_window(app.windows.len - 1)
+		}
+		if app.disp != unsafe { nil } {
+			C.witty_wl_display_deinit(app.disp)
+			app.disp = unsafe { nil }
+		}
+	}
+
+	fn (mut app SwWaylandApp) draw_and_present_window(mut w SwWindow) ! {
+		pane := w.active_pane() or { return }
+		mut p := unsafe { pane }
+		pw, ph := w.pixel_size()
+		if pw == 0 || ph == 0 {
+			return
+		}
+		// Share a single scratch canvas across all hosted windows to minimize
+		// marginal USS per idle 80x24 window inside the server process.
+		needed := int(pw) * int(ph)
+		if app.canvas.len < needed {
+			app.canvas = []u32{len: needed}
+		}
+		w.sync_active_pane_size()
+		force_draw := w.force_present || app.last_drawn_win_id != w.id
+		drawn := p.surface.renderer.draw_software_frame(app.canvas.data, pw, ph, force_draw)
+		if drawn {
+			app.last_drawn_win_id = w.id
+		}
+		if !drawn && !w.present_pending && !w.force_present {
+			return
+		}
+		if w.wl_win != unsafe { nil } {
+			rc := C.witty_wl_present_bgra(w.wl_win, app.canvas.data, pw, ph, w.logical_w,
+				w.logical_h, w.opaque)
 			if rc == 1 {
-				app.present_pending = true
+				w.present_pending = true
 			} else {
-				app.present_pending = false
-				app.force_present = false
+				w.present_pending = false
+				w.force_present = false
 			}
 		} else {
-			app.present_pending = false
-			app.force_present = false
+			w.present_pending = false
+			w.force_present = false
 		}
 		if app.screenshot != '' && drawn && !app.capture_started {
 			app.capture_started = true
@@ -1041,10 +1302,10 @@ $if linux && !vinix ? {
 		if app.screenshot != '' && app.capture_started {
 			now_ns := i64(time.sys_mono_now())
 			if now_ns >= app.capture_deadline {
-				mut rgba := []u8{len: int(w) * int(h) * 4}
-				C.witty_wl_bgra_to_rgba(app.canvas.data, rgba.data, u64(w) * u64(h))
-				stbi.stbi_write_png(app.screenshot, int(w), int(h), 4, rgba.data,
-					int(w) * 4)!
+				mut rgba := []u8{len: int(pw) * int(ph) * 4}
+				C.witty_wl_bgra_to_rgba(app.canvas.data, rgba.data, u64(pw) * u64(ph))
+				stbi.stbi_write_png(app.screenshot, int(pw), int(ph), 4, rgba.data,
+					int(pw) * 4)!
 				app.capture_complete = true
 				app.quit_ordered = true
 			}
@@ -1073,15 +1334,6 @@ $if linux && !vinix ? {
 			config.window_show_tab_bar = .never
 		}
 
-		mut init_w := i32(800)
-		mut init_h := i32(600)
-		if path == '' && !config.fullscreen && config.window_width > 0 && config.window_height > 0 {
-			if sz := terminal_app.initial_window_size(&config) {
-				init_w = i32(math.max(1, sz.width))
-				init_h = i32(math.max(1, sz.height))
-			}
-		}
-
 		mut app := &SwWaylandApp{
 			core:             terminal_app
 			runtime:          &apprt.RuntimeApp{
@@ -1089,76 +1341,88 @@ $if linux && !vinix ? {
 				action_fn: sw_dispatch_action
 				wakeup_fn: sw_wakeup_fn
 			}
-			logical_w:        init_w
-			logical_h:        init_h
 			screenshot:       path
 			screenshot_delay: delay
 			server_mode:      server_mode
 		}
 		app.runtime.user_data = app
 
-		cbs := C.WittyWlCallbacks{
-			user_data:         app
-			on_configure:      voidptr(sw_on_configure)
-			on_close:          voidptr(sw_on_close)
-			on_scale:          voidptr(sw_on_scale)
-			on_output_refresh: voidptr(sw_on_output_refresh)
-			on_key:            voidptr(sw_on_key)
-			on_pointer_motion: voidptr(sw_on_pointer_motion)
-			on_pointer_button: voidptr(sw_on_pointer_button)
-			on_pointer_axis:   voidptr(sw_on_pointer_axis)
-			on_pointer_leave:  voidptr(sw_on_pointer_leave)
-			on_ime_preedit:    voidptr(sw_on_ime_preedit)
-			on_ime_commit:     voidptr(sw_on_ime_commit)
-			on_frame_done:     voidptr(sw_on_frame_done)
-		}
-
-		app_id := effective_window_app_id(&config)
-		title := effective_window_title(&config)
-		opaque := effective_window_opaque(&config)
-		decorated := config.window_decoration != .none_
-		fullscreen := path == '' && config.fullscreen
-
 		mut err_buf := [256]char{}
-		app.win = C.witty_wl_init(&char(app_id.str), &char(title.str), init_w, init_h,
-			fullscreen, decorated, opaque, &cbs, &err_buf[0], 256)
-		if app.win == unsafe { nil } {
+		app.disp = C.witty_wl_display_init(&err_buf[0], 256)
+		if app.disp == unsafe { nil } {
 			msg := unsafe { cstring_to_vstring(&err_buf[0]) }
 			return error(msg)
 		}
 		defer {
+			C.witty_wl_display_term_signal_uninstall()
 			app.destroy_all()
 		}
+		_ = C.witty_wl_display_term_signal_install(app.disp)
 
-		app.core.focus_event(app.focused)
-		app.create_tab()!
-		app.draw_and_present()!
+		app.refresh_hz = u16(math.min(240, math.max(60, (C.witty_wl_display_refresh_mhz(app.disp) + 500) / 1000)))
+		app.core.focus_event(true)
+
+		if server_mode {
+			cls := effective_window_app_id(&config)
+			app.start_ipc_listener(cls)!
+		} else {
+			fullscreen := path == '' && config.fullscreen
+			_ = app.open_window(&config, '', '', fullscreen)!
+		}
 
 		for !app.quit_ordered {
-			if app.needs_render || app.present_pending {
-				app.needs_render = false
+			if C.witty_wl_display_term_signal_take_pending() {
+				app.quit_ordered = true
+				break
+			}
+			app.reap_closed_windows()
+			if !app.server_mode && app.windows.len == 0 {
+				break
+			}
+
+			mut any_dirty := false
+			for mut w in app.windows {
+				if w.needs_render || w.present_pending {
+					any_dirty = true
+					break
+				}
+			}
+			if any_dirty {
 				app.core.tick(mut app.runtime) or { log.error('terminal update failed: ${err}') }
-				app.draw_and_present()!
+				for mut w in app.windows {
+					if w.needs_render || w.present_pending {
+						w.needs_render = false
+						app.draw_and_present_window(mut w)!
+					}
+				}
 			}
 			if app.quit_ordered {
 				break
 			}
+
 			mut timeout_ms := i32(-1)
 			if app.screenshot != '' && app.capture_started && !app.capture_complete {
 				rem_ns := app.capture_deadline - i64(time.sys_mono_now())
 				timeout_ms = if rem_ns <= 0 { i32(0) } else { i32(math.max(1, rem_ns / 1_000_000)) }
 			}
-			rc := C.witty_wl_poll_step(app.win, timeout_ms)
+			rc := C.witty_wl_display_poll_step(app.disp, timeout_ms)
 			if rc < 0 {
 				break
 			}
-			if rc > 0 {
-				app.needs_render = true
+			if (rc & C.WITTY_WL_POLL_IPC) != 0 {
+				app.accept_pending_ipc()
+			}
+			if (rc & C.WITTY_WL_POLL_WAKE) != 0 {
+				for mut w in app.windows {
+					w.needs_render = true
+				}
 			}
 			if app.screenshot != '' && app.capture_started && !app.capture_complete
 				&& i64(time.sys_mono_now()) >= app.capture_deadline {
-				app.force_present = true
-				app.needs_render = true
+				if app.windows.len > 0 {
+					app.windows[0].force_present = true
+					app.windows[0].needs_render = true
+				}
 			}
 		}
 

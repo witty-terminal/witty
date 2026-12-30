@@ -62,6 +62,15 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 				}
 				exit(code)
 			}
+			socket_path, cleaned_args := cli.extract_socket_flag(args) or {
+				desktop_startup_error('Witty: ${err.msg()}')
+			}
+			args = cleaned_args.clone()
+			if socket_path.len > 0 {
+				apprt.set_ipc_socket_override(socket_path) or {
+					desktop_startup_error('Witty: ${err.msg()}')
+				}
+			}
 			server_mode = cli.has_server_flag(args)
 			if server_mode {
 				args = cli.strip_server_flag_before_exec(args)

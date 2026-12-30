@@ -309,12 +309,20 @@ fn (mut app App) new_window(parent ?&Pane) ! {
 			}
 		}
 	}
+	if app.server_mode {
+		app.open_ipc_tab(if args.len > 0 { ?[]string(args) } else { none })!
+		return
+	}
 	app.spawn_window_process(args)!
 }
 
 fn (mut app App) new_window_with_args(ipc_args ?[]string) ! {
 	$if vinix ? {
 		return error('Open another Witty window from the Vinix launcher')
+	}
+	if app.server_mode {
+		app.open_ipc_tab(ipc_args)!
+		return
 	}
 	mut args := []string{}
 	if command := ipc_args {

@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -130,7 +131,63 @@ typedef struct WittyWlOutputEntry {
 	uint32_t version;
 } WittyWlOutputEntry;
 
+typedef struct WittyWlDisplay WittyWlDisplay;
+
 typedef struct WittyWlWindow {
+	WittyWlDisplay *disp;
+	bool owns_display;
+
+	struct wl_surface *surface;
+	struct xdg_surface *xdg_surface;
+	struct xdg_toplevel *xdg_toplevel;
+	struct zxdg_toplevel_decoration_v1 *decoration;
+	struct wp_viewport *viewport;
+	struct wp_fractional_scale_v1 *fractional_scale;
+	struct wl_callback *frame_cb;
+
+	/* Double-buffered wl_shm memfd pool */
+	int shm_fd;
+	void *shm_map;
+	size_t shm_map_size;
+	struct wl_shm_pool *shm_pool;
+	uint32_t shm_width;
+	uint32_t shm_height;
+	bool shm_opaque;
+	WittyWlShmSlot slots[2];
+	int next_slot;
+	int front_slot;
+
+	bool configured;
+	bool activated;
+	bool fullscreen;
+	bool maximized;
+	bool closed;
+	bool pointer_inside;
+	bool cursor_visible;
+	bool opaque_region_set;
+	bool opaque_wanted;
+	int32_t opaque_region_w;
+	int32_t opaque_region_h;
+	int32_t logical_w;
+	int32_t logical_h;
+	double frac_scale;
+	uint32_t last_cursor_shape;
+
+	/* Per-window IME cursor rectangle and pending state */
+	bool ime_enabled;
+	char *ime_pending_preedit;
+	int32_t ime_pending_preedit_len;
+	char *ime_pending_commit;
+	int32_t ime_pending_commit_len;
+	int32_t ime_rect_x;
+	int32_t ime_rect_y;
+	int32_t ime_rect_w;
+	int32_t ime_rect_h;
+
+	WittyWlCallbacks cbs;
+} WittyWlWindow;
+
+struct WittyWlDisplay {
 	struct wl_display *display;
 	struct wl_registry *registry;
 	struct wl_compositor *compositor;
@@ -159,48 +216,24 @@ typedef struct WittyWlWindow {
 	char *clip_data;
 	int32_t clip_len;
 
-	struct wl_surface *surface;
-	struct xdg_surface *xdg_surface;
-	struct xdg_toplevel *xdg_toplevel;
-	struct zxdg_toplevel_decoration_v1 *decoration;
-	struct wp_viewport *viewport;
-	struct wp_fractional_scale_v1 *fractional_scale;
-	struct wl_callback *frame_cb;
-
-	/* Double-buffered wl_shm memfd pool */
-	int shm_fd;
-	void *shm_map;
-	size_t shm_map_size;
-	struct wl_shm_pool *shm_pool;
-	uint32_t shm_width;
-	uint32_t shm_height;
-	bool shm_opaque;
-	WittyWlShmSlot slots[2];
-	int next_slot;
-	int front_slot;
-
 	WittyWlOutputEntry *outputs;
 	size_t output_count;
 	size_t output_cap;
 
-	bool configured;
-	bool activated;
-	bool fullscreen;
-	bool maximized;
-	bool closed;
-	bool pointer_inside;
-	bool cursor_visible;
-	bool opaque_region_set;
-	int32_t logical_w;
-	int32_t logical_h;
+	/* Window registry sharing this single wl_display connection. */
+	WittyWlWindow **windows;
+	size_t window_count;
+	size_t window_cap;
+	WittyWlWindow *kbd_focus;
+	WittyWlWindow *ptr_focus;
+	WittyWlWindow *ime_focus;
+
 	int32_t int_scale;
-	double frac_scale;
+	int32_t refresh_mhz;
 	uint32_t pointer_serial;
 	uint32_t seat_serial;
-	uint32_t last_cursor_shape;
-	uint32_t buffer_busy_resync;
 
-	/* XKB & repeat */
+	/* XKB & key repeat */
 	struct xkb_context *xkb_ctx;
 	struct xkb_keymap *xkb_keymap;
 	struct xkb_state *xkb_state;
@@ -217,20 +250,96 @@ typedef struct WittyWlWindow {
 	uint32_t repeat_keycode;
 	uint32_t repeat_xkb_code;
 
-	/* IME pending state buffered until zwp_text_input_v3.done */
-	bool ime_enabled;
-	char *ime_pending_preedit;
-	int32_t ime_pending_preedit_len;
-	char *ime_pending_commit;
-	int32_t ime_pending_commit_len;
-	int32_t ime_rect_x;
-	int32_t ime_rect_y;
-	int32_t ime_rect_w;
-	int32_t ime_rect_h;
-
 	int wakeup_efd;
-	WittyWlCallbacks cbs;
-} WittyWlWindow;
+	int ipc_fd;
+};
+
+static volatile sig_atomic_t g_witty_wl_term_pending = 0;
+static volatile sig_atomic_t g_witty_wl_term_efd = -1;
+
+static void witty_wl_term_handler(int sig) {
+	(void)sig;
+	int saved_errno = errno;
+	g_witty_wl_term_pending = 1;
+	int efd = (int)g_witty_wl_term_efd;
+	if (efd >= 0) {
+		uint64_t one = 1;
+		ssize_t unused = write(efd, &one, sizeof(one));
+		(void)unused;
+	}
+	errno = saved_errno;
+}
+
+bool witty_wl_display_term_signal_install(void *disp_ptr) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	g_witty_wl_term_pending = 0;
+	g_witty_wl_term_efd = (disp && disp->wakeup_efd >= 0) ? (sig_atomic_t)disp->wakeup_efd : -1;
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = witty_wl_term_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_RESTART;
+	bool ok = true;
+	if (sigaction(SIGINT, &sa, NULL) != 0) ok = false;
+	if (sigaction(SIGTERM, &sa, NULL) != 0) ok = false;
+	return ok;
+}
+
+void witty_wl_display_term_signal_uninstall(void) {
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = SIG_DFL;
+	sigemptyset(&sa.sa_mask);
+	(void)sigaction(SIGINT, &sa, NULL);
+	(void)sigaction(SIGTERM, &sa, NULL);
+	g_witty_wl_term_efd = -1;
+	g_witty_wl_term_pending = 0;
+}
+
+bool witty_wl_display_term_signal_take_pending(void) {
+	if (g_witty_wl_term_pending != 0) {
+		g_witty_wl_term_pending = 0;
+		return true;
+	}
+	return false;
+}
+
+static WittyWlWindow *witty_wl_find_window_by_surface(WittyWlDisplay *disp, struct wl_surface *surface) {
+	if (!disp || !surface) return NULL;
+	for (size_t i = 0; i < disp->window_count; ++i) {
+		if (disp->windows[i] && disp->windows[i]->surface == surface) {
+			return disp->windows[i];
+		}
+	}
+	return NULL;
+}
+
+static bool witty_wl_register_window(WittyWlDisplay *disp, WittyWlWindow *win) {
+	if (!disp || !win) return false;
+	if (disp->window_count == disp->window_cap) {
+		size_t new_cap = disp->window_cap > 0 ? disp->window_cap * 2 : 8;
+		WittyWlWindow **next = (WittyWlWindow **)realloc(disp->windows, new_cap * sizeof(WittyWlWindow *));
+		if (!next) return false;
+		disp->windows = next;
+		disp->window_cap = new_cap;
+	}
+	disp->windows[disp->window_count++] = win;
+	return true;
+}
+
+static void witty_wl_unregister_window(WittyWlDisplay *disp, WittyWlWindow *win) {
+	if (!disp || !win) return;
+	for (size_t i = 0; i < disp->window_count; ++i) {
+		if (disp->windows[i] == win) {
+			if (i + 1 < disp->window_count) {
+				memmove(&disp->windows[i], &disp->windows[i + 1],
+					(disp->window_count - (i + 1)) * sizeof(WittyWlWindow *));
+			}
+			--disp->window_count;
+			break;
+		}
+	}
+}
 
 int witty_wl_create_shm_fd(uint64_t size_bytes) {
 	if (size_bytes == 0) {
@@ -447,54 +556,55 @@ int witty_wl_sync_shm_double_buffered(const uint32_t *src, uint32_t *dst, const 
 	return rect_count;
 }
 
-static uint16_t witty_xkb_mods_mask(const WittyWlWindow *win) {
-	if (!win->xkb_state || !g_xkb.ready) {
+static uint16_t witty_xkb_mods_mask(const WittyWlDisplay *disp) {
+	if (!disp->xkb_state || !g_xkb.ready) {
 		return 0;
 	}
 	uint16_t mods = 0;
-	if (win->mod_shift != UINT32_MAX && g_xkb.state_mod_index_is_active(win->xkb_state, win->mod_shift, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 1u;
-	if (win->mod_ctrl != UINT32_MAX && g_xkb.state_mod_index_is_active(win->xkb_state, win->mod_ctrl, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 2u;
-	if (win->mod_alt != UINT32_MAX && g_xkb.state_mod_index_is_active(win->xkb_state, win->mod_alt, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 4u;
-	if (win->mod_super != UINT32_MAX && g_xkb.state_mod_index_is_active(win->xkb_state, win->mod_super, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 8u;
-	if (win->mod_caps != UINT32_MAX && g_xkb.state_mod_index_is_active(win->xkb_state, win->mod_caps, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 16u;
-	if (win->mod_num != UINT32_MAX && g_xkb.state_mod_index_is_active(win->xkb_state, win->mod_num, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 32u;
+	if (disp->mod_shift != UINT32_MAX && g_xkb.state_mod_index_is_active(disp->xkb_state, disp->mod_shift, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 1u;
+	if (disp->mod_ctrl != UINT32_MAX && g_xkb.state_mod_index_is_active(disp->xkb_state, disp->mod_ctrl, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 2u;
+	if (disp->mod_alt != UINT32_MAX && g_xkb.state_mod_index_is_active(disp->xkb_state, disp->mod_alt, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 4u;
+	if (disp->mod_super != UINT32_MAX && g_xkb.state_mod_index_is_active(disp->xkb_state, disp->mod_super, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 8u;
+	if (disp->mod_caps != UINT32_MAX && g_xkb.state_mod_index_is_active(disp->xkb_state, disp->mod_caps, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 16u;
+	if (disp->mod_num != UINT32_MAX && g_xkb.state_mod_index_is_active(disp->xkb_state, disp->mod_num, WITTY_XKB_STATE_MODS_EFFECTIVE) > 0) mods |= 32u;
 	return mods;
 }
 
-static void witty_stop_repeat(WittyWlWindow *win) {
-	win->repeat_active = false;
-	if (win->repeat_timer_fd >= 0) {
+static void witty_stop_repeat(WittyWlDisplay *disp) {
+	disp->repeat_active = false;
+	if (disp->repeat_timer_fd >= 0) {
 		struct itimerspec its = {0};
-		timerfd_settime(win->repeat_timer_fd, 0, &its, NULL);
+		timerfd_settime(disp->repeat_timer_fd, 0, &its, NULL);
 	}
 }
 
-static void witty_start_repeat(WittyWlWindow *win, uint32_t keycode, uint32_t xkb_code) {
-	if (win->repeat_timer_fd < 0 || win->repeat_rate <= 0) {
+static void witty_start_repeat(WittyWlDisplay *disp, uint32_t keycode, uint32_t xkb_code) {
+	if (disp->repeat_timer_fd < 0 || disp->repeat_rate <= 0) {
 		return;
 	}
-	win->repeat_active = true;
-	win->repeat_keycode = keycode;
-	win->repeat_xkb_code = xkb_code;
-	int64_t interval_ns = 1000000000LL / (int64_t)win->repeat_rate;
-	int64_t delay_ns = (int64_t)(win->repeat_delay > 0 ? win->repeat_delay : 400) * 1000000LL;
+	disp->repeat_active = true;
+	disp->repeat_keycode = keycode;
+	disp->repeat_xkb_code = xkb_code;
+	int64_t interval_ns = 1000000000LL / (int64_t)disp->repeat_rate;
+	int64_t delay_ns = (int64_t)(disp->repeat_delay > 0 ? disp->repeat_delay : 400) * 1000000LL;
 	struct itimerspec its = {0};
 	its.it_value.tv_sec = delay_ns / 1000000000LL;
 	its.it_value.tv_nsec = delay_ns % 1000000000LL;
 	its.it_interval.tv_sec = interval_ns / 1000000000LL;
 	its.it_interval.tv_nsec = interval_ns % 1000000000LL;
-	timerfd_settime(win->repeat_timer_fd, 0, &its, NULL);
+	timerfd_settime(disp->repeat_timer_fd, 0, &its, NULL);
 }
 
-static void witty_dispatch_xkb_key(WittyWlWindow *win, uint32_t keycode, uint32_t xkb_code, uint32_t state, bool is_repeat) {
-	if (!win->cbs.on_key || !win->xkb_state || !win->xkb_keymap || !g_xkb.ready) {
+static void witty_dispatch_xkb_key(WittyWlDisplay *disp, uint32_t keycode, uint32_t xkb_code, uint32_t state, bool is_repeat) {
+	WittyWlWindow *win = disp->kbd_focus;
+	if (!win || !win->cbs.on_key || !disp->xkb_state || !disp->xkb_keymap || !g_xkb.ready) {
 		return;
 	}
-	xkb_keysym_t keysym = g_xkb.state_key_get_one_sym(win->xkb_state, xkb_code);
+	xkb_keysym_t keysym = g_xkb.state_key_get_one_sym(disp->xkb_state, xkb_code);
 	char utf8[64];
 	int utf8_len = 0;
 	if (state == WITTY_XKB_KEY_DOWN) {
-		utf8_len = g_xkb.state_key_get_utf8(win->xkb_state, xkb_code, utf8, sizeof(utf8));
+		utf8_len = g_xkb.state_key_get_utf8(disp->xkb_state, xkb_code, utf8, sizeof(utf8));
 		if (utf8_len < 0) utf8_len = 0;
 		if (utf8_len >= (int)sizeof(utf8)) utf8_len = (int)sizeof(utf8) - 1;
 		utf8[utf8_len] = '\0';
@@ -502,21 +612,21 @@ static void witty_dispatch_xkb_key(WittyWlWindow *win, uint32_t keycode, uint32_
 		utf8[0] = '\0';
 	}
 
-	uint16_t mods = witty_xkb_mods_mask(win);
+	uint16_t mods = witty_xkb_mods_mask(disp);
 	uint16_t consumed = 0;
 	if (g_xkb.state_key_get_consumed_mods2 && utf8_len > 0) {
-		xkb_mod_mask_t cm = g_xkb.state_key_get_consumed_mods2(win->xkb_state, xkb_code, WITTY_XKB_CONSUMED_MODE_GTK);
-		if (win->mod_shift != UINT32_MAX && (cm & (1u << win->mod_shift))) consumed |= 1u;
-		if (win->mod_ctrl != UINT32_MAX && (cm & (1u << win->mod_ctrl))) consumed |= 2u;
-		if (win->mod_alt != UINT32_MAX && (cm & (1u << win->mod_alt))) consumed |= 4u;
-		if (win->mod_super != UINT32_MAX && (cm & (1u << win->mod_super))) consumed |= 8u;
+		xkb_mod_mask_t cm = g_xkb.state_key_get_consumed_mods2(disp->xkb_state, xkb_code, WITTY_XKB_CONSUMED_MODE_GTK);
+		if (disp->mod_shift != UINT32_MAX && (cm & (1u << disp->mod_shift))) consumed |= 1u;
+		if (disp->mod_ctrl != UINT32_MAX && (cm & (1u << disp->mod_ctrl))) consumed |= 2u;
+		if (disp->mod_alt != UINT32_MAX && (cm & (1u << disp->mod_alt))) consumed |= 4u;
+		if (disp->mod_super != UINT32_MAX && (cm & (1u << disp->mod_super))) consumed |= 8u;
 	}
 
 	uint32_t unshifted_cp = 0;
 	if (g_xkb.state_key_get_layout && g_xkb.keymap_key_get_syms_by_level && g_xkb.keysym_to_utf32) {
-		xkb_layout_index_t layout = g_xkb.state_key_get_layout(win->xkb_state, xkb_code);
+		xkb_layout_index_t layout = g_xkb.state_key_get_layout(disp->xkb_state, xkb_code);
 		const xkb_keysym_t *syms = NULL;
-		if (g_xkb.keymap_key_get_syms_by_level(win->xkb_keymap, xkb_code, layout, 0, &syms) > 0 && syms) {
+		if (g_xkb.keymap_key_get_syms_by_level(disp->xkb_keymap, xkb_code, layout, 0, &syms) > 0 && syms) {
 			unshifted_cp = g_xkb.keysym_to_utf32(syms[0]);
 		}
 	}
@@ -589,7 +699,7 @@ static void witty_destroy_shm(WittyWlWindow *win) {
 }
 
 static bool witty_ensure_shm(WittyWlWindow *win, uint32_t width, uint32_t height, bool opaque) {
-	if (!win->shm || width == 0 || height == 0) {
+	if (!win || !win->disp || !win->disp->shm || width == 0 || height == 0) {
 		return false;
 	}
 	if (win->shm_pool && win->shm_width == width && win->shm_height == height && win->shm_opaque == opaque) {
@@ -609,7 +719,7 @@ static bool witty_ensure_shm(WittyWlWindow *win, uint32_t width, uint32_t height
 		close(fd);
 		return false;
 	}
-	struct wl_shm_pool *pool = wl_shm_create_pool(win->shm, fd, (int32_t)total_bytes);
+	struct wl_shm_pool *pool = wl_shm_create_pool(win->disp->shm, fd, (int32_t)total_bytes);
 	if (!pool) {
 		munmap(map, total_bytes);
 		close(fd);
@@ -645,9 +755,15 @@ static void wl_output_handle_geometry(void *data, struct wl_output *output, int3
 }
 static void wl_output_handle_mode(void *data, struct wl_output *output, uint32_t flags, int32_t width, int32_t height, int32_t refresh) {
 	(void)output; (void)width; (void)height;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	if ((flags & WL_OUTPUT_MODE_CURRENT) && refresh > 0 && win->cbs.on_output_refresh) {
-		win->cbs.on_output_refresh(win->cbs.user_data, refresh);
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if ((flags & WL_OUTPUT_MODE_CURRENT) && refresh > 0) {
+		disp->refresh_mhz = refresh;
+		for (size_t i = 0; i < disp->window_count; ++i) {
+			WittyWlWindow *win = disp->windows[i];
+			if (win && win->cbs.on_output_refresh) {
+				win->cbs.on_output_refresh(win->cbs.user_data, refresh);
+			}
+		}
 	}
 }
 static void wl_output_handle_done(void *data, struct wl_output *output) {
@@ -655,11 +771,14 @@ static void wl_output_handle_done(void *data, struct wl_output *output) {
 }
 static void wl_output_handle_scale(void *data, struct wl_output *output, int32_t factor) {
 	(void)output;
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
 	if (factor > 0) {
-		win->int_scale = factor;
-		if (!win->fractional_scale && win->cbs.on_scale) {
-			win->cbs.on_scale(win->cbs.user_data, (double)factor);
+		disp->int_scale = factor;
+		for (size_t i = 0; i < disp->window_count; ++i) {
+			WittyWlWindow *win = disp->windows[i];
+			if (win && !win->fractional_scale && win->cbs.on_scale) {
+				win->cbs.on_scale(win->cbs.user_data, (double)factor);
+			}
 		}
 	}
 }
@@ -693,6 +812,7 @@ static void xdg_surface_handle_configure(void *data, struct xdg_surface *xdg_sur
 	WittyWlWindow *win = (WittyWlWindow *)data;
 	xdg_surface_ack_configure(xdg_surface, serial);
 	win->configured = true;
+	witty_wl_set_opaque(win, win->opaque_wanted);
 	if (win->cbs.on_configure) {
 		win->cbs.on_configure(win->cbs.user_data, win->logical_w, win->logical_h, win->activated, win->fullscreen, win->maximized);
 	}
@@ -764,7 +884,7 @@ static const struct wp_fractional_scale_v1_listener witty_fractional_scale_liste
 /* --- wl_keyboard --- */
 static void wl_keyboard_handle_keymap(void *data, struct wl_keyboard *kbd, uint32_t format, int32_t fd, uint32_t size) {
 	(void)kbd;
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
 	if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || fd < 0) {
 		if (fd >= 0) close(fd);
 		return;
@@ -775,24 +895,24 @@ static void wl_keyboard_handle_keymap(void *data, struct wl_keyboard *kbd, uint3
 		return;
 	}
 	if (witty_xkb_load()) {
-		if (!win->xkb_ctx) {
-			win->xkb_ctx = g_xkb.context_new(0);
+		if (!disp->xkb_ctx) {
+			disp->xkb_ctx = g_xkb.context_new(0);
 		}
-		if (win->xkb_ctx) {
-			struct xkb_keymap *km = g_xkb.keymap_new_from_string(win->xkb_ctx, map_str, WITTY_XKB_KEYMAP_FORMAT_TEXT_V1, 0);
+		if (disp->xkb_ctx) {
+			struct xkb_keymap *km = g_xkb.keymap_new_from_string(disp->xkb_ctx, map_str, WITTY_XKB_KEYMAP_FORMAT_TEXT_V1, 0);
 			if (km) {
 				struct xkb_state *st = g_xkb.state_new(km);
 				if (st) {
-					if (win->xkb_state) g_xkb.state_unref(win->xkb_state);
-					if (win->xkb_keymap) g_xkb.keymap_unref(win->xkb_keymap);
-					win->xkb_keymap = km;
-					win->xkb_state = st;
-					win->mod_shift = g_xkb.keymap_mod_get_index(km, "Shift");
-					win->mod_ctrl = g_xkb.keymap_mod_get_index(km, "Control");
-					win->mod_alt = g_xkb.keymap_mod_get_index(km, "Mod1");
-					win->mod_super = g_xkb.keymap_mod_get_index(km, "Mod4");
-					win->mod_caps = g_xkb.keymap_mod_get_index(km, "Lock");
-					win->mod_num = g_xkb.keymap_mod_get_index(km, "Mod2");
+					if (disp->xkb_state) g_xkb.state_unref(disp->xkb_state);
+					if (disp->xkb_keymap) g_xkb.keymap_unref(disp->xkb_keymap);
+					disp->xkb_keymap = km;
+					disp->xkb_state = st;
+					disp->mod_shift = g_xkb.keymap_mod_get_index(km, "Shift");
+					disp->mod_ctrl = g_xkb.keymap_mod_get_index(km, "Control");
+					disp->mod_alt = g_xkb.keymap_mod_get_index(km, "Mod1");
+					disp->mod_super = g_xkb.keymap_mod_get_index(km, "Mod4");
+					disp->mod_caps = g_xkb.keymap_mod_get_index(km, "Lock");
+					disp->mod_num = g_xkb.keymap_mod_get_index(km, "Mod2");
 				} else {
 					g_xkb.keymap_unref(km);
 				}
@@ -803,50 +923,55 @@ static void wl_keyboard_handle_keymap(void *data, struct wl_keyboard *kbd, uint3
 }
 
 static void wl_keyboard_handle_enter(void *data, struct wl_keyboard *kbd, uint32_t serial, struct wl_surface *surface, struct wl_array *keys) {
-	(void)kbd; (void)surface; (void)keys;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	win->seat_serial = serial;
+	(void)kbd; (void)keys;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	disp->seat_serial = serial;
+	disp->kbd_focus = witty_wl_find_window_by_surface(disp, surface);
 }
 
 static void wl_keyboard_handle_leave(void *data, struct wl_keyboard *kbd, uint32_t serial, struct wl_surface *surface) {
-	(void)kbd; (void)serial; (void)surface;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	witty_stop_repeat(win);
+	(void)kbd; (void)serial;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *leaving = witty_wl_find_window_by_surface(disp, surface);
+	if (!surface || leaving == disp->kbd_focus) {
+		witty_stop_repeat(disp);
+		disp->kbd_focus = NULL;
+	}
 }
 
 static void wl_keyboard_handle_key(void *data, struct wl_keyboard *kbd, uint32_t serial, uint32_t time, uint32_t key, uint32_t state) {
 	(void)kbd; (void)time;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	win->seat_serial = serial;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	disp->seat_serial = serial;
 	uint32_t xkb_code = key + 8u;
 	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		witty_dispatch_xkb_key(win, key, xkb_code, WITTY_XKB_KEY_DOWN, false);
-		if (win->xkb_keymap && g_xkb.ready && g_xkb.keymap_key_repeats(win->xkb_keymap, xkb_code)) {
-			witty_start_repeat(win, key, xkb_code);
+		witty_dispatch_xkb_key(disp, key, xkb_code, WITTY_XKB_KEY_DOWN, false);
+		if (disp->xkb_keymap && g_xkb.ready && g_xkb.keymap_key_repeats(disp->xkb_keymap, xkb_code)) {
+			witty_start_repeat(disp, key, xkb_code);
 		} else {
-			witty_stop_repeat(win);
+			witty_stop_repeat(disp);
 		}
 	} else {
-		if (win->repeat_active && win->repeat_keycode == key) {
-			witty_stop_repeat(win);
+		if (disp->repeat_active && disp->repeat_keycode == key) {
+			witty_stop_repeat(disp);
 		}
-		witty_dispatch_xkb_key(win, key, xkb_code, WITTY_XKB_KEY_UP, false);
+		witty_dispatch_xkb_key(disp, key, xkb_code, WITTY_XKB_KEY_UP, false);
 	}
 }
 
 static void wl_keyboard_handle_modifiers(void *data, struct wl_keyboard *kbd, uint32_t serial, uint32_t mods_depressed, uint32_t mods_latched, uint32_t mods_locked, uint32_t group) {
 	(void)kbd; (void)serial;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	if (win->xkb_state && g_xkb.ready) {
-		g_xkb.state_update_mask(win->xkb_state, mods_depressed, mods_latched, mods_locked, 0, 0, group);
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (disp->xkb_state && g_xkb.ready) {
+		g_xkb.state_update_mask(disp->xkb_state, mods_depressed, mods_latched, mods_locked, 0, 0, group);
 	}
 }
 
 static void wl_keyboard_handle_repeat_info(void *data, struct wl_keyboard *kbd, int32_t rate, int32_t delay) {
 	(void)kbd;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	win->repeat_rate = rate;
-	win->repeat_delay = delay;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	disp->repeat_rate = rate;
+	disp->repeat_delay = delay;
 }
 
 static const struct wl_keyboard_listener witty_wl_keyboard_listener = {
@@ -860,15 +985,18 @@ static const struct wl_keyboard_listener witty_wl_keyboard_listener = {
 
 /* --- wl_pointer --- */
 static void wl_pointer_handle_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface *surface, wl_fixed_t sx, wl_fixed_t sy) {
-	(void)ptr; (void)surface;
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	(void)ptr;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *win = witty_wl_find_window_by_surface(disp, surface);
+	disp->ptr_focus = win;
+	disp->pointer_serial = serial;
+	disp->seat_serial = serial;
+	if (!win) return;
 	win->pointer_inside = true;
-	win->pointer_serial = serial;
-	win->seat_serial = serial;
 	if (!win->cursor_visible) {
-		wl_pointer_set_cursor(win->pointer, serial, NULL, 0, 0);
-	} else if (win->cursor_shape_dev && win->last_cursor_shape > 0) {
-		wp_cursor_shape_device_v1_set_shape(win->cursor_shape_dev, serial, win->last_cursor_shape);
+		wl_pointer_set_cursor(disp->pointer, serial, NULL, 0, 0);
+	} else if (disp->cursor_shape_dev && win->last_cursor_shape > 0) {
+		wp_cursor_shape_device_v1_set_shape(disp->cursor_shape_dev, serial, win->last_cursor_shape);
 	}
 	if (win->cbs.on_pointer_motion) {
 		win->cbs.on_pointer_motion(win->cbs.user_data, wl_fixed_to_double(sx), wl_fixed_to_double(sy));
@@ -876,35 +1004,45 @@ static void wl_pointer_handle_enter(void *data, struct wl_pointer *ptr, uint32_t
 }
 
 static void wl_pointer_handle_leave(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface *surface) {
-	(void)ptr; (void)serial; (void)surface;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	win->pointer_inside = false;
-	if (win->cbs.on_pointer_leave) {
-		win->cbs.on_pointer_leave(win->cbs.user_data);
+	(void)ptr; (void)serial;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *win = witty_wl_find_window_by_surface(disp, surface);
+	if (!win) win = disp->ptr_focus;
+	if (win) {
+		win->pointer_inside = false;
+		if (win->cbs.on_pointer_leave) {
+			win->cbs.on_pointer_leave(win->cbs.user_data);
+		}
+	}
+	if (!surface || win == disp->ptr_focus) {
+		disp->ptr_focus = NULL;
 	}
 }
 
 static void wl_pointer_handle_motion(void *data, struct wl_pointer *ptr, uint32_t time, wl_fixed_t sx, wl_fixed_t sy) {
 	(void)ptr; (void)time;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	if (win->cbs.on_pointer_motion) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *win = disp->ptr_focus;
+	if (win && win->cbs.on_pointer_motion) {
 		win->cbs.on_pointer_motion(win->cbs.user_data, wl_fixed_to_double(sx), wl_fixed_to_double(sy));
 	}
 }
 
 static void wl_pointer_handle_button(void *data, struct wl_pointer *ptr, uint32_t serial, uint32_t time, uint32_t button, uint32_t state) {
 	(void)ptr; (void)time;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	win->seat_serial = serial;
-	if (win->cbs.on_pointer_button) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	disp->seat_serial = serial;
+	WittyWlWindow *win = disp->ptr_focus;
+	if (win && win->cbs.on_pointer_button) {
 		win->cbs.on_pointer_button(win->cbs.user_data, button, state == WL_POINTER_BUTTON_STATE_PRESSED);
 	}
 }
 
 static void wl_pointer_handle_axis(void *data, struct wl_pointer *ptr, uint32_t time, uint32_t axis, wl_fixed_t value) {
 	(void)ptr; (void)time;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	if (!win->cbs.on_pointer_axis) return;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *win = disp->ptr_focus;
+	if (!win || !win->cbs.on_pointer_axis) return;
 	double v = -wl_fixed_to_double(value);
 	if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) {
 		win->cbs.on_pointer_axis(win->cbs.user_data, 0.0, v, true);
@@ -936,8 +1074,10 @@ static const struct wl_pointer_listener witty_wl_pointer_listener = {
 
 /* --- zwp_text_input_v3 IME --- */
 static void ti_handle_enter(void *data, struct zwp_text_input_v3 *ti, struct wl_surface *surface) {
-	(void)surface;
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *win = witty_wl_find_window_by_surface(disp, surface);
+	disp->ime_focus = win;
+	if (!win) return;
 	win->ime_enabled = true;
 	zwp_text_input_v3_enable(ti);
 	zwp_text_input_v3_set_content_type(ti, ZWP_TEXT_INPUT_V3_CONTENT_HINT_NONE, ZWP_TEXT_INPUT_V3_CONTENT_PURPOSE_TERMINAL);
@@ -946,21 +1086,27 @@ static void ti_handle_enter(void *data, struct zwp_text_input_v3 *ti, struct wl_
 }
 
 static void ti_handle_leave(void *data, struct zwp_text_input_v3 *ti, struct wl_surface *surface) {
-	(void)surface;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	win->ime_enabled = false;
-	free(win->ime_pending_preedit); win->ime_pending_preedit = NULL; win->ime_pending_preedit_len = 0;
-	free(win->ime_pending_commit); win->ime_pending_commit = NULL; win->ime_pending_commit_len = 0;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *win = witty_wl_find_window_by_surface(disp, surface);
+	if (!win) win = disp->ime_focus;
+	if (win) {
+		win->ime_enabled = false;
+		free(win->ime_pending_preedit); win->ime_pending_preedit = NULL; win->ime_pending_preedit_len = 0;
+		free(win->ime_pending_commit); win->ime_pending_commit = NULL; win->ime_pending_commit_len = 0;
+		if (win->cbs.on_ime_preedit) {
+			win->cbs.on_ime_preedit(win->cbs.user_data, NULL, 0);
+		}
+	}
+	disp->ime_focus = NULL;
 	zwp_text_input_v3_disable(ti);
 	zwp_text_input_v3_commit(ti);
-	if (win->cbs.on_ime_preedit) {
-		win->cbs.on_ime_preedit(win->cbs.user_data, NULL, 0);
-	}
 }
 
 static void ti_handle_preedit_string(void *data, struct zwp_text_input_v3 *ti, const char *text, int32_t cursor_begin, int32_t cursor_end) {
 	(void)ti; (void)cursor_begin; (void)cursor_end;
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *win = disp->ime_focus;
+	if (!win) return;
 	free(win->ime_pending_preedit);
 	if (text && text[0]) {
 		size_t n = strlen(text);
@@ -977,7 +1123,9 @@ static void ti_handle_preedit_string(void *data, struct zwp_text_input_v3 *ti, c
 
 static void ti_handle_commit_string(void *data, struct zwp_text_input_v3 *ti, const char *text) {
 	(void)ti;
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *win = disp->ime_focus;
+	if (!win) return;
 	free(win->ime_pending_commit);
 	if (text && text[0]) {
 		size_t n = strlen(text);
@@ -998,7 +1146,9 @@ static void ti_handle_delete_surrounding_text(void *data, struct zwp_text_input_
 
 static void ti_handle_done(void *data, struct zwp_text_input_v3 *ti, uint32_t serial) {
 	(void)ti; (void)serial;
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	WittyWlWindow *win = disp->ime_focus;
+	if (!win) return;
 	if (win->ime_pending_commit) {
 		if (win->cbs.on_ime_preedit) {
 			win->cbs.on_ime_preedit(win->cbs.user_data, NULL, 0);
@@ -1029,15 +1179,15 @@ static const struct zwp_text_input_v3_listener witty_text_input_listener = {
 	.done = ti_handle_done,
 };
 
-/* --- wl_data_device / wl_data_offer / wl_data_source (clipboard) --- */
+/* --- wl_data_device / wl_data_offer / wl_data_source (shared clipboard) --- */
 static void data_offer_handle_offer(void *data, struct wl_data_offer *offer, const char *mime) {
 	(void)offer;
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
 	if (!mime) return;
 	if (strcmp(mime, "text/plain;charset=utf-8") == 0) {
-		win->pending_offer_has_utf8 = true;
+		disp->pending_offer_has_utf8 = true;
 	} else if (strcmp(mime, "text/plain") == 0) {
-		win->pending_offer_has_text = true;
+		disp->pending_offer_has_text = true;
 	}
 }
 static void data_offer_handle_source_actions(void *data, struct wl_data_offer *offer, uint32_t actions) { (void)data; (void)offer; (void)actions; }
@@ -1051,15 +1201,15 @@ static const struct wl_data_offer_listener witty_data_offer_listener = {
 
 static void data_device_handle_data_offer(void *data, struct wl_data_device *dev, struct wl_data_offer *offer) {
 	(void)dev;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	if (win->pending_offer && win->pending_offer != win->selection_offer) {
-		wl_data_offer_destroy(win->pending_offer);
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (disp->pending_offer && disp->pending_offer != disp->selection_offer) {
+		wl_data_offer_destroy(disp->pending_offer);
 	}
-	win->pending_offer = offer;
-	win->pending_offer_has_utf8 = false;
-	win->pending_offer_has_text = false;
+	disp->pending_offer = offer;
+	disp->pending_offer_has_utf8 = false;
+	disp->pending_offer_has_text = false;
 	if (offer) {
-		wl_data_offer_add_listener(offer, &witty_data_offer_listener, win);
+		wl_data_offer_add_listener(offer, &witty_data_offer_listener, disp);
 	}
 }
 
@@ -1072,18 +1222,18 @@ static void data_device_handle_drop(void *data, struct wl_data_device *dev) { (v
 
 static void data_device_handle_selection(void *data, struct wl_data_device *dev, struct wl_data_offer *offer) {
 	(void)dev;
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	if (win->selection_offer && win->selection_offer != offer) {
-		wl_data_offer_destroy(win->selection_offer);
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (disp->selection_offer && disp->selection_offer != offer) {
+		wl_data_offer_destroy(disp->selection_offer);
 	}
-	win->selection_offer = offer;
-	if (offer && offer == win->pending_offer) {
-		win->selection_offer_has_utf8 = win->pending_offer_has_utf8;
-		win->selection_offer_has_text = win->pending_offer_has_text;
-		win->pending_offer = NULL;
+	disp->selection_offer = offer;
+	if (offer && offer == disp->pending_offer) {
+		disp->selection_offer_has_utf8 = disp->pending_offer_has_utf8;
+		disp->selection_offer_has_text = disp->pending_offer_has_text;
+		disp->pending_offer = NULL;
 	} else {
-		win->selection_offer_has_utf8 = false;
-		win->selection_offer_has_text = false;
+		disp->selection_offer_has_utf8 = false;
+		disp->selection_offer_has_text = false;
 	}
 }
 
@@ -1099,12 +1249,12 @@ static const struct wl_data_device_listener witty_data_device_listener = {
 static void data_source_handle_target(void *data, struct wl_data_source *src, const char *mime) { (void)data; (void)src; (void)mime; }
 static void data_source_handle_send(void *data, struct wl_data_source *src, const char *mime, int32_t fd) {
 	(void)src; (void)mime;
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
 	if (fd >= 0) {
-		if (win->clip_data && win->clip_len > 0) {
+		if (disp->clip_data && disp->clip_len > 0) {
 			ssize_t off = 0;
-			while (off < win->clip_len) {
-				ssize_t n = write(fd, win->clip_data + off, (size_t)(win->clip_len - off));
+			while (off < disp->clip_len) {
+				ssize_t n = write(fd, disp->clip_data + off, (size_t)(disp->clip_len - off));
 				if (n <= 0) break;
 				off += n;
 			}
@@ -1113,9 +1263,9 @@ static void data_source_handle_send(void *data, struct wl_data_source *src, cons
 	}
 }
 static void data_source_handle_cancelled(void *data, struct wl_data_source *src) {
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	if (win->data_source == src) {
-		win->data_source = NULL;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (disp->data_source == src) {
+		disp->data_source = NULL;
 	}
 	wl_data_source_destroy(src);
 }
@@ -1134,33 +1284,33 @@ static const struct wl_data_source_listener witty_data_source_listener = {
 
 /* --- wl_seat --- */
 static void wl_seat_handle_capabilities(void *data, struct wl_seat *seat, uint32_t caps) {
-	WittyWlWindow *win = (WittyWlWindow *)data;
-	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !win->keyboard) {
-		win->keyboard = wl_seat_get_keyboard(seat);
-		if (win->keyboard) {
-			wl_keyboard_add_listener(win->keyboard, &witty_wl_keyboard_listener, win);
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !disp->keyboard) {
+		disp->keyboard = wl_seat_get_keyboard(seat);
+		if (disp->keyboard) {
+			wl_keyboard_add_listener(disp->keyboard, &witty_wl_keyboard_listener, disp);
 		}
-	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && win->keyboard) {
-		witty_stop_repeat(win);
-		wl_keyboard_destroy(win->keyboard);
-		win->keyboard = NULL;
+	} else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && disp->keyboard) {
+		witty_stop_repeat(disp);
+		wl_keyboard_destroy(disp->keyboard);
+		disp->keyboard = NULL;
 	}
 
-	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !win->pointer) {
-		win->pointer = wl_seat_get_pointer(seat);
-		if (win->pointer) {
-			wl_pointer_add_listener(win->pointer, &witty_wl_pointer_listener, win);
-			if (win->cursor_shape_mgr && !win->cursor_shape_dev) {
-				win->cursor_shape_dev = wp_cursor_shape_manager_v1_get_pointer(win->cursor_shape_mgr, win->pointer);
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !disp->pointer) {
+		disp->pointer = wl_seat_get_pointer(seat);
+		if (disp->pointer) {
+			wl_pointer_add_listener(disp->pointer, &witty_wl_pointer_listener, disp);
+			if (disp->cursor_shape_mgr && !disp->cursor_shape_dev) {
+				disp->cursor_shape_dev = wp_cursor_shape_manager_v1_get_pointer(disp->cursor_shape_mgr, disp->pointer);
 			}
 		}
-	} else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && win->pointer) {
-		if (win->cursor_shape_dev) {
-			wp_cursor_shape_device_v1_destroy(win->cursor_shape_dev);
-			win->cursor_shape_dev = NULL;
+	} else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && disp->pointer) {
+		if (disp->cursor_shape_dev) {
+			wp_cursor_shape_device_v1_destroy(disp->cursor_shape_dev);
+			disp->cursor_shape_dev = NULL;
 		}
-		wl_pointer_destroy(win->pointer);
-		win->pointer = NULL;
+		wl_pointer_destroy(disp->pointer);
+		disp->pointer = NULL;
 	}
 }
 
@@ -1190,20 +1340,20 @@ static void witty_destroy_output_entry(WittyWlOutputEntry *entry) {
 	entry->output = NULL;
 }
 
-static bool witty_track_output(WittyWlWindow *win, struct wl_output *output, uint32_t name, uint32_t version) {
-	if (!win || !output) {
+static bool witty_track_output(WittyWlDisplay *disp, struct wl_output *output, uint32_t name, uint32_t version) {
+	if (!disp || !output) {
 		return false;
 	}
-	if (win->output_count == win->output_cap) {
-		size_t new_cap = win->output_cap > 0 ? win->output_cap * 2 : 4;
-		WittyWlOutputEntry *next = (WittyWlOutputEntry *)realloc(win->outputs, new_cap * sizeof(WittyWlOutputEntry));
+	if (disp->output_count == disp->output_cap) {
+		size_t new_cap = disp->output_cap > 0 ? disp->output_cap * 2 : 4;
+		WittyWlOutputEntry *next = (WittyWlOutputEntry *)realloc(disp->outputs, new_cap * sizeof(WittyWlOutputEntry));
 		if (!next) {
 			return false;
 		}
-		win->outputs = next;
-		win->output_cap = new_cap;
+		disp->outputs = next;
+		disp->output_cap = new_cap;
 	}
-	win->outputs[win->output_count++] = (WittyWlOutputEntry){
+	disp->outputs[disp->output_count++] = (WittyWlOutputEntry){
 		.output = output,
 		.name = name,
 		.version = version,
@@ -1211,66 +1361,66 @@ static bool witty_track_output(WittyWlWindow *win, struct wl_output *output, uin
 	return true;
 }
 
-static void witty_remove_output(WittyWlWindow *win, uint32_t name) {
-	if (!win || !win->outputs) {
+static void witty_remove_output(WittyWlDisplay *disp, uint32_t name) {
+	if (!disp || !disp->outputs) {
 		return;
 	}
-	for (size_t i = 0; i < win->output_count; ++i) {
-		if (win->outputs[i].name == name) {
-			witty_destroy_output_entry(&win->outputs[i]);
-			if (i + 1 < win->output_count) {
-				memmove(&win->outputs[i], &win->outputs[i + 1], (win->output_count - (i + 1)) * sizeof(WittyWlOutputEntry));
+	for (size_t i = 0; i < disp->output_count; ++i) {
+		if (disp->outputs[i].name == name) {
+			witty_destroy_output_entry(&disp->outputs[i]);
+			if (i + 1 < disp->output_count) {
+				memmove(&disp->outputs[i], &disp->outputs[i + 1], (disp->output_count - (i + 1)) * sizeof(WittyWlOutputEntry));
 			}
-			--win->output_count;
+			--disp->output_count;
 			return;
 		}
 	}
 }
 
 static void wl_registry_handle_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t version) {
-	WittyWlWindow *win = (WittyWlWindow *)data;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
 	if (strcmp(iface, wl_compositor_interface.name) == 0) {
 		uint32_t v = version < 6 ? version : 6;
-		win->compositor = (struct wl_compositor *)wl_registry_bind(reg, name, &wl_compositor_interface, v);
+		disp->compositor = (struct wl_compositor *)wl_registry_bind(reg, name, &wl_compositor_interface, v);
 	} else if (strcmp(iface, wl_shm_interface.name) == 0) {
-		win->shm = (struct wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, 1);
+		disp->shm = (struct wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, 1);
 	} else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
 		uint32_t v = version < 5 ? version : 5;
-		win->xdg_wm_base = (struct xdg_wm_base *)wl_registry_bind(reg, name, &xdg_wm_base_interface, v);
-		xdg_wm_base_add_listener(win->xdg_wm_base, &witty_xdg_wm_base_listener, win);
+		disp->xdg_wm_base = (struct xdg_wm_base *)wl_registry_bind(reg, name, &xdg_wm_base_interface, v);
+		xdg_wm_base_add_listener(disp->xdg_wm_base, &witty_xdg_wm_base_listener, disp);
 	} else if (strcmp(iface, wl_seat_interface.name) == 0) {
 		uint32_t v = version < 7 ? version : 7;
-		win->seat = (struct wl_seat *)wl_registry_bind(reg, name, &wl_seat_interface, v);
-		wl_seat_add_listener(win->seat, &witty_wl_seat_listener, win);
+		disp->seat = (struct wl_seat *)wl_registry_bind(reg, name, &wl_seat_interface, v);
+		wl_seat_add_listener(disp->seat, &witty_wl_seat_listener, disp);
 	} else if (strcmp(iface, wl_output_interface.name) == 0) {
 		uint32_t v = version < 4 ? version : 4;
 		struct wl_output *out = (struct wl_output *)wl_registry_bind(reg, name, &wl_output_interface, v);
 		if (out) {
-			wl_output_add_listener(out, &witty_wl_output_listener, win);
-			if (!witty_track_output(win, out, name, v)) {
+			wl_output_add_listener(out, &witty_wl_output_listener, disp);
+			if (!witty_track_output(disp, out, name, v)) {
 				WittyWlOutputEntry tmp = { .output = out, .name = name, .version = v };
 				witty_destroy_output_entry(&tmp);
 			}
 		}
 	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
-		win->decoration_mgr = (struct zxdg_decoration_manager_v1 *)wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
+		disp->decoration_mgr = (struct zxdg_decoration_manager_v1 *)wl_registry_bind(reg, name, &zxdg_decoration_manager_v1_interface, 1);
 	} else if (strcmp(iface, wp_viewporter_interface.name) == 0) {
-		win->viewporter = (struct wp_viewporter *)wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
+		disp->viewporter = (struct wp_viewporter *)wl_registry_bind(reg, name, &wp_viewporter_interface, 1);
 	} else if (strcmp(iface, wp_fractional_scale_manager_v1_interface.name) == 0) {
-		win->fractional_scale_mgr = (struct wp_fractional_scale_manager_v1 *)wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
+		disp->fractional_scale_mgr = (struct wp_fractional_scale_manager_v1 *)wl_registry_bind(reg, name, &wp_fractional_scale_manager_v1_interface, 1);
 	} else if (strcmp(iface, wp_cursor_shape_manager_v1_interface.name) == 0) {
-		win->cursor_shape_mgr = (struct wp_cursor_shape_manager_v1 *)wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
+		disp->cursor_shape_mgr = (struct wp_cursor_shape_manager_v1 *)wl_registry_bind(reg, name, &wp_cursor_shape_manager_v1_interface, 1);
 	} else if (strcmp(iface, zwp_text_input_manager_v3_interface.name) == 0) {
-		win->text_input_mgr = (struct zwp_text_input_manager_v3 *)wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
+		disp->text_input_mgr = (struct zwp_text_input_manager_v3 *)wl_registry_bind(reg, name, &zwp_text_input_manager_v3_interface, 1);
 	} else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
 		uint32_t v = version < 3 ? version : 3;
-		win->data_device_mgr = (struct wl_data_device_manager *)wl_registry_bind(reg, name, &wl_data_device_manager_interface, v);
+		disp->data_device_mgr = (struct wl_data_device_manager *)wl_registry_bind(reg, name, &wl_data_device_manager_interface, v);
 	}
 }
 
 static void wl_registry_handle_global_remove(void *data, struct wl_registry *reg, uint32_t name) {
 	(void)reg;
-	witty_remove_output((WittyWlWindow *)data, name);
+	witty_remove_output((WittyWlDisplay *)data, name);
 }
 
 static const struct wl_registry_listener witty_wl_registry_listener = {
@@ -1284,51 +1434,167 @@ static void set_err(char *buf, int len, const char *msg) {
 	}
 }
 
-void *witty_wl_init(const char *app_id, const char *title, int32_t width, int32_t height, bool fullscreen, bool decorated, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len) {
+void *witty_wl_display_init(char *err_buf, int err_buf_len) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)calloc(1, sizeof(WittyWlDisplay));
+	if (!disp) {
+		set_err(err_buf, err_buf_len, "out of memory allocating Wayland display");
+		return NULL;
+	}
+	disp->repeat_timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+	disp->wakeup_efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+	disp->ipc_fd = -1;
+	disp->int_scale = 1;
+	disp->refresh_mhz = 60000;
+	disp->repeat_rate = 25;
+	disp->repeat_delay = 500;
+
+	disp->display = wl_display_connect(NULL);
+	if (!disp->display) {
+		set_err(err_buf, err_buf_len, "wl_display_connect failed (no active Wayland compositor)");
+		witty_wl_display_deinit(disp);
+		return NULL;
+	}
+
+	disp->registry = wl_display_get_registry(disp->display);
+	wl_registry_add_listener(disp->registry, &witty_wl_registry_listener, disp);
+	wl_display_roundtrip(disp->display);
+
+	if (!disp->compositor || !disp->shm || !disp->xdg_wm_base) {
+		set_err(err_buf, err_buf_len, "Wayland compositor missing wl_compositor, wl_shm, or xdg_wm_base");
+		witty_wl_display_deinit(disp);
+		return NULL;
+	}
+
+	if (disp->seat) {
+		if (disp->data_device_mgr) {
+			disp->data_device = wl_data_device_manager_get_data_device(disp->data_device_mgr, disp->seat);
+			if (disp->data_device) {
+				wl_data_device_add_listener(disp->data_device, &witty_data_device_listener, disp);
+			}
+		}
+		if (disp->text_input_mgr) {
+			disp->text_input = zwp_text_input_manager_v3_get_text_input(disp->text_input_mgr, disp->seat);
+			if (disp->text_input) {
+				zwp_text_input_v3_add_listener(disp->text_input, &witty_text_input_listener, disp);
+			}
+		}
+	}
+
+	wl_display_roundtrip(disp->display);
+	return disp;
+}
+
+void witty_wl_display_deinit(void *disp_ptr) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	if (!disp) return;
+	witty_stop_repeat(disp);
+	while (disp->window_count > 0) {
+		WittyWlWindow *win = disp->windows[disp->window_count - 1];
+		win->owns_display = false;
+		witty_wl_window_destroy(win);
+	}
+	free(disp->windows);
+	disp->windows = NULL;
+	disp->window_count = 0;
+	disp->window_cap = 0;
+
+	if (disp->data_source) wl_data_source_destroy(disp->data_source);
+	if (disp->selection_offer) wl_data_offer_destroy(disp->selection_offer);
+	if (disp->pending_offer && disp->pending_offer != disp->selection_offer) wl_data_offer_destroy(disp->pending_offer);
+	if (disp->data_device) wl_data_device_destroy(disp->data_device);
+	if (disp->text_input) zwp_text_input_v3_destroy(disp->text_input);
+	if (disp->cursor_shape_dev) wp_cursor_shape_device_v1_destroy(disp->cursor_shape_dev);
+	if (disp->pointer) wl_pointer_destroy(disp->pointer);
+	if (disp->keyboard) wl_keyboard_destroy(disp->keyboard);
+	if (disp->cursor_shape_mgr) wp_cursor_shape_manager_v1_destroy(disp->cursor_shape_mgr);
+	if (disp->fractional_scale_mgr) wp_fractional_scale_manager_v1_destroy(disp->fractional_scale_mgr);
+	if (disp->viewporter) wp_viewporter_destroy(disp->viewporter);
+	if (disp->decoration_mgr) zxdg_decoration_manager_v1_destroy(disp->decoration_mgr);
+	if (disp->text_input_mgr) zwp_text_input_manager_v3_destroy(disp->text_input_mgr);
+	if (disp->data_device_mgr) wl_data_device_manager_destroy(disp->data_device_mgr);
+	for (size_t i = 0; i < disp->output_count; ++i) {
+		witty_destroy_output_entry(&disp->outputs[i]);
+	}
+	free(disp->outputs);
+	disp->outputs = NULL;
+	disp->output_count = 0;
+	disp->output_cap = 0;
+	if (disp->seat) wl_seat_destroy(disp->seat);
+	if (disp->xdg_wm_base) xdg_wm_base_destroy(disp->xdg_wm_base);
+	if (disp->shm) wl_shm_destroy(disp->shm);
+	if (disp->compositor) wl_compositor_destroy(disp->compositor);
+	if (disp->registry) wl_registry_destroy(disp->registry);
+	if (disp->display) wl_display_disconnect(disp->display);
+
+	if (disp->xkb_state && g_xkb.ready) g_xkb.state_unref(disp->xkb_state);
+	if (disp->xkb_keymap && g_xkb.ready) g_xkb.keymap_unref(disp->xkb_keymap);
+	if (disp->xkb_ctx && g_xkb.ready) g_xkb.context_unref(disp->xkb_ctx);
+
+	if (disp->repeat_timer_fd >= 0) close(disp->repeat_timer_fd);
+	if (disp->wakeup_efd >= 0) close(disp->wakeup_efd);
+	free(disp->clip_data);
+	free(disp);
+}
+
+void witty_wl_display_set_ipc_fd(void *disp_ptr, int ipc_fd) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	if (disp) {
+		disp->ipc_fd = ipc_fd;
+	}
+}
+
+void witty_wl_display_wakeup(void *disp_ptr) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	if (!disp || disp->wakeup_efd < 0) return;
+	uint64_t one = 1;
+	ssize_t unused = write(disp->wakeup_efd, &one, sizeof(one));
+	(void)unused;
+}
+
+uint32_t witty_wl_display_window_count(void *disp_ptr) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	return disp ? (uint32_t)disp->window_count : 0;
+}
+
+int32_t witty_wl_display_int_scale(void *disp_ptr) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	return (disp && disp->int_scale > 0) ? disp->int_scale : 1;
+}
+
+int32_t witty_wl_display_refresh_mhz(void *disp_ptr) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	return (disp && disp->refresh_mhz > 0) ? disp->refresh_mhz : 60000;
+}
+
+void *witty_wl_window_create(void *disp_ptr, const char *app_id, const char *title, int32_t width, int32_t height, bool fullscreen, bool decorated, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	if (!disp || !disp->compositor || !disp->xdg_wm_base) {
+		set_err(err_buf, err_buf_len, "Wayland display not initialized");
+		return NULL;
+	}
 	WittyWlWindow *win = (WittyWlWindow *)calloc(1, sizeof(WittyWlWindow));
 	if (!win) {
 		set_err(err_buf, err_buf_len, "out of memory allocating Wayland window");
 		return NULL;
 	}
+	win->disp = disp;
 	win->shm_fd = -1;
 	win->front_slot = -1;
-	win->repeat_timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-	win->wakeup_efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
 	win->logical_w = width > 0 ? width : 800;
 	win->logical_h = height > 0 ? height : 600;
-	win->int_scale = 1;
-	win->frac_scale = 1.0;
-	win->repeat_rate = 25;
-	win->repeat_delay = 500;
+	win->frac_scale = (double)(disp->int_scale > 0 ? disp->int_scale : 1);
 	win->cursor_visible = true;
 	win->last_cursor_shape = WITTY_WL_CURSOR_TEXT;
 	if (cbs) win->cbs = *cbs;
 
-	win->display = wl_display_connect(NULL);
-	if (!win->display) {
-		set_err(err_buf, err_buf_len, "wl_display_connect failed (no active Wayland compositor)");
-		witty_wl_deinit(win);
-		return NULL;
-	}
-
-	win->registry = wl_display_get_registry(win->display);
-	wl_registry_add_listener(win->registry, &witty_wl_registry_listener, win);
-	wl_display_roundtrip(win->display);
-
-	if (!win->compositor || !win->shm || !win->xdg_wm_base) {
-		set_err(err_buf, err_buf_len, "Wayland compositor missing wl_compositor, wl_shm, or xdg_wm_base");
-		witty_wl_deinit(win);
-		return NULL;
-	}
-
-	win->surface = wl_compositor_create_surface(win->compositor);
+	win->surface = wl_compositor_create_surface(disp->compositor);
 	if (!win->surface) {
 		set_err(err_buf, err_buf_len, "wl_compositor_create_surface failed");
-		witty_wl_deinit(win);
+		free(win);
 		return NULL;
 	}
 
-	win->xdg_surface = xdg_wm_base_get_xdg_surface(win->xdg_wm_base, win->surface);
+	win->xdg_surface = xdg_wm_base_get_xdg_surface(disp->xdg_wm_base, win->surface);
 	xdg_surface_add_listener(win->xdg_surface, &witty_xdg_surface_listener, win);
 	win->xdg_toplevel = xdg_surface_get_toplevel(win->xdg_surface);
 	xdg_toplevel_add_listener(win->xdg_toplevel, &witty_xdg_toplevel_listener, win);
@@ -1338,206 +1604,223 @@ void *witty_wl_init(const char *app_id, const char *title, int32_t width, int32_
 	}
 	xdg_toplevel_set_title(win->xdg_toplevel, (title && title[0]) ? title : "Witty");
 
-	if (win->decoration_mgr) {
-		win->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(win->decoration_mgr, win->xdg_toplevel);
+	if (disp->decoration_mgr) {
+		win->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(disp->decoration_mgr, win->xdg_toplevel);
 		if (win->decoration) {
 			zxdg_toplevel_decoration_v1_set_mode(win->decoration,
 				decorated ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
 		}
 	}
 
-	if (win->fractional_scale_mgr) {
-		win->fractional_scale = wp_fractional_scale_manager_v1_get_fractional_scale(win->fractional_scale_mgr, win->surface);
+	if (disp->fractional_scale_mgr) {
+		win->fractional_scale = wp_fractional_scale_manager_v1_get_fractional_scale(disp->fractional_scale_mgr, win->surface);
 		if (win->fractional_scale) {
 			wp_fractional_scale_v1_add_listener(win->fractional_scale, &witty_fractional_scale_listener, win);
 		}
 	}
-	if (win->viewporter) {
-		win->viewport = wp_viewporter_get_viewport(win->viewporter, win->surface);
-	}
-
-	if (win->seat) {
-		if (win->data_device_mgr) {
-			win->data_device = wl_data_device_manager_get_data_device(win->data_device_mgr, win->seat);
-			if (win->data_device) {
-				wl_data_device_add_listener(win->data_device, &witty_data_device_listener, win);
-			}
-		}
-		if (win->text_input_mgr) {
-			win->text_input = zwp_text_input_manager_v3_get_text_input(win->text_input_mgr, win->seat);
-			if (win->text_input) {
-				zwp_text_input_v3_add_listener(win->text_input, &witty_text_input_listener, win);
-			}
-		}
+	if (disp->viewporter) {
+		win->viewport = wp_viewporter_get_viewport(disp->viewporter, win->surface);
 	}
 
 	if (fullscreen) {
 		xdg_toplevel_set_fullscreen(win->xdg_toplevel, NULL);
 	}
 
+	if (!witty_wl_register_window(disp, win)) {
+		set_err(err_buf, err_buf_len, "out of memory registering Wayland window");
+		witty_wl_window_destroy(win);
+		return NULL;
+	}
+
 	witty_wl_set_opaque(win, opaque);
 	wl_surface_commit(win->surface);
-	wl_display_roundtrip(win->display);
+	wl_display_roundtrip(disp->display);
 	return win;
 }
 
-void witty_wl_deinit(void *win_ptr) {
+void witty_wl_window_destroy(void *win_ptr) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
 	if (!win) return;
-	witty_stop_repeat(win);
+	WittyWlDisplay *disp = win->disp;
+	bool owns_display = win->owns_display;
+
+	if (disp) {
+		if (disp->kbd_focus == win) {
+			witty_stop_repeat(disp);
+			disp->kbd_focus = NULL;
+		}
+		if (disp->ptr_focus == win) {
+			disp->ptr_focus = NULL;
+		}
+		if (disp->ime_focus == win) {
+			disp->ime_focus = NULL;
+		}
+		witty_wl_unregister_window(disp, win);
+	}
+
 	witty_destroy_shm(win);
 	if (win->frame_cb) {
 		wl_callback_destroy(win->frame_cb);
 		win->frame_cb = NULL;
 	}
-	if (win->data_source) wl_data_source_destroy(win->data_source);
-	if (win->selection_offer) wl_data_offer_destroy(win->selection_offer);
-	if (win->pending_offer && win->pending_offer != win->selection_offer) wl_data_offer_destroy(win->pending_offer);
-	if (win->data_device) wl_data_device_destroy(win->data_device);
-	if (win->text_input) zwp_text_input_v3_destroy(win->text_input);
-	if (win->cursor_shape_dev) wp_cursor_shape_device_v1_destroy(win->cursor_shape_dev);
-	if (win->pointer) wl_pointer_destroy(win->pointer);
-	if (win->keyboard) wl_keyboard_destroy(win->keyboard);
 	if (win->fractional_scale) wp_fractional_scale_v1_destroy(win->fractional_scale);
 	if (win->viewport) wp_viewport_destroy(win->viewport);
 	if (win->decoration) zxdg_toplevel_decoration_v1_destroy(win->decoration);
 	if (win->xdg_toplevel) xdg_toplevel_destroy(win->xdg_toplevel);
 	if (win->xdg_surface) xdg_surface_destroy(win->xdg_surface);
 	if (win->surface) wl_surface_destroy(win->surface);
-	if (win->cursor_shape_mgr) wp_cursor_shape_manager_v1_destroy(win->cursor_shape_mgr);
-	if (win->fractional_scale_mgr) wp_fractional_scale_manager_v1_destroy(win->fractional_scale_mgr);
-	if (win->viewporter) wp_viewporter_destroy(win->viewporter);
-	if (win->decoration_mgr) zxdg_decoration_manager_v1_destroy(win->decoration_mgr);
-	if (win->text_input_mgr) zwp_text_input_manager_v3_destroy(win->text_input_mgr);
-	if (win->data_device_mgr) wl_data_device_manager_destroy(win->data_device_mgr);
-	for (size_t i = 0; i < win->output_count; ++i) {
-		witty_destroy_output_entry(&win->outputs[i]);
+	if (disp && disp->display) {
+		wl_display_flush(disp->display);
 	}
-	free(win->outputs);
-	win->outputs = NULL;
-	win->output_count = 0;
-	win->output_cap = 0;
-	if (win->seat) wl_seat_destroy(win->seat);
-	if (win->xdg_wm_base) xdg_wm_base_destroy(win->xdg_wm_base);
-	if (win->shm) wl_shm_destroy(win->shm);
-	if (win->compositor) wl_compositor_destroy(win->compositor);
-	if (win->registry) wl_registry_destroy(win->registry);
-	if (win->display) wl_display_disconnect(win->display);
 
-	if (win->xkb_state && g_xkb.ready) g_xkb.state_unref(win->xkb_state);
-	if (win->xkb_keymap && g_xkb.ready) g_xkb.keymap_unref(win->xkb_keymap);
-	if (win->xkb_ctx && g_xkb.ready) g_xkb.context_unref(win->xkb_ctx);
-
-	if (win->repeat_timer_fd >= 0) close(win->repeat_timer_fd);
-	if (win->wakeup_efd >= 0) close(win->wakeup_efd);
-	free(win->clip_data);
 	free(win->ime_pending_preedit);
 	free(win->ime_pending_commit);
 	free(win);
+
+	if (owns_display && disp) {
+		witty_wl_display_deinit(disp);
+	}
+}
+
+void *witty_wl_window_display(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win ? win->disp : NULL;
+}
+
+void *witty_wl_init(const char *app_id, const char *title, int32_t width, int32_t height, bool fullscreen, bool decorated, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len) {
+	void *disp = witty_wl_display_init(err_buf, err_buf_len);
+	if (!disp) return NULL;
+	WittyWlWindow *win = (WittyWlWindow *)witty_wl_window_create(disp, app_id, title, width, height, fullscreen, decorated, opaque, cbs, err_buf, err_buf_len);
+	if (!win) {
+		witty_wl_display_deinit(disp);
+		return NULL;
+	}
+	win->owns_display = true;
+	return win;
+}
+
+void witty_wl_deinit(void *win_ptr) {
+	witty_wl_window_destroy(win_ptr);
 }
 
 void witty_wl_set_title(void *win_ptr, const char *title) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->xdg_toplevel) return;
+	if (!win || !win->xdg_toplevel || !win->disp) return;
 	xdg_toplevel_set_title(win->xdg_toplevel, (title && title[0]) ? title : "Witty");
-	if (win->display) wl_display_flush(win->display);
+	if (win->disp->display) wl_display_flush(win->disp->display);
 }
 
 void witty_wl_set_fullscreen(void *win_ptr, bool fullscreen) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->xdg_toplevel) return;
+	if (!win || !win->xdg_toplevel || !win->disp) return;
 	if (fullscreen) {
 		xdg_toplevel_set_fullscreen(win->xdg_toplevel, NULL);
 	} else {
 		xdg_toplevel_unset_fullscreen(win->xdg_toplevel);
 	}
-	if (win->display) wl_display_flush(win->display);
+	if (win->disp->display) wl_display_flush(win->disp->display);
 }
 
 void witty_wl_set_maximized(void *win_ptr, bool maximized) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->xdg_toplevel) return;
+	if (!win || !win->xdg_toplevel || !win->disp) return;
 	if (maximized) {
 		xdg_toplevel_set_maximized(win->xdg_toplevel);
 	} else {
 		xdg_toplevel_unset_maximized(win->xdg_toplevel);
 	}
-	if (win->display) wl_display_flush(win->display);
+	if (win->disp->display) wl_display_flush(win->disp->display);
 }
 
 void witty_wl_set_opaque(void *win_ptr, bool opaque) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->surface || !win->compositor) return;
+	if (!win || !win->surface || !win->disp || !win->disp->compositor) return;
+	win->opaque_wanted = opaque;
+	int32_t target_w = win->logical_w > 0 ? win->logical_w : INT32_MAX;
+	int32_t target_h = win->logical_h > 0 ? win->logical_h : INT32_MAX;
 	if (opaque) {
-		struct wl_region *reg = wl_compositor_create_region(win->compositor);
+		if (win->opaque_region_set && win->opaque_region_w == target_w && win->opaque_region_h == target_h) {
+			return;
+		}
+		struct wl_region *reg = wl_compositor_create_region(win->disp->compositor);
 		if (reg) {
-			wl_region_add(reg, 0, 0, INT32_MAX, INT32_MAX);
+			wl_region_add(reg, 0, 0, target_w, target_h);
 			wl_surface_set_opaque_region(win->surface, reg);
 			wl_region_destroy(reg);
 			win->opaque_region_set = true;
+			win->opaque_region_w = target_w;
+			win->opaque_region_h = target_h;
 		}
 	} else if (win->opaque_region_set) {
 		wl_surface_set_opaque_region(win->surface, NULL);
 		win->opaque_region_set = false;
+		win->opaque_region_w = 0;
+		win->opaque_region_h = 0;
 	}
 }
 
 void witty_wl_set_cursor_shape(void *win_ptr, uint32_t shape) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win) return;
+	if (!win || !win->disp) return;
 	win->last_cursor_shape = shape;
-	if (win->cursor_visible && win->pointer_inside && win->cursor_shape_dev && win->pointer_serial != 0) {
-		wp_cursor_shape_device_v1_set_shape(win->cursor_shape_dev, win->pointer_serial, shape);
-		if (win->display) wl_display_flush(win->display);
+	WittyWlDisplay *disp = win->disp;
+	if (win->cursor_visible && win->pointer_inside && disp->cursor_shape_dev && disp->pointer_serial != 0) {
+		wp_cursor_shape_device_v1_set_shape(disp->cursor_shape_dev, disp->pointer_serial, shape);
+		if (disp->display) wl_display_flush(disp->display);
 	}
 }
 
 void witty_wl_set_cursor_visible(void *win_ptr, bool visible) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || win->cursor_visible == visible) return;
+	if (!win || !win->disp || win->cursor_visible == visible) return;
 	win->cursor_visible = visible;
-	if (win->pointer_inside && win->pointer && win->pointer_serial != 0) {
+	WittyWlDisplay *disp = win->disp;
+	if (win->pointer_inside && disp->pointer && disp->pointer_serial != 0) {
 		if (!visible) {
-			wl_pointer_set_cursor(win->pointer, win->pointer_serial, NULL, 0, 0);
-		} else if (win->cursor_shape_dev && win->last_cursor_shape > 0) {
-			wp_cursor_shape_device_v1_set_shape(win->cursor_shape_dev, win->pointer_serial, win->last_cursor_shape);
+			wl_pointer_set_cursor(disp->pointer, disp->pointer_serial, NULL, 0, 0);
+		} else if (disp->cursor_shape_dev && win->last_cursor_shape > 0) {
+			wp_cursor_shape_device_v1_set_shape(disp->cursor_shape_dev, disp->pointer_serial, win->last_cursor_shape);
 		}
-		if (win->display) wl_display_flush(win->display);
+		if (disp->display) wl_display_flush(disp->display);
 	}
 }
 
 void witty_wl_set_ime_rect(void *win_ptr, int32_t x, int32_t y, int32_t width, int32_t height) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win) return;
+	if (!win || !win->disp) return;
 	win->ime_rect_x = x;
 	win->ime_rect_y = y;
 	win->ime_rect_w = width > 1 ? width : 2;
 	win->ime_rect_h = height > 1 ? height : 1;
-	if (win->text_input && win->ime_enabled) {
-		zwp_text_input_v3_set_cursor_rectangle(win->text_input, win->ime_rect_x, win->ime_rect_y, win->ime_rect_w, win->ime_rect_h);
-		zwp_text_input_v3_commit(win->text_input);
-		if (win->display) wl_display_flush(win->display);
+	WittyWlDisplay *disp = win->disp;
+	if (disp->text_input && disp->ime_focus == win && win->ime_enabled) {
+		zwp_text_input_v3_set_cursor_rectangle(disp->text_input, win->ime_rect_x, win->ime_rect_y, win->ime_rect_w, win->ime_rect_h);
+		zwp_text_input_v3_commit(disp->text_input);
+		if (disp->display) wl_display_flush(disp->display);
 	}
 }
 
 void witty_wl_set_ime_enabled(void *win_ptr, bool enabled) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->text_input) return;
+	if (!win || !win->disp || !win->disp->text_input) return;
 	win->ime_enabled = enabled;
+	WittyWlDisplay *disp = win->disp;
+	if (disp->ime_focus != win) return;
 	if (enabled) {
-		zwp_text_input_v3_enable(win->text_input);
+		zwp_text_input_v3_enable(disp->text_input);
 	} else {
-		zwp_text_input_v3_disable(win->text_input);
+		zwp_text_input_v3_disable(disp->text_input);
 	}
-	zwp_text_input_v3_commit(win->text_input);
-	if (win->display) wl_display_flush(win->display);
+	zwp_text_input_v3_commit(disp->text_input);
+	if (disp->display) wl_display_flush(disp->display);
 }
 
 int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, uint32_t height, int32_t logical_width, int32_t logical_height, bool opaque) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->surface || !win->configured || !bgra || width == 0 || height == 0) {
+	if (!win || !win->disp || !win->surface || !win->configured || !bgra || width == 0 || height == 0) {
 		return -1;
 	}
+	WittyWlDisplay *disp = win->disp;
 	if (!witty_ensure_shm(win, width, height, opaque)) {
 		return -1;
 	}
@@ -1551,7 +1834,7 @@ int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, u
 		}
 	}
 	if (slot_idx < 0) {
-		wl_display_dispatch_pending(win->display);
+		wl_display_dispatch_pending(disp->display);
 		for (int attempt = 0; attempt < 2; ++attempt) {
 			int idx = (win->next_slot + attempt) & 1;
 			if (!win->slots[idx].busy) {
@@ -1583,7 +1866,7 @@ int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, u
 		wl_surface_set_buffer_scale(win->surface, 1);
 		wp_viewport_set_destination(win->viewport, logical_width, logical_height);
 	} else {
-		wl_surface_set_buffer_scale(win->surface, win->int_scale > 0 ? win->int_scale : 1);
+		wl_surface_set_buffer_scale(win->surface, disp->int_scale > 0 ? disp->int_scale : 1);
 	}
 
 	wl_surface_attach(win->surface, slot->buffer, 0, 0);
@@ -1600,13 +1883,15 @@ int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, u
 	win->front_slot = slot_idx;
 	win->next_slot = (slot_idx + 1) & 1;
 	wl_surface_commit(win->surface);
-	wl_display_flush(win->display);
+	wl_display_flush(disp->display);
 	return 0;
 }
 
 bool witty_wl_clipboard_write(void *win_ptr, const char *data, int32_t len) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->data_device_mgr || !win->data_device || win->seat_serial == 0) {
+	if (!win || !win->disp) return false;
+	WittyWlDisplay *disp = win->disp;
+	if (!disp->data_device_mgr || !disp->data_device || disp->seat_serial == 0) {
 		return false;
 	}
 	char *copy = (char *)malloc((size_t)(len > 0 ? len : 0) + 1);
@@ -1614,33 +1899,35 @@ bool witty_wl_clipboard_write(void *win_ptr, const char *data, int32_t len) {
 	if (len > 0 && data) memcpy(copy, data, (size_t)len);
 	copy[len > 0 ? len : 0] = '\0';
 
-	if (win->data_source) {
-		wl_data_source_destroy(win->data_source);
-		win->data_source = NULL;
+	if (disp->data_source) {
+		wl_data_source_destroy(disp->data_source);
+		disp->data_source = NULL;
 	}
-	free(win->clip_data);
-	win->clip_data = copy;
-	win->clip_len = len > 0 ? len : 0;
+	free(disp->clip_data);
+	disp->clip_data = copy;
+	disp->clip_len = len > 0 ? len : 0;
 
-	win->data_source = wl_data_device_manager_create_data_source(win->data_device_mgr);
-	if (!win->data_source) return false;
-	wl_data_source_add_listener(win->data_source, &witty_data_source_listener, win);
-	wl_data_source_offer(win->data_source, "text/plain;charset=utf-8");
-	wl_data_source_offer(win->data_source, "text/plain");
-	wl_data_device_set_selection(win->data_device, win->data_source, win->seat_serial);
-	wl_display_flush(win->display);
+	disp->data_source = wl_data_device_manager_create_data_source(disp->data_device_mgr);
+	if (!disp->data_source) return false;
+	wl_data_source_add_listener(disp->data_source, &witty_data_source_listener, disp);
+	wl_data_source_offer(disp->data_source, "text/plain;charset=utf-8");
+	wl_data_source_offer(disp->data_source, "text/plain");
+	wl_data_device_set_selection(disp->data_device, disp->data_source, disp->seat_serial);
+	wl_display_flush(disp->display);
 	return true;
 }
 
 int32_t witty_wl_clipboard_read(void *win_ptr, char *buf, int32_t max_len) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->selection_offer || !buf || max_len <= 0) {
+	if (!win || !win->disp || !buf || max_len <= 0) return -1;
+	WittyWlDisplay *disp = win->disp;
+	if (!disp->selection_offer) {
 		return -1;
 	}
 	const char *mime = NULL;
-	if (win->selection_offer_has_utf8) {
+	if (disp->selection_offer_has_utf8) {
 		mime = "text/plain;charset=utf-8";
-	} else if (win->selection_offer_has_text) {
+	} else if (disp->selection_offer_has_text) {
 		mime = "text/plain";
 	} else {
 		return -1;
@@ -1649,9 +1936,9 @@ int32_t witty_wl_clipboard_read(void *win_ptr, char *buf, int32_t max_len) {
 	if (pipe2(fds, O_CLOEXEC) != 0) {
 		return -1;
 	}
-	wl_data_offer_receive(win->selection_offer, mime, fds[1]);
+	wl_data_offer_receive(disp->selection_offer, mime, fds[1]);
 	close(fds[1]);
-	wl_display_flush(win->display);
+	wl_display_flush(disp->display);
 
 	int fl = fcntl(fds[0], F_GETFL, 0);
 	if (fl >= 0) fcntl(fds[0], F_SETFL, fl | O_NONBLOCK);
@@ -1662,13 +1949,13 @@ int32_t witty_wl_clipboard_read(void *win_ptr, char *buf, int32_t max_len) {
 		pfd[0].fd = fds[0];
 		pfd[0].events = POLLIN;
 		pfd[0].revents = 0;
-		pfd[1].fd = wl_display_get_fd(win->display);
+		pfd[1].fd = wl_display_get_fd(disp->display);
 		pfd[1].events = POLLIN;
 		pfd[1].revents = 0;
 		int rc = poll(pfd, 2, 10);
 		if (rc < 0 && errno == EINTR) continue;
 		if (pfd[1].revents & POLLIN) {
-			wl_display_dispatch(win->display);
+			wl_display_dispatch(disp->display);
 		}
 		if (pfd[0].revents & (POLLIN | POLLHUP)) {
 			ssize_t n = read(fds[0], buf + total, (size_t)(max_len - total));
@@ -1689,76 +1976,88 @@ int32_t witty_wl_clipboard_read(void *win_ptr, char *buf, int32_t max_len) {
 
 void witty_wl_wakeup(void *win_ptr) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || win->wakeup_efd < 0) return;
-	uint64_t one = 1;
-	ssize_t unused = write(win->wakeup_efd, &one, sizeof(one));
-	(void)unused;
+	if (!win || !win->disp) return;
+	witty_wl_display_wakeup(win->disp);
 }
 
-int witty_wl_poll_step(void *win_ptr, int32_t timeout_ms) {
-	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->display) return -1;
+int witty_wl_display_poll_step(void *disp_ptr, int32_t timeout_ms) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	if (!disp || !disp->display) return -1;
 
-	while (wl_display_prepare_read(win->display) != 0) {
-		if (wl_display_dispatch_pending(win->display) < 0) {
+	while (wl_display_prepare_read(disp->display) != 0) {
+		if (wl_display_dispatch_pending(disp->display) < 0) {
 			return -1;
 		}
 	}
-	if (wl_display_flush(win->display) < 0 && errno != EAGAIN) {
-		wl_display_cancel_read(win->display);
+	if (wl_display_flush(disp->display) < 0 && errno != EAGAIN) {
+		wl_display_cancel_read(disp->display);
 		return -1;
 	}
 
-	struct pollfd fds[3];
+	struct pollfd fds[4];
 	nfds_t nfds = 0;
 	int wl_slot = (int)nfds;
-	fds[nfds++] = (struct pollfd){ .fd = wl_display_get_fd(win->display), .events = POLLIN, .revents = 0 };
+	fds[nfds++] = (struct pollfd){ .fd = wl_display_get_fd(disp->display), .events = POLLIN, .revents = 0 };
 	int wake_slot = -1;
-	if (win->wakeup_efd >= 0) {
+	if (disp->wakeup_efd >= 0) {
 		wake_slot = (int)nfds;
-		fds[nfds++] = (struct pollfd){ .fd = win->wakeup_efd, .events = POLLIN, .revents = 0 };
+		fds[nfds++] = (struct pollfd){ .fd = disp->wakeup_efd, .events = POLLIN, .revents = 0 };
 	}
 	int rep_slot = -1;
-	if (win->repeat_timer_fd >= 0) {
+	if (disp->repeat_timer_fd >= 0) {
 		rep_slot = (int)nfds;
-		fds[nfds++] = (struct pollfd){ .fd = win->repeat_timer_fd, .events = POLLIN, .revents = 0 };
+		fds[nfds++] = (struct pollfd){ .fd = disp->repeat_timer_fd, .events = POLLIN, .revents = 0 };
+	}
+	int ipc_slot = -1;
+	if (disp->ipc_fd >= 0) {
+		ipc_slot = (int)nfds;
+		fds[nfds++] = (struct pollfd){ .fd = disp->ipc_fd, .events = POLLIN, .revents = 0 };
 	}
 
 	int pr = poll(fds, nfds, timeout_ms);
 	if (pr < 0) {
 		int saved = errno;
-		wl_display_cancel_read(win->display);
+		wl_display_cancel_read(disp->display);
 		return saved == EINTR ? 0 : -1;
 	}
 
 	if (fds[wl_slot].revents & POLLIN) {
-		if (wl_display_read_events(win->display) < 0) {
+		if (wl_display_read_events(disp->display) < 0) {
 			return -1;
 		}
 	} else {
-		wl_display_cancel_read(win->display);
+		wl_display_cancel_read(disp->display);
 	}
 	if (fds[wl_slot].revents & (POLLERR | POLLHUP)) {
 		return -1;
 	}
 
-	if (wl_display_dispatch_pending(win->display) < 0) {
+	if (wl_display_dispatch_pending(disp->display) < 0) {
 		return -1;
 	}
 
 	int result = 0;
 	if (wake_slot >= 0 && (fds[wake_slot].revents & POLLIN)) {
 		uint64_t val = 0;
-		while (read(win->wakeup_efd, &val, sizeof(val)) > 0) {}
-		result = 1;
+		while (read(disp->wakeup_efd, &val, sizeof(val)) > 0) {}
+		result |= WITTY_WL_POLL_WAKE;
+	}
+	if (ipc_slot >= 0 && (fds[ipc_slot].revents & POLLIN)) {
+		result |= WITTY_WL_POLL_IPC;
 	}
 	if (rep_slot >= 0 && (fds[rep_slot].revents & POLLIN)) {
 		uint64_t expirations = 0;
-		if (read(win->repeat_timer_fd, &expirations, sizeof(expirations)) > 0 && win->repeat_active) {
-			witty_dispatch_xkb_key(win, win->repeat_keycode, win->repeat_xkb_code, WITTY_XKB_KEY_DOWN, true);
+		if (read(disp->repeat_timer_fd, &expirations, sizeof(expirations)) > 0 && disp->repeat_active) {
+			witty_dispatch_xkb_key(disp, disp->repeat_keycode, disp->repeat_xkb_code, WITTY_XKB_KEY_DOWN, true);
 		}
 	}
 	return result;
+}
+
+int witty_wl_poll_step(void *win_ptr, int32_t timeout_ms) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->disp) return -1;
+	return witty_wl_display_poll_step(win->disp, timeout_ms);
 }
 
 bool witty_wl_has_fractional_scale(void *win_ptr) {
@@ -1768,7 +2067,7 @@ bool witty_wl_has_fractional_scale(void *win_ptr) {
 
 bool witty_wl_has_text_input(void *win_ptr) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	return win && win->text_input != NULL;
+	return win && win->disp && win->disp->text_input != NULL;
 }
 
 bool witty_wl_frame_pending(void *win_ptr) {

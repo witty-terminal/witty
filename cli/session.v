@@ -167,6 +167,45 @@ pub fn strip_server_flag_before_exec(args []string) []string {
 	return out
 }
 
+// extract_socket_flag extracts and strips `--socket <path>` or `--socket=<path>`
+// before `-e` / `--` so Witty's server and client modes can use a custom Unix
+// domain socket path without confusing config flag parsing.
+pub fn extract_socket_flag(args []string) !(string, []string) {
+	mut socket_path := ''
+	mut out := []string{cap: args.len}
+	mut after_exec := false
+	mut i := 0
+	for i < args.len {
+		arg := args[i]
+		if !after_exec && (arg == '-e' || arg == '--') {
+			after_exec = true
+			out << arg
+			i++
+			continue
+		}
+		if !after_exec && arg.starts_with('--socket=') {
+			val := arg.all_after('--socket=')
+			if val.len == 0 {
+				return error('--socket requires a non-empty path')
+			}
+			socket_path = val
+			i++
+			continue
+		}
+		if !after_exec && arg == '--socket' {
+			if i + 1 >= args.len || args[i + 1].len == 0 {
+				return error('--socket requires a non-empty path')
+			}
+			socket_path = args[i + 1]
+			i += 2
+			continue
+		}
+		out << arg
+		i++
+	}
+	return socket_path, out
+}
+
 fn detect_subcommand(args []string) string {
 	for arg in args {
 		if arg == '-e' || arg == '--' {

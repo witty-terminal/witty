@@ -5,6 +5,7 @@ import os
 
 $if !windows {
 	#flag linux -D_GNU_SOURCE
+	#include <fcntl.h>
 	#include <sys/socket.h>
 	#include <sys/un.h>
 	#include <unistd.h>
@@ -44,6 +45,7 @@ $if !windows {
 	fn C.getsockopt(sockfd int, level int, optname int, optval voidptr, optlen &u32) int
 	fn C.getpeereid(sockfd int, euid &u32, egid &u32) int
 	fn C.umask(mask u32) u32
+	fn C.fcntl(fd int, cmd int, arg int) int
 }
 
 // ipc.v - Inter-process Communication to a running Witty instance
@@ -426,13 +428,20 @@ pub fn listen_secure_ipc_socket(socket_path string) !int {
 		if fd < 0 {
 			return error('failed to create Unix IPC socket')
 		}
+		flags := C.fcntl(fd, C.F_GETFD, 0)
+		if flags >= 0 {
+			_ = C.fcntl(fd, C.F_SETFD, flags | C.FD_CLOEXEC)
+		}
 		mut addr := C.sockaddr_un{}
 		addr.sun_family = u16(C.AF_UNIX)
 		unsafe {
 			C.memcpy(&addr.sun_path[0], socket_path.str, socket_path.len)
 			addr.sun_path[socket_path.len] = 0
 		}
-		if C.bind(fd, unsafe { &C.sockaddr(&addr) }, u32(sizeof(C.sockaddr_un))) != 0 {
+		old_umask := C.umask(0o177)
+		bind_rc := C.bind(fd, unsafe { &C.sockaddr(&addr) }, u32(sizeof(C.sockaddr_un)))
+		C.umask(old_umask)
+		if bind_rc != 0 {
 			os.fd_close(fd)
 			return error('failed to bind Unix IPC socket')
 		}
@@ -446,7 +455,7 @@ pub fn listen_secure_ipc_socket(socket_path string) !int {
 			os.rm(socket_path) or {}
 			return err
 		}
-		if C.listen(fd, 16) != 0 {
+		if C.listen(fd, 64) != 0 {
 			os.fd_close(fd)
 			os.rm(socket_path) or {}
 			return error('failed to listen on Unix IPC socket')
@@ -457,6 +466,59 @@ pub fn listen_secure_ipc_socket(socket_path string) !int {
 
 // accept_secure_ipc_client accepts one connection and immediately validates
 // peer UID via SO_PEERCRED / getpeereid before returning the client fd.
+// parse_systemd_listen_fds_env reports whether LISTEN_PID and LISTEN_FDS match
+// the current process and indicate at least one socket-activated descriptor.
+pub fn parse_systemd_listen_fds_env(pid_str string, fds_str string, my_pid int) bool {
+	if my_pid <= 0 || pid_str.len == 0 || fds_str.len == 0 {
+		return false
+	}
+	listen_pid := pid_str.trim_space().int()
+	listen_fds := fds_str.trim_space().int()
+	return listen_pid == my_pid && listen_fds >= 1
+}
+
+// systemd_listen_fd claims FD 3 (SD_LISTEN_FDS_START) when launched under
+// systemd socket activation (`witty-server.socket`). Validates AF_UNIX,
+// SOCK_STREAM, and SO_ACCEPTCONN, sets FD_CLOEXEC, and clears LISTEN_* env vars
+// so child shells never inherit them.
+pub fn systemd_listen_fd() ?int {
+	$if linux {
+		pid_str := os.getenv('LISTEN_PID')
+		fds_str := os.getenv('LISTEN_FDS')
+		if !parse_systemd_listen_fds_env(pid_str, fds_str, os.getpid()) {
+			return none
+		}
+		fd := 3 // SD_LISTEN_FDS_START
+		mut domain := 0
+		mut dlen := u32(sizeof(int))
+		if C.getsockopt(fd, C.SOL_SOCKET, C.SO_DOMAIN, &domain, &dlen) != 0 || domain != C.AF_UNIX {
+			return none
+		}
+		mut sock_type := 0
+		mut tlen := u32(sizeof(int))
+		if C.getsockopt(fd, C.SOL_SOCKET, C.SO_TYPE, &sock_type, &tlen) != 0
+			|| sock_type != C.SOCK_STREAM {
+			return none
+		}
+		mut accepting := 0
+		mut alen := u32(sizeof(int))
+		if C.getsockopt(fd, C.SOL_SOCKET, C.SO_ACCEPTCONN, &accepting, &alen) != 0
+			|| accepting == 0 {
+			return none
+		}
+		flags := C.fcntl(fd, C.F_GETFD, 0)
+		if flags >= 0 {
+			_ = C.fcntl(fd, C.F_SETFD, flags | C.FD_CLOEXEC)
+		}
+		os.unsetenv('LISTEN_PID')
+		os.unsetenv('LISTEN_FDS')
+		os.unsetenv('LISTEN_FDNAMES')
+		return fd
+	} $else {
+		return none
+	}
+}
+
 pub fn accept_secure_ipc_client(server_fd int) !int {
 	$if windows {
 		return error('Unix IPC sockets are unsupported on Windows')
@@ -464,6 +526,10 @@ pub fn accept_secure_ipc_client(server_fd int) !int {
 		client_fd := C.accept(server_fd, unsafe { nil }, unsafe { nil })
 		if client_fd < 0 {
 			return error('failed to accept IPC client')
+		}
+		flags := C.fcntl(client_fd, C.F_GETFD, 0)
+		if flags >= 0 {
+			_ = C.fcntl(client_fd, C.F_SETFD, flags | C.FD_CLOEXEC)
 		}
 		verify_ipc_peer_uid(client_fd) or {
 			os.fd_close(client_fd)
