@@ -1325,7 +1325,8 @@ pub fn (mut self Renderer) set_font_grid(grid &font.SharedGrid) {
 	// Reset our shaper cache. If our font changed (not just the size) then
 	// the data in the shaper cache may be invalid and cannot be used, so we
 	// always clear the cache just in case.
-	font_shaper_cache := font.ShaperCache.init()
+	mut font_shaper_cache := font.ShaperCache.init()
+	font_shaper_cache.sync_grid(grid.id)
 	self.font_shaper_cache.deinit()
 	self.font_shaper_cache = font_shaper_cache
 	self.narrow_rows = NarrowRows{}
@@ -1876,7 +1877,10 @@ pub fn (mut self Renderer) change_config(config &DerivedConfig) ! {
 
 	// We also need to reset the shaper cache so shaper info
 	// from the previous font isn't reused for the new font.
-	font_shaper_cache := font.ShaperCache.init()
+	mut font_shaper_cache := font.ShaperCache.init()
+	if self.font_grid != unsafe { nil } {
+		font_shaper_cache.sync_grid(self.font_grid.id)
+	}
 	self.font_shaper_cache.deinit()
 	self.font_shaper_cache = font_shaper_cache
 	self.narrow_rows = NarrowRows{}

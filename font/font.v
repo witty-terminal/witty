@@ -1547,6 +1547,7 @@ pub:
 // ShaperCache caches shaped text runs to avoid re-shaping.
 pub struct ShaperCache {
 mut:
+	grid_id     u64
 	entries     datastruct.U64CacheTable[[]ShapeCell]
 	recent_runs [][4]u64
 	// The renderer owns this cache and resets it on grid or feature changes.
@@ -1572,6 +1573,27 @@ pub fn (mut c ShaperCache) deinit() {
 	c.glyphs = []
 	c.run_bytes = []
 	c.recent_runs = []
+}
+
+// sync_grid invalidates cached shaping runs, ASCII lookups, and L1 glyphs
+// whenever the bound SharedGrid ID changes, preventing stale pointer-reuse hits.
+pub fn (mut c ShaperCache) sync_grid(grid_id u64) {
+	if c.grid_id == grid_id {
+		return
+	}
+	if c.grid_id != 0 {
+		c.entries.clear()
+		for i in 0 .. c.recent_runs.len {
+			c.recent_runs[i] = [4]u64{}
+		}
+		for i in 0 .. c.ascii_indices.len {
+			c.ascii_indices[i] = CodepointValue{}
+		}
+		for i in 0 .. c.glyphs.len {
+			c.glyphs[i] = GlyphL1Entry{}
+		}
+	}
+	c.grid_id = grid_id
 }
 
 // Get cached shaping results for a run.
@@ -1700,6 +1722,9 @@ pub mut:
 // Each renderer consumes one run at a time. Reuse the key buffer across
 // rows, allowing exceptionally long grapheme sequences to grow it privately.
 pub fn (mut it RunIterator) use_cache(mut cache ShaperCache) {
+	if !isnil(it.opts.grid) {
+		cache.sync_grid(it.opts.grid.id)
+	}
 	needed := it.opts.render_cells.len * 8 + 11
 	if cache.run_bytes.cap < needed {
 		cache.run_bytes = []u8{cap: needed}

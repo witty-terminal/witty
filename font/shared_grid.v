@@ -1,6 +1,7 @@
 module font
 
 import sync
+import sync.stdatomic
 import internal_hash
 import tripwire
 
@@ -31,6 +32,18 @@ import tripwire
 
 const codepoint_l1_size = 512
 const glyph_l1_size = 512
+
+struct SharedGridIdGen {
+mut:
+	next u64 = 1
+}
+
+const shared_grid_id_gen = &SharedGridIdGen{}
+
+// next_shared_grid_id allocates a process-unique monotonic non-zero grid ID.
+pub fn next_shared_grid_id() u64 {
+	return stdatomic.add_u64(&shared_grid_id_gen.next, 1)
+}
 
 struct CodepointL1Entry {
 	valid      bool
@@ -79,6 +92,10 @@ pub mut:
 // the font atlas textures, glyph caches, and metrics, protected by a lock.
 @[heap]
 pub struct SharedGrid {
+pub:
+	// Monotonic process-unique ID used to invalidate renderer-local caches
+	// even if a replacement SharedGrid is allocated at the same address.
+	id u64
 pub mut:
 	// Direct-mapped L1 caches avoid V map hashing on repeated ASCII/glyph hits.
 	cp_l1    [512]CodepointL1Entry
@@ -159,6 +176,7 @@ pub fn SharedGrid.init(resolver CodepointResolver) !SharedGrid {
 	}
 
 	mut result := SharedGrid{
+		id:              next_shared_grid_id()
 		resolver:        resolver
 		atlas_grayscale: atlas_grayscale
 		atlas_color:     atlas_color
@@ -385,6 +403,7 @@ pub fn (mut self SharedGrid) render_codepoint(cp u32, style Style, p ?Presentati
 // Renderer-local glyph hits are valid for the lifetime of one grid. As with
 // cached shaping runs, the renderer resets the cache when it changes grids.
 pub fn (mut cache ShaperCache) render_glyph(mut grid SharedGrid, index Index, glyph_index u32, opts RenderOptions) !RenderResult {
+	cache.sync_grid(grid.id)
 	if cache.glyphs.len == 0 {
 		return grid.render_glyph(index, glyph_index, opts)
 	}

@@ -320,6 +320,15 @@ $if macos || ios {
 
 	fn coretext_run_add(shaper_ptr voidptr, cp u32, cluster u32) ! {
 		mut shaper := unsafe { &Shaper(shaper_ptr) }
+		// BMP fast path: avoid surrogate pair helper overhead for codepoints <= U+FFFF.
+		if cp <= 0xFFFF {
+			shaper.run_state.unichars << u16(cp)
+			shaper.run_state.codepoints << Codepoint{
+				codepoint: cp
+				cluster:   cluster
+			}
+			return
+		}
 		sp := macos.get_surrogate_pair(cp)
 		shaper.run_state.unichars << sp.hi
 		if sp.is_pair {
