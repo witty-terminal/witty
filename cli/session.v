@@ -672,6 +672,26 @@ pub fn run_session_command(args []string) !int {
 			})!
 			return 0
 		}
+		'daemon' {
+			if parsed.positional.len > 0 && parsed.positional[0] == 'stop' {
+				_ = agent.send_daemon_rpc(agent.SessionRpcRequest{ op: 'daemon_stop' }) or {
+					agent.SessionRpcResponse{}
+				}
+				println('{"stopped":true}')
+				return 0
+			}
+			if parsed.positional.len > 0 && parsed.positional[0] == 'status' {
+				running := agent.daemon_is_running()
+				println('{"running":${running}}')
+				return if running { 0 } else { 1 }
+			}
+			if parsed.bool_flags['detach'] {
+				ensure_session_daemon_running()!
+				println('{"running":true}')
+				return 0
+			}
+			return run_session_pool_daemon()
+		}
 		'close' {
 			sid := resolve_cli_session_id(&parsed)!
 			_ = agent.send_session_rpc(sid, agent.SessionRpcRequest{ op: 'close' })!
@@ -684,8 +704,70 @@ pub fn run_session_command(args []string) !int {
 	}
 }
 
+fn run_session_pool_daemon() !int {
+	mut daemon := agent.start_session_pool_daemon()!
+	defer {
+		daemon.stop()
+	}
+	for daemon.running {
+		daemon.poll_all()
+		time.sleep(15 * time.millisecond)
+	}
+	return 0
+}
+
+fn ensure_session_daemon_running() ! {
+	if agent.daemon_is_running() {
+		return
+	}
+	exe := os.executable()
+	mut proc := os.new_process(exe)
+	mut child_env := os.environ()
+	child_env['GC_MARKERS'] = '1'
+	proc.set_environment(child_env)
+	proc.set_args(['--headless', '--session-daemon'])
+	proc.run()
+	if proc.pid <= 0 {
+		proc.close()
+		return error('failed to spawn witty session daemon')
+	}
+	deadline := time.sys_mono_now() + 2_000_000_000
+	for time.sys_mono_now() < deadline {
+		if agent.daemon_is_running() {
+			return
+		}
+		if !proc.is_alive() {
+			return error('witty session daemon exited before socket became ready')
+		}
+		time.sleep(15 * time.millisecond)
+	}
+	return error('witty session daemon did not become ready within 2s')
+}
+
 fn spawn_detached_session(sid string, cols u16, rows u16, cwd string, scrollback u32, term_name string, agent_flag bool, command []string) !int {
 	valid_sid := agent.validate_session_id(sid)!
+	// Default: pool all detached sessions inside one shared headless daemon
+	// process (sub-tmux USS scaling). Pass WITTY_SESSION_NO_DAEMON=1 for the
+	// legacy one-process-per-session worker.
+	if os.getenv('WITTY_SESSION_NO_DAEMON') != '1' {
+		ensure_session_daemon_running()!
+		resp := agent.send_daemon_rpc(agent.SessionRpcRequest{
+			op:                'daemon_create'
+			session_id:        valid_sid
+			cols:              cols
+			rows:              rows
+			working_directory: cwd
+			scrollback_limit:  uint(scrollback)
+			term:              term_name
+			agent_mode:        agent_flag
+			command:           command
+		})!
+		if info := resp.inspect {
+			println(json2.encode(info, escape_unicode: true, time_as_unix: true))
+			return 0
+		}
+		return error('daemon returned missing inspect payload for ${valid_sid}')
+	}
 	exe := os.executable()
 	mut child_args := ['--headless', '--detach-worker', '--session=${valid_sid}', '--cols=${cols}',
 		'--rows=${rows}', '--scrollback-limit=${scrollback}']
@@ -918,6 +1000,10 @@ pub fn run_mcp_command(args []string) !int {
 fn run_headless_entrypoint(args []string, screenshot_path string, settle_delay f64, exit_on_eof bool, _renderer_mode string) !int {
 	configure_agent_logging()
 	parsed := parse_cli_flags(args)
+	if parsed.bool_flags['session-daemon'] {
+		detach_stdio_to_devnull()
+		return run_session_pool_daemon()
+	}
 	detached_worker := parsed.bool_flags['detach-worker']
 	if detached_worker {
 		detach_stdio_to_devnull()
