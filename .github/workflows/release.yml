@@ -67,11 +67,11 @@ jobs:
             echo "::error::Tag '${TAG}' does not match SemVer X.Y.Z or vX.Y.Z" >&2
             exit 1
           fi
+          VERSION="${BASH_REMATCH[1]}"
           if [[ -n "$ARTIFACT_RUN_ID" ]] && ! [[ "$ARTIFACT_RUN_ID" =~ ^[0-9]+$ ]]; then
             echo "::error::artifact_run_id '${ARTIFACT_RUN_ID}' must be a numeric workflow run ID" >&2
             exit 1
           fi
-          VERSION="${BASH_REMATCH[1]}"
           {
             echo "tag=$TAG"
             echo "version=$VERSION"
