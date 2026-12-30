@@ -7,6 +7,7 @@ import os
 import renderer
 import sokol.sapp
 import terminal
+import time
 import ui
 
 pub fn effective_window_app_id(config &configpkg.Config) string {
@@ -204,6 +205,7 @@ fn (mut app App) draw(mut pane Pane, scale f64) ! {
 		pane.surface.draw_coalesced()!
 	}
 	if pane.present()! {
+		app.a11y.sync_pane(pane, i64(time.sys_mono_now()))
 		if pane.has_preedit {
 			app.sync_ime_cursor_rect()
 		}
