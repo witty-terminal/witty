@@ -1,0 +1,81 @@
+{
+  "nodes": {
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1798585937,
+        "narHash": "sha256-cFFBlN1oB3vUYCTO5xXnLITRXejvLt/Nu7qx63hJFRs=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "0a961f2ba865a8881a7689536f72d7a37a9b0c9b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "nixpkgs": "nixpkgs",
+        "vc-src": "vc-src",
+        "vlang-src": "vlang-src",
+        "vlang-ui": "vlang-ui"
+      }
+    },
+    "vc-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798633448,
+        "narHash": "sha256-EfzoN1hX48V8urQF4YYBR/sQRVct3YtmSU/8f8IYJvw=",
+        "owner": "vlang",
+        "repo": "vc",
+        "rev": "34ff2b419e67e69a01ccb4832aefad2c2d72e017",
+        "type": "github"
+      },
+      "original": {
+        "owner": "vlang",
+        "repo": "vc",
+        "rev": "34ff2b419e67e69a01ccb4832aefad2c2d72e017",
+        "type": "github"
+      }
+    },
+    "vlang-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798636814,
+        "narHash": "sha256-rt0A3ql/0fWh+OxTBc5V/hJtc6SouaJCO0MQb8vOU1Q=",
+        "owner": "vlang",
+        "repo": "v",
+        "rev": "3b18e429c26c075f6fb6fdc8c316c656bb85dbfa",
+        "type": "github"
+      },
+      "original": {
+        "owner": "vlang",
+        "repo": "v",
+        "rev": "3b18e429c26c075f6fb6fdc8c316c656bb85dbfa",
+        "type": "github"
+      }
+    },
+    "vlang-ui": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798493240,
+        "narHash": "sha256-NS+PdZloiBY4bSJH3YVrSeR4IG0PoMc73n1woqJunwo=",
+        "owner": "vlang",
+        "repo": "ui",
+        "rev": "ff934e46656379ee41b37729865597fbbf00c8fe",
+        "type": "github"
+      },
+      "original": {
+        "owner": "vlang",
+        "repo": "ui",
+        "rev": "ff934e46656379ee41b37729865597fbbf00c8fe",
+        "type": "github"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
