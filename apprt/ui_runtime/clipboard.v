@@ -440,12 +440,174 @@ fn x11_clipboard_write(clipboard apprt.Clipboard, text string) bool {
 	return false
 }
 
+fn exec_clipboard_tool_argv(executable string, args []string) bool {
+	exe := resolve_executable_path(executable) or { return false }
+	mut process := os.new_process(exe)
+	process.set_args(args)
+	process.set_redirect_stdio()
+	process.run()
+	if process.status == .aborted {
+		process.close()
+		return false
+	}
+	$if !windows {
+		if process.stdio_fd[0] != -1 {
+			os.fd_close(process.stdio_fd[0])
+			process.stdio_fd[0] = -1
+		}
+		set_fd_nonblocking(process.stdio_fd[1])
+		set_fd_nonblocking(process.stdio_fd[2])
+
+		for process.stdio_fd[1] != -1 || process.stdio_fd[2] != -1 {
+			mut pollfds := [2]ClipboardPollFd{}
+			mut nfds := 0
+			mut stdout_slot := -1
+			mut stderr_slot := -1
+
+			if process.stdio_fd[1] != -1 {
+				stdout_slot = nfds
+				pollfds[nfds] = ClipboardPollFd{
+					fd:     i32(process.stdio_fd[1])
+					events: i16(C.POLLIN)
+				}
+				nfds++
+			}
+			if process.stdio_fd[2] != -1 {
+				stderr_slot = nfds
+				pollfds[nfds] = ClipboardPollFd{
+					fd:     i32(process.stdio_fd[2])
+					events: i16(C.POLLIN)
+				}
+				nfds++
+			}
+			if nfds == 0 {
+				break
+			}
+			ready := C.witty_posix_poll(voidptr(&pollfds[0]), u32(nfds), 100)
+			if ready < 0 {
+				if C.errno == C.EINTR {
+					continue
+				}
+				process.signal_kill()
+				close_process_pipes(mut process)
+				process.wait()
+				process.close()
+				return false
+			}
+			if stdout_slot >= 0 && (pollfds[stdout_slot].revents & i16(C.POLLIN | C.POLLHUP | C.POLLERR)) != 0 {
+				if !drain_nonblocking_fd(process.stdio_fd[1]) {
+					os.fd_close(process.stdio_fd[1])
+					process.stdio_fd[1] = -1
+				}
+			}
+			if stderr_slot >= 0 && (pollfds[stderr_slot].revents & i16(C.POLLIN | C.POLLHUP | C.POLLERR)) != 0 {
+				if !drain_nonblocking_fd(process.stdio_fd[2]) {
+					os.fd_close(process.stdio_fd[2])
+					process.stdio_fd[2] = -1
+				}
+			}
+			if !process.is_alive() {
+				_ = drain_nonblocking_fd(process.stdio_fd[1])
+				_ = drain_nonblocking_fd(process.stdio_fd[2])
+				break
+			}
+		}
+		close_process_pipes(mut process)
+	}
+	process.wait()
+	ok := process.status == .exited && process.code == 0
+	process.close()
+	return ok
+}
+
+const klipper_max_argv_bytes = 120_000
+
+fn has_dbus_session() bool {
+	return os.getenv('DBUS_SESSION_BUS_ADDRESS').len > 0 || os.getenv('XDG_RUNTIME_DIR').len > 0
+}
+
+fn klipper_available() bool {
+	return has_dbus_session()
+		&& (has_executable('dbus-send') || has_executable('qdbus6') || has_executable('qdbus'))
+}
+
+fn klipper_clipboard_read(clipboard apprt.Clipboard) ?string {
+	if clipboard != .standard || !has_dbus_session() {
+		return none
+	}
+	for tool in ['qdbus6', 'qdbus'] {
+		if has_executable(tool) {
+			if raw := read_clipboard_tool_bounded(tool, [
+				'org.kde.klipper',
+				'/klipper',
+				'org.kde.klipper.klipper.getClipboardContents',
+			], true) {
+				return if raw.ends_with('\n') { raw[..raw.len - 1] } else { raw }
+			}
+		}
+	}
+	if has_executable('dbus-send') {
+		if raw := read_clipboard_tool_bounded('dbus-send', [
+			'--session',
+			'--print-reply=literal',
+			'--dest=org.kde.klipper',
+			'/klipper',
+			'org.kde.klipper.klipper.getClipboardContents',
+		], true) {
+			trimmed := if raw.ends_with('\n') { raw[..raw.len - 1] } else { raw }
+			return if trimmed.starts_with('   ') { trimmed[3..] } else { trimmed }
+		}
+	}
+	return none
+}
+
+fn klipper_clipboard_write(clipboard apprt.Clipboard, text string) bool {
+	if clipboard != .standard || !has_dbus_session() || text.len > klipper_max_argv_bytes {
+		return false
+	}
+	_ := validate_outgoing_clipboard_payload(text) or { return false }
+	// Prefer dbus-send with string: prefix so arbitrary payloads (including
+	// leading dashes, newlines, or shell metacharacters) are never parsed as
+	// CLI options or interpreted by a shell.
+	if has_executable('dbus-send') {
+		if exec_clipboard_tool_argv('dbus-send', [
+			'--session',
+			'--type=method_call',
+			'--print-reply',
+			'--dest=org.kde.klipper',
+			'/klipper',
+			'org.kde.klipper.klipper.setClipboardContents',
+			'string:${text}',
+		]) {
+			return true
+		}
+	}
+	if !text.starts_with('-') {
+		for tool in ['qdbus6', 'qdbus'] {
+			if has_executable(tool) {
+				if exec_clipboard_tool_argv(tool, [
+					'org.kde.klipper',
+					'/klipper',
+					'org.kde.klipper.klipper.setClipboardContents',
+					text,
+				]) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 fn supports_clipboard(_ voidptr, clipboard apprt.Clipboard) bool {
 	$if !linux {
 		if clipboard != .standard { return false }
 	}
 	$if linux {
 		if wayland_clipboard_available() {
+			return true
+		}
+		if clipboard == .standard && klipper_available() {
 			return true
 		}
 	}
@@ -470,6 +632,9 @@ fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.Clip
 		}
 		if text == '' && os.getenv('DISPLAY').len > 0 {
 			text = x11_clipboard_read(clipboard) or { '' }
+		}
+		if text == '' && clipboard == .standard {
+			text = klipper_clipboard_read(clipboard) or { '' }
 		}
 	}
 
@@ -530,6 +695,9 @@ fn set_clipboard(data voidptr, clipboard apprt.Clipboard, contents []apprt.Clipb
 				}
 				if !ok && os.getenv('DISPLAY').len > 0 {
 					ok = x11_clipboard_write(clipboard, validated)
+				}
+				if !ok && clipboard == .standard {
+					ok = klipper_clipboard_write(clipboard, validated)
 				}
 			}
 			if !ok { return error('could not update the system clipboard') }

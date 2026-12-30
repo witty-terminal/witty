@@ -158,3 +158,80 @@ fn test_set_clipboard_falls_back_from_failed_wayland_to_x11() ! {
 		assert os.read_file(sel_out)! == 'witty-sel-copy'
 	}
 }
+
+fn test_set_clipboard_falls_back_to_kde_klipper_without_wl_xclip_xsel() ! {
+	$if linux {
+		base := os.join_path(os.temp_dir(), 'witty-clip-klipper-${os.getpid()}')
+		bin_dir := os.join_path(base, 'bin')
+		captured := os.join_path(base, 'klipper.txt')
+		marker := os.join_path(base, 'pwned')
+		os.rmdir_all(base) or {}
+		os.mkdir_all(bin_dir)!
+		defer {
+			os.rmdir_all(base) or {}
+		}
+
+		// Provide ONLY dbus-send (hiding wl-copy, wl-paste, xclip, xsel, qdbus6, qdbus).
+		dbus_send := os.join_path(bin_dir, 'dbus-send')
+		dbus_script := '#!/bin/sh\nfor arg in "$@"; do\n  case "$arg" in\n    string:*) printf "%s" "\${arg#string:}" > "${captured}" ;;\n  esac\ndone\n'
+		os.write_file(dbus_send, dbus_script)!
+		os.chmod(dbus_send, 0o755)!
+
+		old_path := os.getenv_opt('PATH')
+		old_wl := os.getenv_opt('WAYLAND_DISPLAY')
+		old_disp := os.getenv_opt('DISPLAY')
+		old_dbus := os.getenv_opt('DBUS_SESSION_BUS_ADDRESS')
+		// Restrict PATH strictly to our fake bin_dir so wl-copy/xclip/xsel are hidden.
+		os.setenv('PATH', bin_dir, true)
+		os.setenv('WAYLAND_DISPLAY', 'wayland-0', true)
+		os.setenv('DISPLAY', ':0', true)
+		os.setenv('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/tmp/fake-bus', true)
+		defer {
+			if v := old_path { os.setenv('PATH', v, true) } else { os.unsetenv('PATH') }
+			if v := old_wl {
+				os.setenv('WAYLAND_DISPLAY', v, true)
+			} else {
+				os.unsetenv('WAYLAND_DISPLAY')
+			}
+			if v := old_disp { os.setenv('DISPLAY', v, true) } else { os.unsetenv('DISPLAY') }
+			if v := old_dbus {
+				os.setenv('DBUS_SESSION_BUS_ADDRESS', v, true)
+			} else {
+				os.unsetenv('DBUS_SESSION_BUS_ADDRESS')
+			}
+		}
+
+		assert !wayland_clipboard_available()
+		assert !supports_clipboard(unsafe { nil }, .selection)
+		assert supports_clipboard(unsafe { nil }, .standard)
+
+		mut state := clipboard_limiter_mut()
+		state.mu.lock()
+		state.osc52_write = security.RateLimiter.new(security.clipboard_default_rate_limit_events,
+			security.clipboard_default_rate_limit_window_ms)
+		state.mu.unlock()
+
+		payload := '-n literal $(touch ${marker}) && "quoted"\nline2'
+		set_clipboard(unsafe { nil }, .standard, [
+			apprt.ClipboardContent{
+				mime: 'text/plain'
+				data: payload
+			},
+		], false)!
+		assert !os.exists(marker)
+		assert os.read_file(captured)! == payload
+
+		// Also verify klipper read strips dbus-send --print-reply=literal framing.
+		os.write_file(dbus_send, '#!/bin/sh\nprintf "   hello-klipper\\n"\n')!
+		assert (klipper_clipboard_read(.standard) or { '' }) == 'hello-klipper'
+
+		// Verify qdbus6 fallback works when dbus-send fails and payload has no leading dash.
+		os.write_file(dbus_send, '#!/bin/sh\nexit 1\n')!
+		qdbus6 := os.join_path(bin_dir, 'qdbus6')
+		os.write_file(qdbus6, '#!/bin/sh\nprintf "%s" "$4" > "${captured}"\n')!
+		os.chmod(qdbus6, 0o755)!
+		assert klipper_clipboard_write(.standard, 'via-qdbus6')
+		assert os.read_file(captured)! == 'via-qdbus6'
+		assert !klipper_clipboard_write(.standard, '-leading-dash-blocked')
+	}
+}
