@@ -57,7 +57,7 @@ fn test_witty_terminfo_entry() {
 	assert u8(CapabilityValueTag.numeric) == 2
 	assert u8(CapabilityValueTag.string) == 3
 	assert witty.names == ['xterm-witty', 'witty', 'Witty']
-	assert witty.capabilities.len == 285
+	assert witty.capabilities.len == 276
 
 	// Spot-check one of each value kind, in source order.
 	assert witty.capabilities[0].name == 'am'
@@ -77,7 +77,7 @@ fn test_witty_terminfo_entry() {
 	}
 	assert boolean_count == 17
 	assert numeric_count == 5
-	assert string_count == 263
+	assert string_count == 254
 
 	// The encoded entry starts with the name line and the first capability.
 	encoded := witty.encode()
@@ -86,10 +86,9 @@ fn test_witty_terminfo_entry() {
 
 	for required in ['\tTc,', '\tRGB,', '\tSu,', '\tEsgr,', '\tfullkbd,', '\tSmulx=',
 		'\tSmol=\\E[53m,', '\tSetulc=', '\tSetulc1=\\E[58:5:%p1%dm,', '\tol=\\E[59m,',
-		'\tCs=\\E]12;%p1%s\\007,', '\tCr=\\E]112\\007,', '\tMs=', '\tHls=', '\tSwd=\\E]7;,',
-		'\tSpb=', '\tSpt=', '\tSync=', '\tBE=', '\tBD=', '\tEnbp=', '\tDsbp=', '\tPS=',
-		'\tPE=', '\tEneks=', '\tDseks=', '\tXM=', '\txm=', '\tsmcup=', '\trmcup=', '\tfe=',
-		'\tfd=', '\tEnfcs=', '\tDsfcs=', '\txr=\\EP>\\\\|[ -~]+\\E\\\\,'] {
+		'\tCs=\\E]12;%p1%s\\007,', '\tCr=\\E]112\\007,', '\tMs=', '\tHls=', '\tSync=',
+		'\tBE=', '\tBD=', '\tPS=', '\tPE=', '\tXM=', '\txm=', '\tsmcup=', '\trmcup=',
+		'\tfe=', '\tfd=', '\txr=\\EP>\\\\|[ -~]+\\E\\\\,'] {
 		assert encoded.contains(required), 'missing required capability ${required}'
 	}
 	assert !encoded.contains('[ -~]+a\\E')
@@ -146,15 +145,23 @@ fn test_witty_terminfo_compiles_with_tic() {
 	compile_code, compile_out := run_tool(tic_bin, ['-x', '-o', db_dir, ti_path], {})
 	assert compile_code == 0, 'tic -x failed: ${compile_out}'
 
+	// Keep the compiled entry within macOS ncurses 5.7 MAX_ENTRY_SIZE (4096 bytes)
+	// and using legacy 16-bit terminfo magic (0x011a).
+	compiled_path := if os.exists(os.join_path(db_dir, 'x', 'xterm-witty')) {
+		os.join_path(db_dir, 'x', 'xterm-witty')
+	} else {
+		os.join_path(db_dir, '78', 'xterm-witty')
+	}
+	compiled_bytes := os.read_bytes(compiled_path) or { panic(err) }
+	assert compiled_bytes.len <= 4096, 'compiled xterm-witty is ${compiled_bytes.len} bytes (> 4096 macOS ncurses 5.7 limit)'
+	assert compiled_bytes.len >= 2 && compiled_bytes[0] == 0x1a && compiled_bytes[1] == 0x01, 'expected legacy 16-bit terminfo magic 0x011a, got 0x${compiled_bytes[1]:02x}${compiled_bytes[0]:02x}'
+
 	info_code, info_out := run_tool(infocmp_bin, ['-x', 'xterm-witty'], {
 		'TERMINFO': db_dir
 	})
 	assert info_code == 0, 'infocmp -x failed: ${info_out}'
 	for expected in ['RGB', 'Esgr', 'Cs=\\E]12;%p1%s\\007', 'Cr=\\E]112\\007', 'Smol=\\E[53m',
-		'Setulc1=\\E[58:5:%p1%dm', 'ol=\\E[59m', 'Enbp=\\E[?2004h', 'Dsbp=\\E[?2004l',
-		'Enfcs=\\E[?1004h', 'Dsfcs=\\E[?1004l', 'Eneks=\\E[>4;2m', 'Dseks=\\E[>4m',
-		'Hls=\\E]8;', 'Swd=\\E]7;', 'Spb=\\E]9;4;%p1%d;%p2%d\\E\\\\', 'Spt=\\E]22;%p1%s\\007',
-		'xr=\\EP>\\\\|[ -~]+\\E\\\\'] {
+		'Setulc1=\\E[58:5:%p1%dm', 'ol=\\E[59m', 'Hls=\\E]8;', 'xr=\\EP>\\\\|[ -~]+\\E\\\\'] {
 		assert info_out.contains(expected), 'infocmp missing ${expected}: ${info_out}'
 	}
 	assert !info_out.contains('[ -~]+a\\E')

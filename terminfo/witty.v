@@ -118,26 +118,15 @@ pub const witty = Source{
 		// OSC 8 hyperlinks
 		Capability{ name: 'Hls', value: CapabilityValueString{ value: '\\E]8;%?%p1%l%tid=%p1%s%;;%p2%s\\E\\\\' } },
 
-		// OSC 7 working directory, OSC 9;4 progress bar, OSC 22 pointer shape
-		Capability{ name: 'Swd', value: CapabilityValueString{ value: '\\E]7;' } },
-		Capability{ name: 'Spb', value: CapabilityValueString{ value: '\\E]9;4;%p1%d;%p2%d\\E\\\\' } },
-		Capability{ name: 'Spt', value: CapabilityValueString{ value: '\\E]22;%p1%s\\007' } },
-
 		// Synchronized output
 		Capability{ name: 'Sync', value: CapabilityValueString{ value: '\\E[?2026%?%p1%{1}%-%tl%eh%;' } },
 
 		// Bracketed paste mode
 		Capability{ name: 'BD', value: CapabilityValueString{ value: '\\E[?2004l' } },
 		Capability{ name: 'BE', value: CapabilityValueString{ value: '\\E[?2004h' } },
-		Capability{ name: 'Enbp', value: CapabilityValueString{ value: '\\E[?2004h' } },
-		Capability{ name: 'Dsbp', value: CapabilityValueString{ value: '\\E[?2004l' } },
 		// Bracketed paste start/end
 		Capability{ name: 'PS', value: CapabilityValueString{ value: '\\E[200~' } },
 		Capability{ name: 'PE', value: CapabilityValueString{ value: '\\E[201~' } },
-
-		// Extended keys (modifyOtherKeys=2)
-		Capability{ name: 'Eneks', value: CapabilityValueString{ value: '\\E[>4;2m' } },
-		Capability{ name: 'Dseks', value: CapabilityValueString{ value: '\\E[>4m' } },
 
 		// Mouse
 		Capability{ name: 'XM', value: CapabilityValueString{ value: '\\E[?1006;1000%?%p1%{1}%=%th%el%;' } },
@@ -164,8 +153,6 @@ pub const witty = Source{
 		// Focus reporting. Introduced in ncurses 6.4-20231028
 		Capability{ name: 'fe', value: CapabilityValueString{ value: '\\E[?1004h' } },
 		Capability{ name: 'fd', value: CapabilityValueString{ value: '\\E[?1004l' } },
-		Capability{ name: 'Enfcs', value: CapabilityValueString{ value: '\\E[?1004h' } },
-		Capability{ name: 'Dsfcs', value: CapabilityValueString{ value: '\\E[?1004l' } },
 		Capability{ name: 'kxIN', value: CapabilityValueString{ value: '\\E[I' } },
 		Capability{ name: 'kxOUT', value: CapabilityValueString{ value: '\\E[O' } },
 
