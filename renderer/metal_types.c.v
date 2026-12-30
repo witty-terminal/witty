@@ -1170,7 +1170,7 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 				device:           device
 				vertex_fn:        'full_screen_vertex'
 				fragment_fn:      'main0'
-				vertex_library:   library
+				vertex_library:   self.library
 				fragment_library: post_library
 				attachments:      [MetalPipelineAttachment{
 					pixel_format:     pixel_format
