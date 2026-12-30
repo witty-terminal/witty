@@ -68,6 +68,8 @@ pub:
 	alternate_screen    bool
 	title               string
 	cwd                 string
+	program_status      string
+	program_status_title string
 	command             CommandLifecycleSnapshot
 	lines               []string
 	ansi                string
@@ -104,6 +106,8 @@ pub:
 	sequence            u64
 	title               string
 	cwd                 string
+	program_status      string
+	program_status_title string
 	command             CommandLifecycleSnapshot
 }
 
@@ -266,6 +270,8 @@ pub fn capture_observation_snapshot(term &terminal.Terminal, meta SessionMetaSna
 	}
 	mut effective_title := meta.title
 	mut effective_cmd := meta.command
+	mut effective_prog_status := screen.program_status.state
+	mut effective_prog_title := screen.program_status.title
 
 	if opts.redact {
 		for i in 0 .. lines.len {
@@ -273,6 +279,8 @@ pub fn capture_observation_snapshot(term &terminal.Terminal, meta SessionMetaSna
 		}
 		effective_cwd = redact_text(effective_cwd, opts.redaction)
 		effective_title = redact_text(effective_title, opts.redaction)
+		effective_prog_status = redact_text(effective_prog_status, opts.redaction)
+		effective_prog_title = redact_text(effective_prog_title, opts.redaction)
 		effective_cmd = CommandLifecycleSnapshot{
 			...effective_cmd
 			cwd: effective_cwd
@@ -315,6 +323,8 @@ pub fn capture_observation_snapshot(term &terminal.Terminal, meta SessionMetaSna
 		alternate_screen:    term.screens.active_key == .alternate
 		title:               effective_title
 		cwd:                 effective_cwd
+		program_status:      effective_prog_status
+		program_status_title: effective_prog_title
 		command:             effective_cmd
 		lines:               lines
 		ansi:                ansi_out

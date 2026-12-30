@@ -88,6 +88,7 @@ pub const config_keys = [
 	'abnormal-command-exit-runtime',
 	'scrollback-limit',
 	'scrollback-pager',
+	'scrollback-limit-lines',
 	'scrollbar',
 	'link',
 	'link-url',

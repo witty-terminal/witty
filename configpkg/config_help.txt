@@ -1129,7 +1129,9 @@ This can be changed at runtime but will only affect new terminal surfaces.
 scrollback-pager
 Optional external pager command for viewing scrollback output with ANSI
 escape sequences preserved. An empty value disables the pager.
-
+scrollback-limit-lines
+Optional line-based scrollback cap. When set to a non-zero value, scrollback
+history is bounded to at most this many lines in addition to `scrollback-limit`.
 scrollbar
 Control when the scrollbar is shown to scroll the scrollback buffer.
 

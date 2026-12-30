@@ -3897,6 +3897,8 @@ pub mut:
 	scrollback_limit u64 = 10_000_000 // 10MB
 	// Optional external pager command for viewing scrollback with ANSI preserved.
 	scrollback_pager ?string
+	// Optional line-based scrollback cap (0 means unlimited / use byte limit only).
+	scrollback_limit_lines u64
 	// Control when the scrollbar is shown to scroll the scrollback buffer.
 	scrollbar Scrollbar = .system
 	// Enable or disable command-finished notifications. See docs above.
@@ -7966,6 +7968,9 @@ fn (mut c Config) apply_kv(key string, value string) {
 		}
 		'scrollback-pager' {
 			c.scrollback_pager = if value.len == 0 { ?string(none) } else { ?string(value) }
+		}
+		'scrollback-limit-lines' {
+			c.scrollback_limit_lines = c.parse_config_u64(key, value) or { return }
 		}
 		'background-opacity' {
 			c.background_opacity = c.parse_config_f64(key, value) or { return }

@@ -16,11 +16,14 @@ fn test_osc_source_tag_layouts_and_ordinals() {
 		assert i32(enum_value.value) == i32(command_count)
 		command_count++
 	}
-	assert command_count == 25
+	assert command_count == 28
 	assert i32(CommandType.invalid) == 0
 	assert i32(CommandType.kitty_text_sizing) == 22
 	assert i32(CommandType.kitty_dnd) == 23
 	assert i32(CommandType.smooth_scroll) == 24
+	assert i32(CommandType.kitty_notification) == 25
+	assert i32(CommandType.kitty_clipboard) == 26
+	assert i32(CommandType.program_status) == 27
 
 	assert sizeof(OscWriter) == 1
 	assert [OscWriter.none, .fixed, .allocating].map(u8(it)) == [u8(0), 1, 2]

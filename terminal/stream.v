@@ -425,6 +425,11 @@ pub enum ActionKey as i32 {
 	kitty_dnd
 	smooth_scroll
 	kitty_text_sizing
+	decrqcra
+	xtchecksum
+	kitty_notification
+	kitty_clipboard
+	program_status
 }
 
 // The value of an action whose union field is `void`.
@@ -534,6 +539,7 @@ pub type ActionValue = ActionClipboardContents
 	| ActionConfigureCharset
 	| ActionCursorMovement
 	| ActionCursorPos
+	| ActionDecrqcra
 	| ActionDeviceStatus
 	| ActionInvokeCharset
 	| ActionKittyKeyboardFlags
@@ -558,6 +564,9 @@ pub type ActionValue = ActionClipboardContents
 	| osc.KittyColorOSC
 	| osc.KittyDnd
 	| osc.KittyTextSizing
+	| osc.Osc99Notification
+	| osc.Osc5522Clipboard
+	| osc.Osc7501ProgramStatus
 	| osc.ProgressReport
 	| osc.SemanticPrompt
 	| osc.SmoothScrollCommand
@@ -3721,6 +3730,29 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 			}
 		}
 
+		// DECRQCRA (CSI Pi;Pp;Pt;Pl;Pb;Pr * y) / XTCHECKSUM (CSI Ps # y)
+		`y` {
+			if input.intermediates.len == 1 && input.intermediates[0] == u8(`*`) {
+				pid := if input.params.len > 0 { input.params[0] } else { u16(0) }
+				page := if input.params.len > 1 { input.params[1] } else { u16(1) }
+				top := if input.params.len > 2 { input.params[2] } else { u16(1) }
+				left := if input.params.len > 3 { input.params[3] } else { u16(1) }
+				bottom := if input.params.len > 4 { input.params[4] } else { u16(0) }
+				right := if input.params.len > 5 { input.params[5] } else { u16(0) }
+				self.handler.vt(.decrqcra, ActionDecrqcra{
+					pid:    pid
+					page:   page
+					top:    top
+					left:   left
+					bottom: bottom
+					right:  right
+				})!
+			} else if input.intermediates.len == 1 && input.intermediates[0] == u8(`#`) {
+				flags := if input.params.len > 0 { input.params[0] } else { u16(0) }
+				self.handler.vt(.xtchecksum, flags)!
+			}
+		}
+
 		// DECSASD - Select Active Status Display
 		`}` {
 			// Verify we're getting a DECSASD command
@@ -3953,6 +3985,15 @@ fn (mut self Stream[H]) osc_dispatch(cmd osc.Command) ! {
 		}
 		osc.KittyTextSizing {
 			self.handler.vt(.kitty_text_sizing, cmd)!
+		}
+		osc.Osc99Notification {
+			self.handler.vt(.kitty_notification, cmd)!
+		}
+		osc.Osc5522Clipboard {
+			self.handler.vt(.kitty_clipboard, cmd)!
+		}
+		osc.Osc7501ProgramStatus {
+			self.handler.vt(.program_status, cmd)!
 		}
 		osc.ConEmuSleep, osc.ConEmuShowMessageBox, osc.ConEmuChangeTabTitle, osc.ConEmuWaitInput,
 		osc.ConEmuGuiMacro, osc.ConEmuComment, osc.ConEmuXtermEmulation,
