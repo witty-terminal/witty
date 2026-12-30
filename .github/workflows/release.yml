@@ -16,6 +16,11 @@ on:
         required: false
         type: boolean
         default: true
+      artifact_run_id:
+        description: 'Optional existing workflow run ID containing already-verified release artifacts'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -33,6 +38,7 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
       version: ${{ steps.tag.outputs.version }}
       dry_run: ${{ steps.tag.outputs.dry_run }}
+      artifact_run_id: ${{ steps.tag.outputs.artifact_run_id }}
     steps:
       - name: Resolve release tag
         id: tag
@@ -40,13 +46,16 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_TAG: ${{ github.event.inputs.tag }}
           INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
+          INPUT_ARTIFACT_RUN_ID: ${{ github.event.inputs.artifact_run_id }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          ARTIFACT_RUN_ID=""
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             TAG="$INPUT_TAG"
             DRY_RUN="${INPUT_DRY_RUN:-true}"
+            ARTIFACT_RUN_ID="${INPUT_ARTIFACT_RUN_ID:-}"
           elif [[ "$REF_TYPE" == "tag" ]]; then
             TAG="$REF_NAME"
             DRY_RUN="false"
@@ -58,11 +67,16 @@ jobs:
             echo "::error::Tag '${TAG}' does not match SemVer X.Y.Z or vX.Y.Z" >&2
             exit 1
           fi
+          if [[ -n "$ARTIFACT_RUN_ID" ]] && ! [[ "$ARTIFACT_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::artifact_run_id '${ARTIFACT_RUN_ID}' must be a numeric workflow run ID" >&2
+            exit 1
+          fi
           VERSION="${BASH_REMATCH[1]}"
           {
             echo "tag=$TAG"
             echo "version=$VERSION"
             echo "dry_run=$DRY_RUN"
+            echo "artifact_run_id=$ARTIFACT_RUN_ID"
           } >> "$GITHUB_OUTPUT"
 
       - name: Checkout source
@@ -135,7 +149,7 @@ jobs:
   build:
     name: Build & test (${{ needs.verify.outputs.tag }})
     needs: verify
-    if: ${{ !github.event.deleted && needs.verify.result == 'success' }}
+    if: ${{ !github.event.deleted && needs.verify.result == 'success' && needs.verify.outputs.artifact_run_id == '' }}
     uses: ./.github/workflows/ci.yml
     secrets:
       MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
@@ -149,10 +163,11 @@ jobs:
   release:
     name: Attest & Publish GitHub Release
     needs: [verify, build]
-    if: ${{ needs.verify.result == 'success' && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.verify.result == 'success' && (needs.build.result == 'success' || (needs.verify.outputs.artifact_run_id != '' && needs.build.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -165,17 +180,38 @@ jobs:
           path: witty
 
       - name: Download release archives
+        if: ${{ needs.verify.outputs.artifact_run_id == '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: witty-*
           path: dist
           merge-multiple: true
 
+      - name: Download release archives from existing run
+        if: ${{ needs.verify.outputs.artifact_run_id != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: witty-*
+          path: dist
+          merge-multiple: true
+          run-id: ${{ needs.verify.outputs.artifact_run_id }}
+          github-token: ${{ github.token }}
+
       - name: Download compiler revisions for each target
+        if: ${{ needs.verify.outputs.artifact_run_id == '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: v-toolchain-*
           path: toolchains
+
+      - name: Download compiler revisions from existing run
+        if: ${{ needs.verify.outputs.artifact_run_id != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: v-toolchain-*
+          path: toolchains
+          run-id: ${{ needs.verify.outputs.artifact_run_id }}
+          github-token: ${{ github.token }}
 
       - name: Validate archives, generate SHA256SUMS, and build CycloneDX 1.5 SBOM
         env:
@@ -316,6 +352,12 @@ jobs:
           PY
           ls -lh
 
+      - name: Install V
+        working-directory: witty
+        env:
+          WITTY_BUILD_FASTC: '0'
+        run: bash .github/scripts/install-v.sh
+
       - name: Generate Windows Winget and Scoop manifests
         env:
           TAG: ${{ needs.verify.outputs.tag }}
@@ -330,8 +372,9 @@ jobs:
               --tag "$TAG" \
               --sha256-x86-64 "$SHA_X64" \
               --sha256-aarch64 "$SHA_ARM64" \
-              --out-dir dist/windows-manifests
-            ls -lhR dist/windows-manifests
+              --out-dir windows-manifests
+            (cd windows-manifests && zip -rq "../dist/witty-${TAG}-windows-manifests.zip" .)
+            ls -lh "dist/witty-${TAG}-windows-manifests.zip"
           else
             echo "::notice::Skipping Windows Winget/Scoop manifest generation; one or more Windows archives missing."
           fi
