@@ -316,6 +316,26 @@ jobs:
           PY
           ls -lh
 
+      - name: Generate Windows Winget and Scoop manifests
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ -s "dist/witty-windows-x86_64.zip" && -s "dist/witty-windows-aarch64.zip" ]]; then
+            SHA_X64=$(sha256sum "dist/witty-windows-x86_64.zip" | awk '{print $1}')
+            SHA_ARM64=$(sha256sum "dist/witty-windows-aarch64.zip" | awk '{print $1}')
+            v run witty/build_assets/dist/windows/generate_manifests.vsh \
+              --version "$VERSION" \
+              --tag "$TAG" \
+              --sha256-x86-64 "$SHA_X64" \
+              --sha256-aarch64 "$SHA_ARM64" \
+              --out-dir dist/windows-manifests
+            ls -lhR dist/windows-manifests
+          else
+            echo "::notice::Skipping Windows Winget/Scoop manifest generation; one or more Windows archives missing."
+          fi
+
       - name: Install Cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 

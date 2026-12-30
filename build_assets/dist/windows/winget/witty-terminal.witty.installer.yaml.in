@@ -1,0 +1,16 @@
+PackageIdentifier: witty-terminal.witty
+PackageVersion: __VERSION__
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: witty.exe
+    PortableCommandAlias: witty
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/witty-terminal/witty/releases/download/__TAG__/witty-windows-x86_64.zip
+    InstallerSha256: __SHA256_X86_64__
+  - Architecture: arm64
+    InstallerUrl: https://github.com/witty-terminal/witty/releases/download/__TAG__/witty-windows-aarch64.zip
+    InstallerSha256: __SHA256_AARCH64__
+ManifestType: installer
+ManifestVersion: 1.6.0

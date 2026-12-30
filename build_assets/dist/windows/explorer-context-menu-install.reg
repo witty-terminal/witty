@@ -1,0 +1,18 @@
+Windows Registry Editor Version 5.00
+
+; Per-user Windows Explorer context menu registration for Witty.
+; Replace C:\\Program Files\\Witty\\witty.exe with your install path if needed.
+
+[HKEY_CURRENT_USER\Software\Classes\Directory\Background\shell\Witty]
+@="Open in Witty"
+"Icon"="\"C:\\Program Files\\Witty\\witty.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\Directory\Background\shell\Witty\command]
+@="\"C:\\Program Files\\Witty\\witty.exe\" --working-directory=\"%V\""
+
+[HKEY_CURRENT_USER\Software\Classes\Directory\shell\Witty]
+@="Open in Witty"
+"Icon"="\"C:\\Program Files\\Witty\\witty.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\Directory\shell\Witty\command]
+@="\"C:\\Program Files\\Witty\\witty.exe\" --working-directory=\"%1\""

@@ -1,0 +1,6 @@
+Windows Registry Editor Version 5.00
+
+; Remove per-user Windows Explorer context menu entries for Witty.
+
+[-HKEY_CURRENT_USER\Software\Classes\Directory\Background\shell\Witty]
+[-HKEY_CURRENT_USER\Software\Classes\Directory\shell\Witty]
