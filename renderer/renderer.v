@@ -838,6 +838,9 @@ pub mut:
 	// Current font metrics defining our grid.
 	grid_metrics font.Metrics
 
+	// Snapshot of active OSC 66 text-sizing anchors for the current frame.
+	active_text_sizing map[u64]terminal.TextSizingSpan
+
 	// The size of everything.
 	size Size
 
@@ -1584,6 +1587,17 @@ fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
 	}
 
 	mut t := state.terminal_
+
+	// Snapshot OSC 66 text-sizing spans under state.mutex (zero cost when empty).
+	if t.screens.active.text_sizing.len > 0 {
+		mut snap := map[u64]terminal.TextSizingSpan{}
+		for k, v in t.screens.active.text_sizing {
+			snap[k] = v
+		}
+		self.active_text_sizing = snap
+	} else if self.active_text_sizing.len > 0 {
+		self.active_text_sizing = map[u64]terminal.TextSizingSpan{}
+	}
 
 	// If we're in a synchronized output state, we pause all rendering.
 	if t.modes.get(.synchronized_output) {
@@ -3267,8 +3281,17 @@ fn (mut self Renderer) add_glyph(x u16, y u16, color terminal.RGB, alpha u8, gly
 			if is_symbol(cp) { font.Constraint{ size: .fit } } else { font.Constraint{} }
 		}
 	}
+	mut glyph_metrics := self.grid_metrics
+	mut ts_offset_x := i32(0)
+	mut ts_offset_y := i32(0)
+	if span := lookup_text_sizing(self.active_text_sizing, x, y) {
+		layout := compute_text_sizing_layout(span, self.grid_metrics)
+		glyph_metrics = scaled_font_metrics(self.grid_metrics, layout)
+		ts_offset_x = layout.offset_x
+		ts_offset_y = layout.offset_y
+	}
 	render := self.font_shaper_cache.render_glyph(mut self.font_grid, font_index, glyph_index, font.RenderOptions{
-		grid_metrics:     self.grid_metrics
+		grid_metrics:     glyph_metrics
 		thicken:          self.config.font_thicken
 		thicken_strength: self.config.font_thicken_strength
 		cell_width:       u8(cell.grid_width())
@@ -3293,8 +3316,8 @@ fn (mut self Renderer) add_glyph(x u16, y u16, color terminal.RGB, alpha u8, gly
 		glyph_pos:  [render.glyph.atlas_x, render.glyph.atlas_y]!
 		glyph_size: [render.glyph.width, render.glyph.height]!
 		bearings:   [
-			i16(render.glyph.offset_x + x_offset),
-			i16(render.glyph.offset_y + y_offset),
+			i16(render.glyph.offset_x + x_offset + ts_offset_x),
+			i16(render.glyph.offset_y + y_offset + ts_offset_y),
 		]!
 	})!
 }

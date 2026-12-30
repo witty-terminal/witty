@@ -257,6 +257,36 @@ pub mut:
 	quiet Quiet = .no
 	// Identifiers from the first chunk, used when replying to later chunks.
 	response Response
+	// Active storage total limit used to reject oversized images before decode.
+	storage_limit uint = max_image_size
+}
+
+// validate_predecode_limits rejects Kitty payloads whose declared dimensions
+// or raw bytes exceed the active storage limit before allocation or decoding.
+pub fn validate_predecode_limits(width u32, height u32, format TransmissionFormat, payload_len uint, storage_limit uint) ! {
+	if storage_limit == 0 {
+		return error('ENOSPC: kitty storage disabled')
+	}
+	if payload_len > storage_limit {
+		return error('ENOSPC: payload exceeds storage limit')
+	}
+	if format != .png && width > 0 && height > 0 {
+		bpp := u64(format.bpp())
+		if bpp > 0 && u64(width) * u64(height) > u64(storage_limit) / bpp {
+			return error('ENOSPC: declared image exceeds storage limit')
+		}
+	}
+}
+
+fn (self &LoadingImage) effective_byte_limit() int {
+	limit := if self.storage_limit > 0 && self.storage_limit < uint(max_image_size) {
+		self.storage_limit
+	} else if self.storage_limit == 0 {
+		uint(0)
+	} else {
+		uint(max_image_size)
+	}
+	return int(limit)
 }
 
 // Free the loading image data.
@@ -272,9 +302,16 @@ pub fn (mut self LoadingImage) destroy() {
 // Initialize a chunked image from the first image transmission.
 // If this is a multi-chunk image, this should only be the FIRST chunk.
 pub fn LoadingImage.init_from_cmd(cmd &Command) !LoadingImage {
+	return LoadingImage.init_from_cmd_with_limit(cmd, uint(max_image_size))
+}
+
+// init_from_cmd_with_limit initializes a LoadingImage while enforcing storage_limit
+// before accepting payload bytes, inflating zlib, or decoding PNG data.
+pub fn LoadingImage.init_from_cmd_with_limit(cmd &Command, storage_limit uint) !LoadingImage {
 	t := cmd.transmission() or { return error('no transmission in command') }
+	validate_predecode_limits(t.width, t.height, t.format_, uint(cmd.data.len), storage_limit)!
 	mut result := LoadingImage{
-		image:    Image{
+		image:         Image{
 			id:          t.image_id
 			number:      t.image_number
 			width:       t.width
@@ -282,9 +319,10 @@ pub fn LoadingImage.init_from_cmd(cmd &Command) !LoadingImage {
 			compression: t.compression
 			format:      t.format_
 		}
-		display:  cmd.display()
-		quiet:    cmd.quiet
-		response: t.response()
+		display:       cmd.display()
+		quiet:         cmd.quiet
+		response:      t.response()
+		storage_limit: storage_limit
 	}
 
 	// Special case for the direct medium, we just add the chunk directly.
@@ -616,8 +654,9 @@ pub fn (mut self LoadingImage) add_data(data []u8) ! {
 		return
 	}
 	// If our data would get too big, return an error
-	if self.data.len + data.len > max_image_size {
-		return error('InvalidData: image data too large max_size=${max_image_size}')
+	limit := self.effective_byte_limit()
+	if uint(self.data.len) + uint(data.len) > uint(limit) {
+		return error('ENOSPC: image data exceeds storage limit max_size=${limit}')
 	}
 	// Append the data
 	self.data << data
@@ -688,7 +727,14 @@ fn (mut self LoadingImage) decompress() ! {
 }
 
 fn (mut self LoadingImage) decompress_zlib() ! {
-	decompressed := decode_zlib_bounded(self.data, max_image_size) or {
+	limit := self.effective_byte_limit()
+	if limit <= 0 {
+		return error('ENOSPC: kitty storage disabled')
+	}
+	decompressed := decode_zlib_bounded(self.data, limit) or {
+		if err.msg().contains('StreamTooLong') && self.storage_limit < uint(max_image_size) {
+			return error('ENOSPC: decompressed image exceeds storage limit')
+		}
 		log.warn('failed to read decompressed data: ${err}')
 		return error('DecompressionFailed')
 	}
@@ -1290,7 +1336,11 @@ fn (mut self LoadingImage) decode_png() ! {
 	}
 
 	result := wuffs_png.decode(self.data) or { return error('InvalidData') }
-	if result.data.len > max_image_size {
+	limit := self.effective_byte_limit()
+	if uint(result.data.len) > uint(limit) {
+		if self.storage_limit < uint(max_image_size) {
+			return error('ENOSPC: decoded png exceeds storage limit')
+		}
 		log.warn('png image too large size=${result.data.len} max_size=${max_image_size}')
 		return error('InvalidData')
 	}

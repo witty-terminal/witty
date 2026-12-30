@@ -921,6 +921,11 @@ pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 				self.kitty_color_operation(value)
 			}
 		}
+		.kitty_text_sizing {
+			if value is osc.KittyTextSizing {
+				self.terminal.print_text_sizing(value) or {}
+			}
+		}
 
 		// No supported DCS commands have any terminal-modifying effects,
 		// but they may in the future. For now we just ignore them.

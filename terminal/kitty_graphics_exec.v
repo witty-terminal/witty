@@ -488,7 +488,7 @@ fn load_and_add_image(mut t Terminal, cmd &Command, transmission Transmission) !
 		storage.delete_by_id(mut t.screens.active, transmission.image_id, 0, true)
 	}
 	validate_kitty_transmission_security(transmission, uint(cmd.data.len), t.harden_graphics_protocol)!
-	mut loading := LoadingImage.init_from_cmd(cmd)!
+	mut loading := LoadingImage.init_from_cmd_with_limit(cmd, storage.total_limit)!
 
 	// If the image has no ID, we assign one.
 	if loading.image.id == 0 {
@@ -525,6 +525,9 @@ fn load_and_add_image(mut t Terminal, cmd &Command, transmission Transmission) !
 fn encode_error(mut r Response, err_msg string) {
 	if err_msg.contains('EPERM') {
 		r.message = 'EPERM: operation not permitted'
+	} else if err_msg.contains('ENOSPC') || err_msg.contains('exceeds storage limit')
+		|| err_msg.contains('kitty storage disabled') {
+		r.message = 'ENOSPC: insufficient storage space'
 	} else if err_msg.contains('out of memory') || err_msg.contains('OutOfMemory') {
 		r.message = 'ENOMEM: out of memory'
 	} else if err_msg.contains('decompression') || err_msg.contains('DecompressionFailed') {

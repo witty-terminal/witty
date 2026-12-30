@@ -424,6 +424,7 @@ pub enum ActionKey as i32 {
 	query_modify_key_format
 	kitty_dnd
 	smooth_scroll
+	kitty_text_sizing
 }
 
 // The value of an action whose union field is `void`.
@@ -556,6 +557,7 @@ pub type ActionValue = ActionClipboardContents
 	| bool
 	| osc.KittyColorOSC
 	| osc.KittyDnd
+	| osc.KittyTextSizing
 	| osc.ProgressReport
 	| osc.SemanticPrompt
 	| osc.SmoothScrollCommand
@@ -3949,9 +3951,12 @@ fn (mut self Stream[H]) osc_dispatch(cmd osc.Command) ! {
 		osc.SmoothScrollCommand {
 			self.handler.vt(.smooth_scroll, cmd)!
 		}
+		osc.KittyTextSizing {
+			self.handler.vt(.kitty_text_sizing, cmd)!
+		}
 		osc.ConEmuSleep, osc.ConEmuShowMessageBox, osc.ConEmuChangeTabTitle, osc.ConEmuWaitInput,
 		osc.ConEmuGuiMacro, osc.ConEmuComment, osc.ConEmuXtermEmulation,
-		osc.ConEmuOutputEnvironmentVariable, osc.ConEmuRunProcess, osc.KittyTextSizing {
+		osc.ConEmuOutputEnvironmentVariable, osc.ConEmuRunProcess {
 			// unimplemented OSC callback
 		}
 		osc.InvalidCommand {

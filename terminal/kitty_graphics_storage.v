@@ -577,6 +577,23 @@ fn (mut self ImageStorage) reap_placements(mut s Screen, erase_history bool) {
 	}
 	if self.placements.len != placement_count {
 		self.remove_orphans(false)
+		self.reclaim_implicit_images()
+	} else if erase_history {
+		self.reclaim_implicit_images()
+	}
+}
+
+// reclaim_implicit_images garbage-collects anonymous (implicit_id) images that
+// no longer have any active placements after scroll-off or ED3.
+fn (mut self ImageStorage) reclaim_implicit_images() {
+	mut candidates := []u32{}
+	for id, img in self.images {
+		if img.implicit_id {
+			candidates << id
+		}
+	}
+	for id in candidates {
+		self.delete_if_unused(id)
 	}
 }
 
