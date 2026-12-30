@@ -1,9 +1,10 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 PackageIdentifier: witty-terminal.witty
 PackageVersion: __VERSION__
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
-  - RelativeFilePath: witty.exe
+  - RelativeFilePath: witty\bin\witty.exe
     PortableCommandAlias: witty
 Installers:
   - Architecture: x64
@@ -13,4 +14,4 @@ Installers:
     InstallerUrl: https://github.com/witty-terminal/witty/releases/download/__TAG__/witty-windows-aarch64.zip
     InstallerSha256: __SHA256_AARCH64__
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: witty-terminal.witty
 PackageVersion: __VERSION__
 PackageLocale: en-US
@@ -19,4 +20,4 @@ Tags:
   - shell
 ReleaseNotesUrl: https://github.com/witty-terminal/witty/releases/tag/__TAG__
 ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0

@@ -13,7 +13,8 @@
       "hash": "__SHA256_AARCH64__"
     }
   },
-  "bin": "witty.exe",
+  "extract_dir": "witty",
+  "bin": "bin\\witty.exe",
   "checkver": {
     "github": "https://github.com/witty-terminal/witty"
   },

@@ -1,6 +1,8 @@
 # Witty Terminal
 
-An independent, fast, GPU-accelerated cross-platform terminal emulator written in [V](https://vlang.io/), featuring Metal (macOS) and OpenGL 4.3 (Linux and Windows) rendering, FastC incremental builds, SIMD-accelerated VT parsing, optional Ghostty config compatibility, and signed multi-platform releases.
+**Built for humans and AI agents.**
+
+An independent, fast, native, cross-platform terminal emulator and embeddable engine written in [V](https://vlang.io/). On the desktop, it targets Metal (macOS), OpenGL 4.3 (Linux and Windows), and native Wayland `wl_shm` software rendering, with FastC incremental builds, SIMD-accelerated VT parsing, optional Ghostty config compatibility, and signed multi-platform releases. For autonomous agents and automation, it ships `--headless`, `--agent`, structured session/screen diff APIs, display-free screenshots, and an opt-in local stdio MCP server.
 
 Website and documentation: [https://witty-terminal.github.io/](https://witty-terminal.github.io/) | [Install](https://witty-terminal.github.io/install/) | [Benchmarks](https://witty-terminal.github.io/benchmarks/) | [Docs](https://witty-terminal.github.io/docs/) | [Roadmap](https://github.com/orgs/witty-terminal/projects/1)
 
@@ -93,6 +95,21 @@ xvfb-run -a ./v-out/bin/witty --screenshot=/tmp/witty.png -e /bin/ls --color=alw
 Set `SCREENSHOT_SETTLE_SECONDS` to change the default two-second wait before capture.
 
 The [render comparison probes](build_support/reference_probes/render_parity/README.md) replay common workloads and compare Witty’s screenshots with freshly captured Ghostty windows on Linux and recorded Ghostty reference hashes on macOS.
+
+## Headless, Agent, and MCP Mode
+
+Witty runs without a display server or GPU window for automated testing and AI coding agents:
+
+- **Headless and JSON modes:** `--headless` skips X11, Wayland, and OpenGL initialization; `--agent` emits machine-readable JSON output with quiet logging.
+- **Session management:** `witty session <verb>` manages local headless sessions (`create`, `wait`, `inspect`, `events`, `screenshot`, `close`).
+- **Structured screen reads:** `witty screen` returns plain text, JSON snapshots, or incremental diffs.
+- **Display-free screenshots:** `witty screenshot --output=<path.png> [--session=<id>]` (or `--renderer=software` with `--screenshot=<path>`) renders PNG captures headlessly.
+- **Opt-in local MCP server:** `witty mcp [--session=<id>] [--allow-input]` exposes the local session over stdio. PTY input is disabled unless `--allow-input` is passed.
+
+```sh
+witty --headless --agent -e /bin/sh -c 'echo ready'
+witty mcp --session=<id>
+```
 
 ## License and Attribution
 

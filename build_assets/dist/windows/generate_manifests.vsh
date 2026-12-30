@@ -16,6 +16,8 @@ struct ScoopCheckver {
 
 struct ScoopManifest {
 	version      string
+	extract_dir  string
+	bin          string
 	architecture map[string]ScoopArch
 }
 
@@ -109,14 +111,32 @@ fn main() {
 
 	winget_src := os.join_path(templates_dir, 'winget')
 	winget_out := os.join_path(out_dir, 'winget')
-	for name in [
-		'witty-terminal.witty.yaml',
-		'witty-terminal.witty.installer.yaml',
-		'witty-terminal.witty.locale.en-US.yaml',
-	] {
-		render_template(os.join_path(winget_src, '${name}.in'), os.join_path(winget_out, name),
-			tokens) or {
+	winget_expected := {
+		'witty-terminal.witty.yaml':              '# yaml-language-server: \$schema=https://aka.ms/winget-manifest.version.1.28.0.schema.json'
+		'witty-terminal.witty.installer.yaml':    '# yaml-language-server: \$schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json'
+		'witty-terminal.witty.locale.en-US.yaml': '# yaml-language-server: \$schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json'
+	}
+	for name, expected_header in winget_expected {
+		dst := os.join_path(winget_out, name)
+		render_template(os.join_path(winget_src, '${name}.in'), dst, tokens) or {
 			eprintln(err)
+			exit(1)
+		}
+		rendered := os.read_file(dst) or {
+			eprintln(err)
+			exit(1)
+		}
+		if !rendered.starts_with('${expected_header}\n') {
+			eprintln('Rendered Winget manifest missing expected schema header: ${name}')
+			exit(1)
+		}
+		if !rendered.contains('ManifestVersion: 1.28.0') {
+			eprintln('Rendered Winget manifest missing ManifestVersion 1.28.0: ${name}')
+			exit(1)
+		}
+		if name == 'witty-terminal.witty.installer.yaml'
+			&& !rendered.contains('RelativeFilePath: witty\\bin\\witty.exe') {
+			eprintln('Rendered Winget installer manifest has unexpected RelativeFilePath')
 			exit(1)
 		}
 	}
@@ -136,6 +156,14 @@ fn main() {
 	}
 	if parsed.version != tokens['__VERSION__'] {
 		eprintln('Rendered Scoop version mismatch')
+		exit(1)
+	}
+	if parsed.extract_dir != 'witty' {
+		eprintln('Rendered Scoop extract_dir mismatch: ${parsed.extract_dir}')
+		exit(1)
+	}
+	if parsed.bin != 'bin\\witty.exe' {
+		eprintln('Rendered Scoop bin mismatch: ${parsed.bin}')
 		exit(1)
 	}
 	if parsed.architecture['64bit'].hash != sha_x64 {
