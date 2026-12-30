@@ -43,6 +43,7 @@ pub enum Mode as u16 {
 	alt_screen_legacy                  = 47
 	keypad_keys                        = 66
 	enable_left_and_right_margin       = 69
+	sixel_scrolling                    = 80
 	mouse_event_normal                 = 1000
 	mouse_event_button                 = 1002
 	mouse_event_any                    = 1003
@@ -176,6 +177,7 @@ const mode_entries = [
 	ModeEntry{ mode: .win32_input_mode, value: 9001, ansi: false, default_val: false },
 	ModeEntry{ mode: .report_visibility, value: 2033, ansi: false, default_val: false },
 	ModeEntry{ mode: .bidi, value: 8, ansi: true, default_val: false },
+	ModeEntry{ mode: .sixel_scrolling, value: 80, ansi: false, default_val: false },
 ]
 
 // Build the default ModePacked from the mode table's default flags. This
@@ -215,6 +217,7 @@ fn mode_mask(mode Mode) u64 {
 		.alt_screen_legacy { u64(1) << 16 }
 		.keypad_keys { u64(1) << 17 }
 		.enable_left_and_right_margin { u64(1) << 18 }
+		.sixel_scrolling { u64(1) << 43 }
 		.mouse_event_normal { u64(1) << 19 }
 		.mouse_event_button { u64(1) << 20 }
 		.mouse_event_any { u64(1) << 21 }
