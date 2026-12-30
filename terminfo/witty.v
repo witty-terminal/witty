@@ -50,11 +50,17 @@ pub const witty = Source{
 		// can display 24-bit RGB colors.
 		Capability{ name: 'Tc', value: CapabilityValueBoolean{} },
 
+		// ncurses / tmux extended boolean flag for 24-bit RGB direct color.
+		Capability{ name: 'RGB', value: CapabilityValueBoolean{} },
+
 		// Colored underlines. https://sw.kovidgoyal.net/kitty/underlines/
 		Capability{ name: 'Su', value: CapabilityValueBoolean{} },
 
 		// Terminal supports a number of xterm extensions
 		Capability{ name: 'XT', value: CapabilityValueBoolean{} },
+
+		// ECMA-48 separate SGR attribute resets (22, 23, 24, 25, 27, 28, 29, 55).
+		Capability{ name: 'Esgr', value: CapabilityValueBoolean{} },
 
 		// Full keyboard support using Kitty's keyboard protocol:
 		// https://sw.kovidgoyal.net/kitty/keyboard-protocol/
@@ -86,8 +92,15 @@ pub const witty = Source{
 		// Curly, dashed, etc underlines
 		Capability{ name: 'Smulx', value: CapabilityValueString{ value: '\\E[4:%p1%dm' } },
 
+		// Overline (SGR 53)
+		Capability{ name: 'Smol', value: CapabilityValueString{ value: '\\E[53m' } },
+
 		// Colored underlines
-		Capability{ name: 'Setulc', value: CapabilityValueString{ value: '\\E[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m' } },
+		Capability{ name: 'Setulc', value: CapabilityValueString{ value: '\\E[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm' } },
+
+		// Indexed underline color (SGR 58:5:n) and reset (SGR 59)
+		Capability{ name: 'Setulc1', value: CapabilityValueString{ value: '\\E[58:5:%p1%dm' } },
+		Capability{ name: 'ol', value: CapabilityValueString{ value: '\\E[59m' } },
 
 		// Cursor styles
 		Capability{ name: 'Ss', value: CapabilityValueString{ value: '\\E[%p1%d q' } },
@@ -95,8 +108,20 @@ pub const witty = Source{
 		// Cursor style reset
 		Capability{ name: 'Se', value: CapabilityValueString{ value: '\\E[2 q' } },
 
+		// Cursor color (OSC 12 / OSC 112)
+		Capability{ name: 'Cs', value: CapabilityValueString{ value: '\\E]12;%p1%s\\007' } },
+		Capability{ name: 'Cr', value: CapabilityValueString{ value: '\\E]112\\007' } },
+
 		// OSC 52 Clipboard
 		Capability{ name: 'Ms', value: CapabilityValueString{ value: '\\E]52;%p1%s;%p2%s\\007' } },
+
+		// OSC 8 hyperlinks
+		Capability{ name: 'Hls', value: CapabilityValueString{ value: '\\E]8;%?%p1%l%tid=%p1%s%;;%p2%s\\E\\\\' } },
+
+		// OSC 7 working directory, OSC 9;4 progress bar, OSC 22 pointer shape
+		Capability{ name: 'Swd', value: CapabilityValueString{ value: '\\E]7;' } },
+		Capability{ name: 'Spb', value: CapabilityValueString{ value: '\\E]9;4;%p1%d;%p2%d\\E\\\\' } },
+		Capability{ name: 'Spt', value: CapabilityValueString{ value: '\\E]22;%p1%s\\007' } },
 
 		// Synchronized output
 		Capability{ name: 'Sync', value: CapabilityValueString{ value: '\\E[?2026%?%p1%{1}%-%tl%eh%;' } },
@@ -104,9 +129,15 @@ pub const witty = Source{
 		// Bracketed paste mode
 		Capability{ name: 'BD', value: CapabilityValueString{ value: '\\E[?2004l' } },
 		Capability{ name: 'BE', value: CapabilityValueString{ value: '\\E[?2004h' } },
+		Capability{ name: 'Enbp', value: CapabilityValueString{ value: '\\E[?2004h' } },
+		Capability{ name: 'Dsbp', value: CapabilityValueString{ value: '\\E[?2004l' } },
 		// Bracketed paste start/end
 		Capability{ name: 'PS', value: CapabilityValueString{ value: '\\E[200~' } },
 		Capability{ name: 'PE', value: CapabilityValueString{ value: '\\E[201~' } },
+
+		// Extended keys (modifyOtherKeys=2)
+		Capability{ name: 'Eneks', value: CapabilityValueString{ value: '\\E[>4;2m' } },
+		Capability{ name: 'Dseks', value: CapabilityValueString{ value: '\\E[>4m' } },
 
 		// Mouse
 		Capability{ name: 'XM', value: CapabilityValueString{ value: '\\E[?1006;1000%?%p1%{1}%=%th%el%;' } },
@@ -118,7 +149,7 @@ pub const witty = Source{
 
 		// XTVERSION
 		Capability{ name: 'XR', value: CapabilityValueString{ value: '\\E[>0q' } },
-		Capability{ name: 'xr', value: CapabilityValueString{ value: '\\EP>\\\\|[ -~]+a\\E\\\\' } },
+		Capability{ name: 'xr', value: CapabilityValueString{ value: '\\EP>\\\\|[ -~]+\\E\\\\' } },
 
 		// DECSLRM (Left/Right Margins)
 		Capability{ name: 'Enmg', value: CapabilityValueString{ value: '\\E[?69h' } },
@@ -133,6 +164,8 @@ pub const witty = Source{
 		// Focus reporting. Introduced in ncurses 6.4-20231028
 		Capability{ name: 'fe', value: CapabilityValueString{ value: '\\E[?1004h' } },
 		Capability{ name: 'fd', value: CapabilityValueString{ value: '\\E[?1004l' } },
+		Capability{ name: 'Enfcs', value: CapabilityValueString{ value: '\\E[?1004h' } },
+		Capability{ name: 'Dsfcs', value: CapabilityValueString{ value: '\\E[?1004l' } },
 		Capability{ name: 'kxIN', value: CapabilityValueString{ value: '\\E[I' } },
 		Capability{ name: 'kxOUT', value: CapabilityValueString{ value: '\\E[O' } },
 
