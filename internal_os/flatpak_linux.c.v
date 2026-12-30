@@ -1,6 +1,6 @@
 module internal_os
 
-$if !vinix ? {
+$if !vinix ? && flatpak ? {
 	import log
 	import pty
 
@@ -350,5 +350,18 @@ $if !vinix ? {
 		}
 
 		return parse_flatpak_passwd_output(output.bytestr())
+	}
+} $else $if !vinix ? {
+	fn flatpak_host_command_signal_linux(_ u32, _ u8, _ bool) ! {
+		return error('FlatpakSetupFail')
+	}
+
+	fn flatpak_host_command_thread_main(command &FlatpakHostCommand) {
+		mut self := unsafe { command }
+		self.update_state(FlatpakStateErr{})
+	}
+
+	fn get_passwd_flatpak(_ string) !Entry {
+		return error('FlatpakSetupFail')
 	}
 }

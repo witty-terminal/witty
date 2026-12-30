@@ -155,6 +155,7 @@ typedef struct WittyWlWindow {
 	uint32_t shm_height;
 	bool shm_opaque;
 	WittyWlShmSlot slots[2];
+	int slot_count;
 	int next_slot;
 	int front_slot;
 
@@ -923,6 +924,7 @@ static void witty_destroy_shm(WittyWlWindow *win) {
 	}
 	win->shm_width = 0;
 	win->shm_height = 0;
+	win->slot_count = 0;
 	win->next_slot = 0;
 	win->front_slot = -1;
 	win->front_pixels = NULL;
@@ -940,7 +942,12 @@ static bool witty_ensure_shm(WittyWlWindow *win, uint32_t width, uint32_t height
 
 	size_t stride = (size_t)width * sizeof(uint32_t);
 	size_t slot_bytes = stride * (size_t)height;
-	size_t total_bytes = slot_bytes * 2;
+	if (slot_bytes == 0 || slot_bytes > (size_t)INT32_MAX) {
+		return false;
+	}
+	/* Start with a single wl_shm slot and grow lazily to double buffering only
+	 * when the compositor holds slot 0 across a frame boundary. */
+	size_t total_bytes = slot_bytes;
 	int fd = witty_wl_create_shm_fd(total_bytes);
 	if (fd < 0) {
 		return false;
@@ -957,17 +964,18 @@ static bool witty_ensure_shm(WittyWlWindow *win, uint32_t width, uint32_t height
 		return false;
 	}
 	uint32_t fmt = opaque ? WL_SHM_FORMAT_XRGB8888 : WL_SHM_FORMAT_ARGB8888;
-	for (int i = 0; i < 2; ++i) {
-		win->slots[i].buffer = wl_shm_pool_create_buffer(pool, (int32_t)((size_t)i * slot_bytes), (int32_t)width, (int32_t)height, (int32_t)stride, fmt);
-		if (!win->slots[i].buffer) {
-			witty_destroy_shm(win);
-			return false;
-		}
-		wl_buffer_add_listener(win->slots[i].buffer, &witty_wl_buffer_listener, &win->slots[i]);
-		win->slots[i].pixels = (uint32_t *)((uint8_t *)map + (size_t)i * slot_bytes);
-		win->slots[i].busy = false;
-		win->slots[i].needs_full_sync = true;
+	win->slots[0].buffer = wl_shm_pool_create_buffer(pool, 0, (int32_t)width, (int32_t)height, (int32_t)stride, fmt);
+	if (!win->slots[0].buffer) {
+		wl_shm_pool_destroy(pool);
+		munmap(map, total_bytes);
+		close(fd);
+		return false;
 	}
+	wl_buffer_add_listener(win->slots[0].buffer, &witty_wl_buffer_listener, &win->slots[0]);
+	win->slots[0].pixels = (uint32_t *)map;
+	win->slots[0].busy = false;
+	win->slots[0].needs_full_sync = true;
+	win->slots[1] = (WittyWlShmSlot){ .buffer = NULL, .pixels = NULL, .busy = false, .needs_full_sync = true };
 	win->shm_fd = fd;
 	win->shm_map = map;
 	win->shm_map_size = total_bytes;
@@ -975,8 +983,47 @@ static bool witty_ensure_shm(WittyWlWindow *win, uint32_t width, uint32_t height
 	win->shm_width = width;
 	win->shm_height = height;
 	win->shm_opaque = opaque;
+	win->slot_count = 1;
 	win->next_slot = 0;
 	win->front_slot = -1;
+	return true;
+}
+
+static bool witty_ensure_second_shm_slot(WittyWlWindow *win) {
+	if (!win || !win->shm_pool || win->shm_fd < 0 || !win->shm_map) {
+		return false;
+	}
+	if (win->slot_count >= 2) {
+		return true;
+	}
+	size_t stride = (size_t)win->shm_width * sizeof(uint32_t);
+	size_t slot_bytes = stride * (size_t)win->shm_height;
+	size_t new_total = slot_bytes * 2;
+	if (slot_bytes == 0 || new_total / 2 != slot_bytes || new_total > (size_t)INT32_MAX) {
+		return false;
+	}
+	if (ftruncate(win->shm_fd, (off_t)new_total) != 0) {
+		return false;
+	}
+	void *new_map = mremap(win->shm_map, win->shm_map_size, new_total, MREMAP_MAYMOVE);
+	if (new_map == MAP_FAILED) {
+		return false;
+	}
+	win->shm_map = new_map;
+	win->shm_map_size = new_total;
+	win->slots[0].pixels = (uint32_t *)new_map;
+	wl_shm_pool_resize(win->shm_pool, (int32_t)new_total);
+	uint32_t fmt = win->shm_opaque ? WL_SHM_FORMAT_XRGB8888 : WL_SHM_FORMAT_ARGB8888;
+	struct wl_buffer *buf1 = wl_shm_pool_create_buffer(win->shm_pool, (int32_t)slot_bytes, (int32_t)win->shm_width, (int32_t)win->shm_height, (int32_t)stride, fmt);
+	if (!buf1) {
+		return false;
+	}
+	wl_buffer_add_listener(buf1, &witty_wl_buffer_listener, &win->slots[1]);
+	win->slots[1].buffer = buf1;
+	win->slots[1].pixels = (uint32_t *)((uint8_t *)new_map + slot_bytes);
+	win->slots[1].busy = false;
+	win->slots[1].needs_full_sync = true;
+	win->slot_count = 2;
 	return true;
 }
 
@@ -2129,12 +2176,100 @@ void witty_wl_set_ime_enabled(void *win_ptr, bool enabled) {
 	if (disp->display) wl_display_flush(disp->display);
 }
 
+static int witty_pick_free_shm_slot(WittyWlWindow *win) {
+	int count = win->slot_count;
+	if (count <= 0) {
+		return -1;
+	}
+	int start = win->next_slot % count;
+	for (int attempt = 0; attempt < count; ++attempt) {
+		int idx = (start + attempt) % count;
+		if (!win->slots[idx].busy) {
+			return idx;
+		}
+	}
+	return -1;
+}
+
+int witty_wl_shm_acquire(void *win_ptr, uint32_t width, uint32_t height, bool opaque, uint32_t **out_pixels, bool *out_needs_full_sync) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->disp || !win->surface || !win->configured || width == 0 || height == 0 || !out_pixels) {
+		return -1;
+	}
+	WittyWlDisplay *disp = win->disp;
+	if (!witty_ensure_shm(win, width, height, opaque)) {
+		return -1;
+	}
+	int slot_idx = witty_pick_free_shm_slot(win);
+	if (slot_idx < 0) {
+		wl_display_dispatch_pending(disp->display);
+		slot_idx = witty_pick_free_shm_slot(win);
+	}
+	if (slot_idx < 0 && win->slot_count < 2) {
+		if (witty_ensure_second_shm_slot(win)) {
+			slot_idx = witty_pick_free_shm_slot(win);
+		}
+	}
+	if (slot_idx < 0) {
+		return -2;
+	}
+	*out_pixels = win->slots[slot_idx].pixels;
+	if (out_needs_full_sync) {
+		*out_needs_full_sync = win->slots[slot_idx].needs_full_sync;
+	}
+	return slot_idx;
+}
+
+int witty_wl_shm_commit(void *win_ptr, int slot_idx, int32_t logical_width, int32_t logical_height, bool opaque, const WittyWlRect *damage_rects, int n_rects) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->disp || !win->surface || slot_idx < 0 || slot_idx >= win->slot_count) {
+		return -1;
+	}
+	WittyWlDisplay *disp = win->disp;
+	WittyWlShmSlot *slot = &win->slots[slot_idx];
+	if (!slot->buffer) {
+		return -1;
+	}
+	slot->needs_full_sync = false;
+
+	witty_wl_set_opaque(win, opaque);
+
+	if (win->viewport && logical_width > 0 && logical_height > 0) {
+		wl_surface_set_buffer_scale(win->surface, 1);
+		wp_viewport_set_destination(win->viewport, logical_width, logical_height);
+	} else {
+		wl_surface_set_buffer_scale(win->surface, disp->int_scale > 0 ? disp->int_scale : 1);
+	}
+
+	wl_surface_attach(win->surface, slot->buffer, 0, 0);
+	if (damage_rects && n_rects > 0) {
+		for (int i = 0; i < n_rects; ++i) {
+			wl_surface_damage_buffer(win->surface, damage_rects[i].x, damage_rects[i].y, damage_rects[i].width, damage_rects[i].height);
+		}
+	} else {
+		wl_surface_damage_buffer(win->surface, 0, 0, (int32_t)win->shm_width, (int32_t)win->shm_height);
+	}
+	if (!win->frame_cb) {
+		win->frame_cb = wl_surface_frame(win->surface);
+		if (win->frame_cb) {
+			wl_callback_add_listener(win->frame_cb, &witty_wl_frame_listener, win);
+		}
+	}
+	slot->busy = true;
+	win->front_slot = slot_idx;
+	win->front_is_sparse = false;
+	win->front_pixels = slot->pixels;
+	win->next_slot = (slot_idx + 1) % (win->slot_count > 0 ? win->slot_count : 1);
+	wl_surface_commit(win->surface);
+	wl_display_flush(disp->display);
+	return 0;
+}
+
 int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, uint32_t height, int32_t logical_width, int32_t logical_height, bool opaque) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
 	if (!win || !win->disp || !win->surface || !win->configured || !bgra || width == 0 || height == 0) {
 		return -1;
 	}
-	WittyWlDisplay *disp = win->disp;
 	if (!witty_ensure_shm(win, width, height, opaque)) {
 		return -1;
 	}
@@ -2143,7 +2278,7 @@ int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, u
 	 * dimensions and differ by a pure vertical row shift. */
 	const uint32_t *prev_front = win->front_pixels
 		? win->front_pixels
-		: (win->front_slot >= 0 ? win->slots[win->front_slot].pixels : NULL);
+		: ((win->front_slot >= 0 && win->front_slot < win->slot_count) ? win->slots[win->front_slot].pixels : NULL);
 	if (prev_front && width >= 64 && height >= 64) {
 		int32_t scroll_rows = witty_wl_detect_vertical_scroll(prev_front, bgra, width, height);
 		if (scroll_rows > 0 && (uint32_t)scroll_rows < height / 2) {
@@ -2219,68 +2354,27 @@ int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, u
 		}
 	}
 
-	int slot_idx = -1;
-	for (int attempt = 0; attempt < 2; ++attempt) {
-		int idx = (win->next_slot + attempt) & 1;
-		if (!win->slots[idx].busy) {
-			slot_idx = idx;
-			break;
-		}
-	}
-	if (slot_idx < 0) {
-		wl_display_dispatch_pending(disp->display);
-		for (int attempt = 0; attempt < 2; ++attempt) {
-			int idx = (win->next_slot + attempt) & 1;
-			if (!win->slots[idx].busy) {
-				slot_idx = idx;
-				break;
-			}
-		}
-	}
-	if (slot_idx < 0) {
+	uint32_t *dst_pixels = NULL;
+	bool needs_full_sync = true;
+	int slot_idx = witty_wl_shm_acquire(win_ptr, width, height, opaque, &dst_pixels, &needs_full_sync);
+	if (slot_idx == -2) {
 		/* Both wl_shm buffers are held by compositor; caller defers present. */
 		return 1;
 	}
+	if (slot_idx < 0 || !dst_pixels) {
+		return -1;
+	}
 
-	WittyWlShmSlot *slot = &win->slots[slot_idx];
-	const uint32_t *front = (win->front_slot >= 0 && win->front_slot != slot_idx)
+	const uint32_t *front = (win->front_slot >= 0 && win->front_slot < win->slot_count && win->front_slot != slot_idx)
 		? win->slots[win->front_slot].pixels
 		: NULL;
 	WittyWlRect damage_rects[32];
-	int n_rects = witty_wl_sync_shm_double_buffered(bgra, slot->pixels, front, width, height, slot->needs_full_sync, damage_rects, 32);
+	int n_rects = witty_wl_sync_shm_double_buffered(bgra, dst_pixels, front, width, height, needs_full_sync, damage_rects, 32);
 
 	if (n_rects <= 0) {
 		return 0;
 	}
-	slot->needs_full_sync = false;
-
-	witty_wl_set_opaque(win, opaque);
-
-	if (win->viewport && logical_width > 0 && logical_height > 0) {
-		wl_surface_set_buffer_scale(win->surface, 1);
-		wp_viewport_set_destination(win->viewport, logical_width, logical_height);
-	} else {
-		wl_surface_set_buffer_scale(win->surface, disp->int_scale > 0 ? disp->int_scale : 1);
-	}
-
-	wl_surface_attach(win->surface, slot->buffer, 0, 0);
-	for (int i = 0; i < n_rects; ++i) {
-		wl_surface_damage_buffer(win->surface, damage_rects[i].x, damage_rects[i].y, damage_rects[i].width, damage_rects[i].height);
-	}
-	if (!win->frame_cb) {
-		win->frame_cb = wl_surface_frame(win->surface);
-		if (win->frame_cb) {
-			wl_callback_add_listener(win->frame_cb, &witty_wl_frame_listener, win);
-		}
-	}
-	slot->busy = true;
-	win->front_slot = slot_idx;
-	win->front_is_sparse = false;
-	win->front_pixels = slot->pixels;
-	win->next_slot = (slot_idx + 1) & 1;
-	wl_surface_commit(win->surface);
-	wl_display_flush(disp->display);
-	return 0;
+	return witty_wl_shm_commit(win_ptr, slot_idx, logical_width, logical_height, opaque, damage_rects, n_rects);
 }
 
 bool witty_wl_sparse_stats(void *win_ptr, uint64_t *zero_copy, uint64_t *hole_punches, uint64_t *wraps) {

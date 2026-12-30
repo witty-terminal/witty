@@ -87,6 +87,8 @@ $if linux && !vinix ? {
 	fn C.witty_wl_set_ime_rect(win voidptr, x i32, y i32, width i32, height i32)
 	fn C.witty_wl_set_ime_enabled(win voidptr, enabled bool)
 	fn C.witty_wl_present_bgra(win voidptr, bgra &u32, width u32, height u32, logical_width i32, logical_height i32, opaque bool) i32
+	fn C.witty_wl_shm_acquire(win voidptr, width u32, height u32, opaque bool, out_pixels &&u32, out_needs_full_sync &bool) i32
+	fn C.witty_wl_shm_commit(win voidptr, slot_idx i32, logical_width i32, logical_height i32, opaque bool, damage_rects &C.WittyWlRect, n_rects i32) i32
 	fn C.witty_wl_clipboard_write(win voidptr, data &char, len i32) bool
 	fn C.witty_wl_clipboard_read(win voidptr, buf &char, max_len i32) i32
 	fn C.witty_wl_wakeup(win voidptr)
@@ -172,7 +174,6 @@ $if linux && !vinix ? {
 		next_win_id        int
 		refresh_hz         u16 = 60
 		quit_ordered       bool
-		canvas             []u32
 		last_drawn_win_id  int
 		screenshot         string
 		screenshot_delay   f64
@@ -440,6 +441,7 @@ $if linux && !vinix ? {
 			return
 		}
 		mut w := unsafe { &SwWindow(ud) }
+		size_changed := (width > 0 && width != w.logical_w) || (height > 0 && height != w.logical_h)
 		if width > 0 {
 			w.logical_w = width
 		}
@@ -467,7 +469,9 @@ $if linux && !vinix ? {
 		}
 		w.sync_active_pane_size()
 		w.needs_render = true
-		w.force_present = true
+		if size_changed {
+			w.force_present = true
+		}
 	}
 
 	fn sw_on_close(ud voidptr) {
@@ -1303,37 +1307,38 @@ $if linux && !vinix ? {
 		pane := w.active_pane() or { return }
 		mut p := unsafe { pane }
 		pw, ph := w.pixel_size()
-		if pw == 0 || ph == 0 {
+		if pw == 0 || ph == 0 || w.wl_win == unsafe { nil } {
 			return
 		}
-		// Share a single scratch canvas across all hosted windows to minimize
-		// marginal USS per idle 80x24 window inside the server process.
-		needed := int(pw) * int(ph)
-		if app.canvas.len < needed {
-			app.canvas = []u32{len: needed}
+		// Pace non-forced redraws to wl_surface.frame callbacks so we avoid
+		// allocating a second wl_shm slot for redundant back-to-back startup frames.
+		if app.screenshot == '' && !w.force_present && C.witty_wl_frame_pending(w.wl_win) {
+			w.present_pending = true
+			return
+		}
+		// Render directly into the active wl_shm slot to eliminate the duplicate
+		// screen-sized CPU scratch canvas (saves ~3.5-8 MiB RSS/PSS per process).
+		mut slot_pixels := &u32(unsafe { nil })
+		mut needs_full_sync := true
+		slot_idx := C.witty_wl_shm_acquire(w.wl_win, pw, ph, w.opaque, &slot_pixels,
+			&needs_full_sync)
+		if slot_idx == -2 {
+			w.present_pending = true
+			return
+		}
+		if slot_idx < 0 || slot_pixels == unsafe { nil } {
+			return
 		}
 		w.sync_active_pane_size()
-		force_draw := w.force_present || app.last_drawn_win_id != w.id
-		drawn := p.surface.renderer.draw_software_frame(app.canvas.data, pw, ph, force_draw)
+		force_draw := w.force_present || w.present_pending || needs_full_sync
+			|| app.last_drawn_win_id != w.id
+		drawn := p.surface.renderer.draw_software_frame(slot_pixels, pw, ph, force_draw)
 		if drawn {
 			app.last_drawn_win_id = w.id
 			app.sync_a11y_pane(p, i64(time.sys_mono_now()))
 		}
 		if !drawn && !w.present_pending && !w.force_present {
 			return
-		}
-		if w.wl_win != unsafe { nil } {
-			rc := C.witty_wl_present_bgra(w.wl_win, app.canvas.data, pw, ph, w.logical_w,
-				w.logical_h, w.opaque)
-			if rc == 1 {
-				w.present_pending = true
-			} else {
-				w.present_pending = false
-				w.force_present = false
-			}
-		} else {
-			w.present_pending = false
-			w.force_present = false
 		}
 		if app.screenshot != '' && drawn && !app.capture_started {
 			app.capture_started = true
@@ -1344,12 +1349,17 @@ $if linux && !vinix ? {
 			now_ns := i64(time.sys_mono_now())
 			if now_ns >= app.capture_deadline {
 				mut rgba := []u8{len: int(pw) * int(ph) * 4}
-				C.witty_wl_bgra_to_rgba(app.canvas.data, rgba.data, u64(pw) * u64(ph))
+				C.witty_wl_bgra_to_rgba(slot_pixels, rgba.data, u64(pw) * u64(ph))
 				stbi.stbi_write_png(app.screenshot, int(pw), int(ph), 4, rgba.data,
 					int(pw) * 4)!
 				app.capture_complete = true
 				app.quit_ordered = true
 			}
+		}
+		if C.witty_wl_shm_commit(w.wl_win, slot_idx, w.logical_w, w.logical_h, w.opaque,
+			unsafe { nil }, 0) == 0 {
+			w.present_pending = false
+			w.force_present = false
 		}
 	}
 
