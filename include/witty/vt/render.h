@@ -109,6 +109,26 @@ GhosttyResult witty_vt_terminal_snapshot(WittyTerminal term,
                                          WittyRenderState state,
                                          WittyRenderInfo* out);
 
+#ifndef WITTY_INIT_SIZED
+#define WITTY_INIT_SIZED(T) { .size = sizeof(T) }
+#endif
+
+/**
+ * Opaque 128-bit stable row identifier preserved across scrollback appends.
+ */
+typedef struct {
+  uint64_t lo;
+  uint64_t hi;
+} WittyRowId;
+
+/**
+ * Lock-split render state update API matching Witty's internal RenderState.
+ */
+GhosttyResult witty_vt_render_state_begin_update(WittyRenderState state,
+                                                 WittyTerminal term);
+
+GhosttyResult witty_vt_render_state_end_update(WittyRenderState state);
+
 #ifdef __cplusplus
 }
 #endif

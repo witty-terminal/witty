@@ -85,6 +85,10 @@ extern "C" {
 #include <witty/vt/paste.h>
 #include <witty/vt/terminal.h>
 #include <witty/vt/render.h>
+#include <witty/vt/search.h>
+#include <witty/vt/selection.h>
+#include <witty/vt/grid_ref.h>
+#include <witty/vt/kitty_graphics.h>
 #include <witty/vt/snapshot.h>
 #include <witty/vt/formatter.h>
 #include <witty/vt/wasm.h>
