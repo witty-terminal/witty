@@ -2,6 +2,7 @@
 module sw_wayland
 
 $if linux && !vinix ? {
+	import a11y
 	import apprt
 	import configpkg
 	import core
@@ -177,6 +178,10 @@ $if linux && !vinix ? {
 		ipc_fd             int = -1
 		ipc_socket_path    string
 		ipc_socket_managed bool
+		a11y_engine        a11y.AccessibilityEngine
+		a11y_bridge        a11y.AtspiBridge
+		a11y_last_poll_ns  i64
+		a11y_revision      u64
 		clipboard_limiter  SwClipboardLimiter
 	}
 
@@ -1248,7 +1253,36 @@ $if linux && !vinix ? {
 		}
 	}
 
+	fn (mut app SwWaylandApp) sync_a11y_pane(pane &SwPane, now_ns i64) {
+		if app.a11y_last_poll_ns == 0 || (now_ns - app.a11y_last_poll_ns) >= 2_000_000_000 {
+			app.a11y_last_poll_ns = now_ns
+			active := app.a11y_bridge.poll_enabled() && app.a11y_bridge.is_active()
+			app.a11y_engine.set_active(active)
+		}
+		if !app.a11y_engine.is_active() {
+			return
+		}
+		app.a11y_revision++
+		rev := app.a11y_revision
+		ev := app.a11y_engine.update(now_ns, fn [pane, rev] () a11y.TextSnapshot {
+			if pane == unsafe { nil } || pane.surface == unsafe { nil }
+				|| pane.surface.renderer_state.terminal_ == unsafe { nil } {
+				return a11y.TextSnapshot.from_lines([], a11y.TextPosition{}, none, none, rev)
+			}
+			screen := pane.surface.renderer_state.terminal_.screens.active
+			text := screen.dump_string_alloc(.viewport) or { '' }
+			lines := if text.len == 0 { []string{} } else { text.split('\n') }
+			return a11y.TextSnapshot.from_lines(lines, a11y.TextPosition{
+				row: int(screen.cursor.y)
+				col: int(screen.cursor.x)
+			}, none, none, rev)
+		}) or { return }
+		app.a11y_bridge.publish_update(&ev)
+	}
+
 	fn (mut app SwWaylandApp) destroy_all() {
+		app.a11y_engine.set_active(false)
+		app.a11y_bridge.deinit()
 		app.stop_ipc_listener()
 		for app.windows.len > 0 {
 			app.destroy_window(app.windows.len - 1)
@@ -1277,6 +1311,7 @@ $if linux && !vinix ? {
 		drawn := p.surface.renderer.draw_software_frame(app.canvas.data, pw, ph, force_draw)
 		if drawn {
 			app.last_drawn_win_id = w.id
+			app.sync_a11y_pane(p, i64(time.sys_mono_now()))
 		}
 		if !drawn && !w.present_pending && !w.force_present {
 			return
@@ -1346,6 +1381,9 @@ $if linux && !vinix ? {
 			server_mode:      server_mode
 		}
 		app.runtime.user_data = app
+		app.a11y_engine = a11y.AccessibilityEngine.init(a11y.default_emit_interval_ns)
+		app.a11y_bridge = a11y.AtspiBridge.init()
+		app.a11y_engine.set_active(app.a11y_bridge.is_active())
 
 		mut err_buf := [256]char{}
 		app.disp = C.witty_wl_display_init(&err_buf[0], 256)

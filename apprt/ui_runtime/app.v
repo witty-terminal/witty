@@ -51,6 +51,7 @@ mut:
 	software_fallback     bool
 	server_mode           bool
 	ipc_server            IpcServerState
+	a11y                  A11yRuntimeState
 }
 
 __global g_app = &App(unsafe { nil })
@@ -172,6 +173,7 @@ fn window_ready(_ voidptr) {
 	}
 	app.ready = true
 	app.started = true
+	app.a11y.init()
 	detect_runtime_renderer_fallback(mut app)
 	app.core.focus_event(true)
 	identify_window_with_instance(app.runtime.config.class or { default_window_class() },
@@ -209,6 +211,7 @@ fn config_diagnostics(config &configpkg.Config) ?string {
 fn window_cleanup() {
 	stop_reload_signal()
 	mut app := g_app
+	app.a11y.deinit()
 	app.stop_ipc_server()
 	app.ready = false
 	app.cleanup_preinit_pane()
