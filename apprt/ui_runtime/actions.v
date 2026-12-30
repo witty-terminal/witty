@@ -111,6 +111,9 @@ fn (mut app App) app_action(event apprt.RuntimeAction) !bool {
 		}
 		.toggle_fullscreen { return toggle_fullscreen() }
 		.toggle_maximize { return ui.toggle_maximize_window() }
+		.toggle_quick_terminal {
+			return toggle_quick_terminal_platform(&app.runtime.config)
+		}
 		.open_config {
 			path := configpkg.open_path()!
 			internal_os.open(.text, path)!

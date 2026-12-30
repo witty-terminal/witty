@@ -110,6 +110,11 @@ $if linux && !vinix ? {
 	fn C.witty_wl_poll_step(win voidptr, timeout_ms i32) i32
 	fn C.witty_wl_has_fractional_scale(win voidptr) bool
 	fn C.witty_wl_has_text_input(win voidptr) bool
+	fn C.witty_wl_display_has_layer_shell(disp voidptr) bool
+	fn C.witty_wl_has_layer_shell(win voidptr) bool
+	fn C.witty_wl_layer_shell_is_visible(win voidptr) bool
+	fn C.witty_wl_layer_shell_set_visible(win voidptr, visible bool, anchor u32, width u32, height u32, exclusive_zone i32, keyboard_interactivity u32, namespace_name &char) bool
+	fn C.witty_wl_layer_shell_toggle(win voidptr, anchor u32, width u32, height u32, exclusive_zone i32, keyboard_interactivity u32, namespace_name &char) bool
 	fn C.witty_wl_frame_pending(win voidptr) bool
 
 	@[heap]
@@ -986,6 +991,26 @@ $if linux && !vinix ? {
 					C.witty_wl_set_maximized(w.wl_win, w.maximized)
 				}
 				return true
+			}
+			.toggle_quick_terminal {
+				if w.wl_win == unsafe { nil } || !C.witty_wl_has_layer_shell(w.wl_win) {
+					return false
+				}
+				pos := app.runtime.config.quick_terminal_position
+				anchor := match pos {
+					.top { u32(1 | 4 | 8) }
+					.bottom { u32(2 | 4 | 8) }
+					.left { u32(4 | 1 | 2) }
+					.right { u32(8 | 1 | 2) }
+					.center { u32(0) }
+				}
+				dims := app.runtime.config.quick_terminal_size.calculate(pos,
+					configpkg.QuickTerminalDimensions{
+						width:  if w.logical_w > 0 { u32(w.logical_w) } else { u32(1280) }
+						height: if w.logical_h > 0 { u32(w.logical_h) } else { u32(720) }
+					})
+				return C.witty_wl_layer_shell_toggle(w.wl_win, anchor, dims.width, dims.height, 0, 2,
+					&char('witty-quick-terminal'.str))
 			}
 			.config_change {
 				opaque := effective_window_opaque(&app.runtime.config)

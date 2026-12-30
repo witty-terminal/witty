@@ -59,6 +59,17 @@ fn (mut app App) screen(bounds ui.Rect) ui.Element {
 			if current.search { children << current.find_panel() }
 		}
 	}
+	if app.is_broadcast_active() {
+		count := app.broadcast_pane_count()
+		banner_w := math.min(260, math.max(120, bounds.width - 24))
+		children << ui.view('broadcast-border-top', ui.rect(0, top, bounds.width, 3),
+			ui.BoxStyle{ bg: 0xd97706 }, [])
+		children << ui.view('broadcast-badge', ui.rect((bounds.width - banner_w) / 2, top + 6, banner_w, 24),
+			ui.BoxStyle{ bg: 0xd97706, radius: 4 }, [
+				ui.label('', 'BROADCAST -> ${count} panes', ui.rect(10, 0, banner_w - 20, 24),
+					ui.TextStyle{ color: 0x111111, size: 12 }),
+			])
+	}
 	if app.toast != '' {
 		width := math.min(360, bounds.width - 24)
 		children << ui.view('toast', ui.rect(bounds.width - width - 12, top + 12, width, 44),
@@ -297,8 +308,16 @@ fn handle_control(id string) {
 					}
 					.clipboard {
 						if request := dialog.clipboard {
-							mut pane := app.pane_by_id(dialog.pane_id) or { return }
-							pane.surface.complete_clipboard_request(request, dialog.message, true) or { log.warn(err.msg()) }
+							if app.is_broadcast_active() && request.tag() == .paste {
+								targets := broadcast_target_panes(&app.tabs[app.active_tab])
+								for target in targets {
+									mut pane := unsafe { target }
+									pane.surface.complete_clipboard_request(request, dialog.message, true) or { log.warn(err.msg()) }
+								}
+							} else {
+								mut pane := app.pane_by_id(dialog.pane_id) or { return }
+								pane.surface.complete_clipboard_request(request, dialog.message, true) or { log.warn(err.msg()) }
+							}
 						}
 					}
 					.open_file {

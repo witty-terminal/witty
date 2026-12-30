@@ -10,6 +10,14 @@ import ui
 
 fn (mut app App) dispatch_key(event input.KeyEvent) {
 	if app.core.key_event(mut app.runtime, event) { return }
+	if app.is_broadcast_active() {
+		targets := broadcast_target_panes(&app.tabs[app.active_tab])
+		for target in targets {
+			mut pane := unsafe { target }
+			pane.surface.key_callback(event) or { log.warn(err.msg()) }
+		}
+		return
+	}
 	if current := app.active_pane() {
 		mut pane := unsafe { current }
 		pane.surface.key_callback(event) or { log.warn(err.msg()) }

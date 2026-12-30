@@ -5,6 +5,7 @@
 
 #include "sw_wayland.h"
 #include "proto/witty_proto_remap.h"
+#include "proto/witty_layer_shell_remap.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -36,6 +37,7 @@
 #include "proto/tearing-control-v1-client-protocol.h"
 #include "proto/presentation-time-client-protocol.h"
 #include "proto/color-management-v1-client-protocol.h"
+#include "proto/wlr-layer-shell-unstable-v1-client-protocol.h"
 
 #include "proto/cursor-shape-v1-protocol.c"
 #include "proto/fractional-scale-v1-protocol.c"
@@ -50,6 +52,7 @@
 #include "proto/tearing-control-v1-protocol.c"
 #include "proto/presentation-time-protocol.c"
 #include "proto/color-management-v1-protocol.c"
+#include "proto/wlr-layer-shell-unstable-v1-protocol.c"
 
 /* Minimal opaque xkbcommon declarations loaded via dlopen("libxkbcommon.so.0")
  * so builds never require libxkbcommon-dev headers or -lxkbcommon at link time. */
@@ -217,6 +220,15 @@ typedef struct WittyWlWindow {
 	int32_t ime_rect_w;
 	int32_t ime_rect_h;
 
+	/* Per-window optional zwlr_layer_shell_v1 quick terminal overlay */
+	struct wl_surface *layer_surface;
+	struct zwlr_layer_surface_v1 *layer_surf;
+	bool layer_visible;
+	bool layer_configured;
+	uint32_t layer_anchor;
+	uint32_t layer_w;
+	uint32_t layer_h;
+
 	WittyWlCallbacks cbs;
 } WittyWlWindow;
 
@@ -238,6 +250,7 @@ struct WittyWlDisplay {
 	struct wp_tearing_control_manager_v1 *tearing_mgr;
 	struct wp_presentation *presentation;
 	struct wp_color_manager_v1 *color_mgr;
+	struct zwlr_layer_shell_v1 *layer_shell;
 
 	struct wl_seat *seat;
 	struct wl_keyboard *keyboard;
@@ -2158,6 +2171,9 @@ static void wl_registry_handle_global(void *data, struct wl_registry *reg, uint3
 	} else if (strcmp(iface, wp_color_manager_v1_interface.name) == 0) {
 		disp->color_mgr = (struct wp_color_manager_v1 *)wl_registry_bind(reg, name, &wp_color_manager_v1_interface, 1);
 		wp_color_manager_v1_add_listener(disp->color_mgr, &witty_color_mgr_listener, disp);
+	} else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
+		uint32_t v = version < 4 ? version : 4;
+		disp->layer_shell = (struct zwlr_layer_shell_v1 *)wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, v);
 	}
 }
 
@@ -2272,6 +2288,7 @@ void witty_wl_display_deinit(void *disp_ptr) {
 	if (disp->xdg_activation) xdg_activation_v1_destroy(disp->xdg_activation);
 	if (disp->primary_sel_mgr) zwp_primary_selection_device_manager_v1_destroy(disp->primary_sel_mgr);
 	if (disp->data_device_mgr) wl_data_device_manager_destroy(disp->data_device_mgr);
+	if (disp->layer_shell) zwlr_layer_shell_v1_destroy(disp->layer_shell);
 	for (size_t i = 0; i < disp->output_count; ++i) {
 		witty_destroy_output_entry(&disp->outputs[i]);
 	}
@@ -2435,6 +2452,17 @@ void witty_wl_window_destroy(void *win_ptr) {
 	}
 	if (win->tearing_ctrl) wp_tearing_control_v1_destroy(win->tearing_ctrl);
 	if (win->bg_effect_surface) ext_background_effect_surface_v1_destroy(win->bg_effect_surface);
+	if (win->layer_surf) {
+		zwlr_layer_surface_v1_destroy(win->layer_surf);
+		win->layer_surf = NULL;
+	}
+	if (win->layer_surface) {
+		wl_surface_destroy(win->layer_surface);
+		win->layer_surface = NULL;
+	}
+	win->layer_visible = false;
+	win->layer_configured = false;
+
 	if (win->fractional_scale) wp_fractional_scale_v1_destroy(win->fractional_scale);
 	if (win->viewport) wp_viewport_destroy(win->viewport);
 	if (win->decoration) zxdg_toplevel_decoration_v1_destroy(win->decoration);
@@ -3206,6 +3234,113 @@ bool witty_wl_has_fractional_scale(void *win_ptr) {
 bool witty_wl_has_text_input(void *win_ptr) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
 	return win && win->disp && win->disp->text_input != NULL;
+}
+
+static void witty_layer_surface_handle_configure(void *data, struct zwlr_layer_surface_v1 *surf, uint32_t serial, uint32_t width, uint32_t height) {
+	WittyWlWindow *win = (WittyWlWindow *)data;
+	if (!win || !surf) return;
+	zwlr_layer_surface_v1_ack_configure(surf, serial);
+	if (width > 0) win->layer_w = width;
+	if (height > 0) win->layer_h = height;
+	win->layer_configured = true;
+	if (win->layer_surface) {
+		wl_surface_commit(win->layer_surface);
+	}
+}
+
+static void witty_layer_surface_handle_closed(void *data, struct zwlr_layer_surface_v1 *surf) {
+	WittyWlWindow *win = (WittyWlWindow *)data;
+	if (!win) return;
+	if (win->layer_surf == surf) {
+		zwlr_layer_surface_v1_destroy(win->layer_surf);
+		win->layer_surf = NULL;
+	}
+	if (win->layer_surface) {
+		wl_surface_destroy(win->layer_surface);
+		win->layer_surface = NULL;
+	}
+	win->layer_visible = false;
+	win->layer_configured = false;
+}
+
+static const struct zwlr_layer_surface_v1_listener witty_layer_surface_listener = {
+	.configure = witty_layer_surface_handle_configure,
+	.closed = witty_layer_surface_handle_closed,
+};
+
+bool witty_wl_display_has_layer_shell(void *disp_ptr) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	return disp && disp->layer_shell != NULL;
+}
+
+bool witty_wl_has_layer_shell(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win && win->disp && win->disp->layer_shell != NULL;
+}
+
+bool witty_wl_layer_shell_is_visible(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win && win->layer_visible && win->layer_surf != NULL;
+}
+
+bool witty_wl_layer_shell_set_visible(void *win_ptr, bool visible, uint32_t anchor, uint32_t width, uint32_t height, int32_t exclusive_zone, uint32_t keyboard_interactivity, const char *namespace_name) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->disp || !win->disp->layer_shell || !win->disp->compositor) {
+		return false;
+	}
+	if (!visible) {
+		if (win->layer_surf) {
+			zwlr_layer_surface_v1_destroy(win->layer_surf);
+			win->layer_surf = NULL;
+		}
+		if (win->layer_surface) {
+			wl_surface_destroy(win->layer_surface);
+			win->layer_surface = NULL;
+		}
+		win->layer_visible = false;
+		win->layer_configured = false;
+		if (win->disp->display) wl_display_flush(win->disp->display);
+		return true;
+	}
+	if (!win->layer_surface) {
+		win->layer_surface = wl_compositor_create_surface(win->disp->compositor);
+		if (!win->layer_surface) return false;
+	}
+	if (!win->layer_surf) {
+		const char *ns = (namespace_name && namespace_name[0]) ? namespace_name : "witty-quick-terminal";
+		win->layer_surf = zwlr_layer_shell_v1_get_layer_surface(
+			win->disp->layer_shell,
+			win->layer_surface,
+			NULL,
+			ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
+			ns);
+		if (!win->layer_surf) {
+			wl_surface_destroy(win->layer_surface);
+			win->layer_surface = NULL;
+			return false;
+		}
+		zwlr_layer_surface_v1_add_listener(win->layer_surf, &witty_layer_surface_listener, win);
+	}
+	uint32_t kbd_mode = keyboard_interactivity <= 2u ? keyboard_interactivity : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+	zwlr_layer_surface_v1_set_anchor(win->layer_surf, anchor);
+	zwlr_layer_surface_v1_set_size(win->layer_surf, width, height);
+	zwlr_layer_surface_v1_set_exclusive_zone(win->layer_surf, exclusive_zone);
+	zwlr_layer_surface_v1_set_keyboard_interactivity(win->layer_surf, kbd_mode);
+	wl_surface_commit(win->layer_surface);
+	if (win->disp->display) wl_display_flush(win->disp->display);
+	win->layer_anchor = anchor;
+	win->layer_w = width;
+	win->layer_h = height;
+	win->layer_visible = true;
+	return true;
+}
+
+bool witty_wl_layer_shell_toggle(void *win_ptr, uint32_t anchor, uint32_t width, uint32_t height, int32_t exclusive_zone, uint32_t keyboard_interactivity, const char *namespace_name) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->disp || !win->disp->layer_shell) {
+		return false;
+	}
+	return witty_wl_layer_shell_set_visible(win_ptr, !witty_wl_layer_shell_is_visible(win_ptr), anchor, width, height, exclusive_zone, keyboard_interactivity, namespace_name);
 }
 
 bool witty_wl_frame_pending(void *win_ptr) {

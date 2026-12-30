@@ -1,6 +1,7 @@
 module ui_runtime
 
 import apprt
+import log
 import os
 import security
 import sync
@@ -644,7 +645,9 @@ fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.Clip
 		reject_nul:           true
 	})!
 
+	mut mirror_safe_paste := true
 	pane.surface.complete_clipboard_request(request, text, false) or {
+		mirror_safe_paste = false
 		if err.msg() !in ['UnauthorizedPaste', 'UnsafePaste', 'BracketedPaste'] { return err }
 		mut app := g_app
 		app.dialog = Dialog{
@@ -660,6 +663,19 @@ fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.Clip
 			clipboard: request
 		}
 		ui.request_refresh()
+	}
+	if mirror_safe_paste && !isnil(g_app) && g_app.is_broadcast_active()
+		&& request.tag() == .paste {
+		targets := broadcast_target_panes(&g_app.tabs[g_app.active_tab])
+		for target in targets {
+			if target.id == pane.id {
+				continue
+			}
+			mut other := unsafe { target }
+			other.surface.complete_clipboard_request(request, text, false) or {
+				log.warn(err.msg())
+			}
+		}
 	}
 	return true
 }
