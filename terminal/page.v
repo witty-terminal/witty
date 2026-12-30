@@ -2666,6 +2666,7 @@ pub fn (mut self Page) set_graphemes(row_idx uint, col_idx uint, cps []u32) ! {
 }
 
 // Append a codepoint to the given cell as a grapheme.
+@[direct_array_access]
 pub fn (mut self Page) append_grapheme(row_idx uint, col_idx uint, cp u32) ! {
 	defer { self.assert_integrity() }
 	assert row_idx < uint(self.size.rows)
@@ -2683,7 +2684,7 @@ pub fn (mut self Page) append_grapheme(row_idx uint, col_idx uint, cp u32) ! {
 			self.grapheme_alloc.release(offset, uint(sizeof(u32)))
 			return error('GraphemeMapOutOfMemory')
 		}
-		self.grapheme_map.put(key, GraphemeAllocation{
+		self.grapheme_map.put_no_clobber(key, GraphemeAllocation{
 			offset: u32(self.grapheme_alloc.chunks_offset.offset) + u32(offset)
 			len:    1
 		})
@@ -2694,31 +2695,34 @@ pub fn (mut self Page) append_grapheme(row_idx uint, col_idx uint, cp u32) ! {
 		return
 	}
 
-	mut allocation := self.grapheme_map.get(key) or {
+	mut alloc_ptr := self.grapheme_map.get_ptr(key) or {
 		panic('grapheme cell is missing its page mapping')
 	}
-	if allocation.len % uint(grapheme_chunk_len) != 0 {
-		// We have space in our chunk, use it.
-		self.write_grapheme_codepoint(uint(allocation.offset) - uint(self.grapheme_alloc.chunks_offset.offset), int(allocation.len), cp)
-		allocation.len++
-		self.grapheme_map.put(key, allocation)
+	if alloc_ptr.len % uint(grapheme_chunk_len) != 0 {
+		// We have space in our chunk, use it and update length in place.
+		self.write_grapheme_codepoint(uint(alloc_ptr.offset) - uint(self.grapheme_alloc.chunks_offset.offset),
+			int(alloc_ptr.len), cp)
+		unsafe { alloc_ptr.len++ }
 		return
 	}
 
 	// We don't have enough chunk space so allocate a new, larger slice,
 	// copy the old codepoints into it, and free the old one.
-	new_len := allocation.len + 1
+	old_len := alloc_ptr.len
+	old_offset := uint(alloc_ptr.offset)
+	new_len := old_len + 1
 	new_offset := self.grapheme_alloc.alloc(new_len * uint(sizeof(u32))) or {
 		return error('GraphemeAllocOutOfMemory')
 	}
-	old := self.grapheme_codepoints(allocation)
+	old := self.grapheme_codepoints(*alloc_ptr)
 	self.write_graphemes(new_offset, old)
-	self.write_grapheme_codepoint(new_offset, int(allocation.len), cp)
-	self.grapheme_alloc.release(uint(allocation.offset) - uint(self.grapheme_alloc.chunks_offset.offset), allocation.len * uint(sizeof(u32)))
-	self.grapheme_map.put(key, GraphemeAllocation{
-		offset: u32(self.grapheme_alloc.chunks_offset.offset) + u32(new_offset)
-		len:    new_len
-	})
+	self.write_grapheme_codepoint(new_offset, int(old_len), cp)
+	self.grapheme_alloc.release(old_offset - uint(self.grapheme_alloc.chunks_offset.offset),
+		old_len * uint(sizeof(u32)))
+	unsafe {
+		alloc_ptr.offset = u32(self.grapheme_alloc.chunks_offset.offset) + u32(new_offset)
+		alloc_ptr.len = new_len
+	}
 }
 
 // grapheme_codepoints returns a borrowed view of a grapheme allocation's
@@ -2832,8 +2836,9 @@ pub fn (self &Page) grapheme_count() uint {
 
 // Returns the number of unique cells that the pinned page's grapheme map can
 // address without increasing capacity.
+@[inline]
 pub fn (self &Page) grapheme_capacity() uint {
-	return Page.layout(self.capacity).grapheme_map_layout.capacity
+	return self.grapheme_map.capacity()
 }
 
 // Checks if the row contains any hyperlinks and sets

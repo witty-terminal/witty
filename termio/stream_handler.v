@@ -171,6 +171,11 @@ pub fn (mut self StreamHandler) vt_print_run(run []u32) ! {
 }
 
 @[inline]
+pub fn (mut self StreamHandler) vt_print_codepoint_run(run []u32) ! {
+	self.terminal.print_codepoint_run(run)!
+}
+
+@[inline]
 pub fn (mut self StreamHandler) vt_print_ascii_bytes(run []u8) ! {
 	self.terminal.print_ascii_bytes(run)!
 }

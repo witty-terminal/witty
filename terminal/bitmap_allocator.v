@@ -145,6 +145,7 @@ pub fn (self &BitmapAllocator) bytes_required(element_size uint, n uint) uint {
 
 // alloc allocates n contiguous chunks worth of bytes.
 // Returns the byte offset into the chunks buffer, or none if out of memory.
+@[direct_array_access]
 pub fn (mut self BitmapAllocator) alloc(n_bytes uint) ?uint {
 	assert n_bytes > 0
 	chunk_count := div_ceil(n_bytes, uint(self.chunk_size))
@@ -234,6 +235,7 @@ fn (self &BitmapAllocator) is_allocated(start uint, n_bytes uint) bool {
 // find_free_chunks finds `n` sequential free chunks in the given bitmaps and
 // returns the index of the first chunk. If no chunks are found, returns none.
 // This also updates the bitmap to mark the chunks as used.
+@[direct_array_access]
 fn find_free_chunks(mut bitmaps []u64, n uint) ?uint {
 	assert n > 0
 
@@ -312,9 +314,27 @@ fn find_free_chunks(mut bitmaps []u64, n uint) ?uint {
 		return none
 	}
 
-	// Small chunks (n <= 64): use bit shifting to find sequential 1s.
+	// Fast path for single-chunk allocations (most grapheme clusters): find
+	// the lowest set bit directly without running the multi-bit shift loop.
+	if n == 1 {
+		for idx in 0 .. bitmaps.len {
+			bm := bitmaps[idx]
+			if bm == 0 {
+				continue
+			}
+			bit := uint(bits.trailing_zeros_64(bm))
+			bitmaps[idx] = bm & (bm - 1)
+			return uint(idx) * 64 + bit
+		}
+		return none
+	}
+
+	// Small chunks (2 <= n <= 64): use bit shifting to find sequential 1s.
 	for idx in 0 .. bitmaps.len {
 		bm := bitmaps[idx]
+		if bm == 0 {
+			continue
+		}
 		// Shift the bitmap to find `n` sequential free chunks.
 		// EXAMPLE:
 		// n = 4

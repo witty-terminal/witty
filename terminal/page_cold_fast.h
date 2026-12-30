@@ -81,44 +81,176 @@ static inline void witty_cold_ascii_signatures(uint64_t *out_tmpl, uint64_t *out
     memcpy(out_mask, &mask, sizeof(uint64_t));
 }
 
-// Fast single-pass C row serializer for rows without graphemes or hyperlinks.
-// Encodes rows [start_y .. size_rows) into dst starting at dst_pos, returning
-// the new dst offset and setting *out_next_y to size_rows (or the first row y
-// requiring slow-path grapheme/hyperlink handling).
+typedef struct WittyOffsetMapHeader {
+    uint32_t values_offset;
+    uint32_t keys_offset;
+    uint32_t capacity;
+    uint32_t size;
+} WittyOffsetMapHeader;
+
+typedef struct WittyGraphemeAlloc {
+    size_t len;
+    uint32_t offset;
+} WittyGraphemeAlloc;
+
+static inline uint64_t witty_cold_wyhash_mix(uint64_t a, uint64_t b) {
+#if defined(__SIZEOF_INT128__)
+    __uint128_t r = (__uint128_t)a * (__uint128_t)b;
+    return (uint64_t)r ^ (uint64_t)(r >> 64);
+#else
+    uint64_t ha = a >> 32, la = (uint32_t)a;
+    uint64_t hb = b >> 32, lb = (uint32_t)b;
+    uint64_t rh = ha * hb, rm0 = ha * lb, rm1 = hb * la, rl = la * lb;
+    uint64_t t = rl + (rm0 << 32);
+    uint64_t c = (t < rl) ? 1ULL : 0ULL;
+    uint64_t lo = t + (rm1 << 32);
+    c += (lo < t) ? 1ULL : 0ULL;
+    uint64_t hi = rh + (rm0 >> 32) + (rm1 >> 32) + c;
+    return lo ^ hi;
+#endif
+}
+
+// Exact match for internal_hash.auto_hash_u32 (Zig 0.15.2 Wyhash over 4 LE bytes).
+static inline uint64_t witty_cold_auto_hash_u32(uint32_t value) {
+    static const uint64_t s0 = 0xa0761d6478bd642fULL;
+    static const uint64_t s1 = 0xe7037ed1a0b428dbULL;
+    uint64_t state0 = witty_cold_wyhash_mix(s0, s1);
+    uint64_t v64 = (uint64_t)value;
+    uint64_t ab = (v64 << 32) | v64;
+    uint64_t a = ab ^ s1;
+    uint64_t b = ab ^ state0;
+#if defined(__SIZEOF_INT128__)
+    __uint128_t r = (__uint128_t)a * (__uint128_t)b;
+    uint64_t low = (uint64_t)r;
+    uint64_t high = (uint64_t)(r >> 64);
+    return witty_cold_wyhash_mix(low ^ s0 ^ 4ULL, high ^ s1);
+#else
+    uint64_t ha = a >> 32, la = (uint32_t)a;
+    uint64_t hb = b >> 32, lb = (uint32_t)b;
+    uint64_t rh = ha * hb, rm0 = ha * lb, rm1 = hb * la, rl = la * lb;
+    uint64_t t = rl + (rm0 << 32);
+    uint64_t c = (t < rl) ? 1ULL : 0ULL;
+    uint64_t low = t + (rm1 << 32);
+    c += (low < t) ? 1ULL : 0ULL;
+    uint64_t high = rh + (rm0 >> 32) + (rm1 >> 32) + c;
+    return witty_cold_wyhash_mix(low ^ s0 ^ 4ULL, high ^ s1);
+#endif
+}
+
+static inline int witty_cold_lookup_grapheme(
+    const uint8_t *base,
+    uint32_t meta_offset,
+    uint32_t mem_len,
+    uint32_t key,
+    uint32_t *out_offset,
+    uint32_t *out_len
+) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+    (void)base;
+    (void)meta_offset;
+    (void)mem_len;
+    (void)key;
+    (void)out_offset;
+    (void)out_len;
+    return -1;
+#else
+    if (meta_offset < sizeof(WittyOffsetMapHeader) || meta_offset > mem_len) {
+        return -1;
+    }
+    const uint8_t *meta = base + meta_offset;
+    WittyOffsetMapHeader hdr;
+    memcpy(&hdr, meta - sizeof(WittyOffsetMapHeader), sizeof(hdr));
+    if (hdr.size == 0U || hdr.capacity == 0U || (hdr.capacity & (hdr.capacity - 1U)) != 0U) {
+        return 0;
+    }
+    const uint64_t avail = (uint64_t)(mem_len - meta_offset);
+    if ((uint64_t)hdr.capacity > avail) {
+        return -1;
+    }
+    const uint64_t keys_bytes = (uint64_t)hdr.capacity * 4ULL;
+    const uint64_t vals_bytes = (uint64_t)hdr.capacity * sizeof(WittyGraphemeAlloc);
+    if ((uint64_t)hdr.keys_offset > avail || keys_bytes > avail - (uint64_t)hdr.keys_offset
+        || (uint64_t)hdr.values_offset > avail || vals_bytes > avail - (uint64_t)hdr.values_offset) {
+        return -1;
+    }
+    const uint8_t *keys_bytes_ptr = meta + hdr.keys_offset;
+    const uint8_t *vals_bytes_ptr = meta + hdr.values_offset;
+    const uint64_t hash = witty_cold_auto_hash_u32(key);
+    const uint32_t mask = hdr.capacity - 1U;
+    const uint8_t fp = (uint8_t)(hash >> 57);
+    uint32_t idx = (uint32_t)(hash & (uint64_t)mask);
+    uint32_t limit = hdr.capacity;
+    while (meta[idx] != 0x00U && limit > 0U) {
+        if ((meta[idx] & 0x80U) != 0U && (meta[idx] & 0x7FU) == fp) {
+            uint32_t stored_key = witty_cold_read_u32(keys_bytes_ptr + (size_t)idx * 4U);
+            if (stored_key == key) {
+                WittyGraphemeAlloc alloc;
+                memcpy(&alloc, vals_bytes_ptr + (size_t)idx * sizeof(WittyGraphemeAlloc), sizeof(alloc));
+                *out_offset = alloc.offset;
+                *out_len = (uint32_t)alloc.len;
+                return 1;
+            }
+        }
+        limit--;
+        idx = (idx + 1U) & mask;
+    }
+    return 0;
+#endif
+}
+
+// Fast single-pass C row serializer for rows without hyperlinks.
+// Encodes rows [start_y .. size_rows) into dst starting at dst_pos, handling
+// both plain rows and grapheme rows directly in C, and returning the new dst
+// offset. Stops and sets *out_next_y if a row contains hyperlinks or requires
+// a larger scratch buffer than dst_cap.
 static inline uint32_t witty_cold_pack_rows_batch(
     const uint8_t *base,
     uint32_t rows_offset,
+    uint32_t grapheme_meta_offset,
+    uint32_t mem_len,
     uint16_t start_y,
     uint16_t size_rows,
     uint16_t size_cols,
     uint8_t *dst,
     uint32_t dst_pos,
+    uint32_t dst_cap,
     uint16_t *out_next_y
 ) {
-    const WittyPageRow *headers = (const WittyPageRow *)(base + rows_offset);
+    if (dst_pos > dst_cap) {
+        *out_next_y = start_y;
+        return dst_pos;
+    }
     uint8_t *p = dst + dst_pos;
+    uint8_t *const dst_end = dst + dst_cap;
     uint64_t ascii_tmpl = 0;
     uint64_t ascii_mask = 0;
     witty_cold_ascii_signatures(&ascii_tmpl, &ascii_mask);
 
     uint16_t y = start_y;
     for (; y < size_rows; y++) {
-        const WittyPageRow *hdr = &headers[y];
-        if (hdr->grapheme || hdr->hyperlink) {
+        WittyPageRow hdr_val;
+        memcpy(&hdr_val, base + rows_offset + (size_t)y * sizeof(WittyPageRow), sizeof(hdr_val));
+        const WittyPageRow *hdr = &hdr_val;
+        if (hdr->hyperlink) {
             break;
         }
         uint8_t *row_start = p;
-        const WittyPageCell *cells = (const WittyPageCell *)(base + hdr->cells_offset);
-        const uint64_t *u = (const uint64_t *)cells;
+        const uint8_t *cells_bytes = base + hdr->cells_offset;
 
         uint16_t row_flags = witty_cold_pack_row_flags(hdr);
         uint16_t trimmed = size_cols;
-        while (trimmed > 0 && u[trimmed - 1] == 0) {
+        while (trimmed > 0 && witty_cold_read_u64(cells_bytes + (size_t)(trimmed - 1) * 8U) == 0ULL) {
             trimmed--;
         }
         if (trimmed == 0 && (row_flags & (uint16_t)~(1U << 9)) == 0) {
+            if ((size_t)(dst_end - p) < 1U) {
+                break;
+            }
             *p++ = (row_flags & (1U << 9)) ? 0x02 : 0x00;
             continue;
+        }
+        if ((size_t)(dst_end - p) < 5U + (size_t)trimmed * 9U) {
+            break;
         }
 
         *p++ = 0x01;
@@ -129,16 +261,25 @@ static inline uint32_t witty_cold_pack_rows_batch(
 
         uint16_t x = 0;
         while (x < trimmed) {
-            if (((u[x] ^ ascii_tmpl) & ascii_mask) == 0) {
+            const uint64_t cell_raw = witty_cold_read_u64(cells_bytes + (size_t)x * 8U);
+            if (((cell_raw ^ ascii_tmpl) & ascii_mask) == 0) {
                 uint16_t max_run = trimmed - x;
                 if (max_run > 127) {
                     max_run = 127;
                 }
                 uint8_t *len_p = p++;
-                *p++ = (uint8_t)cells[x].codepoint;
+                WittyPageCell c0;
+                memcpy(&c0, &cell_raw, sizeof(c0));
+                *p++ = (uint8_t)c0.codepoint;
                 uint16_t run = 1;
-                while (run < max_run && ((u[x + run] ^ ascii_tmpl) & ascii_mask) == 0) {
-                    *p++ = (uint8_t)cells[x + run].codepoint;
+                while (run < max_run) {
+                    const uint64_t next_raw = witty_cold_read_u64(cells_bytes + (size_t)(x + run) * 8U);
+                    if (((next_raw ^ ascii_tmpl) & ascii_mask) != 0) {
+                        break;
+                    }
+                    WittyPageCell cn;
+                    memcpy(&cn, &next_raw, sizeof(cn));
+                    *p++ = (uint8_t)cn.codepoint;
                     run++;
                 }
                 *len_p = (uint8_t)run;
@@ -146,11 +287,56 @@ static inline uint32_t witty_cold_pack_rows_batch(
                 continue;
             }
 
-            const WittyPageCell *c = &cells[x];
-            if (c->has_hyperlink || c->content_tag == 1) {
+            WittyPageCell c_val;
+            memcpy(&c_val, &cell_raw, sizeof(c_val));
+            const WittyPageCell *c = &c_val;
+            if (c->has_hyperlink) {
                 p = row_start;
                 *out_next_y = y;
                 return (uint32_t)(p - dst);
+            }
+            if (c->content_tag == 1) {
+                uint32_t g_off = 0;
+                uint32_t g_len = 0;
+                uint32_t key = (uint32_t)(hdr->cells_offset + (uint32_t)x * 8U);
+                int found = witty_cold_lookup_grapheme(base, grapheme_meta_offset, mem_len, key, &g_off, &g_len);
+                if (found < 0 || (found > 0 && g_len > 0xFFFFU)) {
+                    p = row_start;
+                    *out_next_y = y;
+                    return (uint32_t)(p - dst);
+                }
+                if (found > 0
+                    && (uint64_t)g_off + (uint64_t)g_len * 4ULL <= (uint64_t)mem_len) {
+                    const size_t need = 11U + (size_t)g_len * 4U + (size_t)(trimmed - x) * 9U;
+                    if ((size_t)(dst_end - p) < need) {
+                        p = row_start;
+                        *out_next_y = y;
+                        return (uint32_t)(p - dst);
+                    }
+                    *p++ = 0xC2;
+                    witty_cold_write_u64(p, cell_raw);
+                    p += 8;
+                    witty_cold_write_u16(p, (uint16_t)g_len);
+                    p += 2;
+                    if (g_len > 0U) {
+                        memcpy(p, base + g_off, (size_t)g_len * 4U);
+                        p += (size_t)g_len * 4U;
+                    }
+                } else {
+                    const size_t need = 11U + (size_t)(trimmed - x) * 9U;
+                    if ((size_t)(dst_end - p) < need) {
+                        p = row_start;
+                        *out_next_y = y;
+                        return (uint32_t)(p - dst);
+                    }
+                    *p++ = 0xC2;
+                    witty_cold_write_u64(p, cell_raw);
+                    p += 8;
+                    *p++ = 0;
+                    *p++ = 0;
+                }
+                x++;
+                continue;
             }
             if (c->content_tag == 0 && c->codepoint < 0x10000U && c->style_id < 256U
                 && !c->is_protected && c->semantic_content == 0) {
@@ -161,7 +347,7 @@ static inline uint32_t witty_cold_pack_rows_batch(
                 *p++ = (uint8_t)c->wide;
             } else {
                 *p++ = 0xC0;
-                witty_cold_write_u64(p, u[x]);
+                witty_cold_write_u64(p, cell_raw);
                 p += 8;
             }
             x++;

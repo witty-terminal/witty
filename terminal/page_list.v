@@ -4269,18 +4269,26 @@ fn (mut self PageList) try_archive_old_hot_page(needed_len uint) ?ArchiveHotResu
 				&& rows_from_end - uint(n.data.size.rows) >= uint(self.rows) {
 				mut cand := unsafe { n }
 				old_mem_len := uint(cand.data.memory.len)
-				mut res := self.cold_cache.archive_hot_node(mut cand) or { return none }
+				mut res := self.cold_cache.archive_hot_node_for_len(mut cand, needed_len) or {
+					return none
+				}
 				self.hot_bytes -= old_mem_len
 				self.cold_bytes += cand.cold.blob_len
 				self.page_size = self.hot_bytes + self.cold_bytes
 				self.sync_cold_bytes()
 				self.structure_epoch++
 				if buf := res.recycled {
-					if needed_len == self.pool_page_size && old_mem_len == self.pool_page_size {
+					if needed_len == old_mem_len {
 						return res
 					}
-					self.recycle_pooled_page(buf, old_mem_len)
+					if old_mem_len == self.pool_page_size {
+						self.recycle_pooled_page(buf, old_mem_len)
+					} else {
+						self.cold_cache.page_alloc.free_bytes(buf, old_mem_len,
+							page_pool_alignment_log(), 0)
+					}
 					res.recycled = none
+					res.recycled_len = 0
 				}
 				free_unmanaged_rows(mut res.rows)
 				return none
@@ -4719,9 +4727,11 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 	// Tiered archiving: compress oldest hot page past hot window and reuse its buffer + rows view.
 	mut archived := self.try_archive_old_hot_page(needed_len)
 	mut recycled_buf := ?&u8(none)
+	mut recycled_len := uint(0)
 	mut recycled_rows := []RowData{}
 	if mut a := archived {
 		recycled_buf = a.recycled
+		recycled_len = a.recycled_len
 		recycled_rows = a.rows
 	}
 	mut recycled_used := false
@@ -4729,7 +4739,12 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 		if !recycled_used {
 			free_unmanaged_rows(mut recycled_rows)
 			if buf := recycled_buf {
-				self.recycle_pooled_page(buf, self.pool_page_size)
+				if recycled_len == self.pool_page_size {
+					self.recycle_pooled_page(buf, self.pool_page_size)
+				} else if !isnil(self.cold_cache) && recycled_len > 0 {
+					self.cold_cache.page_alloc.free_bytes(buf, recycled_len,
+						page_pool_alignment_log(), 0)
+				}
 			}
 		}
 	}
@@ -4794,13 +4809,12 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 				self.viewport_pin.garbage = false
 
 				if isnil(pruned.cold) && !isnil(pruned.data.memory.data)
-					&& uint(pruned.data.memory.len) == self.pool_page_size
-					&& needed_len == self.pool_page_size {
-					// Reuse the fixed-size pooled allocation directly.
+					&& uint(pruned.data.memory.len) == needed_len {
+					// Reuse the matching-size backing allocation directly without mmap/munmap churn.
 					pruned.data.capacity = cap
 					pruned.data.reinit()
 					pruned.data.memory = lib_allocator.borrowed_array[u8](pruned.data.memory.data,
-						int(self.pool_page_size), int(self.pool_page_size))
+						int(needed_len), int(needed_len))
 					pruned.data.size.rows = 1
 					self.page_serial_min = pruned.serial + 1
 					pruned.serial = self.page_serial
@@ -4826,7 +4840,7 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 	// Allocate new page (reusing recycled buffer + rows view when available)
 	mut new_node := &PageNode(unsafe { nil })
 	if buf := recycled_buf {
-		new_node = self.create_page_from_buffer_with_rows(cap, buf, self.pool_page_size,
+		new_node = self.create_page_from_buffer_with_rows(cap, buf, recycled_len,
 			mut recycled_rows)!
 		recycled_used = true
 	} else {

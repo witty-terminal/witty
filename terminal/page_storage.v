@@ -115,26 +115,47 @@ fn page_offset_map_init[V](buf OffsetBuf, layout HashMapLayout) PageOffsetMap[V]
 	return PageOffsetMap[V]{ offset: auto_offset_hash_map_init[u32, V](buf, layout), base: buf.base }
 }
 
+@[inline]
 fn (self &PageOffsetMap[V]) contains(key u32) bool {
 	return self.offset.map(self.base, AutoHashContext[u32]{}).contains(key)
 }
 
+@[inline]
 fn (self &PageOffsetMap[V]) get(key u32) ?V {
 	return self.offset.map(self.base, AutoHashContext[u32]{}).get(key)
 }
 
+@[inline]
+fn (self &PageOffsetMap[V]) get_ptr(key u32) ?&V {
+	return self.offset.map(self.base, AutoHashContext[u32]{}).get_ptr(key)
+}
+
+@[inline]
 fn (mut self PageOffsetMap[V]) put(key u32, value V) {
 	mut view := self.offset.map(self.base, AutoHashContext[u32]{})
 	view.put_assume_capacity(key, value)
 }
 
+@[inline]
+fn (mut self PageOffsetMap[V]) put_no_clobber(key u32, value V) {
+	mut view := self.offset.map(self.base, AutoHashContext[u32]{})
+	view.put_assume_capacity_no_clobber(key, value)
+}
+
+@[inline]
 fn (mut self PageOffsetMap[V]) delete(key u32) {
 	mut view := self.offset.map(self.base, AutoHashContext[u32]{})
 	view.remove(key)
 }
 
+@[inline]
 fn (self &PageOffsetMap[V]) count() uint {
 	return uint(self.offset.map(self.base, AutoHashContext[u32]{}).count())
+}
+
+@[inline]
+fn (self &PageOffsetMap[V]) capacity() uint {
+	return uint(self.offset.capacity_at(self.base))
 }
 
 // Rotate packed headers using the original fastmem algorithm, then rebind the

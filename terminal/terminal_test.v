@@ -7391,3 +7391,66 @@ fn test_print_codepoint_run_marks_kitty_virtual_placeholder() {
 	assert row1.cells[0].codepoint == kitty_unicode_placeholder
 	assert row1.cells[1].codepoint == kitty_unicode_placeholder
 }
+
+fn test_print_codepoint_run_zwj_and_combining_parity() ! {
+	payload := 'A\u0301 \U0001f469\u200d\U0001f4bb \U0001f468\u200d\U0001f469\u200d\U0001f467\u200d\U0001f466 \u2764\ufe0f Z'
+
+	// Bulk stream path (routes through print_codepoint_run).
+	mut t_bulk := create_test_terminal(40, 4)!
+	defer { t_bulk.deinit() }
+	mut s_bulk := t_bulk.vt_stream()
+	defer { s_bulk.deinit() }
+	s_bulk.next_slice(payload.bytes())!
+
+	// Scalar byte-by-byte path (routes through Terminal.print).
+	mut t_scalar := create_test_terminal(40, 4)!
+	defer { t_scalar.deinit() }
+	mut s_scalar := t_scalar.vt_stream()
+	defer { s_scalar.deinit() }
+	for b in payload.bytes() {
+		s_scalar.next(b)!
+	}
+
+	assert t_bulk.screens.active.cursor.x == t_scalar.screens.active.cursor.x
+	row_b := active_row(&t_bulk, 0)
+	row_s := active_row(&t_scalar, 0)
+	page_b := &t_bulk.screens.active.cursor.page_pin.node.data
+	page_s := &t_scalar.screens.active.cursor.page_pin.node.data
+	for x in 0 .. 40 {
+		assert row_b.cells[x].codepoint == row_s.cells[x].codepoint
+		assert row_b.cells[x].wide == row_s.cells[x].wide
+		assert row_b.cells[x].content_tag == row_s.cells[x].content_tag
+		if row_b.cells[x].has_grapheme() {
+			assert page_b.lookup_grapheme_at(0, uint(x)) == page_s.lookup_grapheme_at(0, uint(x))
+		}
+	}
+
+	// Verify the same sequence with grapheme clustering (mode 2027) enabled.
+	mut t_m2027 := create_test_terminal(40, 4)!
+	defer { t_m2027.deinit() }
+	t_m2027.modes.set(.grapheme_cluster, true)
+	mut s_m2027 := t_m2027.vt_stream()
+	defer { s_m2027.deinit() }
+	s_m2027.next_slice(payload.bytes())!
+	mut t_m2027_scalar := create_test_terminal(40, 4)!
+	defer { t_m2027_scalar.deinit() }
+	t_m2027_scalar.modes.set(.grapheme_cluster, true)
+	mut s_m2027_scalar := t_m2027_scalar.vt_stream()
+	defer { s_m2027_scalar.deinit() }
+	for b in payload.bytes() {
+		s_m2027_scalar.next(b)!
+	}
+	assert t_m2027.screens.active.cursor.x == t_m2027_scalar.screens.active.cursor.x
+	rb := active_row(&t_m2027, 0)
+	rs := active_row(&t_m2027_scalar, 0)
+	pb := &t_m2027.screens.active.cursor.page_pin.node.data
+	ps := &t_m2027_scalar.screens.active.cursor.page_pin.node.data
+	for x in 0 .. 40 {
+		assert rb.cells[x].codepoint == rs.cells[x].codepoint
+		assert rb.cells[x].wide == rs.cells[x].wide
+		assert rb.cells[x].content_tag == rs.cells[x].content_tag
+		if rb.cells[x].has_grapheme() {
+			assert pb.lookup_grapheme_at(0, uint(x)) == ps.lookup_grapheme_at(0, uint(x))
+		}
+	}
+}

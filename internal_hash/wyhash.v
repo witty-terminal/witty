@@ -96,3 +96,15 @@ pub fn auto_hash_u64(value u64) u64 {
 	low, high := wyhash_mum(a ^ wyhash_secret[1], b ^ state0)
 	return wyhash_mix(low ^ wyhash_secret[0] ^ u64(8), high ^ wyhash_secret[1])
 }
+
+// auto_hash_u32 is Zig 0.15.2's std.hash_map.AutoContext(u32).hash. u32 has
+// a unique representation, so AutoContext hashes its four little-endian bytes
+// directly with Wyhash without heap allocation.
+@[inline; noalloc]
+pub fn auto_hash_u32(value u32) u64 {
+	state0 := wyhash_mix(wyhash_secret[0], wyhash_secret[1])
+	v64 := u64(value)
+	ab := (v64 << 32) | v64
+	low, high := wyhash_mum(ab ^ wyhash_secret[1], ab ^ state0)
+	return wyhash_mix(low ^ wyhash_secret[0] ^ u64(4), high ^ wyhash_secret[1])
+}

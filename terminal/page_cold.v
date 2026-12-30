@@ -12,7 +12,7 @@ import lib_allocator
 
 #include "@VMODROOT/terminal/page_cold_fast.h"
 
-fn C.witty_cold_pack_rows_batch(base &u8, rows_offset u32, start_y u16, size_rows u16, size_cols u16, dst &u8, dst_pos u32, out_next_y &u16) u32
+fn C.witty_cold_pack_rows_batch(base &u8, rows_offset u32, grapheme_meta_offset u32, mem_len u32, start_y u16, size_rows u16, size_cols u16, dst &u8, dst_pos u32, dst_cap u32, out_next_y &u16) u32
 fn C.witty_cold_unpack_rows_batch(src &u8, src_len u32, io_pos &u32, base &u8, rows_offset u32, io_y &u16, size_rows u16, has_styles int, style_remap &u16, style_remap_len u32, out_x &u16, out_trimmed &u16) int
 fn C.witty_lz4_compress_fast(src &u8, src_len u32, dst &u8, dst_cap u32, hash_buf &u32) u32
 fn C.witty_lz4_decompress_fast(src &u8, src_len u32, dst &u8, raw_len u32) u32
@@ -71,8 +71,9 @@ pub mut:
 
 struct ArchiveHotResult {
 pub mut:
-	recycled ?&u8
-	rows     []RowData
+	recycled     ?&u8
+	recycled_len uint
+	rows         []RowData
 }
 
 fn ColdWarmCache.init(page_alloc lib_allocator.Allocator, pool_page_size uint) &ColdWarmCache {
@@ -463,6 +464,10 @@ fn (mut self ColdWarmCache) warm_node(mut node PageNode) {
 // (when standard-sized) and recycled []RowData view so the caller can reuse
 // both immediately with zero Boehm-GC allocation.
 fn (mut self ColdWarmCache) archive_hot_node(mut node PageNode) ?ArchiveHotResult {
+	return self.archive_hot_node_for_len(mut node, 0)
+}
+
+fn (mut self ColdWarmCache) archive_hot_node_for_len(mut node PageNode, recycle_len uint) ?ArchiveHotResult {
 	if !isnil(node.cold) || node.data.rows.len == 0 {
 		return none
 	}
@@ -473,9 +478,11 @@ fn (mut self ColdWarmCache) archive_hot_node(mut node PageNode) ?ArchiveHotResul
 	cached_sz := self.cached_buf_size()
 	old_mem := node.data.memory
 	mut recycled := ?&u8(none)
+	mut recycled_len := uint(0)
 	if !isnil(old_mem.data) {
-		if uint(old_mem.len) == cached_sz {
+		if uint(old_mem.len) == cached_sz || (recycle_len > 0 && uint(old_mem.len) == recycle_len) {
 			recycled = old_mem.data
+			recycled_len = uint(old_mem.len)
 		} else {
 			self.page_alloc.free_bytes(old_mem.data, uint(old_mem.len),
 				page_pool_alignment_log(), 0)
@@ -489,8 +496,9 @@ fn (mut self ColdWarmCache) archive_hot_node(mut node PageNode) ?ArchiveHotResul
 	node.data.grapheme_map = PageOffsetMap[GraphemeAllocation]{}
 	node.data.hyperlink_map = PageOffsetMap[u16]{}
 	return ArchiveHotResult{
-		recycled: recycled
-		rows:     recycled_rows
+		recycled:     recycled
+		recycled_len: recycled_len
+		rows:         recycled_rows
 	}
 }
 
@@ -703,13 +711,17 @@ fn (mut self ColdWarmCache) serialize_page(page &Page) uint {
 	for y < page.size.rows {
 		mut next_y := y
 		pos = uint(C.witty_cold_pack_rows_batch(page.memory.data, u32(layout.rows_start),
-			y, page.size.rows, page.size.cols, self.scratch_ptr, u32(pos), &next_y))
+			u32(page.grapheme_map.offset.metadata_offset.offset), u32(page.memory.len),
+			y, page.size.rows, page.size.cols, self.scratch_ptr, u32(pos), u32(self.scratch_cap),
+			&next_y))
 		y = next_y
 		if y >= page.size.rows {
 			break
 		}
 
 		// Slow path for a row containing graphemes and/or hyperlinks.
+		// Reserve the worst-case non-grapheme row bytes once so cell writes
+		// stay unchecked direct pointer stores instead of per-byte capacity checks.
 		row := page.rows[int(y)]
 		row_flags := cold_pack_row_flags(row.header)
 		mut trimmed := cols
@@ -717,18 +729,33 @@ fn (mut self ColdWarmCache) serialize_page(page &Page) uint {
 			trimmed--
 		}
 		if trimmed == 0 && (row_flags & u16(~(u16(1) << 9))) == 0 {
-			pos = self.buf_write_u8(pos, if (row_flags & (u16(1) << 9)) != 0 { u8(0x02) } else { u8(0x00) })
+			self.ensure_scratch_cap(pos + 1)
+			unsafe {
+				self.scratch_ptr[pos] = if (row_flags & (u16(1) << 9)) != 0 {
+					u8(0x02)
+				} else {
+					u8(0x00)
+				}
+			}
+			pos++
 			y++
 			continue
 		}
-		pos = self.buf_write_u8(pos, u8(0x01))
-		pos = self.buf_write_u16(pos, row_flags)
-		pos = self.buf_write_u16(pos, u16(trimmed))
+		self.ensure_scratch_cap(pos + 5 + uint(trimmed) * 9 + 16)
+		mut sp := unsafe { self.scratch_ptr + pos }
+		unsafe {
+			sp[0] = 0x01
+			sp[1] = u8(row_flags)
+			sp[2] = u8(row_flags >> 8)
+			sp[3] = u8(trimmed)
+			sp[4] = u8(trimmed >> 8)
+			sp += 5
+		}
+		pos += 5
 
 		mut x := 0
 		for x < trimmed {
 			c := unsafe { &row.cells[x] }
-			raw := cold_cell_u64(c)
 			if cold_is_plain_ascii(c) {
 				mut run := 1
 				max_run := if trimmed - x < 127 { trimmed - x } else { 127 }
@@ -739,12 +766,15 @@ fn (mut self ColdWarmCache) serialize_page(page &Page) uint {
 					}
 					run++
 				}
-				pos = self.buf_write_u8(pos, u8(run))
-				self.ensure_scratch_cap(pos + uint(run))
-				for i in 0 .. run {
-					unsafe { self.scratch_ptr[pos + uint(i)] = u8(row.cells[x + i].codepoint) }
+				unsafe {
+					*sp = u8(run)
+					sp++
+					for i in 0 .. run {
+						sp[i] = u8(row.cells[x + i].codepoint)
+					}
+					sp += run
 				}
-				pos += uint(run)
+				pos += uint(1 + run)
 				x += run
 				continue
 			}
@@ -752,33 +782,87 @@ fn (mut self ColdWarmCache) serialize_page(page &Page) uint {
 			if !c.has_grapheme() && !c.has_hyperlink {
 				if c.content_tag == .codepoint && c.codepoint < 0x10000 && c.style_id < 256
 					&& !c.is_protected && c.semantic_content == .output {
-					pos = self.buf_write_u8(pos, u8(0xC1))
-					pos = self.buf_write_u16(pos, u16(c.codepoint))
-					pos = self.buf_write_u8(pos, u8(c.style_id))
-					pos = self.buf_write_u8(pos, u8(c.wide))
+					unsafe {
+						sp[0] = 0xC1
+						sp[1] = u8(c.codepoint)
+						sp[2] = u8(c.codepoint >> 8)
+						sp[3] = u8(c.style_id)
+						sp[4] = u8(c.wide)
+						sp += 5
+					}
+					pos += 5
 				} else {
-					pos = self.buf_write_u8(pos, u8(0xC0))
-					pos = self.buf_write_u64(pos, raw)
+					raw := cold_cell_u64(c)
+					unsafe {
+						sp[0] = 0xC0
+						vmemcpy(sp + 1, &raw, 8)
+						sp += 9
+					}
+					pos += 9
 				}
 			} else {
-				pos = self.buf_write_u8(pos, u8(0xC2))
-				pos = self.buf_write_u64(pos, raw)
-				if c.has_grapheme() {
-					cps := page.lookup_grapheme_at(uint(y), uint(x)) or { []u32{} }
-					pos = self.buf_write_u16(pos, u16(cps.len))
-					for cp in cps {
-						pos = self.buf_write_u32(pos, cp)
+				raw := cold_cell_u64(c)
+				has_g := c.has_grapheme()
+				has_h := c.has_hyperlink
+				if has_g {
+					key := page.cell_key_at(uint(y), uint(x))
+					if alloc := page.grapheme_map.get(key) {
+						cps_len := int(alloc.len)
+						// Ensure room for 0xC2 cell + grapheme payload + remaining row cells.
+						extra := uint(9 + 2 + cps_len * 4 + 2 + (trimmed - x) * 9)
+						if pos + extra > self.scratch_cap {
+							self.ensure_scratch_cap(pos + extra)
+							sp = unsafe { self.scratch_ptr + pos }
+						}
+						unsafe {
+							sp[0] = 0xC2
+							vmemcpy(sp + 1, &raw, 8)
+							sp[9] = u8(cps_len)
+							sp[10] = u8(cps_len >> 8)
+							vmemcpy(sp + 11, &page.memory[int(alloc.offset)], cps_len * 4)
+							sp += 11 + cps_len * 4
+						}
+						pos += uint(11 + cps_len * 4)
+					} else {
+						unsafe {
+							sp[0] = 0xC2
+							vmemcpy(sp + 1, &raw, 8)
+							sp[9] = 0
+							sp[10] = 0
+							sp += 11
+						}
+						pos += 11
 					}
+				} else {
+					unsafe {
+						sp[0] = 0xC2
+						vmemcpy(sp + 1, &raw, 8)
+						sp += 9
+					}
+					pos += 9
 				}
-				if c.has_hyperlink {
+				if has_h {
+					extra_hl := uint(2 + (trimmed - x) * 9)
+					if pos + extra_hl > self.scratch_cap {
+						self.ensure_scratch_cap(pos + extra_hl)
+						sp = unsafe { self.scratch_ptr + pos }
+					}
 					hl_id := page.lookup_hyperlink_at(uint(y), uint(x)) or { HyperlinkId(0) }
-					pos = self.buf_write_u16(pos, u16(hl_id))
+					unsafe {
+						sp[0] = u8(hl_id)
+						sp[1] = u8(hl_id >> 8)
+						sp += 2
+					}
+					pos += 2
 				}
 			}
 			x++
 		}
 		y++
-		self.ensure_scratch_cap(pos + uint(int(page.size.rows) - int(y)) * (5 + uint(cols) * 9) + 16)
+		rem_worst := uint(int(page.size.rows) - int(y)) * (5 + uint(cols) * 9) + 16
+		if pos + rem_worst > self.scratch_cap {
+			self.ensure_scratch_cap(pos + rem_worst)
+		}
 	}
 
 	return pos

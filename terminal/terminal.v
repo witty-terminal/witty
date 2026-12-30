@@ -2677,6 +2677,9 @@ pub fn (mut self Terminal) print_codepoint_run(run []u32) ! {
 
 		if cur_hl_id == 0 && !row.header.hyperlink && !row.header.grapheme {
 			row_styled := row.header.styled
+			cur_x := uint(self.screens.active.cursor.x)
+			mut row_idx := uint(0)
+			mut have_row_idx := false
 			for pos < run.len && col_adv < avail {
 				cp := run[pos]
 				width := if cp <= 0xFF { u32(1) } else { u32(unicode.get(cp).width()) }
@@ -2767,6 +2770,35 @@ pub fn (mut self Terminal) print_codepoint_run(run []u32) ! {
 					col_adv += 2
 					pos++
 					last_cp = cp
+				} else if width == 0 && col_adv > 0 {
+					// Delegate ZWJ sequences to Terminal.print for full cluster handling.
+					if cp == 0x200D {
+						break
+					}
+					// Inline combining mark / variation selector attachment
+					// avoids flushing the run and re-decoding width in Terminal.print.
+					mut prev_col := cur_x + uint(col_adv) - 1
+					mut prev := unsafe { &CellData(&u8(cptr) - sizeof(CellData)) }
+					if prev.wide == .spacer_tail {
+						prev_col--
+						prev = unsafe { &CellData(&u8(cptr) - 2 * sizeof(CellData)) }
+					}
+					if !prev.has_text() {
+						pos++
+						continue
+					}
+					if cp == 0xFE0F || cp == 0xFE0E {
+						if unicode.get(prev.codepoint).grapheme_break() != .extended_pictographic {
+							pos++
+							continue
+						}
+					}
+					if !have_row_idx {
+						row_idx = page.row_index(row)
+						have_row_idx = true
+					}
+					page.append_grapheme(row_idx, prev_col, cp) or { break }
+					pos++
 				} else {
 					break
 				}

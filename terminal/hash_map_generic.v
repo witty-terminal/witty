@@ -5,9 +5,19 @@ import internal_hash
 
 pub struct AutoHashContext[K] {}
 
+@[inline]
 pub fn (_ AutoHashContext[K]) hash(key K) u64 {
-	validate_auto_hash_key[K](key)
-	return internal_hash.wyhash(auto_hash_bytes[K](key), 0)
+	$if K.unaliased_typ is u32 && little_endian {
+		return internal_hash.auto_hash_u32(key)
+	} $else $if K.unaliased_typ is u64 && little_endian {
+		return internal_hash.auto_hash_u64(key)
+	} $else $if K.unaliased_typ is $int || K.unaliased_typ is $enum || K.unaliased_typ is $pointer
+		|| K.unaliased_typ is $function {
+		return internal_hash.wyhash_ptr(unsafe { &u8(&key) }, int(sizeof(K)), 0)
+	} $else {
+		validate_auto_hash_key[K](key)
+		return internal_hash.wyhash(auto_hash_bytes[K](key), 0)
+	}
 }
 
 pub fn (_ AutoHashContext[K]) eql(a K, b K) bool {
@@ -317,10 +327,18 @@ pub fn generic_offset_hash_map_init[K, V, X](buf OffsetBuf, layout HashMapLayout
 	}
 }
 
+@[inline]
 pub fn (self GenericOffsetHashMap[K, V, X]) map(base &u8, context X) GenericHashMap[K, V, X] {
 	return generic_hash_map_view[K, V, X](self.metadata_offset.ptr(base), context)
 }
 
+@[inline]
+pub fn (self GenericOffsetHashMap[K, V, X]) capacity_at(base &u8) u32 {
+	header := unsafe { &OffsetMapHeader(self.metadata_offset.ptr(base) - sizeof(OffsetMapHeader)) }
+	return header.capacity
+}
+
+@[inline]
 fn generic_hash_map_view[K, V, X](metadata &u8, context X) GenericHashMap[K, V, X] {
 	header := unsafe { &OffsetMapHeader(metadata - sizeof(OffsetMapHeader)) }
 	return GenericHashMap[K, V, X]{
@@ -494,6 +512,7 @@ pub fn (mut self GenericHashMap[K, V, X]) put_no_clobber(key K, value V) ! {
 }
 
 // put_assume_capacity inserts or updates without checking capacity.
+@[direct_array_access; inline]
 pub fn (mut self GenericHashMap[K, V, X]) put_assume_capacity(key K, value V) {
 	gop := self.get_or_put_assume_capacity(key)
 	self.values[gop.idx] = value
@@ -501,8 +520,11 @@ pub fn (mut self GenericHashMap[K, V, X]) put_assume_capacity(key K, value V) {
 
 // put_assume_capacity_no_clobber inserts without checking capacity.
 // The key must not already exist.
+@[direct_array_access; inline]
 pub fn (mut self GenericHashMap[K, V, X]) put_assume_capacity_no_clobber(key K, value V) {
-	assert !self.contains(key)
+	$if !prod {
+		assert !self.contains(key)
+	}
 	hash := self.context.hash(key)
 	mask := u64(self.header.capacity - 1)
 	mut idx := uint(hash & mask)
@@ -519,6 +541,7 @@ pub fn (mut self GenericHashMap[K, V, X]) put_assume_capacity_no_clobber(key K, 
 }
 
 // get returns a copy of the value for key, or none.
+@[direct_array_access; inline]
 pub fn (self &GenericHashMap[K, V, X]) get(key K) ?V {
 	idx := self.get_index(key) or { return none }
 	return self.values[idx]
@@ -713,6 +736,7 @@ pub fn (self &GenericHashMap[K, V, X]) value_iterator() GenericHashMapValueIter[
 // ============================================================
 
 // get_index finds the slot index for a key, or returns none.
+@[direct_array_access; inline]
 fn (self &GenericHashMap[K, V, X]) get_index(key K) ?uint {
 	if self.header.size == 0 {
 		return none
@@ -755,6 +779,7 @@ fn (mut self GenericHashMap[K, V, X]) get_or_put_internal(key K) !GenericGetOrPu
 }
 
 // get_or_put_assume_capacity finds or creates a slot for key.
+@[direct_array_access]
 pub fn (mut self GenericHashMap[K, V, X]) get_or_put_assume_capacity(key K) GenericGetOrPutResult[K, V] {
 	hash := self.context.hash(key)
 	mask := u64(self.header.capacity - 1)

@@ -91,14 +91,15 @@ pub fn (mut self ArrayList[T]) append(allocator Allocator, value T) ! {
 
 @[inline]
 pub fn borrowed_array[T](data voidptr, len int, capacity int) []T {
-	mut view := []T{}
-	unsafe {
-		view.data = data
-		view.len = len
-		view.cap = capacity
-		view.flags = .nofree | .nogrow
+	return unsafe {
+		array{
+			element_size: int(sizeof(T))
+			data:         data
+			len:          len
+			cap:          capacity
+			flags:        .nofree | .nogrow
+		}
 	}
-	return view
 }
 
 pub fn (mut self ArrayList[T]) deinit(allocator Allocator) {
