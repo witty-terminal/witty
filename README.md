@@ -1,5 +1,7 @@
 # Witty Terminal
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-witty-terminal-witty-4ac474df/badge.svg)](https://www.tensorblock.co/mcp/servers/github-witty-terminal-witty-4ac474df)
+
 **Built for humans and AI agents.**
 
 An independent, fast, native, cross-platform terminal emulator and embeddable engine written in [V](https://vlang.io/). On the desktop, it targets Metal (macOS), OpenGL 4.3 (Linux and Windows), and native Wayland `wl_shm` software rendering, with FastC incremental builds, SIMD-accelerated VT parsing, optional Ghostty config compatibility, and signed multi-platform releases. For autonomous agents and automation, it ships `--headless`, `--agent`, structured session/screen diff APIs, display-free screenshots, and an opt-in local stdio MCP server.
