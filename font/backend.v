@@ -25,6 +25,10 @@ pub enum Backend as u8 {
 	// CoreText for font discovery and rendering, no shaping.
 	coretext_noshape
 
+	// DirectWrite for font discovery, ClearType rasterization, and system
+	// fallback (Windows).
+	directwrite
+
 	// Use the browser font system and the Canvas API (wasm). This limits
 	// the available fonts to browser fonts (anything Canvas natively
 	// supports).
@@ -59,7 +63,7 @@ pub fn (b Backend) has_freetype() bool {
 		.freetype, .fontconfig_freetype, .coretext_freetype {
 			true
 		}
-		.coretext, .coretext_harfbuzz, .coretext_noshape, .web_canvas {
+		.coretext, .coretext_harfbuzz, .coretext_noshape, .directwrite, .web_canvas {
 			false
 		}
 	}
@@ -71,7 +75,7 @@ pub fn (b Backend) has_coretext() bool {
 		.coretext, .coretext_freetype, .coretext_harfbuzz, .coretext_noshape {
 			true
 		}
-		.freetype, .fontconfig_freetype, .web_canvas {
+		.freetype, .fontconfig_freetype, .directwrite, .web_canvas {
 			false
 		}
 	}
@@ -84,10 +88,15 @@ pub fn (b Backend) has_fontconfig() bool {
 			true
 		}
 		.freetype, .coretext, .coretext_freetype, .coretext_harfbuzz, .coretext_noshape,
-		.web_canvas {
+		.directwrite, .web_canvas {
 			false
 		}
 	}
+}
+
+// has_directwrite returns true if this backend uses Windows DirectWrite.
+pub fn (b Backend) has_directwrite() bool {
+	return b == .directwrite
 }
 
 // has_harfbuzz returns true if this backend uses HarfBuzz for shaping.
@@ -96,7 +105,7 @@ pub fn (b Backend) has_harfbuzz() bool {
 		.freetype, .fontconfig_freetype, .coretext_freetype, .coretext_harfbuzz {
 			true
 		}
-		.coretext, .coretext_noshape, .web_canvas {
+		.coretext, .coretext_noshape, .directwrite, .web_canvas {
 			false
 		}
 	}
@@ -111,6 +120,7 @@ pub fn Backend.selected_() Backend {
 	$if font_backend_coretext_freetype ? { return .coretext_freetype }
 	$if font_backend_coretext_harfbuzz ? { return .coretext_harfbuzz }
 	$if font_backend_coretext_noshape ? { return .coretext_noshape }
+	$if font_backend_directwrite ? { return .directwrite }
 	$if font_backend_web_canvas ? { return .web_canvas }
 	return Backend.default_()
 }

@@ -201,7 +201,7 @@ pub fn init_config(root string, args []string) !Config {
 	}
 	font_backend := options['font-backend'] or { if target.arch == 'wasm32' { 'web_canvas' } else if target.darwin() { 'coretext' } else { 'fontconfig_freetype' } }
 	if font_backend !in ['freetype', 'fontconfig_freetype', 'coretext', 'coretext_freetype',
-		'coretext_harfbuzz', 'coretext_noshape', 'web_canvas'] { return error('invalid font-backend') }
+		'coretext_harfbuzz', 'coretext_noshape', 'directwrite', 'web_canvas'] { return error('invalid font-backend') }
 	emit_bench := option_bool(options, 'emit-bench', false)!
 	emit_test := option_bool(options, 'emit-test-exe', false)!
 	emit_help := option_bool(options, 'emit-helpgen', false)!
