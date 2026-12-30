@@ -203,6 +203,7 @@ module renderer
 //
 // --- Original Ghostty Comments End: src/renderer/image.zig
 
+import math
 import terminal
 import time
 import wuffs.swizzle
@@ -519,6 +520,9 @@ pub mut:
 
 	// Overlays
 	overlay_placements []ImagePlacement
+
+	// Last ImagePlacementSnapshot generation applied from RenderState.
+	snapshot_generation u64
 }
 
 pub fn ImageRenderState.empty() ImageRenderState {
@@ -649,6 +653,141 @@ pub fn (self &ImageRenderState) kitty_requires_update_storage(storage &terminal.
 	}
 
 	return false
+}
+
+// apply_snapshot updates the renderer's image placements from a
+// RenderState-owned ImagePlacementSnapshot without re-walking PageList.
+pub fn (mut self ImageRenderState) apply_snapshot(t &terminal.Terminal, snap &ImagePlacementSnapshot) {
+	if snap.generation == self.snapshot_generation && !snap.has_virtual {
+		return
+	}
+	mut storage := unsafe { &terminal.ImageStorage(&t.screens.active.kitty_images) }
+	self.kitty_update_storage(mut storage, t, snap.top_y, snap.bot_y, snap.cell_size,
+		snap.placements, snap.virtuals)
+	if snap.has_virtual {
+		self.kitty_virtual = true
+	}
+	self.snapshot_generation = snap.generation
+}
+
+// srgb_to_linear_f32 converts a single sRGB gamma-encoded channel in [0, 1] to linear light.
+pub fn srgb_to_linear_f32(v f32) f32 {
+	if v <= f32(0.04045) {
+		return v / f32(12.92)
+	}
+	return f32(math.pow((f64(v) + 0.055) / 1.055, 2.4))
+}
+
+// linear_to_srgb_f32 converts a single linear-light channel in [0, 1] to sRGB gamma encoding.
+pub fn linear_to_srgb_f32(v f32) f32 {
+	clamped := if v < 0 {
+		f32(0)
+	} else if v > 1 {
+		f32(1)
+	} else {
+		v
+	}
+	if clamped <= f32(0.0031308) {
+		return clamped * f32(12.92)
+	}
+	return f32(math.pow(f64(clamped), 1.0 / 2.4) * 1.055 - 0.055)
+}
+
+// srgb_to_display_p3 converts linear sRGB RGB channels to linear Display-P3
+// using the same D50-adapted matrix as shaders.metal.
+pub fn srgb_to_display_p3(r f32, g f32, b f32) (f32, f32, f32) {
+	// sRGB_DP3 = XYZ_DP3 * sRGB_XYZ (D50-adapted).
+	pr := f32(0.8224621) * r + f32(0.1775380) * g
+	pg := f32(0.0331941) * r + f32(0.9668058) * g
+	pb := f32(0.0170827) * r + f32(0.0723974) * g + f32(0.9105199) * b
+	return pr, pg, pb
+}
+
+fn clamp_u8_unit(v f32) u8 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 255
+	}
+	return u8(math.round(f64(v) * 255.0))
+}
+
+// premultiply_rgba_srgb premultiplies straight RGBA8 pixel data in place.
+// When linear is true, RGB channels are linearized before multiplying by alpha.
+pub fn premultiply_rgba_srgb(mut data []u8, linear bool) {
+	mut i := 0
+	for i + 3 < data.len {
+		a := f32(data[i + 3]) / f32(255.0)
+		if a >= f32(1.0) && !linear {
+			i += 4
+			continue
+		}
+		if a <= f32(0.0) {
+			data[i] = 0
+			data[i + 1] = 0
+			data[i + 2] = 0
+			i += 4
+			continue
+		}
+		mut r := f32(data[i]) / f32(255.0)
+		mut g := f32(data[i + 1]) / f32(255.0)
+		mut b := f32(data[i + 2]) / f32(255.0)
+		if linear {
+			r = srgb_to_linear_f32(r) * a
+			g = srgb_to_linear_f32(g) * a
+			b = srgb_to_linear_f32(b) * a
+		} else {
+			r *= a
+			g *= a
+			b *= a
+		}
+		data[i] = clamp_u8_unit(r)
+		data[i + 1] = clamp_u8_unit(g)
+		data[i + 2] = clamp_u8_unit(b)
+		i += 4
+	}
+}
+
+// premultiply_rgba_display_p3 converts straight RGBA8 pixels to Display-P3
+// (when source_is_p3 is false) in linear light, optionally re-encodes to
+// Display-P3 gamma when linear is false, and premultiplies by alpha.
+pub fn premultiply_rgba_display_p3(mut data []u8, source_is_p3 bool, linear bool) {
+	mut i := 0
+	for i + 3 < data.len {
+		a := f32(data[i + 3]) / f32(255.0)
+		if a <= f32(0.0) {
+			data[i] = 0
+			data[i + 1] = 0
+			data[i + 2] = 0
+			i += 4
+			continue
+		}
+		if source_is_p3 && !linear {
+			if a < f32(1.0) {
+				data[i] = clamp_u8_unit((f32(data[i]) / f32(255.0)) * a)
+				data[i + 1] = clamp_u8_unit((f32(data[i + 1]) / f32(255.0)) * a)
+				data[i + 2] = clamp_u8_unit((f32(data[i + 2]) / f32(255.0)) * a)
+			}
+			i += 4
+			continue
+		}
+		mut r := srgb_to_linear_f32(f32(data[i]) / f32(255.0))
+		mut g := srgb_to_linear_f32(f32(data[i + 1]) / f32(255.0))
+		mut b := srgb_to_linear_f32(f32(data[i + 2]) / f32(255.0))
+		if !source_is_p3 {
+			r, g, b = srgb_to_display_p3(r, g, b)
+		}
+		if !linear {
+			r = linear_to_srgb_f32(r)
+			g = linear_to_srgb_f32(g)
+			b = linear_to_srgb_f32(b)
+		}
+		data[i] = clamp_u8_unit(r * a)
+		data[i + 1] = clamp_u8_unit(g * a)
+		data[i + 2] = clamp_u8_unit(b * a)
+		i += 4
+	}
 }
 
 // Update the Kitty graphics state from the terminal.

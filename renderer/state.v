@@ -5,6 +5,20 @@ import terminal
 import time
 import input
 
+// ImagePlacementSnapshot holds a generation-versioned copy of Kitty/Sixel image
+// placements captured under RenderState.mutex so renderers skip redundant
+// PageList scans when image state and viewport bounds have not changed.
+pub struct ImagePlacementSnapshot {
+pub mut:
+	generation  u64
+	top_y       u32
+	bot_y       u32
+	cell_size   CellSize
+	has_virtual bool
+	placements  []KittyStoredPlacement
+	virtuals    []terminal.VirtualPlacement
+}
+
 $if linux {
 	#include <sys/syscall.h>
 }
@@ -88,6 +102,9 @@ pub mut:
 	// need about the mouse.
 	mouse RenderMouse
 
+	// Generation-versioned snapshot of image placements collected under mutex.
+	image_snapshot ImagePlacementSnapshot
+
 mut:
 	// Demand-handoff atomics prevent PTY/IO bursts from starving the renderer
 	// on unfair OS mutexes. `demand_raw` counts waiting render updates and
@@ -100,6 +117,83 @@ pub fn (self &RenderState) has_demand() bool {
 	mut d := u32(0)
 	C.__atomic_load(&self.demand_raw, &d, state_atomic_relaxed)
 	return d != 0
+}
+
+// image_snapshot_generation returns the monotonic generation counter for the
+// latest image placement snapshot captured in RenderState.
+pub fn (self &RenderState) image_snapshot_generation() u64 {
+	return self.image_snapshot.generation
+}
+
+// invalidate_images forces the next snapshot_image_placements call to rebuild
+// the snapshot even if terminal storage is not marked dirty.
+pub fn (mut self RenderState) invalidate_images() {
+	self.image_snapshot.generation++
+	self.image_snapshot.has_virtual = true
+}
+
+// snapshot_image_placements captures active image placements into RenderState
+// behind a monotonic generation counter. Caller must hold self.mutex.
+// Returns true when the snapshot changed and a new generation was published.
+pub fn (mut self RenderState) snapshot_image_placements(cell_size CellSize) bool {
+	if isnil(self.terminal_) {
+		return false
+	}
+	t := self.terminal_
+	storage := &t.screens.active.kitty_images
+	if !storage.dirty && !self.image_snapshot.has_virtual && storage.placement_count() == 0
+		&& self.image_snapshot.placements.len == 0 {
+		return false
+	}
+
+	top := t.screens.active.pages.get_top_left(.viewport)
+	bot := t.screens.active.pages.get_bottom_right(.viewport) or { return false }
+	top_y := (t.screens.active.pages.point_from_pin(.screen, top) or { return false }).coord().y
+	bot_y := (t.screens.active.pages.point_from_pin(.screen, bot) or { return false }).coord().y
+
+	if !storage.dirty && !self.image_snapshot.has_virtual && self.image_snapshot.generation > 0
+		&& self.image_snapshot.top_y == top_y && self.image_snapshot.bot_y == bot_y
+		&& self.image_snapshot.cell_size == cell_size {
+		return false
+	}
+
+	mut placements := []KittyStoredPlacement{}
+	mut has_virtual := false
+	for entry in storage.placements {
+		match entry.value.location {
+			terminal.PlacementPin, terminal.PlacementRelative {
+				image := storage.image_by_id(entry.key.image_id) or { continue }
+				placements << KittyStoredPlacement{
+					image:     image
+					placement: entry.value
+				}
+			}
+			terminal.PlacementVirtual {
+				has_virtual = true
+			}
+		}
+	}
+
+	mut virtuals := []terminal.VirtualPlacement{}
+	if storage.placement_count() > 0 {
+		mut it := terminal.placement_iterator(top, bot)
+		for {
+			placement := it.next() or { break }
+			virtuals << placement
+		}
+		if virtuals.len > 0 {
+			has_virtual = true
+		}
+	}
+
+	self.image_snapshot.generation++
+	self.image_snapshot.top_y = top_y
+	self.image_snapshot.bot_y = bot_y
+	self.image_snapshot.cell_size = cell_size
+	self.image_snapshot.has_virtual = has_virtual
+	self.image_snapshot.placements = placements
+	self.image_snapshot.virtuals = virtuals
+	return true
 }
 
 // lock_demand registers renderer demand before acquiring state.mutex so a busy

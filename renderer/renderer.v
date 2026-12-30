@@ -1617,14 +1617,21 @@ fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
 	if delay := t.screens.active.kitty_images.animation_tick(now_ms) {
 		self.kitty_animation_deadline = now_ms + delay
 	}
-	if self.images.kitty_requires_update(t) {
+	cell_size := CellSize{
+		width:  self.grid_metrics.cell_width
+		height: self.grid_metrics.cell_height
+	}
+	if mutable_state.snapshot_image_placements(cell_size)
+		|| self.images.snapshot_generation != mutable_state.image_snapshot_generation()
+		|| self.images.kitty_requires_update(t) {
 		if self.draw_mutex != unsafe { nil } {
 			self.draw_mutex.lock()
 		}
-		self.images.kitty_update(t, CellSize{
-			width:  self.grid_metrics.cell_width
-			height: self.grid_metrics.cell_height
-		})
+		if mutable_state.image_snapshot_generation() > 0 {
+			self.images.apply_snapshot(t, &mutable_state.image_snapshot)
+		} else {
+			self.images.kitty_update(t, cell_size)
+		}
 		self.cells_rebuilt = true
 		if self.draw_mutex != unsafe { nil } {
 			self.draw_mutex.unlock()

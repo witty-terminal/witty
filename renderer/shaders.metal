@@ -422,6 +422,10 @@ fragment float4 bg_image_fragment(
 
   float4 rgba = image.sample(textureSampler, tex_coord);
 
+  if (!uniforms.use_display_p3) {
+    rgba.rgb = srgb_to_display_p3(rgba.rgb);
+  }
+
   if (!uniforms.use_linear_blending) {
     rgba = unlinearize(rgba);
   }
@@ -860,6 +864,10 @@ fragment float4 image_fragment(
   );
 
   float4 rgba = image.sample(textureSampler, in.tex_coord);
+
+  if (!uniforms.use_display_p3) {
+    rgba.rgb = srgb_to_display_p3(rgba.rgb);
+  }
 
   if (!uniforms.use_linear_blending) {
     rgba = unlinearize(rgba);
