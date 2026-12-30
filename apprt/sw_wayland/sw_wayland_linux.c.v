@@ -214,6 +214,7 @@ $if linux && !vinix ? {
 		a11y_bridge        a11y.AtspiBridge
 		a11y_last_poll_ns  i64
 		a11y_revision      u64
+		clipboard_confirm  SwClipboardConfirm
 		clipboard_limiter  SwClipboardLimiter
 	}
 
@@ -593,6 +594,86 @@ $if linux && !vinix ? {
 		}
 	}
 
+	struct SwClipboardConfirm {
+	mut:
+		active    bool
+		is_write  bool
+		clipboard apprt.Clipboard
+		request   apprt.ClipboardRequest
+		pane_id   int
+		payload   string
+		preview   string
+	}
+
+	fn sw_is_untrusted_session() bool {
+		return os.getenv('SSH_CONNECTION').len > 0 || os.getenv('SSH_CLIENT').len > 0
+			|| os.getenv('SSH_TTY').len > 0
+	}
+
+	fn sw_execute_clipboard_write(mut w SwWindow, clipboard apprt.Clipboard, validated string) ! {
+		if w.wl_win != unsafe { nil } {
+			if clipboard == .standard
+				&& C.witty_wl_clipboard_write(w.wl_win, &char(validated.str), i32(validated.len)) {
+				return
+			}
+			if clipboard == .selection && C.witty_wl_has_primary_selection(w.wl_win)
+				&& C.witty_wl_primary_selection_write(w.wl_win, &char(validated.str), i32(validated.len)) {
+				return
+			}
+		}
+		if sw_has_executable('wl-copy') {
+			exe := os.find_abs_path_of_executable('wl-copy') or { '' }
+			if exe.len > 0 {
+				mut proc := os.new_process(exe)
+				if clipboard == .selection {
+					proc.set_args(['--primary'])
+				}
+				proc.set_redirect_stdio()
+				proc.run()
+				proc.stdin_write(validated)
+				proc.wait()
+				ok := proc.code == 0
+				proc.close()
+				if ok {
+					return
+				}
+			}
+		}
+		return error('could not update Wayland clipboard')
+	}
+
+	fn sw_handle_clipboard_confirm_key(mut w SwWindow, keysym u32, text string) bool {
+		mut app := w.app
+		if isnil(app) || !app.clipboard_confirm.active {
+			return false
+		}
+		// Enter (0xff0d) or y/Y approves; Esc (0xff1b) or n/N cancels.
+		if keysym == 0xff0d || text == 'y' || text == 'Y' {
+			pending := app.clipboard_confirm
+			app.clipboard_confirm = SwClipboardConfirm{}
+			if pending.is_write {
+				sw_execute_clipboard_write(mut w, pending.clipboard, pending.payload) or {
+					log.warn(err.msg())
+				}
+			} else if pane := w.active_pane() {
+				if pane.id == pending.pane_id {
+					mut p := unsafe { pane }
+					p.surface.complete_clipboard_request(pending.request, pending.payload, true) or {
+						log.warn(err.msg())
+					}
+				}
+			}
+			w.needs_render = true
+			return true
+		}
+		if keysym == 0xff1b || text == 'n' || text == 'N' {
+			app.clipboard_confirm = SwClipboardConfirm{}
+			w.needs_render = true
+			return true
+		}
+		return true
+	}
+
 	fn sw_on_key(ud voidptr, keysym u32, keycode u32, state u32, mods u16, consumed_mods u16, unshifted_cp u32, utf8 &char, utf8_len i32, is_repeat bool) {
 		if ud == unsafe { nil } {
 			return
@@ -603,6 +684,9 @@ $if linux && !vinix ? {
 			unsafe { tos(utf8, utf8_len).clone() }
 		} else {
 			''
+		}
+		if state == 1 && sw_handle_clipboard_confirm_key(mut w, keysym, text) {
+			return
 		}
 		clean_text := if text.len == 1 && text[0] < 32 { '' } else { text }
 		ev := input.KeyEvent{
@@ -906,11 +990,41 @@ $if linux && !vinix ? {
 			reject_control_chars: is_osc52
 			reject_nul:           true
 		})!
-		p.surface.complete_clipboard_request(request, text, false)!
+		if is_osc52 && !isnil(w.app)
+			&& security.effective_osc52_read_permission(.allow, sw_is_untrusted_session()) == .ask {
+			w.app.clipboard_confirm = SwClipboardConfirm{
+				active:    true
+				is_write:  false
+				clipboard: clipboard
+				request:   request
+				pane_id:   p.id
+				payload:   text
+				preview:   security.sanitize_clipboard_for_display(text, 512)
+			}
+			w.needs_render = true
+			return true
+		}
+		p.surface.complete_clipboard_request(request, text, false) or {
+			if err.msg() !in ['UnauthorizedPaste', 'UnsafePaste', 'BracketedPaste'] {
+				return err
+			}
+			if !isnil(w.app) {
+				w.app.clipboard_confirm = SwClipboardConfirm{
+					active:    true
+					is_write:  false
+					clipboard: clipboard
+					request:   request
+					pane_id:   p.id
+					payload:   text
+					preview:   security.sanitize_clipboard_for_display(text, 512)
+				}
+				w.needs_render = true
+			}
+		}
 		return true
 	}
 
-	fn sw_clipboard_write(data voidptr, clipboard apprt.Clipboard, contents []apprt.ClipboardContent, _ bool) ! {
+	fn sw_clipboard_write(data voidptr, clipboard apprt.Clipboard, contents []apprt.ClipboardContent, confirm bool) ! {
 		if data == unsafe { nil } {
 			return
 		}
@@ -933,35 +1047,19 @@ $if linux && !vinix ? {
 				reject_control_chars: true
 				reject_nul:           true
 			})!
-			if w.wl_win != unsafe { nil } {
-				if clipboard == .standard
-					&& C.witty_wl_clipboard_write(w.wl_win, &char(validated.str), i32(validated.len)) {
-					return
+			if confirm && !isnil(app) {
+				app.clipboard_confirm = SwClipboardConfirm{
+					active:    true
+					is_write:  true
+					clipboard: clipboard
+					payload:   validated
+					preview:   security.sanitize_clipboard_for_display(validated, 512)
 				}
-				if clipboard == .selection && C.witty_wl_has_primary_selection(w.wl_win)
-					&& C.witty_wl_primary_selection_write(w.wl_win, &char(validated.str), i32(validated.len)) {
-					return
-				}
+				w.needs_render = true
+				return
 			}
-			if sw_has_executable('wl-copy') {
-				exe := os.find_abs_path_of_executable('wl-copy') or { '' }
-				if exe.len > 0 {
-					mut proc := os.new_process(exe)
-					if clipboard == .selection {
-						proc.set_args(['--primary'])
-					}
-					proc.set_redirect_stdio()
-					proc.run()
-					proc.stdin_write(validated)
-					proc.wait()
-					ok := proc.code == 0
-					proc.close()
-					if ok {
-						return
-					}
-				}
-			}
-			return error('could not update Wayland clipboard')
+			sw_execute_clipboard_write(mut w, clipboard, validated)!
+			return
 		}
 	}
 

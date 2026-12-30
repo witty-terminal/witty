@@ -615,6 +615,11 @@ fn supports_clipboard(_ voidptr, clipboard apprt.Clipboard) bool {
 	return ui.clipboard_supported()
 }
 
+fn is_untrusted_clipboard_session() bool {
+	return os.getenv('SSH_CONNECTION').len > 0 || os.getenv('SSH_CLIENT').len > 0
+		|| os.getenv('SSH_TTY').len > 0
+}
+
 fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.ClipboardRequest) !bool {
 	mut pane := unsafe { &Pane(data) }
 	is_osc52_read := request.tag() != .paste
@@ -644,6 +649,22 @@ fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.Clip
 		reject_control_chars: is_osc52_read
 		reject_nul:           true
 	})!
+
+	// Escalate OSC 52 reads in untrusted/SSH sessions to interactive confirmation.
+	if is_osc52_read
+		&& security.effective_osc52_read_permission(.allow, is_untrusted_clipboard_session()) == .ask {
+		mut app := g_app
+		app.dialog = Dialog{
+			title:     'Allow reading the clipboard (remote session)?'
+			message:   security.sanitize_clipboard_for_display(text, 512)
+			button:    'Allow'
+			action:    .clipboard
+			pane_id:   pane.id
+			clipboard: request
+		}
+		ui.request_refresh()
+		return true
+	}
 
 	mut app := g_app
 	app.deliver_clipboard(pane, request, text)!
