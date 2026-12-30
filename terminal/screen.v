@@ -2133,6 +2133,8 @@ pub mut:
 	checksum_ext u16
 	// Optional line-based scrollback limit (0 means byte-limit only).
 	max_scrollback_lines u32
+	// Detached scrollback stash used during interactive drag resize.
+	resize_stash DragResizeStash
 	// Dirty flags for the renderer.
 	dirty ScreenDirty
 }
@@ -2250,6 +2252,7 @@ pub fn (mut self Screen) reset() {
 	}
 
 	// Reset kitty graphics storage
+	self.flush_drag_resize() or {}
 	self.kitty_images.deinit(mut self)
 	self.kitty_images = ImageStorage{
 		dirty: true
