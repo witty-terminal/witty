@@ -11,6 +11,7 @@ $if !vinix ? {
 	fn C.witty_ui_x11_set_opacity(opacity f64)
 	fn C.witty_ui_x11_resize(width u32, height u32) bool
 	fn C.witty_ui_x11_scale() f64
+	fn C.witty_ui_wayland_sync_opaque_region(display voidptr, surface voidptr, opaque bool, width i32, height i32, commit bool) bool
 	fn C.witty_ui_wayland_set_translucent(display voidptr, surface voidptr, translucent bool)
 
 	fn identify_window_with_instance(class_name string, instance_name string) {
@@ -20,12 +21,22 @@ $if !vinix ? {
 		C.witty_ui_x11_identify(&char(class_name.str), &char(instance_name.str))
 	}
 
+	fn sync_window_opaque_region(config &configpkg.Config, width int, height int, commit bool) {
+		if !ui.is_wayland() {
+			return
+		}
+		wl_disp, wl_surf := ui.wayland_handles()
+		if wl_disp != unsafe { nil } && wl_surf != unsafe { nil } {
+			opaque := config.background_opacity >= 1.0
+			C.witty_ui_wayland_sync_opaque_region(wl_disp, wl_surf, opaque, i32(width),
+				i32(height), commit)
+		}
+	}
+
 	fn configure_window_background(config &configpkg.Config) {
 		if ui.is_wayland() {
-			wl_disp, wl_surf := ui.wayland_handles()
-			if wl_disp != unsafe { nil } && wl_surf != unsafe { nil } {
-				C.witty_ui_wayland_set_translucent(wl_disp, wl_surf, config.background_opacity < 1.0)
-			}
+			bounds := ui.bounds()
+			sync_window_opaque_region(config, int(bounds.width), int(bounds.height), true)
 			return
 		}
 		C.witty_ui_x11_set_opacity(config.background_opacity)
