@@ -163,6 +163,7 @@ pub:
 	events      ?SessionEventsResponse
 	wait_result ?WaitResult
 	sessions    ?[]SessionListEntry
+	blocks      ?[]CommandBlock
 }
 
 pub fn validate_session_id(raw string) !string {
@@ -970,6 +971,19 @@ pub fn (mut s HeadlessSession) screenshot_png(output_path string) ! {
 	render_state_screenshot_png(&s.renderer_state, &s.config, output_path)!
 }
 
+pub fn (mut s HeadlessSession) recent_blocks_redacted(limit int, redact bool) []CommandBlock {
+	s.mu.lock()
+	defer {
+		s.mu.unlock()
+	}
+	lim := if limit > 0 { limit } else { 32 }
+	raw := s.block_tracker.recent_blocks(lim)
+	if !redact {
+		return raw
+	}
+	return redact_blocks(raw, default_redaction_policy())
+}
+
 pub fn (mut s HeadlessSession) close() {
 	s.mu.lock()
 	if s.closed {
@@ -1122,6 +1136,10 @@ fn handle_session_rpc_client(mut srv SessionIpcServer, client_fd int) {
 		)) or {}
 		return
 	}
+	if req.op == 'subscribe' {
+		stream_session_events(mut srv, client_fd, req)
+		return
+	}
 	resp := dispatch_session_rpc(mut srv, req)
 	encoded := json2.encode(resp, escape_unicode: true, time_as_unix: true)
 	if encoded.len > max_rpc_response_bytes {
@@ -1195,6 +1213,11 @@ pub fn dispatch_session_request(mut s HeadlessSession, req SessionRpcRequest) (S
 			}
 			return SessionRpcResponse{ ok: true, inspect: s.inspect() }, false
 		}
+		'blocks' {
+			lim := if req.max_events > 0 { req.max_events } else { 32 }
+			blks := s.recent_blocks_redacted(lim, req.redact)
+			return SessionRpcResponse{ ok: true, blocks: blks }, false
+		}
 		'close' {
 			s.close()
 			return SessionRpcResponse{ ok: true }, true
@@ -1215,6 +1238,72 @@ pub fn dispatch_session_rpc(mut srv SessionIpcServer, req SessionRpcRequest) Ses
 		srv.running = false
 	}
 	return resp
+}
+
+fn stream_session_events_with_flag(mut s HeadlessSession, running &bool, client_fd int, req SessionRpcRequest) {
+	mut last_seq := req.since_seq
+	mut last_title := s.inspect().title
+	mut max_emits := if req.max_events > 0 { req.max_events } else { 1000 }
+	timeout_ms := if req.timeout_ms > 0 { req.timeout_ms } else { 30000 }
+	deadline := time.sys_mono_now() + i64(timeout_ms) * 1_000_000
+	mut emitted := 0
+	for unsafe { *running } && emitted < max_emits && time.sys_mono_now() < deadline {
+		_ = s.poll()
+		info := s.inspect()
+		if info.title != last_title {
+			last_title = info.title
+			ev := SessionEvent{
+				sequence:     info.sequence
+				kind:         'title_changed'
+				detail:       info.title
+				timestamp_ms: time.now().unix_milli()
+			}
+			write_fd_line_bounded(client_fd, json2.encode(ev, escape_unicode: true, time_as_unix: true)) or {
+				return
+			}
+			emitted++
+		}
+		if info.sequence > last_seq {
+			if diff := s.diff(last_seq, SnapshotOptions{ redact: req.redact }) {
+				ev_json := json2.encode(json2.Any({
+					'kind':     json2.Any('screen_diff')
+					'sequence': json2.Any(i64(diff.sequence))
+					'changed':  json2.Any(diff.changes.len > 0 || diff.full_resync_required)
+					'diff':     json2.Any(format_diff_json(&diff))
+				}), escape_unicode: true, time_as_unix: true)
+				write_fd_line_bounded(client_fd, ev_json) or { return }
+				emitted++
+			}
+			ev_resp := s.events(last_seq, 16)
+			for ev in ev_resp.events {
+				write_fd_line_bounded(client_fd, json2.encode(ev, escape_unicode: true, time_as_unix: true)) or {
+					return
+				}
+				emitted++
+			}
+			last_seq = info.sequence
+		}
+		if !info.alive {
+			ev := SessionEvent{
+				sequence:      info.sequence
+				kind:          'child_exited'
+				has_exit_code: info.has_child_exit_code
+				exit_code:     info.child_exit_code
+				timestamp_ms:  time.now().unix_milli()
+			}
+			write_fd_line_bounded(client_fd, json2.encode(ev, escape_unicode: true, time_as_unix: true)) or {}
+			return
+		}
+		time.sleep(2 * time.millisecond)
+	}
+}
+
+fn stream_session_events(mut srv SessionIpcServer, client_fd int, req SessionRpcRequest) {
+	if isnil(srv.session) {
+		return
+	}
+	mut s := unsafe { srv.session }
+	stream_session_events_with_flag(mut s, &srv.running, client_fd, req)
 }
 
 pub fn send_session_rpc(session_id string, req SessionRpcRequest) !SessionRpcResponse {
