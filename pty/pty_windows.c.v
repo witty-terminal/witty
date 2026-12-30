@@ -1,11 +1,15 @@
 module pty
 
+import os
 import sync.stdatomic
 
 // src/pty.zig WindowsPty, Ghostty 6c0e02d. Win32 structures are declared by
 // the SDK; ownership, failure cleanup, naming, and ConPTY setup stay in V.
 #flag windows -DNTDDI_VERSION=0x0A000006
 #include <windows.h>
+#include "@VMODROOT/pty/pty_windows_version.h"
+
+fn C.witty_windows_build_number() u32
 
 pub type Fd = voidptr
 
@@ -44,12 +48,14 @@ const pipe_name_counter = &PipeNameCounter{}
 
 pub struct Pty {
 pub mut:
-	out_pipe       voidptr
-	in_pipe        voidptr
-	out_pipe_pty   voidptr
-	in_pipe_pty    voidptr
-	pseudo_console voidptr
-	size           Winsize
+	out_pipe                  voidptr
+	in_pipe                   voidptr
+	out_pipe_pty              voidptr
+	in_pipe_pty               voidptr
+	pseudo_console            voidptr
+	size                      Winsize
+	conpty_flags              u32
+	conpty_passthrough_active bool
 }
 
 pub fn Pty.open(size Winsize) !Pty {
@@ -101,8 +107,19 @@ pub fn Pty.open(size Winsize) !Pty {
 	mut coord := C.COORD{}
 	coord.X = i16(size.ws_col)
 	coord.Y = i16(size.ws_row)
-	if C.CreatePseudoConsole(coord,
-		p.in_pipe_pty, p.out_pipe_pty, 0, &p.pseudo_console) != 0 {
+	caps := detect_conpty_capabilities(C.witty_windows_build_number(),
+		os.getenv('WITTY_CONPTY_PASSTHROUGH'))
+	mut created := false
+	for flags in conpty_flag_fallbacks(caps.preferred_flags) {
+		if C.CreatePseudoConsole(coord, p.in_pipe_pty, p.out_pipe_pty, flags,
+			&p.pseudo_console) == 0 {
+			p.conpty_flags = flags
+			p.conpty_passthrough_active = (flags & pseudoconsole_passthrough_mode) != 0
+			created = true
+			break
+		}
+	}
+	if !created {
 		return error('Unexpected')
 	}
 	success = true
