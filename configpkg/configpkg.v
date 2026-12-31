@@ -7092,13 +7092,20 @@ pub fn ColorRGB.from_hex(input string) !ColorRGB {
 	}
 }
 
-// parse_cli trims source-defined ASCII whitespace, tries X11 names, and then
-// parses hexadecimal syntax.
+// parse_cli trims source-defined ASCII whitespace, tries X11 names, CSS
+// Color 4 oklch()/lab() notations, and then parses hexadecimal syntax.
 pub fn ColorRGB.parse_cli(input_ ?string) !ColorRGB {
 	input := input_ or { return perr(ParseError.value_required) }
 	trimmed := input.trim(' \t')
 	if named := named_x11_color(trimmed) {
 		return named
+	}
+	if css := terminal.parse_css_color(trimmed) {
+		return ColorRGB{
+			r: css.r
+			g: css.g
+			b: css.b
+		}
 	}
 	return ColorRGB.from_hex(trimmed)
 }
