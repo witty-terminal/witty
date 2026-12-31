@@ -3,6 +3,10 @@ module terminal
 import compress.zlib
 import os
 
+$if !wasm32 && !ghostty_wasm_module ? {
+	import compress.zstd
+}
+
 // Tests for Kitty graphics protocol image loading.
 
 // Directory holding the binary test fixtures shared with the Ghostty
@@ -598,4 +602,413 @@ fn test_windows_kitty_path_guards() {
 	assert !is_drive_absolute_windows_path(r'relative\cat.png')
 	assert !is_drive_absolute_windows_path(r'C:relative.png')
 	assert !is_drive_absolute_windows_path(r'\rooted\cat.png')
+}
+
+fn filter_zstd_planar_for_test(pixels []u8, width u32, height u32, channels int) []u8 {
+	w := int(width)
+	h := int(height)
+	plane_size := w * h
+	mut planes := []u8{len: plane_size * channels}
+	// Step 1: Split into planes and subtract green (mod 256) from R and B.
+	for i in 0 .. plane_size {
+		oi := i * channels
+		r := pixels[oi]
+		g := pixels[oi + 1]
+		b := pixels[oi + 2]
+		planes[i] = u8(r - g)
+		planes[plane_size + i] = g
+		planes[2 * plane_size + i] = u8(b - g)
+		if channels == 4 {
+			planes[3 * plane_size + i] = pixels[oi + 3]
+		}
+	}
+	// Step 2: Apply vertical delta per plane (mod 256) from bottom row up.
+	for c in 0 .. channels {
+		base := c * plane_size
+		for y := h - 1; y >= 1; y-- {
+			row := base + y * w
+			prev_row := row - w
+			for x in 0 .. w {
+				planes[row + x] = u8(planes[row + x] - planes[prev_row + x])
+			}
+		}
+	}
+	return planes
+}
+
+fn make_verified_temp_payload(token [16]u8, body []u8) ([]u8, string) {
+	mut full := []u8{cap: verified_header_len + body.len}
+	header := build_verified_header(token)
+	full << header[..]
+	full << body
+	mut hex := ''
+	for b in token {
+		hex += '${b:02x}'
+	}
+	return full, hex
+}
+
+fn test_verified_file_load_and_rejections() ! {
+	tmp := os.join_path(os.temp_dir(), 'witty-verified-file-${os.getpid()}.data')
+	pixels := [u8(10), 20, 30, 40, 50, 60]
+	os.write_bytes(tmp, pixels)!
+	defer {
+		os.rm(tmp) or {}
+	}
+	st := os.stat(tmp)!
+	meta := '${st.size},${st.mtime},${st.ctime},${st.inode}'
+	sys_id := local_system_id() or {
+		// If host lacks machine/boot id, t=F must be refused.
+		cmd := Command{
+			control: Control(ControlTransmit{
+				transmission: Transmission{
+					format_:  .rgb
+					medium:   .verified_file
+					width:    2
+					height:   1
+					image_id: 1
+				}
+			})
+			data:    '${meta}:any-id:${tmp}'.bytes()
+		}
+		if _ := LoadingImage.init_from_cmd(&cmd) {
+			assert false, 'expected t=F refusal when local system id unavailable'
+		}
+		return
+	}
+
+	// Valid t=F succeeds.
+	ok_cmd := Command{
+		control: Control(ControlTransmit{
+			transmission: Transmission{
+				format_:  .rgb
+				medium:   .verified_file
+				width:    2
+				height:   1
+				image_id: 1
+			}
+		})
+		data:    '${meta}:${sys_id}:${tmp}'.bytes()
+	}
+	mut loading := LoadingImage.init_from_cmd(&ok_cmd)!
+	img := loading.complete()!
+	assert img.data == pixels
+
+	// Wrong system id fails generically.
+	mut bad_sys := LoadingImage{
+		image: Image{
+			format: .rgb
+			width:  2
+			height: 1
+		}
+	}
+	bad_sys.read_verified_file(Transmission{}, '${meta}:wrong-id:${tmp}'.bytes(), sys_id) or {
+		assert err.msg() == generic_verification_error
+	}
+	assert bad_sys.data.len == 0
+
+	// Missing local system id is always refused.
+	if _ := bad_sys.read_verified_file(Transmission{}, '${meta}:${sys_id}:${tmp}'.bytes(), '') {
+		assert false, 'empty expected system id must fail'
+	}
+
+	// Mismatched metadata (size/mtime/ctime/inode) fails generically.
+	for bad_meta in [
+		'${st.size + 1},${st.mtime},${st.ctime},${st.inode}',
+		'${st.size},${st.mtime + 1},${st.ctime},${st.inode}',
+		'${st.size},${st.mtime},${st.ctime + 1},${st.inode}',
+		'${st.size},${st.mtime},${st.ctime},${st.inode + 1}',
+		'1,2,3',
+		'abc,2,3,4',
+	] {
+		if _ := bad_sys.read_verified_file(Transmission{}, '${bad_meta}:${sys_id}:${tmp}'.bytes(), sys_id) {
+			assert false, 'expected mismatch failure for meta=${bad_meta}'
+		}
+	}
+
+	// Missing file returns the exact same generic error message.
+	bad_sys.read_verified_file(Transmission{}, '${meta}:${sys_id}:${tmp}.missing'.bytes(), sys_id) or {
+		assert err.msg() == generic_verification_error
+		return
+	}
+	assert false, 'missing file must fail'
+}
+
+fn test_verified_temp_file_token_header_offset_and_unlink_rules() ! {
+	token := [u8(0x01), 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x32, 0x54, 0x76, 0x98,
+		0xba, 0xdc, 0xfe]!
+	body := [u8(0xaa), 0xbb, 11, 22, 33, 44, 55, 66]
+	full, hex := make_verified_temp_payload(token, body)
+
+	tmp := os.join_path(os.temp_dir(), 'witty-verified-tmp-${os.getpid()}.data')
+	os.write_bytes(tmp, full)!
+	defer {
+		os.rm(tmp) or {}
+	}
+
+	// Wrong token must fail and must NOT unlink the file.
+	bad_token := [16]u8{init: 0xff}
+	_, bad_hex := make_verified_temp_payload(bad_token, [])
+	bad_cmd := Command{
+		control: Control(ControlTransmit{
+			transmission: Transmission{
+				format_:  .rgb
+				medium:   .verified_temporary_file
+				width:    2
+				height:   1
+				image_id: 2
+				offset:   2
+			}
+		})
+		data:    '${bad_hex}:${tmp}'.bytes()
+	}
+	if _ := LoadingImage.init_from_cmd(&bad_cmd) {
+		assert false, 'wrong token must fail'
+	}
+	assert os.exists(tmp)
+
+	// Uppercase hex token must be rejected without unlinking.
+	upper_cmd := Command{
+		control: Control(ControlTransmit{
+			transmission: Transmission{
+				format_:  .rgb
+				medium:   .verified_temporary_file
+				width:    2
+				height:   1
+				image_id: 2
+			}
+		})
+		data:    '${hex.to_upper()}:${tmp}'.bytes()
+	}
+	if _ := LoadingImage.init_from_cmd(&upper_cmd) {
+		assert false, 'uppercase hex token must fail'
+	}
+	assert os.exists(tmp)
+
+	// Valid token succeeds, respects offset O after 64-byte header, and unlinks.
+	ok_cmd := Command{
+		control: Control(ControlTransmit{
+			transmission: Transmission{
+				format_:  .rgb
+				medium:   .verified_temporary_file
+				width:    2
+				height:   1
+				image_id: 2
+				offset:   2
+				size:     6
+			}
+		})
+		data:    '${hex}:${tmp}'.bytes()
+	}
+	mut loading := LoadingImage.init_from_cmd(&ok_cmd)!
+	img := loading.complete()!
+	assert img.data == [u8(11), 22, 33, 44, 55, 66]
+	assert !os.exists(tmp)
+
+	// Non-zero padding byte in header must fail and NOT unlink.
+	mut bad_pad := full.clone()
+	bad_pad[30] = 1
+	tmp2 := os.join_path(os.temp_dir(), 'witty-verified-badpad-${os.getpid()}.data')
+	os.write_bytes(tmp2, bad_pad)!
+	defer {
+		os.rm(tmp2) or {}
+	}
+	bad_pad_cmd := Command{
+		control: Control(ControlTransmit{
+			transmission: Transmission{
+				format_:  .rgb
+				medium:   .verified_temporary_file
+				width:    2
+				height:   1
+				image_id: 3
+			}
+		})
+		data:    '${hex}:${tmp2}'.bytes()
+	}
+	if _ := LoadingImage.init_from_cmd(&bad_pad_cmd) {
+		assert false, 'nonzero header padding must fail'
+	}
+	assert os.exists(tmp2)
+}
+
+fn test_verified_shared_memory_header_and_unlink_rules() ! {
+	$if windows {
+		return
+	} $else {
+		name := '/witty-vshm-${os.getpid()}'
+		pathz := &char(name.str)
+		token := [u8(0xde), 0xad, 0xbe, 0xef, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+			0x88, 0x99, 0xaa, 0xbb]!
+		body := [u8(9), 8, 1, 2, 3, 4, 5, 6]
+		full, hex := make_verified_temp_payload(token, body)
+
+		// Create SHM object directly via POSIX shm_open + write + close.
+		fd := C.shm_open(pathz, C.O_CREAT | C.O_RDWR | C.O_TRUNC, 0o600)
+		if fd < 0 {
+			// Skip if environment disallows POSIX shm.
+			return
+		}
+		defer {
+			C.shm_unlink(pathz)
+		}
+		C.close(fd)
+		os.write_bytes('/dev/shm${name}', full) or {
+			// /dev/shm not directly writable; skip safely.
+			return
+		}
+
+		// Wrong token must fail and must NOT unlink the SHM object.
+		wrong_hex := 'ffffffffffffffffffffffffffffffff'
+		bad_cmd := Command{
+			control: Control(ControlTransmit{
+				transmission: Transmission{
+					format_:  .rgb
+					medium:   .verified_shared_memory
+					width:    2
+					height:   1
+					image_id: 4
+					offset:   2
+				}
+			})
+			data:    '${wrong_hex}:${name}'.bytes()
+		}
+		if _ := LoadingImage.init_from_cmd(&bad_cmd) {
+			assert false, 'wrong shm token must fail'
+		}
+		assert os.exists('/dev/shm${name}')
+
+		// Valid token reads bytes starting at header_len + offset and unlinks.
+		ok_cmd := Command{
+			control: Control(ControlTransmit{
+				transmission: Transmission{
+					format_:  .rgb
+					medium:   .verified_shared_memory
+					width:    2
+					height:   1
+					image_id: 4
+					offset:   2
+					size:     6
+				}
+			})
+			data:    '${hex}:${name}'.bytes()
+		}
+		mut loading := LoadingImage.init_from_cmd(&ok_cmd)!
+		img := loading.complete()!
+		assert img.data == [u8(1), 2, 3, 4, 5, 6]
+		assert !os.exists('/dev/shm${name}')
+	}
+}
+
+fn test_zstd_raw_and_planar_roundtrip_and_bounds() ! {
+	$if wasm32 || ghostty_wasm_module ? {
+		return
+	} $else {
+		// f=24 (RGB) 4x3 with wraparound byte values.
+		rgb_pixels := [
+			u8(0), 255, 1, 10, 20, 30, 255, 0, 128, 42, 42, 42,
+			u8(5), 250, 255, 200, 10, 250, 0, 0, 0, 128, 129, 130,
+			u8(254), 3, 2, 1, 2, 3, 100, 150, 200, 19, 251, 7,
+		]
+		rgb_zstd := zstd.compress(rgb_pixels)!
+		mut rgb_loading := LoadingImage.init_from_cmd(&Command{
+			control: Control(ControlTransmit{
+				transmission: Transmission{
+					format_:     .rgb
+					medium:      .direct
+					compression: .zstd
+					width:       4
+					height:      3
+					image_id:    50
+				}
+			})
+			data:    rgb_zstd
+		})!
+		rgb_img := rgb_loading.complete()!
+		assert rgb_img.compression == .none_
+		assert rgb_img.data == rgb_pixels
+
+		// o=p planar RGB round-trip.
+		rgb_planar := filter_zstd_planar_for_test(rgb_pixels, 4, 3, 3)
+		rgb_planar_zstd := zstd.compress(rgb_planar)!
+		mut rgb_p_loading := LoadingImage.init_from_cmd(&Command{
+			control: Control(ControlTransmit{
+				transmission: Transmission{
+					format_:     .rgb
+					medium:      .direct
+					compression: .zstd_planar
+					width:       4
+					height:      3
+					image_id:    51
+				}
+			})
+			data:    rgb_planar_zstd
+		})!
+		rgb_p_img := rgb_p_loading.complete()!
+		assert rgb_p_img.data == rgb_pixels
+
+		// o=p planar RGBA round-trip.
+		mut rgba_pixels := []u8{cap: 4 * 3 * 4}
+		for i in 0 .. 12 {
+			rgba_pixels << rgb_pixels[i * 3]
+			rgba_pixels << rgb_pixels[i * 3 + 1]
+			rgba_pixels << rgb_pixels[i * 3 + 2]
+			rgba_pixels << u8((i * 37) % 256)
+		}
+		rgba_planar := filter_zstd_planar_for_test(rgba_pixels, 4, 3, 4)
+		rgba_planar_zstd := zstd.compress(rgba_planar)!
+		mut rgba_p_loading := LoadingImage.init_from_cmd(&Command{
+			control: Control(ControlTransmit{
+				transmission: Transmission{
+					format_:     .rgba
+					medium:      .direct
+					compression: .zstd_planar
+					width:       4
+					height:      3
+					image_id:    52
+				}
+			})
+			data:    rgba_planar_zstd
+		})!
+		rgba_p_img := rgba_p_loading.complete()!
+		assert rgba_p_img.data == rgba_pixels
+
+		// Size mismatch (output exceeds declared dimensions) must fail.
+		if _ := decode_zstd_bounded(rgb_zstd, rgb_pixels.len - 1) {
+			assert false, 'expected StreamTooLong when zstd output exceeds limit'
+		}
+
+		// Corrupt stream must fail.
+		mut corrupt := rgb_zstd.clone()
+		corrupt[corrupt.len - 1] ^= 0xff
+		if _ := decode_zstd_bounded(corrupt, rgb_pixels.len) {
+			assert false, 'expected corrupt zstd stream to fail'
+		}
+
+		// Truncated frame must fail.
+		if _ := decode_zstd_bounded(rgb_zstd[..rgb_zstd.len / 2], rgb_pixels.len) {
+			assert false, 'expected truncated zstd stream to fail'
+		}
+
+		// Window size > 8 MiB (window_log = 24 = 16 MiB) must be rejected.
+		large := []u8{len: 9 * 1024 * 1024, init: 0}
+		mut cctx := zstd.new_cctx(compression_level: 1)!
+		defer {
+			cctx.free_cctx()
+		}
+		cctx.set(.window_log, 24)!
+		mut out_buf := []u8{len: large.len + 1024}
+		mut in_b := zstd.InBuffer{
+			src:  large.data
+			size: uint(large.len)
+		}
+		mut out_b := zstd.OutBuffer{
+			dst:  out_buf.data
+			size: uint(out_buf.len)
+		}
+		cctx.compress_stream2(&out_b, &in_b, .end)!
+		large_frame := out_buf[..int(out_b.pos)].clone()
+		if _ := decode_zstd_bounded(large_frame, large.len) {
+			assert false, 'expected zstd frame with > 8 MiB window to be rejected'
+		}
+	}
 }

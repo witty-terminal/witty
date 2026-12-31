@@ -125,7 +125,7 @@ pub fn kitty_graphics_execute(mut t Terminal, cmd &Command) ?Response {
 	// Dispatch based on command control type.
 	mut result := match cmd.control {
 		ControlQuery {
-			exec_query(cmd)
+			exec_query(t, cmd)
 		}
 		ControlTransmit, TransmitAndDisplay, AnimationFrameLoading {
 			transmission := cmd.transmission() or { panic('missing transmission data') }
@@ -149,7 +149,7 @@ pub fn kitty_graphics_execute(mut t Terminal, cmd &Command) ?Response {
 				} else {
 					transmission.response()
 				}
-				validate_kitty_transmission_security(transmission, uint(cmd.data.len)) or {
+				validate_kitty_transmission_security(transmission, uint(cmd.data.len), t.harden_graphics_protocol) or {
 					storage.abort_loading()
 					encode_error(mut security_reply, err.msg())
 					security_ok = false
@@ -214,7 +214,7 @@ pub fn kitty_graphics_execute(mut t Terminal, cmd &Command) ?Response {
 // This command is used to attempt to load an image and respond with
 // success/error but does not persist any of the command to the terminal
 // state.
-fn exec_query(cmd &Command) Response {
+fn exec_query(term &Terminal, cmd &Command) Response {
 	t := cmd.transmission() or {
 		return Response{ message: 'EINVAL: no transmission data' }
 	}
@@ -233,8 +233,8 @@ fn exec_query(cmd &Command) Response {
 		placement_id: t.placement_id
 	}
 
-	// Enforce default-deny on non-direct transmission mediums and dimension/size caps.
-	validate_kitty_transmission_security(t, uint(cmd.data.len)) or {
+	// Enforce default-deny on unverified non-direct mediums and dimension/size caps.
+	validate_kitty_transmission_security(t, uint(cmd.data.len), term.harden_graphics_protocol) or {
 		encode_error(mut result, err.msg())
 		return result
 	}
@@ -461,7 +461,7 @@ fn load_and_add_image(mut t Terminal, cmd &Command, transmission Transmission) !
 			medium:  transmission.medium
 			width:   loading_ptr.image.width
 			height:  loading_ptr.image.height
-		}, uint(loading_ptr.data.len) + uint(cmd.data.len))!
+		}, uint(loading_ptr.data.len) + uint(cmd.data.len), t.harden_graphics_protocol)!
 		loading_ptr.add_data(cmd.data)!
 		if transmission.more_chunks {
 			return LoadResult{
@@ -487,7 +487,7 @@ fn load_and_add_image(mut t Terminal, cmd &Command, transmission Transmission) !
 	if transmission.image_id > 0 {
 		storage.delete_by_id(mut t.screens.active, transmission.image_id, 0, true)
 	}
-	validate_kitty_transmission_security(transmission, uint(cmd.data.len))!
+	validate_kitty_transmission_security(transmission, uint(cmd.data.len), t.harden_graphics_protocol)!
 	mut loading := LoadingImage.init_from_cmd(cmd)!
 
 	// If the image has no ID, we assign one.
@@ -523,9 +523,11 @@ fn load_and_add_image(mut t Terminal, cmd &Command, transmission Transmission) !
 
 // Encode an error message into a response.
 fn encode_error(mut r Response, err_msg string) {
-	if err_msg.contains('out of memory') || err_msg.contains('OutOfMemory') {
+	if err_msg.contains('EPERM') {
+		r.message = 'EPERM: operation not permitted'
+	} else if err_msg.contains('out of memory') || err_msg.contains('OutOfMemory') {
 		r.message = 'ENOMEM: out of memory'
-	} else if err_msg.contains('decompression') {
+	} else if err_msg.contains('decompression') || err_msg.contains('DecompressionFailed') {
 		r.message = 'EINVAL: decompression failed'
 	} else if err_msg.contains('file path too long') {
 		r.message = 'EINVAL: file path too long'
@@ -558,10 +560,13 @@ fn kitty_security_medium(medium TransmissionMedium) security.KittyMedium {
 		.file { .file }
 		.temporary_file { .temporary_file }
 		.shared_memory { .shared_memory }
+		.verified_file { .verified_file }
+		.verified_temporary_file { .verified_temporary_file }
+		.verified_shared_memory { .verified_shared_memory }
 	}
 }
 
-fn validate_kitty_transmission_security(transmission Transmission, payload_len uint) ! {
+fn validate_kitty_transmission_security(transmission Transmission, payload_len uint, harden_graphics bool) ! {
 	security.validate_kitty_transmission(security.KittyTransmissionRequest{
 		medium:      kitty_security_medium(transmission.medium)
 		width:       transmission.width
@@ -569,5 +574,7 @@ fn validate_kitty_transmission_security(transmission Transmission, payload_len u
 		bpp:         u32(transmission.format_.bpp())
 		payload_len: payload_len
 		is_png:      transmission.format_ == .png
-	}, security.KittyTransmissionPolicy{})!
+	}, security.KittyTransmissionPolicy{
+		harden_graphics: harden_graphics
+	})!
 }

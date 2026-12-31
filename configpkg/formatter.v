@@ -243,7 +243,7 @@ fn config_entry_groups(c Config) []ConfigEntryGroup {
 	mut result := []ConfigEntryGroup{}
 	$for field in Config.fields {
 		$if !field.is_map {
-			$if field.name != 'diagnostics' && field.name != 'xdg_terminal_exec' && field.name != 'conditional_state' && field.name != 'replay_steps' {
+			$if field.name != 'diagnostics' && field.name != 'xdg_terminal_exec' && field.name != 'conditional_state' && field.name != 'replay_steps' && field.name != 'harden_graphics_protocol' {
 				value := c.$(field.name)
 				add_value(mut result, field.name.replace('_', '-'), value)
 			}

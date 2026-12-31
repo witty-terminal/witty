@@ -359,3 +359,38 @@ fn test_command_parser_caps_apc_payload_growth() {
 		assert false, 'expected APC payload exceeding security.max_apc_payload_bytes to fail'
 	}
 }
+
+fn test_verified_mediums_and_zstd_compression_parsing() {
+	assert u8(TransmissionMedium.verified_file) == 4
+	assert u8(TransmissionMedium.verified_temporary_file) == 5
+	assert u8(TransmissionMedium.verified_shared_memory) == 6
+	assert u8(TransmissionCompression.zstd) == 2
+	assert u8(TransmissionCompression.zstd_planar) == 3
+
+	for code, expected in {
+		'F': TransmissionMedium.verified_file
+		'T': TransmissionMedium.verified_temporary_file
+		'S': TransmissionMedium.verified_shared_memory
+	} {
+		cmd := CommandParser.parse_string('a=t,t=${code},m=1,f=24,s=1,v=1;QUFB') or { panic(err) }
+		t := cmd.transmission() or { panic('expected transmission') }
+		assert t.medium == expected
+		assert !t.more_chunks
+	}
+
+	for code, expected in {
+		's': TransmissionCompression.zstd
+		'p': TransmissionCompression.zstd_planar
+	} {
+		for fmt in [24, 32] {
+			cmd := CommandParser.parse_string('a=t,t=d,f=${fmt},o=${code},s=2,v=2;QUFB') or {
+				panic(err)
+			}
+			t := cmd.transmission() or { panic('expected transmission') }
+			assert t.compression == expected
+		}
+		if _ := CommandParser.parse_string('a=t,t=d,f=100,o=${code};QUFB') {
+			assert false, 'expected o=${code} with f=100 to be rejected'
+		}
+	}
+}
