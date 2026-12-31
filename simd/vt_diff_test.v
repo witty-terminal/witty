@@ -6,6 +6,52 @@ fn ref_is_cont(b u8) bool {
 	return b & 0xc0 == 0x80
 }
 
+fn ref_valid_second_byte(b0 u8, b1 u8) bool {
+	if b0 == 0xe0 {
+		return b1 >= 0xa0 && b1 <= 0xbf
+	}
+	if b0 == 0xed {
+		return b1 >= 0x80 && b1 <= 0x9f
+	}
+	if b0 == 0xf0 {
+		return b1 >= 0x90 && b1 <= 0xbf
+	}
+	if b0 == 0xf4 {
+		return b1 >= 0x80 && b1 <= 0x8f
+	}
+	return ref_is_cont(b1)
+}
+
+fn ref_maximal_subpart_len(input []u8, pos int, end int) int {
+	rem := end - pos
+	b0 := input[pos]
+	if b0 >= 0xc2 && b0 <= 0xdf {
+		return 1
+	}
+	if b0 >= 0xe0 && b0 <= 0xef {
+		if rem < 2 || !ref_valid_second_byte(b0, input[pos + 1]) {
+			return 1
+		}
+		if rem < 3 || !ref_is_cont(input[pos + 2]) {
+			return 2
+		}
+		return 1
+	}
+	if b0 >= 0xf0 && b0 <= 0xf4 {
+		if rem < 2 || !ref_valid_second_byte(b0, input[pos + 1]) {
+			return 1
+		}
+		if rem < 3 || !ref_is_cont(input[pos + 2]) {
+			return 2
+		}
+		if rem < 4 || !ref_is_cont(input[pos + 3]) {
+			return 3
+		}
+		return 1
+	}
+	return 1
+}
+
 fn ref_utf8_decode_until_control_seq(input []u8) (DecodeResult, []u32) {
 	mut out := []u32{cap: input.len}
 	mut end := 0
@@ -18,11 +64,14 @@ fn ref_utf8_decode_until_control_seq(input []u8) (DecodeResult, []u32) {
 		end++
 	}
 	if !found_esc {
-		if end >= 1 && input[end - 1] >= 0xc0 {
+		if end >= 1 && input[end - 1] >= 0xc2 && input[end - 1] <= 0xf4 {
 			end -= 1
-		} else if end >= 2 && input[end - 2] >= 0xe0 {
+		} else if end >= 2 && input[end - 2] >= 0xe0 && input[end - 2] <= 0xf4
+			&& ref_valid_second_byte(input[end - 2], input[end - 1]) {
 			end -= 2
-		} else if end >= 3 && input[end - 3] >= 0xf0 {
+		} else if end >= 3 && input[end - 3] >= 0xf0 && input[end - 3] <= 0xf4
+			&& ref_valid_second_byte(input[end - 3], input[end - 2])
+			&& ref_is_cont(input[end - 1]) {
 			end -= 3
 		}
 	}
@@ -42,28 +91,21 @@ fn ref_utf8_decode_until_control_seq(input []u8) (DecodeResult, []u32) {
 				continue
 			}
 			out << 0xfffd
-			pos++
-			for pos < end && ref_is_cont(input[pos]) {
-				pos++
-			}
+			pos += ref_maximal_subpart_len(input, pos, end)
 			continue
 		}
 		if b0 >= 0xe0 && b0 <= 0xef {
 			if pos + 2 < end {
 				b1 := input[pos + 1]
 				b2 := input[pos + 2]
-				if ref_is_cont(b1) && ref_is_cont(b2)
-					&& !(b0 == 0xe0 && b1 < 0xa0) && !(b0 == 0xed && b1 >= 0xa0) {
+				if ref_valid_second_byte(b0, b1) && ref_is_cont(b2) {
 					out << (u32(b0 & 0x0f) << 12) | (u32(b1 & 0x3f) << 6) | u32(b2 & 0x3f)
 					pos += 3
 					continue
 				}
 			}
 			out << 0xfffd
-			pos++
-			for pos < end && ref_is_cont(input[pos]) {
-				pos++
-			}
+			pos += ref_maximal_subpart_len(input, pos, end)
 			continue
 		}
 		if b0 >= 0xf0 && b0 <= 0xf4 {
@@ -71,27 +113,18 @@ fn ref_utf8_decode_until_control_seq(input []u8) (DecodeResult, []u32) {
 				b1 := input[pos + 1]
 				b2 := input[pos + 2]
 				b3 := input[pos + 3]
-				if ref_is_cont(b1) && ref_is_cont(b2) && ref_is_cont(b3)
-					&& !(b0 == 0xf0 && b1 < 0x90) && !(b0 == 0xf4 && b1 > 0x8f) {
+				if ref_valid_second_byte(b0, b1) && ref_is_cont(b2) && ref_is_cont(b3) {
 					out << (u32(b0 & 0x07) << 18) | (u32(b1 & 0x3f) << 12) | (u32(b2 & 0x3f) << 6) | u32(b3 & 0x3f)
-					pos += 3 + 1
+					pos += 4
 					continue
 				}
 			}
 			out << 0xfffd
-			pos++
-			for pos < end && ref_is_cont(input[pos]) {
-				pos++
-			}
+			pos += ref_maximal_subpart_len(input, pos, end)
 			continue
 		}
 		out << 0xfffd
 		pos++
-		if b0 >= 0xc0 {
-			for pos < end && ref_is_cont(input[pos]) {
-				pos++
-			}
-		}
 	}
 	return DecodeResult{
 		consumed: uint(end)

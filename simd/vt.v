@@ -75,11 +75,86 @@ pub fn scan_ascii_0x20_0x7f_len(input []u8) int {
 	return scan_ascii_0x20_0x7f_len_scalar(input)
 }
 
+@[inline; noalloc]
+fn utf8_valid_second_byte(b0 u8, b1 u8) bool {
+	if b0 == 0xe0 {
+		return b1 >= 0xa0 && b1 <= 0xbf
+	}
+	if b0 == 0xed {
+		return b1 >= 0x80 && b1 <= 0x9f
+	}
+	if b0 == 0xf0 {
+		return b1 >= 0x90 && b1 <= 0xbf
+	}
+	if b0 == 0xf4 {
+		return b1 >= 0x80 && b1 <= 0x8f
+	}
+	return utf8_continuation(b1)
+}
+
+@[direct_array_access; inline; noalloc]
+fn utf8_maximal_subpart_len(input []u8, pos int, end int) int {
+	rem := end - pos
+	b0 := input[pos]
+	if b0 >= 0xc2 && b0 <= 0xdf {
+		return 1
+	}
+	if b0 >= 0xe0 && b0 <= 0xef {
+		if rem < 2 || !utf8_valid_second_byte(b0, input[pos + 1]) {
+			return 1
+		}
+		if rem < 3 || !utf8_continuation(input[pos + 2]) {
+			return 2
+		}
+		return 1
+	}
+	if b0 >= 0xf0 && b0 <= 0xf4 {
+		if rem < 2 || !utf8_valid_second_byte(b0, input[pos + 1]) {
+			return 1
+		}
+		if rem < 3 || !utf8_continuation(input[pos + 2]) {
+			return 2
+		}
+		if rem < 4 || !utf8_continuation(input[pos + 3]) {
+			return 3
+		}
+		return 1
+	}
+	return 1
+}
+
+@[direct_array_access; inline; noalloc]
+fn utf8_trim_partial_end(input []u8, start int, end int) int {
+	rem := end - start
+	if rem >= 1 {
+		b0 := input[end - 1]
+		if b0 >= 0xc2 && b0 <= 0xf4 {
+			return end - 1
+		}
+	}
+	if rem >= 2 {
+		b0 := input[end - 2]
+		b1 := input[end - 1]
+		if b0 >= 0xe0 && b0 <= 0xf4 && utf8_valid_second_byte(b0, b1) {
+			return end - 2
+		}
+	}
+	if rem >= 3 {
+		b0 := input[end - 3]
+		b1 := input[end - 2]
+		b2 := input[end - 1]
+		if b0 >= 0xf0 && b0 <= 0xf4 && utf8_valid_second_byte(b0, b1)
+			&& utf8_continuation(b2) {
+			return end - 3
+		}
+	}
+	return end
+}
+
 // utf8_decode_until_control_seq decodes UTF-8 until the first ESC byte. It
-// preserves Ghostty's SIMD behavior for incomplete and malformed sequences:
-// incomplete trailing input (without ESC) is deferred, malformed input
-// emits U+FFFD while consuming continuation bytes of the invalid sequence,
-// and an invalid sequence before ESC is consumed up to ESC.
+// preserves Unicode Standard Table 3-7 semantics: valid incomplete trailing
+// prefixes (without ESC) are deferred, malformed input emits U+FFFD for each
+// maximal subpart, and an invalid sequence before ESC is consumed up to ESC.
 @[direct_array_access]
 pub fn utf8_decode_until_control_seq(input []u8, mut output []u32) DecodeResult {
 	assert output.len >= input.len
@@ -173,15 +248,7 @@ pub fn utf8_decode_until_control_seq_scalar(input []u8, mut output []u32) Decode
 		end++
 	}
 	if !found_esc {
-		// Mirror simdutf::trim_partial_utf8 on the non-ASCII tail.
-		rem := end - i
-		if rem >= 1 && input[end - 1] >= 0xc0 {
-			end -= 1
-		} else if rem >= 2 && input[end - 2] >= 0xe0 {
-			end -= 2
-		} else if rem >= 3 && input[end - 3] >= 0xf0 {
-			end -= 3
-		}
+		end = utf8_trim_partial_end(input, i, end)
 	}
 
 	mut out_count := i
@@ -203,18 +270,14 @@ pub fn utf8_decode_until_control_seq_scalar(input []u8, mut output []u32) Decode
 			}
 			output[out_count] = 0xfffd
 			out_count++
-			pos++
-			for pos < end && utf8_continuation(input[pos]) {
-				pos++
-			}
+			pos += utf8_maximal_subpart_len(input, pos, end)
 			continue
 		}
 		if b0 >= 0xe0 && b0 <= 0xef {
 			if pos + 2 < end {
 				b1 := input[pos + 1]
 				b2 := input[pos + 2]
-				if utf8_continuation(b1) && utf8_continuation(b2)
-					&& !(b0 == 0xe0 && b1 < 0xa0) && !(b0 == 0xed && b1 >= 0xa0) {
+				if utf8_valid_second_byte(b0, b1) && utf8_continuation(b2) {
 					output[out_count] = (u32(b0 & 0x0f) << 12) | (u32(b1 & 0x3f) << 6) | u32(b2 & 0x3f)
 					out_count++
 					pos += 3
@@ -223,10 +286,7 @@ pub fn utf8_decode_until_control_seq_scalar(input []u8, mut output []u32) Decode
 			}
 			output[out_count] = 0xfffd
 			out_count++
-			pos++
-			for pos < end && utf8_continuation(input[pos]) {
-				pos++
-			}
+			pos += utf8_maximal_subpart_len(input, pos, end)
 			continue
 		}
 		if b0 >= 0xf0 && b0 <= 0xf4 {
@@ -234,8 +294,8 @@ pub fn utf8_decode_until_control_seq_scalar(input []u8, mut output []u32) Decode
 				b1 := input[pos + 1]
 				b2 := input[pos + 2]
 				b3 := input[pos + 3]
-				if utf8_continuation(b1) && utf8_continuation(b2) && utf8_continuation(b3)
-					&& !(b0 == 0xf0 && b1 < 0x90) && !(b0 == 0xf4 && b1 > 0x8f) {
+				if utf8_valid_second_byte(b0, b1) && utf8_continuation(b2)
+					&& utf8_continuation(b3) {
 					output[out_count] = (u32(b0 & 0x07) << 18) | (u32(b1 & 0x3f) << 12) | (u32(b2 & 0x3f) << 6) | u32(b3 & 0x3f)
 					out_count++
 					pos += 4
@@ -244,21 +304,13 @@ pub fn utf8_decode_until_control_seq_scalar(input []u8, mut output []u32) Decode
 			}
 			output[out_count] = 0xfffd
 			out_count++
-			pos++
-			for pos < end && utf8_continuation(input[pos]) {
-				pos++
-			}
+			pos += utf8_maximal_subpart_len(input, pos, end)
 			continue
 		}
-		// Overlong 0xc0..0xc1 or invalid >0xf4 lead byte vs continuation byte:
+		// Overlong 0xc0..0xc1, invalid >0xf4 lead byte, or bare continuation byte.
 		output[out_count] = 0xfffd
 		out_count++
 		pos++
-		if b0 >= 0xc0 {
-			for pos < end && utf8_continuation(input[pos]) {
-				pos++
-			}
-		}
 	}
 
 	return DecodeResult{

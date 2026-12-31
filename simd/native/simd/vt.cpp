@@ -17,23 +17,79 @@ static inline bool IsContinuationByteScalar(uint8_t b) {
   return (b & 0xC0u) == 0x80u;
 }
 
+static inline bool IsValidSecondByteScalar(uint8_t b0, uint8_t b1) {
+  if (b0 == 0xE0u) return b1 >= 0xA0u && b1 <= 0xBFu;
+  if (b0 == 0xEDu) return b1 >= 0x80u && b1 <= 0x9Fu;
+  if (b0 == 0xF0u) return b1 >= 0x90u && b1 <= 0xBFu;
+  if (b0 == 0xF4u) return b1 >= 0x80u && b1 <= 0x8Fu;
+  return IsContinuationByteScalar(b1);
+}
+
+// Unicode Standard Table 3-7 maximal subpart length at an invalid position.
+// Caller must ensure count >= 1.
+static inline size_t MaximalSubpartLengthScalar(
+    const uint8_t* HWY_RESTRICT input,
+    size_t count) {
+  const uint8_t b0 = input[0];
+  if (b0 >= 0xC2u && b0 <= 0xDFu) {
+    return 1;
+  }
+  if (b0 >= 0xE0u && b0 <= 0xEFu) {
+    if (count < 2 || !IsValidSecondByteScalar(b0, input[1])) {
+      return 1;
+    }
+    if (count < 3 || !IsContinuationByteScalar(input[2])) {
+      return 2;
+    }
+    return 1;
+  }
+  if (b0 >= 0xF0u && b0 <= 0xF4u) {
+    if (count < 2 || !IsValidSecondByteScalar(b0, input[1])) {
+      return 1;
+    }
+    if (count < 3 || !IsContinuationByteScalar(input[2])) {
+      return 2;
+    }
+    if (count < 4 || !IsContinuationByteScalar(input[3])) {
+      return 3;
+    }
+    return 1;
+  }
+  // Overlong/invalid lead byte (0xC0..0xC1, 0xF5..0xFF) or bare continuation (0x80..0xBF).
+  return 1;
+}
+
+// Trim trailing bytes only if they form a valid incomplete prefix under
+// Unicode Standard Table 3-7.
 static inline size_t TrimPartialUTF8Scalar(const uint8_t* HWY_RESTRICT input,
                                            size_t rem) {
-  if (rem >= 1 && input[rem - 1] >= 0xC0u) {
-    return rem - 1;
+  if (rem >= 1) {
+    const uint8_t b0 = input[rem - 1];
+    if (b0 >= 0xC2u && b0 <= 0xF4u) {
+      return rem - 1;
+    }
   }
-  if (rem >= 2 && input[rem - 2] >= 0xE0u) {
-    return rem - 2;
+  if (rem >= 2) {
+    const uint8_t b0 = input[rem - 2];
+    const uint8_t b1 = input[rem - 1];
+    if (b0 >= 0xE0u && b0 <= 0xF4u && IsValidSecondByteScalar(b0, b1)) {
+      return rem - 2;
+    }
   }
-  if (rem >= 3 && input[rem - 3] >= 0xF0u) {
-    return rem - 3;
+  if (rem >= 3) {
+    const uint8_t b0 = input[rem - 3];
+    const uint8_t b1 = input[rem - 2];
+    const uint8_t b2 = input[rem - 1];
+    if (b0 >= 0xF0u && b0 <= 0xF4u && IsValidSecondByteScalar(b0, b1) &&
+        IsContinuationByteScalar(b2)) {
+      return rem - 3;
+    }
   }
   return rem;
 }
 
-// Zero-allocation scalar decoding of UTF-8 into UTF-32 with U+FFFD replacement
-// matching utf8::replace_invalid semantics (consumes trailing continuation
-// bytes of malformed multi-byte sequences as a single U+FFFD).
+// Zero-allocation scalar decoding of UTF-8 into UTF-32 with Unicode Standard
+// Table 3-7 maximal-subpart U+FFFD replacement.
 static size_t DecodeUTF8WithReplacementScalar(const uint8_t* HWY_RESTRICT input,
                                               size_t count,
                                               char32_t* output) {
@@ -52,22 +108,17 @@ static size_t DecodeUTF8WithReplacementScalar(const uint8_t* HWY_RESTRICT input,
             (static_cast<char32_t>(b0 & 0x1Fu) << 6) |
             static_cast<char32_t>(input[i + 1] & 0x3Fu);
         i += 2;
-      } else {
-        output[out++] = 0xFFFDu;
-        ++i;
-        while (i < count && IsContinuationByteScalar(input[i])) {
-          ++i;
-        }
+        continue;
       }
+      output[out++] = 0xFFFDu;
+      i += MaximalSubpartLengthScalar(input + i, count - i);
       continue;
     }
     if (b0 >= 0xE0u && b0 <= 0xEFu) {
       if (i + 2 < count) {
         const uint8_t b1 = input[i + 1];
         const uint8_t b2 = input[i + 2];
-        if (IsContinuationByteScalar(b1) && IsContinuationByteScalar(b2) &&
-            !(b0 == 0xE0u && b1 < 0xA0u) &&
-            !(b0 == 0xEDu && b1 >= 0xA0u)) {
+        if (IsValidSecondByteScalar(b0, b1) && IsContinuationByteScalar(b2)) {
           output[out++] =
               (static_cast<char32_t>(b0 & 0x0Fu) << 12) |
               (static_cast<char32_t>(b1 & 0x3Fu) << 6) |
@@ -77,10 +128,7 @@ static size_t DecodeUTF8WithReplacementScalar(const uint8_t* HWY_RESTRICT input,
         }
       }
       output[out++] = 0xFFFDu;
-      ++i;
-      while (i < count && IsContinuationByteScalar(input[i])) {
-        ++i;
-      }
+      i += MaximalSubpartLengthScalar(input + i, count - i);
       continue;
     }
     if (b0 >= 0xF0u && b0 <= 0xF4u) {
@@ -88,10 +136,8 @@ static size_t DecodeUTF8WithReplacementScalar(const uint8_t* HWY_RESTRICT input,
         const uint8_t b1 = input[i + 1];
         const uint8_t b2 = input[i + 2];
         const uint8_t b3 = input[i + 3];
-        if (IsContinuationByteScalar(b1) && IsContinuationByteScalar(b2) &&
-            IsContinuationByteScalar(b3) &&
-            !(b0 == 0xF0u && b1 < 0x90u) &&
-            !(b0 == 0xF4u && b1 > 0x8Fu)) {
+        if (IsValidSecondByteScalar(b0, b1) && IsContinuationByteScalar(b2) &&
+            IsContinuationByteScalar(b3)) {
           output[out++] =
               (static_cast<char32_t>(b0 & 0x07u) << 18) |
               (static_cast<char32_t>(b1 & 0x3Fu) << 12) |
@@ -102,20 +148,12 @@ static size_t DecodeUTF8WithReplacementScalar(const uint8_t* HWY_RESTRICT input,
         }
       }
       output[out++] = 0xFFFDu;
-      ++i;
-      while (i < count && IsContinuationByteScalar(input[i])) {
-        ++i;
-      }
+      i += MaximalSubpartLengthScalar(input + i, count - i);
       continue;
     }
     // Overlong/invalid lead byte (0xC0..0xC1, 0xF5..0xFF) or bare continuation (0x80..0xBF).
     output[out++] = 0xFFFDu;
     ++i;
-    if (b0 >= 0xC0u) {
-      while (i < count && IsContinuationByteScalar(input[i])) {
-        ++i;
-      }
-    }
   }
   return out;
 }
@@ -147,14 +185,60 @@ size_t DecodeUTF8(const uint8_t* HWY_RESTRICT input,
     return DecodeUTF8WithReplacementScalar(input, count, output);
   }
 
-  // Assume no errors for fast path.
-  const size_t decoded = simdutf::convert_utf8_to_utf32(
+  // Assume no errors for the single-pass SIMD fast path.
+  const simdutf::result first = simdutf::convert_utf8_to_utf32_with_errors(
       reinterpret_cast<const char*>(input), count, output);
-  if (decoded > 0) {
-    return decoded;
+  if (first.error == simdutf::error_code::SUCCESS) {
+    return first.count;
   }
 
-  return DecodeUTF8WithReplacementScalar(input, count, output);
+  // Re-decode only the validated prefix before the first error, emit one
+  // U+FFFD for the exact Table 3-7 maximal subpart, and scan forward with
+  // validate_utf8_with_errors so subsequent valid spans decode at SIMD speed.
+  size_t pos = 0;
+  size_t out = 0;
+  if (first.count > 0) {
+    out += simdutf::convert_valid_utf8_to_utf32(
+        reinterpret_cast<const char*>(input), first.count, output);
+    pos = first.count;
+  }
+  while (pos < count) {
+    output[out++] = 0xFFFDu;
+    pos += MaximalSubpartLengthScalar(input + pos, count - pos);
+    if (pos >= count) {
+      break;
+    }
+    // Skip SIMD dispatch for consecutive clearly-invalid bytes (noisy input).
+    while (pos < count) {
+      const uint8_t b = input[pos];
+      if (b < 0x80u || (b >= 0xC2u && b <= 0xF4u)) {
+        break;
+      }
+      output[out++] = 0xFFFDu;
+      ++pos;
+    }
+    if (pos >= count) {
+      break;
+    }
+    const size_t rem = count - pos;
+    if (rem < 32) {
+      out += DecodeUTF8WithReplacementScalar(input + pos, rem, output + out);
+      break;
+    }
+    const simdutf::result next = simdutf::validate_utf8_with_errors(
+        reinterpret_cast<const char*>(input + pos), rem);
+    if (next.error == simdutf::error_code::SUCCESS) {
+      out += simdutf::convert_valid_utf8_to_utf32(
+          reinterpret_cast<const char*>(input + pos), rem, output + out);
+      break;
+    }
+    if (next.count > 0) {
+      out += simdutf::convert_valid_utf8_to_utf32(
+          reinterpret_cast<const char*>(input + pos), next.count, output + out);
+      pos += next.count;
+    }
+  }
+  return out;
 }
 
 /// Decode the UTF-8 text in input into output until an escape
@@ -216,8 +300,8 @@ size_t DecodeUTF8UntilControlSeqImpl(D d,
       *output_count = stop_pos + tail_decoded;
       return stop_pos + esc_rem;
     }
-    const size_t trimmed_rem = simdutf::trim_partial_utf8(
-        reinterpret_cast<const char*>(input + stop_pos), count - stop_pos);
+    const size_t trimmed_rem =
+        TrimPartialUTF8Scalar(input + stop_pos, count - stop_pos);
     const size_t tail_decoded =
         DecodeUTF8(input + stop_pos, trimmed_rem, output + stop_pos);
     *output_count = stop_pos + tail_decoded;
@@ -240,8 +324,8 @@ size_t DecodeUTF8UntilControlSeqImpl(D d,
         *output_count = i + tail_decoded;
         return i + esc_rem;
       }
-      const size_t trimmed_rem = simdutf::trim_partial_utf8(
-          reinterpret_cast<const char*>(input + i), count - i);
+      const size_t trimmed_rem =
+          TrimPartialUTF8Scalar(input + i, count - i);
       const size_t tail_decoded =
           DecodeUTF8(input + i, trimmed_rem, output + i);
       *output_count = i + tail_decoded;
