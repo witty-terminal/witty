@@ -523,7 +523,7 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 			os.rmdir_all(d.vinix_module_dir()) or {}
 			return err
 		}
-	} else {
+	} else if !(d.cfg.target.os == 'linux' && d.cfg.renderer == 'software' && d.cfg.wayland) {
 		checked_process(d.cfg.root, [d.cfg.compiler, 'run', '.github/scripts/install_ui.vsh'])!
 	}
 	defer {
@@ -606,75 +606,9 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 			checked_process(d.cfg.root, ['patchelf', '--set-rpath', value, output])!
 		}
 	}
-	if d.cfg.target.os == 'linux' && d.cfg.renderer == 'software' && d.cfg.wayland {
-		d.prune_unused_sw_wayland_needed(output)
-	}
 	if d.cfg.target.os == 'vinix' { d.verify_vinix_executable(output)! }
 	if d.cfg.strip { checked_process(d.cfg.root, [d.cfg.target_tool('STRIP', 'strip'), output])! }
 	return output
-}
-
-// GNU ld and gold evaluate --as-needed before --gc-sections, so dead functions
-// pulled in by sokol/gg.canvas headers leave unused X11/EGL/GL DT_NEEDED entries
-// in pure sw_wayland binaries. Prune them only after nm confirms zero dynamic
-// references remain.
-fn (d Driver) prune_unused_sw_wayland_needed(output string) {
-	patchelf := resolve_executable('patchelf') or { return }
-	nm := resolve_executable('nm') or { return }
-	readelf := resolve_executable('readelf') or { return }
-	needed_res := run_process(d.cfg.root, [readelf, '-d', output]) or { return }
-	if needed_res.exit_code != 0 {
-		return
-	}
-	dyn_res := run_process(d.cfg.root, [nm, '-D', '-u', output]) or { return }
-	if dyn_res.exit_code != 0 {
-		return
-	}
-	mut has_x := false
-	mut has_gl := false
-	mut has_egl := false
-	mut has_wl_egl := false
-	for line in dyn_res.output.split_into_lines() {
-		parts := line.fields()
-		if parts.len < 2 {
-			continue
-		}
-		sym := parts[parts.len - 1]
-		if sym.len >= 2 && sym[0] == `X` && sym[1] >= `A` && sym[1] <= `Z` {
-			has_x = true
-		} else if sym.starts_with('glX') || (sym.len >= 3 && sym[0] == `g` && sym[1] == `l`
-			&& sym[2] >= `A` && sym[2] <= `Z`) {
-			has_gl = true
-		} else if sym.len >= 4 && sym.starts_with('egl') && sym[3] >= `A` && sym[3] <= `Z` {
-			has_egl = true
-		} else if sym.starts_with('wl_egl_') {
-			has_wl_egl = true
-		}
-	}
-	mut remove_args := []string{}
-	for candidate in ['libX11.so.6', 'libXi.so.6', 'libXcursor.so.1', 'libXrandr.so.2',
-		'libEGL.so.1', 'libGL.so.1', 'libwayland-egl.so.1'] {
-		if !needed_res.output.contains('[${candidate}]') {
-			continue
-		}
-		used := match candidate {
-			'libX11.so.6', 'libXi.so.6', 'libXcursor.so.1', 'libXrandr.so.2' { has_x }
-			'libGL.so.1' { has_gl }
-			'libEGL.so.1' { has_egl }
-			'libwayland-egl.so.1' { has_wl_egl }
-			else { true }
-		}
-		if !used {
-			remove_args << ['--remove-needed', candidate]
-		}
-	}
-	if remove_args.len == 0 {
-		return
-	}
-	mut cmd := [patchelf]
-	cmd << remove_args
-	cmd << output
-	_ = run_process(d.cfg.root, cmd) or { return }
 }
 
 // link_library links a shared library unless the previous link ran the same command and

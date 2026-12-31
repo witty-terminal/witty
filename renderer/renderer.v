@@ -753,7 +753,6 @@ import time
 import configpkg
 import datastruct
 import file_type
-import gg.canvas
 import highlight
 import log
 import math
@@ -1950,11 +1949,11 @@ fn (mut self Renderer) update_screen_size_uniforms() {
 		self.size.screen.blank_padding(self.size.padding, self.cells.size, self.size.cell).add(self.size.padding)
 
 	// The viewport is expressed in terminal coordinates with a top-left origin.
-	viewport := canvas.Rect.ltrb(-f32(self.size.padding.left), -f32(self.size.padding.top),
-		f32(terminal_size.width + self.size.padding.right),
-		f32(terminal_size.height + self.size.padding.bottom))
-	self.uniforms.projection_matrix = mathutil.ortho2d(viewport.left(), viewport.right(),
-		viewport.bottom(), viewport.top())
+	vp_left := -f32(self.size.padding.left)
+	vp_top := -f32(self.size.padding.top)
+	vp_right := f32(terminal_size.width + self.size.padding.right)
+	vp_bottom := f32(terminal_size.height + self.size.padding.bottom)
+	self.uniforms.projection_matrix = mathutil.ortho2d(vp_left, vp_right, vp_bottom, vp_top)
 	self.uniforms.grid_padding = [
 		f32(blank.top),
 		f32(blank.right),

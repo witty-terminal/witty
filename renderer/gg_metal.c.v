@@ -1,38 +1,37 @@
 @[has_globals]
 module renderer
 
-import sokol.gfx
-
 $if macos && !renderer_opengl ? {
+	import sokol.gfx
 	import witty_macos as macos
 	import sync
-}
 
-struct GGMetalTexture {
-	texture       voidptr
-	image         gfx.Image
-	render_target bool
-}
+	struct GGMetalTexture {
+		texture       voidptr
+		image         gfx.Image
+		render_target bool
+	}
 
-struct GGMetalBuffer {
-	handle voidptr
-	buffer gfx.Buffer
-}
+	struct GGMetalBuffer {
+		handle voidptr
+		buffer gfx.Buffer
+	}
 
-struct GGMetalAttachments {
-	colors [4]u32
-	view   gfx.Attachments
-}
+	struct GGMetalAttachments {
+		colors [4]u32
+		view   gfx.Attachments
+	}
 
-// The frame holds the GG backend lock until its command buffer is submitted.
-@[heap]
-struct GGMetalFrame {
-mut:
-	images      []GGMetalTexture
-	buffers     []GGMetalBuffer
-	attachments []GGMetalAttachments
-	native_draw bool
-	finished    bool
+	// The frame holds the GG backend lock until its command buffer is submitted.
+	@[heap]
+	struct GGMetalFrame {
+	mut:
+		images      []GGMetalTexture
+		buffers     []GGMetalBuffer
+		attachments []GGMetalAttachments
+		native_draw bool
+		finished    bool
+	}
 }
 
 $if macos && !renderer_opengl ? {
