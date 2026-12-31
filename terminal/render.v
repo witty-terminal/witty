@@ -79,6 +79,9 @@ pub mut:
 	dirty_row_max   u16
 	has_dirty_rows  bool
 	structure_epoch u64
+
+	// Fractional viewport Y pixel offset from smooth scrollback scrolling.
+	smooth_scroll_offset_y f32
 }
 
 // The color state for the terminal.
@@ -303,6 +306,7 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	mut s := t.screens.active
 	viewport_pin := s.pages.get_top_left(.viewport)
 	redraw := self.update_redraw(t, viewport_pin)
+	self.smooth_scroll_offset_y = t.smooth_scroll.render_offset_px()
 
 	// Always set our cheap fields, its more expensive to compare
 	prev_rows := self.rows

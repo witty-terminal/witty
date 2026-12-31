@@ -860,6 +860,11 @@ pub mut:
 	// Whether the scrollbar state has changed since last frame.
 	scrollbar_dirty bool
 
+	// Fractional vertical pixel offset for smooth scrollback rendering.
+	// Applied in projection_matrix (OpenGL/Metal) and glyph_y/background_y
+	// (software rasterizers) without changing uniform buffer layouts.
+	smooth_scroll_offset_y f32
+
 	// The most recent viewport matches so that we can render search
 	// matches in the visible frame. This is provided asynchronously
 	// from the search thread so we have the dirty flag to also note
@@ -1357,10 +1362,11 @@ fn (mut self Renderer) update_font_grid_uniforms() {
 // Data we extract out of the critical area.
 struct UpdateFrameCritical {
 mut:
-	mouse            RenderMouse
-	preedit          ?RenderPreedit
-	scrollbar        terminal.Scrollbar
-	overlay_features []OverlayFeature
+	mouse                  RenderMouse
+	preedit                ?RenderPreedit
+	scrollbar              terminal.Scrollbar
+	overlay_features       []OverlayFeature
+	smooth_scroll_offset_y f32
 }
 
 // Update the frame data.
@@ -1519,7 +1525,15 @@ fn (mut self Renderer) end_update(mut critical UpdateFrameCritical, cursor_blink
 		self.scrollbar_dirty = true
 	}
 
-	if !can_skip_rebuild || self.kitty_animation_deadline != none {
+	scroll_offset_changed := critical.smooth_scroll_offset_y != self.smooth_scroll_offset_y
+	if scroll_offset_changed {
+		self.smooth_scroll_offset_y = critical.smooth_scroll_offset_y
+		self.update_screen_size_uniforms()
+		self.software_full_dirty = true
+		self.cells_rebuilt = true
+	}
+
+	if !can_skip_rebuild || scroll_offset_changed || self.kitty_animation_deadline != none {
 		self.update_display_link_idle(true)
 	}
 
@@ -1645,10 +1659,11 @@ fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
 	}
 
 	return UpdateFrameCritical{
-		mouse:            state.mouse
-		preedit:          preedit
-		scrollbar:        scrollbar
-		overlay_features: overlay_features
+		mouse:                  state.mouse
+		preedit:                preedit
+		scrollbar:              scrollbar
+		overlay_features:       overlay_features
+		smooth_scroll_offset_y: self.terminal_state.smooth_scroll_offset_y
 	}
 }
 
@@ -1940,6 +1955,11 @@ pub fn (mut self Renderer) set_screen_size(size Size) {
 	self.cells_rebuilt = true
 }
 
+// smooth_scroll_y_offset returns the active fractional vertical pixel offset.
+pub fn (self &Renderer) smooth_scroll_y_offset() f32 {
+	return self.smooth_scroll_offset_y
+}
+
 // Update uniforms that are based on the screen size.
 fn (mut self Renderer) update_screen_size_uniforms() {
 	terminal_size := self.size.terminal()
@@ -1949,10 +1969,12 @@ fn (mut self Renderer) update_screen_size_uniforms() {
 		self.size.screen.blank_padding(self.size.padding, self.cells.size, self.size.cell).add(self.size.padding)
 
 	// The viewport is expressed in terminal coordinates with a top-left origin.
+	// Shifting vp_top/vp_bottom by smooth_scroll_offset_y translates the rendered
+	// grid smoothly on both OpenGL and Metal without altering uniform layouts.
 	vp_left := -f32(self.size.padding.left)
-	vp_top := -f32(self.size.padding.top)
+	vp_top := -f32(self.size.padding.top) + self.smooth_scroll_offset_y
 	vp_right := f32(terminal_size.width + self.size.padding.right)
-	vp_bottom := f32(terminal_size.height + self.size.padding.bottom)
+	vp_bottom := f32(terminal_size.height + self.size.padding.bottom) + self.smooth_scroll_offset_y
 	self.uniforms.projection_matrix = mathutil.ortho2d(vp_left, vp_right, vp_bottom, vp_top)
 	self.uniforms.grid_padding = [
 		f32(blank.top),

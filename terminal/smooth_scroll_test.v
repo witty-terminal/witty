@@ -1,0 +1,180 @@
+module terminal
+
+import math
+import osc
+
+fn test_smooth_scroll_region_clamping() {
+	assert clamp_smooth_scroll_region(0, 0, 10, 10, 0, 24) == none
+	assert clamp_smooth_scroll_region(0, 0, 10, 10, 80, 0) == none
+
+	x, y, w, h := clamp_smooth_scroll_region(99, 99, 0, 0, 80, 24)?
+	assert x == 79
+	assert y == 23
+	assert w == 1
+	assert h == 1
+
+	x2, y2, w2, h2 := clamp_smooth_scroll_region(10, 5, 200, 200, 80, 24)?
+	assert x2 == 10
+	assert y2 == 5
+	assert w2 == 70
+	assert h2 == 19
+
+	x3, y3, w3, h3 := clamp_smooth_scroll_region(2, 4, 30, 10, 80, 24)?
+	assert x3 == 2
+	assert y3 == 4
+	assert w3 == 30
+	assert h3 == 10
+}
+
+fn test_smooth_scroll_define_scroll_remove_and_bounds() {
+	mut state := SmoothScrollState{}
+	assert state.define_region(1, 2, 1, 20, 10, 80, 24)
+	assert state.regions.len == 1
+	assert !state.define_region(0, 0, 0, 10, 10, 80, 24)
+
+	// Sub-row accumulation stays strictly within (-cell_h, cell_h).
+	assert state.apply_region_delta(1, 7, 16, false)? == 0
+	assert math.abs(state.get_region(1)?.offset_px - 7.0) < 0.001
+	assert state.apply_region_delta(1, 12, 16, true)? == 1
+	r := state.get_region(1)?
+	assert math.abs(r.offset_px - 3.0) < 0.001
+	assert r.total_scroll_px == 19
+	assert r.pending_sync
+
+	// Negative delta wraps cleanly.
+	assert state.apply_region_delta(1, -20, 16, false)? == -1
+	assert math.abs(state.get_region(1)?.offset_px - (-1.0)) < 0.001
+
+	// Capacity cap.
+	for id := u32(2); id <= u32(max_smooth_scroll_regions + 10); id++ {
+		_ = state.define_region(id, 0, 0, 10, 5, 80, 24)
+	}
+	assert state.regions.len == max_smooth_scroll_regions
+
+	assert state.remove_region(1)
+	assert state.get_region(1) == none
+	assert state.remove_region(0)
+	assert state.regions.len == 0
+}
+
+fn test_smooth_scroll_edge_row_retention_and_restoration() ! {
+	mut t := Terminal.init(cols: 10, rows: 4)!
+	defer {
+		t.deinit()
+	}
+	t.smooth_scroll.cell_height_px = 16
+
+	// Write identifiable letters into rows 0..3.
+	for row := u16(0); row < 4; row++ {
+		t.set_cursor_pos(row + 1, 1)
+		t.print(u32(`A` + row))!
+	}
+
+	reply := t.handle_smooth_scroll(osc.SmoothScrollCommand{
+		action:     .query
+		id:         3
+		terminator: .st
+	})?
+	assert reply == '\x1b]2254;a=q:ok=1:v=1:i=3\x1b\\'
+
+	_ = t.handle_smooth_scroll(osc.SmoothScrollCommand{
+		action: .define
+		id:     3
+		x:      0
+		y:      0
+		width:  10
+		height: 4
+	})
+
+	// Scroll up by 1 row (+16px) plus 5px sub-row remainder.
+	_ = t.handle_smooth_scroll(osc.SmoothScrollCommand{
+		action:   .scroll
+		id:       3
+		delta_px: 21
+	})
+	assert math.abs(t.smooth_scroll.get_region(3)?.offset_px - 5.0) < 0.001
+	assert t.smooth_scroll.get_region(3)?.retained_above.len == 1
+	assert t.snapshot_region_row(0, 0, 1)[0].codepoint() == u32(`B`)
+	assert t.snapshot_region_row(0, 2, 1)[0].codepoint() == u32(`D`)
+
+	// Scroll back down by -21px: row 'A' must be restored from retained_above.
+	_ = t.handle_smooth_scroll(osc.SmoothScrollCommand{
+		action:   .scroll
+		id:       3
+		delta_px: -21
+	})
+	assert math.abs(t.smooth_scroll.get_region(3)?.offset_px) < 0.001
+	assert t.snapshot_region_row(0, 0, 1)[0].codepoint() == u32(`A`)
+	assert t.snapshot_region_row(0, 1, 1)[0].codepoint() == u32(`B`)
+	assert t.snapshot_region_row(0, 2, 1)[0].codepoint() == u32(`C`)
+	assert t.snapshot_region_row(0, 3, 1)[0].codepoint() == u32(`D`)
+}
+
+fn test_smooth_scroll_scrollback_clamping_momentum_and_fallback() {
+	mut state := SmoothScrollState{}
+	// Sub-row scroll accumulates cleanly when not at bounds.
+	assert state.accumulate_scrollback_pixels(-6.0, 16.0, false, false) == 0
+	assert math.abs(state.render_offset_px() - (-6.0)) < 0.001
+	assert state.accumulate_scrollback_pixels(-12.0, 16.0, false, false) == -1
+	assert math.abs(state.render_offset_px() - (-2.0)) < 0.001
+
+	// Overscroll clamping zeros residual offset at top and bottom bounds.
+	assert state.accumulate_scrollback_pixels(-10.0, 16.0, true, false) == 0
+	assert state.render_offset_px() == 0.0
+	assert state.accumulate_scrollback_pixels(10.0, 16.0, false, true) == 0
+	assert state.render_offset_px() == 0.0
+
+	// Kinetic momentum decelerates smoothly and stops cleanly.
+	state.apply_momentum_impulse(400.0)
+	mut active := true
+	mut total_rows := 0
+	for _ in 0 .. 200 {
+		rows, still_active := state.step_momentum(0.016, 16.0, false, false)
+		total_rows += rows
+		active = still_active
+		if !active {
+			break
+		}
+	}
+	assert !active
+	assert total_rows >= 2
+
+	// Disabling smooth scroll clears fractional offset and falls back to integer rows.
+	state.set_enabled(false)
+	assert state.render_offset_px() == 0.0
+	assert state.accumulate_scrollback_pixels(-7.0, 16.0, false, false) == 0
+	assert state.render_offset_px() == 0.0
+	assert state.accumulate_scrollback_pixels(-33.0, 16.0, false, false) == -2
+	assert state.render_offset_px() == 0.0
+
+	assert state.define_region(1, 0, 0, 10, 10, 80, 24)
+	assert state.apply_region_delta(1, 25, 16, false)? == 1
+	assert state.get_region(1)?.offset_px == 0.0
+}
+
+fn test_smooth_scroll_resets_on_resize_switch_and_full_reset() ! {
+	mut t := Terminal.init(cols: 40, rows: 12)!
+	defer {
+		t.deinit()
+	}
+	assert t.smooth_scroll.define_region(1, 5, 2, 30, 10, t.cols, t.rows)
+	t.smooth_scroll.viewport_offset_px = -5.5
+	t.smooth_scroll.apply_momentum_impulse(-300.0)
+
+	t.resize(20, 8)!
+	assert t.smooth_scroll.render_offset_px() == 0.0
+	assert t.smooth_scroll.velocity_px_per_sec == 0.0
+	r := t.smooth_scroll.get_region(1)?
+	assert r.x == 5
+	assert r.y == 2
+	assert r.width == 15
+	assert r.height == 6
+
+	_ = t.switch_screen(.alternate)!
+	assert t.smooth_scroll.regions.len == 0
+
+	assert t.smooth_scroll.define_region(2, 0, 0, 10, 5, t.cols, t.rows)
+	t.full_reset()
+	assert t.smooth_scroll.regions.len == 0
+	assert t.smooth_scroll.render_offset_px() == 0.0
+}

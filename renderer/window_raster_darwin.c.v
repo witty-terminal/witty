@@ -1,6 +1,7 @@
 module renderer
 
 import log
+import math
 
 $if !renderer_opengl ? {
 	#include "@VMODROOT/renderer/window_compute.h"
@@ -51,9 +52,9 @@ $if !renderer_opengl ? {
 			columns:          i32(uniforms.grid_size[0])
 			rows:             i32(uniforms.grid_size[1])
 			glyph_x:          i32(self.size.padding.left)
-			glyph_y:          i32(self.size.padding.top)
+			glyph_y:          i32(self.size.padding.top) - i32(math.round(self.smooth_scroll_offset_y))
 			background_x:     i32(uniforms.grid_padding[3])
-			background_y:     i32(uniforms.grid_padding[0])
+			background_y:     i32(uniforms.grid_padding[0]) - i32(math.round(self.smooth_scroll_offset_y))
 			grayscale_size:   grid.atlas_grayscale.size
 			color_size:       grid.atlas_color.size
 			padding_extend:   u32(uniforms.padding_extend)

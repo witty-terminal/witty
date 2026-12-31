@@ -841,6 +841,13 @@ pub fn (mut self StreamHandler) vt(action terminal.ActionKey, value terminal.Act
 				self.query_modify_key_format(value)!
 			}
 		}
+		.smooth_scroll {
+			if value is osc.SmoothScrollCommand {
+				if reply := self.terminal.handle_smooth_scroll(value) {
+					self.message_writer(Message.write_req(reply))
+				}
+			}
+		}
 		.protected_mode_off {
 			self.terminal.set_protected_mode(.off)
 		}

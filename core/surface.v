@@ -3873,20 +3873,32 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 	}
 
 	mut y := ScrollAmount{}
+	mut yoff_adjusted := f64(0)
+	cell_height := f64(self.size.cell.height)
+	mut use_smooth_scrollback := false
 	if yoff != 0 {
-		cell_size := f64(self.size.cell.height)
-		yoff_adjusted := if scroll_mods.precision() {
+		yoff_adjusted = if scroll_mods.precision() {
 			yoff * self.config.mouse_scroll_multiplier.precision
 		} else {
 			yoff_max := if yoff > 0 { math.max(yoff, 1) } else { math.min(yoff, -1) }
-			yoff_max * cell_size * self.config.mouse_scroll_multiplier.discrete
+			yoff_max * cell_height * self.config.mouse_scroll_multiplier.discrete
+		}
+		if scroll_mods.precision() && !self.is_mouse_reporting() && cell_height > 0 {
+			self.renderer_state.mutex.lock()
+			t := self.renderer_state.terminal_
+			alt_scroll := t.screens.active_key == .alternate && t.flags.mouse_event() == .none
+				&& t.modes.get(.mouse_alternate_scroll)
+			if !alt_scroll && t.smooth_scroll.enabled {
+				use_smooth_scrollback = true
+			}
+			self.renderer_state.mutex.unlock()
 		}
 		poff := self.mouse.pending_scroll_y + yoff_adjusted
-		if math.abs(poff) < cell_size {
+		if math.abs(poff) < cell_height {
 			self.mouse.pending_scroll_y = poff
 		} else {
-			amount := int(poff / cell_size)
-			self.mouse.pending_scroll_y = poff - (amount * cell_size)
+			amount := int(poff / cell_height)
+			self.mouse.pending_scroll_y = poff - (amount * cell_height)
 			y.delta = amount
 		}
 	}
@@ -3908,8 +3920,8 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 		}
 	}
 
-	// Sub-cell motion only changes the accumulators.
-	if x.delta == 0 && y.delta == 0 {
+	// Sub-cell motion only changes the accumulators when smooth scrollback is off.
+	if !use_smooth_scrollback && x.delta == 0 && y.delta == 0 {
 		return
 	}
 
@@ -3975,7 +3987,26 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 			return
 		}
 
-		if y.delta != 0 {
+		if use_smooth_scrollback {
+			prev_offset := t.smooth_scroll.viewport_offset_px
+			if y.delta != 0 {
+				t.scroll_viewport(terminal.ScrollViewport.from_delta(-y.delta))!
+				should_render = true
+			}
+			sb := t.screens.active.pages.scrollbar()
+			at_top := sb.offset == 0
+			at_bottom := sb.offset + sb.len >= sb.total
+			next_offset := -self.mouse.pending_scroll_y
+			if (at_top && next_offset < 0.0) || (at_bottom && next_offset > 0.0) {
+				t.smooth_scroll.viewport_offset_px = 0.0
+			} else {
+				t.smooth_scroll.viewport_offset_px = next_offset
+			}
+			if t.smooth_scroll.viewport_offset_px != prev_offset {
+				t.smooth_scroll.generation++
+				should_render = true
+			}
+		} else if y.delta != 0 {
 			t.scroll_viewport(terminal.ScrollViewport.from_delta(-y.delta))!
 			should_render = true
 		}

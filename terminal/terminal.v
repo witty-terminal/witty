@@ -1576,6 +1576,9 @@ pub mut:
 	// Reject unverified Kitty graphics transmission mediums (t=f, t=t, t=s)
 	// with EPERM without opening, deleting, or probing target objects.
 	harden_graphics_protocol bool
+
+	// OSC 2254 smooth-scrolling regions and fractional viewport scrollback state.
+	smooth_scroll SmoothScrollState
 }
 
 // ============================================================
@@ -4124,8 +4127,14 @@ pub fn (mut self Terminal) scroll_up(count uint) ! {
 // Scroll the viewport of the terminal grid.
 pub fn (mut self Terminal) scroll_viewport(behavior ScrollViewport) ! {
 	match behavior {
-		ScrollViewportTop { self.screens.active.scroll(ScrollTop{}) }
-		ScrollViewportBottom { self.screens.active.scroll(ScrollActive{}) }
+		ScrollViewportTop {
+			self.smooth_scroll.reset_viewport_offset()
+			self.screens.active.scroll(ScrollTop{})
+		}
+		ScrollViewportBottom {
+			self.smooth_scroll.reset_viewport_offset()
+			self.screens.active.scroll(ScrollActive{})
+		}
 		ScrollViewportDelta {
 			self.screens.active.scroll(ScrollDeltaRow{
 				delta: behavior.delta
@@ -4932,6 +4941,7 @@ pub fn (mut self Terminal) decaln() ! {
 		left:   0
 		right:  self.cols - 1
 	}
+	self.smooth_scroll.clear()
 
 	// Origin mode is disabled
 	self.modes.set(.origin, false)
@@ -5155,6 +5165,7 @@ pub fn (mut self Terminal) resize(cols u16, rows u16) ! {
 		left:   0
 		right:  cols - 1
 	}
+	self.smooth_scroll.on_resize(cols, rows)
 }
 
 // ============================================================
@@ -5239,6 +5250,7 @@ pub fn (mut self Terminal) switch_screen(key ScreenKey) !SwitchScreenResult {
 
 	// Finalize the switch.
 	self.screens.switch_to(key)
+	self.smooth_scroll.reset_for_screen_switch()
 
 	return SwitchScreenResult{ previous: old }
 }
@@ -5353,6 +5365,7 @@ pub fn (mut self Terminal) full_reset() {
 		left:   0
 		right:  self.cols - 1
 	}
+	self.smooth_scroll.clear()
 
 	// Always mark dirty so we redraw everything
 	self.flags.set_dirty_clear(true)

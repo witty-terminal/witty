@@ -932,7 +932,8 @@ pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 		.bell, .enquiry, .request_mode, .request_mode_unknown, .size_report, .xtversion,
 		.device_attributes, .device_status, .query_modify_key_format, .kitty_dnd,
 		.kitty_keyboard_query, .window_title, .report_pwd,
-		.show_desktop_notification, .progress_report, .clipboard_contents, .title_push, .title_pop {
+		.show_desktop_notification, .progress_report, .clipboard_contents, .title_push, .title_pop,
+		.smooth_scroll {
 		}
 	}
 }

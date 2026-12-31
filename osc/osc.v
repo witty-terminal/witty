@@ -277,6 +277,7 @@ pub enum CommandType as i32 {
 	conemu_comment
 	kitty_text_sizing
 	kitty_dnd
+	smooth_scroll
 }
 
 // This generally shouldn't ever be set except as an initial zero value.
@@ -442,6 +443,7 @@ pub type Command = ChangeWindowIcon
 	| ProgressReport
 	| ReportPwd
 	| SemanticPrompt
+	| SmoothScrollCommand
 
 // The key of the active variant.
 pub fn (self Command) key() CommandType {
@@ -470,6 +472,7 @@ pub fn (self Command) key() CommandType {
 		ConEmuComment { .conemu_comment }
 		KittyTextSizing { .kitty_text_sizing }
 		KittyDnd { .kitty_dnd }
+		SmoothScrollCommand { .smooth_scroll }
 	}
 }
 
@@ -516,6 +519,8 @@ pub enum OscParserState as u8 {
 	s_777
 	s_1337
 	s_72
+	s_225
+	s_2254
 }
 
 // OscWriter tracks the source writer selected for a payload. Normal OSCs use
@@ -856,7 +861,32 @@ pub fn (mut self Parser) next(c u8) {
 				}
 			}
 		}
-		.s_0, .s_22, .s_777, .s_8, .s_9 {
+		.s_0, .s_777, .s_8, .s_9 {
+			match c {
+				`;` { self.write_to_fixed() }
+				else {
+					self.state = .invalid
+				}
+			}
+		}
+		.s_22 {
+			match c {
+				`;` { self.write_to_fixed() }
+				`5` { self.state = .s_225 }
+				else {
+					self.state = .invalid
+				}
+			}
+		}
+		.s_225 {
+			match c {
+				`4` { self.state = .s_2254 }
+				else {
+					self.state = .invalid
+				}
+			}
+		}
+		.s_2254 {
 			match c {
 				`;` { self.write_to_fixed() }
 				else {
@@ -1077,6 +1107,13 @@ pub fn (mut self Parser) end(terminator_ch ?u8) ?Command {
 		}
 		.s_22 {
 			return parse_mouse_shape(mut self, terminator_ch)
+		}
+		.s_225 {
+			// OSC 225 is not a valid OSC by itself (bridge state to 2254)
+			return none
+		}
+		.s_2254 {
+			return parse_smooth_scroll(mut self, terminator_ch)
 		}
 		.s_52 {
 			return parse_clipboard_operation(mut self, terminator_ch)
