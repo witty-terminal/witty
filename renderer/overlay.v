@@ -1,8 +1,24 @@
 module renderer
 
-import gg.canvas
 import log
 import terminal
+
+struct OverlaySurface {
+mut:
+	width  int
+	height int
+	pixels []u32
+}
+
+fn (mut s OverlaySurface) clear(pixel u32) {
+	if pixel == 0 && s.pixels.len > 0 {
+		unsafe { vmemset(s.pixels.data, 0, s.pixels.len * 4) }
+		return
+	}
+	for i in 0 .. s.pixels.len {
+		s.pixels[i] = pixel
+	}
+}
 
 const overlay_max_i32 = uint(2147483647)
 
@@ -21,7 +37,7 @@ pub mut:
 	// Cell size information so we can map grid coordinates to pixels.
 	cell_size CellSize
 mut:
-	surface canvas.RasterSurface
+	surface OverlaySurface
 }
 
 // The colors we use for overlays.
@@ -130,7 +146,11 @@ pub fn Overlay.init(sz Size) !Overlay {
 		return error('invalid dimensions for overlay')
 	}
 	return Overlay{
-		surface:   canvas.new_raster_surface(width: int(w), height: int(h))!
+		surface:   OverlaySurface{
+			width:  int(w)
+			height: int(h)
+			pixels: []u32{len: int(w) * int(h)}
+		}
 		cell_size: sz.cell
 	}
 }
@@ -144,7 +164,7 @@ pub fn (self &Overlay) height() u32 {
 }
 
 pub fn (mut self Overlay) deinit() {
-	self.surface = canvas.RasterSurface{}
+	self.surface = OverlaySurface{}
 }
 
 // Returns a pending image that can be used to copy, convert, upload, etc.

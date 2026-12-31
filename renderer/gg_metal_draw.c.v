@@ -1,41 +1,40 @@
 module renderer
 
-import sokol.gfx
-
 $if macos && !renderer_opengl ? {
+	import sokol.gfx
 	import witty_macos as macos
-}
 
-enum GGMetalDrawKind {
-	background
-	cell_background
-	cell_text
-	image
-	background_image
-	post_process
-}
-
-fn (kind GGMetalDrawKind) is_strip() bool {
-	return kind in [.cell_text, .image]
-}
-
-fn (kind GGMetalDrawKind) texture_count() int {
-	return match kind {
-		.cell_text { 2 }
-		.image, .background_image, .post_process { 1 }
-		else { 0 }
+	enum GGMetalDrawKind {
+		background
+		cell_background
+		cell_text
+		image
+		background_image
+		post_process
 	}
-}
 
-fn (kind GGMetalDrawKind) has_instance_data() bool {
-	return kind.is_strip() || kind == .background_image
-}
+	fn (kind GGMetalDrawKind) is_strip() bool {
+		return kind in [.cell_text, .image]
+	}
 
-struct GGMetalPipeline {
-	pipeline gfx.Pipeline
-	shader   gfx.Shader
-	sampler  gfx.Sampler
-	kind     GGMetalDrawKind
+	fn (kind GGMetalDrawKind) texture_count() int {
+		return match kind {
+			.cell_text { 2 }
+			.image, .background_image, .post_process { 1 }
+			else { 0 }
+		}
+	}
+
+	fn (kind GGMetalDrawKind) has_instance_data() bool {
+		return kind.is_strip() || kind == .background_image
+	}
+
+	struct GGMetalPipeline {
+		pipeline gfx.Pipeline
+		shader   gfx.Shader
+		sampler  gfx.Sampler
+		kind     GGMetalDrawKind
+	}
 }
 
 $if macos && !renderer_opengl ? {

@@ -1463,8 +1463,10 @@ import osc
 import internal_hash
 import internal_os
 import terminal
-import inspector as inspectorpkg
-import ui
+$if !(linux && !vinix ? && sw_wayland ? && !sokol_wayland ?) {
+	import inspector as inspectorpkg
+	import ui
+}
 import global_state
 import highlight
 import renderer as rendererpkg
@@ -1672,7 +1674,10 @@ fn (mut t IOThread) deinit() {
 	t.running = false
 }
 
-pub type Inspector = inspectorpkg.Inspector
+$if !(linux && !vinix ? && sw_wayland ? && !sokol_wayland ?) {
+	pub type Inspector = inspectorpkg.Inspector
+	pub type InspectorKeyEvent = inspectorpkg.KeyEvent
+}
 
 pub type BindingSet = input.Set
 
@@ -3025,64 +3030,66 @@ pub fn (mut self Surface) deactivate_inspector() {
 	self.inspector = none
 }
 
-// inspector_view builds the inspector's ui elements inside frame, or none
-// while the inspector is inactive. Every control id starts with id_prefix.
-// Mirrors the state projection and locking performed by Ghostty's inspector
-// widget.
-pub fn (mut self Surface) inspector_view(id_prefix string, frame ui.Rect) ?ui.Element {
-	mut insp := self.inspector or { return none }
-	self.renderer_state.mutex.lock()
+$if !(linux && !vinix ? && sw_wayland ? && !sokol_wayland ?) {
+	// inspector_view builds the inspector's ui elements inside frame, or none
+	// while the inspector is inactive. Every control id starts with id_prefix.
+	// Mirrors the state projection and locking performed by Ghostty's inspector
+	// widget.
+	pub fn (mut self Surface) inspector_view(id_prefix string, frame ui.Rect) ?ui.Element {
+		mut insp := self.inspector or { return none }
+		self.renderer_state.mutex.lock()
 
-	mut hover_grid_x := u32(0)
-	mut hover_grid_y := u32(0)
-	pages := &self.renderer_state.terminal_.screens.active.pages
-	if point := insp.mouse.last_point {
-		if pt := pages.point_from_pin(.active, point) {
-			hover_grid_x = u32(pt.coord().x)
-			hover_grid_y = pt.coord().y
+		mut hover_grid_x := u32(0)
+		mut hover_grid_y := u32(0)
+		pages := &self.renderer_state.terminal_.screens.active.pages
+		if point := insp.mouse.last_point {
+			if pt := pages.point_from_pin(.active, point) {
+				hover_grid_x = u32(pt.coord().x)
+				hover_grid_y = pt.coord().y
+			}
 		}
-	}
 
-	mut click_grid_x := u32(0)
-	mut click_grid_y := u32(0)
-	if point := self.mouse.left_click_pin {
-		if pt := pages.point_from_pin(.active, *point) {
-			click_grid_x = u32(pt.coord().x)
-			click_grid_y = pt.coord().y
+		mut click_grid_x := u32(0)
+		mut click_grid_y := u32(0)
+		if point := self.mouse.left_click_pin {
+			if pt := pages.point_from_pin(.active, *point) {
+				click_grid_x = u32(pt.coord().x)
+				click_grid_y = pt.coord().y
+			}
 		}
-	}
 
-	mut click_pressed := [input.mouse_button_max]bool{}
-	for index, state in self.mouse.click_state {
-		click_pressed[index] = state == .press
+		mut click_pressed := [input.mouse_button_max]bool{}
+		for index, state in self.mouse.click_state {
+			click_pressed[index] = state == .press
+		}
+		grid := self.size.grid()
+		mut term := self.renderer_state.terminal_
+		element := insp.view(id_prefix, frame, inspectorpkg.SurfaceInfo{
+			screen_width:     self.size.screen.width
+			screen_height:    self.size.screen.height
+			grid_columns:     grid.columns
+			grid_rows:        grid.rows
+			cell_width:       self.size.cell.width
+			cell_height:      self.size.cell.height
+			padding_top:      self.size.padding.top
+			padding_bottom:   self.size.padding.bottom
+			padding_left:     self.size.padding.left
+			padding_right:    self.size.padding.right
+			font_points:      self.font_size.points
+			font_pixels:      self.font_size.pixels()
+			hover_grid_x:     hover_grid_x
+			hover_grid_y:     hover_grid_y
+			hover_terminal_x: i64(insp.mouse.last_xpos - f64(self.size.padding.left))
+			hover_terminal_y: i64(insp.mouse.last_ypos - f64(self.size.padding.top))
+			click_pressed:    click_pressed
+			click_grid_x:     click_grid_x
+			click_grid_y:     click_grid_y
+			left_click_xpos:  self.mouse.left_click_xpos
+			left_click_ypos:  self.mouse.left_click_ypos
+		}, mut term)
+		self.renderer_state.mutex.unlock()
+		return element
 	}
-	grid := self.size.grid()
-	mut term := self.renderer_state.terminal_
-	element := insp.view(id_prefix, frame, inspectorpkg.SurfaceInfo{
-		screen_width:     self.size.screen.width
-		screen_height:    self.size.screen.height
-		grid_columns:     grid.columns
-		grid_rows:        grid.rows
-		cell_width:       self.size.cell.width
-		cell_height:      self.size.cell.height
-		padding_top:      self.size.padding.top
-		padding_bottom:   self.size.padding.bottom
-		padding_left:     self.size.padding.left
-		padding_right:    self.size.padding.right
-		font_points:      self.font_size.points
-		font_pixels:      self.font_size.pixels()
-		hover_grid_x:     hover_grid_x
-		hover_grid_y:     hover_grid_y
-		hover_terminal_x: i64(insp.mouse.last_xpos - f64(self.size.padding.left))
-		hover_terminal_y: i64(insp.mouse.last_ypos - f64(self.size.padding.top))
-		click_pressed:    click_pressed
-		click_grid_x:     click_grid_x
-		click_grid_y:     click_grid_y
-		left_click_xpos:  self.mouse.left_click_xpos
-		left_click_ypos:  self.mouse.left_click_ypos
-	}, mut term)
-	self.renderer_state.mutex.unlock()
-	return element
 }
 
 // inspector_control delivers a control id from inspector_view to the inspector.
@@ -3557,9 +3564,9 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 	// Clone the event before any key processing so the inspector records the
 	// remapped event and owns its UTF-8 data independently of the caller.
 	inspecting := self.inspector != none
-	mut inspector_event := inspectorpkg.KeyEvent{}
+	mut inspector_event := InspectorKeyEvent{}
 	if inspecting {
-		inspector_event = inspectorpkg.KeyEvent.init(event)
+		inspector_event = InspectorKeyEvent.init(event)
 	}
 	defer {
 		if inspecting {
@@ -6150,7 +6157,7 @@ struct MaybeHandleBindingResult {
 // Maybe handles a binding for a given event and if so returns the effect.
 // Returns none if the event is not handled in any way and processing should
 // continue.
-fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut inspector_event inspectorpkg.KeyEvent) !MaybeHandleBindingResult {
+fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut inspector_event InspectorKeyEvent) !MaybeHandleBindingResult {
 	match event.action {
 		// Release events never trigger a binding but we need to check if
 		// we consumed the press event so we don't encode the release.
@@ -6357,7 +6364,7 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	return MaybeHandleBindingResult{}
 }
 
-fn (mut self Surface) encode_key(event KeyEvent, inspecting bool, mut inspector_event inspectorpkg.KeyEvent) ?termiopkg.WriteReq {
+fn (mut self Surface) encode_key(event KeyEvent, inspecting bool, mut inspector_event InspectorKeyEvent) ?termiopkg.WriteReq {
 	// Build our encoding options, which requires the lock.
 	opts := self.encode_key_opts()
 	encoded := input.encode(event, opts)

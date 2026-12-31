@@ -523,7 +523,7 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 			os.rmdir_all(d.vinix_module_dir()) or {}
 			return err
 		}
-	} else {
+	} else if !(d.cfg.target.os == 'linux' && d.cfg.renderer == 'software' && d.cfg.wayland) {
 		checked_process(d.cfg.root, [d.cfg.compiler, 'run', '.github/scripts/install_ui.vsh'])!
 	}
 	defer {
@@ -584,7 +584,16 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 	os.mkdir_all(os.dir(output))!
 	args << ['-o', output, d.cfg.root]
 	// VFLAGS often selects a C compiler for the C backend; FastC builds choose their own.
-	environment := if backend == 'fastc' { {'VFLAGS': '', 'VEXE': args[0]} } else { map[string]string{} }
+	mut environment := if backend == 'fastc' { {'VFLAGS': '', 'VEXE': args[0]} } else { map[string]string{} }
+	if d.cfg.target.os == 'linux' && !d.tinycc(backend) {
+		// V emits environment CFLAGS before every module's `#flag -l...`, so
+		// `--as-needed` drops unused X11/GL/EGL/GLib DT_NEEDED entries in pure
+		// sw_wayland builds while preserving every referenced library in OpenGL builds.
+		existing := os.getenv('CFLAGS')
+		if !existing.contains('--as-needed') {
+			environment['CFLAGS'] = if existing.len > 0 { '${existing} -Wl,--as-needed' } else { '-Wl,--as-needed' }
+		}
+	}
 	checked_process_env(d.cfg.root, args, environment, false) or {
 		if d.cfg.target.os == 'linux'
 			&& err.msg().split_into_lines().any(it.contains('unknown type name') && it.contains('_fn_ptr_')) {

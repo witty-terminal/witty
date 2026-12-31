@@ -15,9 +15,36 @@ module sprite
 // library. Its required path and raster operations are translated in this
 // module so Ghostty's Canvas behavior is preserved in V.
 
-import gg.canvas as ggcanvas
 import math
 import sprite_types as font
+
+// RasterSurface is a lightweight CPU ARGB/alpha pixel buffer matching the
+// subset of gg.canvas.RasterSurface used by sprite rendering, without pulling
+// sokol.gfx or GPU/windowing libraries into software-only builds.
+pub struct RasterSurface {
+pub mut:
+	width  int
+	height int
+	pixels []u32
+}
+
+pub fn (mut s RasterSurface) clear(pixel u32) {
+	if pixel == 0 && s.pixels.len > 0 {
+		unsafe { vmemset(s.pixels.data, 0, s.pixels.len * 4) }
+		return
+	}
+	for i in 0 .. s.pixels.len {
+		s.pixels[i] = pixel
+	}
+}
+
+fn new_raster_surface(width int, height int) RasterSurface {
+	return RasterSurface{
+		width:  width
+		height: height
+		pixels: []u32{len: width * height}
+	}
+}
 
 // ============================================================
 // Color
@@ -91,7 +118,7 @@ pub mut:
 	clip_right  u32
 	clip_bottom u32
 mut:
-	surface ggcanvas.RasterSurface
+	surface RasterSurface
 }
 
 // sfc_width returns the full surface width (including padding).
@@ -110,12 +137,12 @@ pub fn Canvas.init(w u32, h u32, pad_x u32, pad_y u32) Canvas {
 	width := int(w + 2 * pad_x)
 	height := int(h + 2 * pad_y)
 	surface := if width == 0 || height == 0 {
-		ggcanvas.RasterSurface{
+		RasterSurface{
 			width:  width
 			height: height
 		}
 	} else {
-		ggcanvas.new_raster_surface(width: width, height: height) or { panic(err) }
+		new_raster_surface(width, height)
 	}
 	return Canvas{
 		width:     w

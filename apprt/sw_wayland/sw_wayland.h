@@ -147,6 +147,8 @@ void witty_wl_set_cursor_visible(void *win, bool visible);
 void witty_wl_set_ime_rect(void *win, int32_t x, int32_t y, int32_t width, int32_t height);
 void witty_wl_set_ime_enabled(void *win, bool enabled);
 int witty_wl_present_bgra(void *win, const uint32_t *bgra, uint32_t width, uint32_t height, int32_t logical_width, int32_t logical_height, bool opaque);
+int witty_wl_shm_acquire(void *win, uint32_t width, uint32_t height, bool opaque, uint32_t **out_pixels, bool *out_needs_full_sync);
+int witty_wl_shm_commit(void *win, int slot_idx, int32_t logical_width, int32_t logical_height, bool opaque, const WittyWlRect *damage_rects, int n_rects);
 bool witty_wl_sparse_stats(void *win, uint64_t *zero_copy, uint64_t *hole_punches, uint64_t *wraps);
 bool witty_wl_clipboard_write(void *win, const char *data, int32_t len);
 int32_t witty_wl_clipboard_read(void *win, char *buf, int32_t max_len);
