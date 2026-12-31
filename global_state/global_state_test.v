@@ -90,9 +90,10 @@ fn test_cli_action_layout_and_source_ordinals() {
 		assert u8(enum_value.value) == u8(action_count)
 		action_count++
 	}
-	assert action_count == 15
+	assert action_count == 16
 	assert u8(Action.version) == 0
 	assert u8(Action.new_window) == 14
+	assert u8(Action.init_config) == 15
 }
 
 fn test_cli_action_source_files() {

@@ -163,6 +163,7 @@ fn run_cli_action_main(action global_state.Action, args []string) !int {
 		.list_keybinds { cli.run_list_keybinds(action_args(args, action))! }
 		.validate_config { cli.run_validate_config(action_args(args, action))! }
 		.edit_config { cli.run_edit_config(action_args(args, action))! }
+		.init_config { cli.run_init_config(action_args(args, action))! }
 		.show_config { cli.run_show_config(action_args(args, action))! }
 		.show_face { cli.run_show_face(action_args(args, action))! }
 		.ssh_cache { cli.run_ssh_cache(action_args(args, action))! }

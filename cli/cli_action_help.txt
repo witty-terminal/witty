@@ -231,4 +231,24 @@ Flags:
   * `-e`: Run the remaining arguments as a command.
 
 Available since: 1.2.0
+@@init-config
+The `init-config` command creates a documented starter `config.witty` file
+containing commented default settings.
+
+By default it writes to Witty's preferred user configuration path (typically
+`$XDG_CONFIG_HOME/witty/config.witty` or `~/.config/witty/config.witty` on
+Linux and Unix, or `~/Library/Application Support/com.witty_terminal.witty/config.witty`
+on macOS), creating missing parent directories with mode `0755`.
+
+If the target file already exists, this command refuses to overwrite it and
+exits with a non-zero status unless `--force` is specified.
+
+Flags:
+
+  * `--force`: Overwrite an existing configuration file.
+
+  * `--path`: Write the starter configuration to a custom file path.
+
+  * `--stdout`: Print the starter configuration to stdout without creating
+    any files or directories.
 @@__end
