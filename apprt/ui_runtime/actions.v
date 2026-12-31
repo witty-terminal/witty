@@ -26,10 +26,18 @@ fn (app &App) action_pane(target apprt.Target) ?&Pane {
 	return app.active_pane()
 }
 
+fn should_refresh_after_app_action(action apprt.ActionKey) bool {
+	// .render only runs while build_screen() drains RedrawSurfaceMsg inside
+	// on_frame(), immediately before render_pane() and ui2_sapp_request_present().
+	return action != .render
+}
+
 fn dispatch_action(data voidptr, action apprt.RuntimeAction) !bool {
 	mut app := unsafe { &App(data) }
 	if app.app_action(action)! {
-		ui.request_refresh()
+		if should_refresh_after_app_action(action.action) {
+			ui.request_refresh()
+		}
 		return true
 	}
 	mut pane := app.action_pane(action.target) or { return false }
