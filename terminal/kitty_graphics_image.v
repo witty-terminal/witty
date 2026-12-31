@@ -1309,6 +1309,11 @@ fn is_path_in_temp_dir(path string) bool {
 	if path.starts_with('/tmp') {
 		return true
 	}
+	$if macos {
+		if path == '/private/tmp' || path.starts_with('/private/tmp/') {
+			return true
+		}
+	}
 	if path.starts_with('/dev/shm') {
 		return true
 	}
