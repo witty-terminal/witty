@@ -129,22 +129,28 @@ pub:
 
 pub struct SessionRpcRequest {
 pub:
-	op           string
-	input        string
-	linefeed     bool
-	cols         u16
-	rows         u16
-	since_seq    u64
-	include_ansi bool
-	include_text bool = true
-	region       string
-	redact       bool
-	contains     string
-	idle_ms      int
-	until_exit   bool
-	timeout_ms   int = 5000
-	max_events   int = 64
-	output_path  string
+	op                string
+	session_id        string
+	command           []string
+	working_directory string
+	scrollback_limit  uint
+	term              string
+	agent_mode        bool = true
+	input             string
+	linefeed          bool
+	cols              u16
+	rows              u16
+	since_seq         u64
+	include_ansi      bool
+	include_text      bool = true
+	region            string
+	redact            bool
+	contains          string
+	idle_ms           int
+	until_exit        bool
+	timeout_ms        int = 5000
+	max_events        int = 64
+	output_path       string
 }
 
 pub struct SessionRpcResponse {
@@ -156,6 +162,7 @@ pub:
 	diff        ?ObservationDiff
 	events      ?SessionEventsResponse
 	wait_result ?WaitResult
+	sessions    ?[]SessionListEntry
 }
 
 pub fn validate_session_id(raw string) !string {
@@ -1108,53 +1115,49 @@ fn handle_session_rpc_client(mut srv SessionIpcServer, client_fd int) {
 	write_fd_line_bounded(client_fd, encoded) or {}
 }
 
-pub fn dispatch_session_rpc(mut srv SessionIpcServer, req SessionRpcRequest) SessionRpcResponse {
-	if isnil(srv.session) {
-		return SessionRpcResponse{ ok: false, error: 'session unavailable' }
-	}
-	mut s := unsafe { srv.session }
+pub fn dispatch_session_request(mut s HeadlessSession, req SessionRpcRequest) (SessionRpcResponse, bool) {
 	match req.op {
 		'ping', 'inspect' {
-			return SessionRpcResponse{ ok: true, inspect: s.inspect() }
+			return SessionRpcResponse{ ok: true, inspect: s.inspect() }, false
 		}
 		'snapshot' {
 			reg := parse_region_spec(req.region) or {
-				return SessionRpcResponse{ ok: false, error: err.msg() }
+				return SessionRpcResponse{ ok: false, error: err.msg() }, false
 			}
 			snap := s.snapshot(SnapshotOptions{
 				include_ansi: req.include_ansi
 				include_text: req.include_text
 				region:       reg
 				redact:       req.redact
-			}) or { return SessionRpcResponse{ ok: false, error: err.msg() } }
-			return SessionRpcResponse{ ok: true, snapshot: snap }
+			}) or { return SessionRpcResponse{ ok: false, error: err.msg() }, false }
+			return SessionRpcResponse{ ok: true, snapshot: snap }, false
 		}
 		'diff' {
 			reg := parse_region_spec(req.region) or {
-				return SessionRpcResponse{ ok: false, error: err.msg() }
+				return SessionRpcResponse{ ok: false, error: err.msg() }, false
 			}
 			d := s.diff(req.since_seq, SnapshotOptions{
 				include_ansi: req.include_ansi
 				region:       reg
 				redact:       req.redact
-			}) or { return SessionRpcResponse{ ok: false, error: err.msg() } }
-			return SessionRpcResponse{ ok: true, diff: d }
+			}) or { return SessionRpcResponse{ ok: false, error: err.msg() }, false }
+			return SessionRpcResponse{ ok: true, diff: d }, false
 		}
 		'events' {
 			ev := s.events(req.since_seq, req.max_events)
-			return SessionRpcResponse{ ok: true, events: ev }
+			return SessionRpcResponse{ ok: true, events: ev }, false
 		}
 		'send' {
 			s.send_input(req.input.bytes(), req.linefeed) or {
-				return SessionRpcResponse{ ok: false, error: err.msg() }
+				return SessionRpcResponse{ ok: false, error: err.msg() }, false
 			}
-			return SessionRpcResponse{ ok: true, inspect: s.inspect() }
+			return SessionRpcResponse{ ok: true, inspect: s.inspect() }, false
 		}
 		'resize' {
 			s.resize(req.cols, req.rows) or {
-				return SessionRpcResponse{ ok: false, error: err.msg() }
+				return SessionRpcResponse{ ok: false, error: err.msg() }, false
 			}
-			return SessionRpcResponse{ ok: true, inspect: s.inspect() }
+			return SessionRpcResponse{ ok: true, inspect: s.inspect() }, false
 		}
 		'wait' {
 			w := s.wait(WaitOptions{
@@ -1163,24 +1166,35 @@ pub fn dispatch_session_rpc(mut srv SessionIpcServer, req SessionRpcRequest) Ses
 				idle_ms:    req.idle_ms
 				until_exit: req.until_exit
 				timeout_ms: req.timeout_ms
-			}) or { return SessionRpcResponse{ ok: false, error: err.msg() } }
-			return SessionRpcResponse{ ok: true, wait_result: w }
+			}) or { return SessionRpcResponse{ ok: false, error: err.msg() }, false }
+			return SessionRpcResponse{ ok: true, wait_result: w }, false
 		}
 		'screenshot' {
 			s.screenshot_png(req.output_path) or {
-				return SessionRpcResponse{ ok: false, error: err.msg() }
+				return SessionRpcResponse{ ok: false, error: err.msg() }, false
 			}
-			return SessionRpcResponse{ ok: true, inspect: s.inspect() }
+			return SessionRpcResponse{ ok: true, inspect: s.inspect() }, false
 		}
 		'close' {
-			srv.running = false
 			s.close()
-			return SessionRpcResponse{ ok: true }
+			return SessionRpcResponse{ ok: true }, true
 		}
 		else {
-			return SessionRpcResponse{ ok: false, error: 'unknown session RPC op: ${req.op}' }
+			return SessionRpcResponse{ ok: false, error: 'unknown session RPC op: ${req.op}' }, false
 		}
 	}
+}
+
+pub fn dispatch_session_rpc(mut srv SessionIpcServer, req SessionRpcRequest) SessionRpcResponse {
+	if isnil(srv.session) {
+		return SessionRpcResponse{ ok: false, error: 'session unavailable' }
+	}
+	mut s := unsafe { srv.session }
+	resp, should_close := dispatch_session_request(mut s, req)
+	if should_close {
+		srv.running = false
+	}
+	return resp
 }
 
 pub fn send_session_rpc(session_id string, req SessionRpcRequest) !SessionRpcResponse {
@@ -1188,23 +1202,38 @@ pub fn send_session_rpc(session_id string, req SessionRpcRequest) !SessionRpcRes
 		return error('Unix session IPC is unsupported on Windows')
 	} $else {
 		sock_path := session_socket_path(session_id)!
-		fd, _ := security.connect_authenticated_unix_socket(sock_path)!
-		defer {
-			os.fd_close(fd)
+		if os.exists(sock_path) {
+			return send_unix_session_rpc(sock_path, req)
 		}
-		encoded := json2.encode(req, escape_unicode: true, time_as_unix: true)
-		security.validate_mcp_payload('session.' + req.op, uint(encoded.len), security.AgentResourceLimits{})!
-		if encoded.len + 1 > max_rpc_request_bytes {
-			return error('session RPC request exceeds ${max_rpc_request_bytes} bytes')
+		daemon_sock := daemon_socket_path()!
+		if os.exists(daemon_sock) {
+			pooled_req := SessionRpcRequest{
+				...req
+				session_id: session_id
+			}
+			return send_unix_session_rpc(daemon_sock, pooled_req)
 		}
-		write_fd_line_bounded(fd, encoded)!
-		raw_resp := read_fd_line_bounded(fd, max_rpc_response_bytes)!
-		resp := json2.decode[SessionRpcResponse](raw_resp)!
-		if !resp.ok {
-			return error(if resp.error.len > 0 { resp.error } else { 'session RPC failed' })
-		}
-		return resp
+		return send_unix_session_rpc(sock_path, req)
 	}
+}
+
+fn send_unix_session_rpc(sock_path string, req SessionRpcRequest) !SessionRpcResponse {
+	fd, _ := security.connect_authenticated_unix_socket(sock_path)!
+	defer {
+		os.fd_close(fd)
+	}
+	encoded := json2.encode(req, escape_unicode: true, time_as_unix: true)
+	security.validate_mcp_payload('session.' + req.op, uint(encoded.len), security.AgentResourceLimits{})!
+	if encoded.len + 1 > max_rpc_request_bytes {
+		return error('session RPC request exceeds ${max_rpc_request_bytes} bytes')
+	}
+	write_fd_line_bounded(fd, encoded)!
+	raw_resp := read_fd_line_bounded(fd, max_rpc_response_bytes)!
+	resp := json2.decode[SessionRpcResponse](raw_resp)!
+	if !resp.ok {
+		return error(if resp.error.len > 0 { resp.error } else { 'session RPC failed' })
+	}
+	return resp
 }
 
 pub fn list_live_sessions() []SessionListEntry {
@@ -1215,6 +1244,19 @@ pub fn list_live_sessions() []SessionListEntry {
 	security.verify_ipc_dir_permissions(dir) or { return [] }
 	names := os.ls(dir) or { return [] }
 	mut out := []SessionListEntry{}
+	mut seen := map[string]bool{}
+	if daemon_sock := daemon_socket_path() {
+		if os.exists(daemon_sock) {
+			if resp := send_unix_session_rpc(daemon_sock, SessionRpcRequest{ op: 'daemon_list' }) {
+				if pooled := resp.sessions {
+					for entry in pooled {
+						out << entry
+						seen[entry.session_id] = true
+					}
+				}
+			}
+		}
+	}
 	for name in names {
 		if !name.starts_with('s-') || !name.ends_with('.sock') {
 			continue
@@ -1242,20 +1284,22 @@ pub fn list_live_sessions() []SessionListEntry {
 		resp := json2.decode[SessionRpcResponse](raw_resp) or { continue }
 		if resp.ok {
 			if info := resp.inspect {
-				out << SessionListEntry{
-					session_id:       info.session_id
-					pid:              info.pid
-					child_pid:        info.child_pid
-					compact_pages:    info.compact_pages
-					alive:            info.alive
-					sequence:         info.sequence
-					cols:             info.dimensions.cols
-					rows:             info.dimensions.rows
-					alternate_screen: info.alternate_screen
-					title:            info.title
-					cwd:              info.cwd
-					command:          info.command
-					socket_path:      sock_path
+				if info.session_id !in seen {
+					out << SessionListEntry{
+						session_id:       info.session_id
+						pid:              info.pid
+						child_pid:        info.child_pid
+						compact_pages:    info.compact_pages
+						alive:            info.alive
+						sequence:         info.sequence
+						cols:             info.dimensions.cols
+						rows:             info.dimensions.rows
+						alternate_screen: info.alternate_screen
+						title:            info.title
+						cwd:              info.cwd
+						command:          info.command
+						socket_path:      sock_path
+					}
 				}
 			}
 		}
