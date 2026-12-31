@@ -1063,8 +1063,28 @@ pub fn (mut srv SessionIpcServer) stop() {
 }
 
 fn session_ipc_accept_loop(mut srv SessionIpcServer) {
-	$if !windows {
+	$if !windows && !wasm32_emscripten && !freestanding {
 		for srv.running && srv.server_fd >= 0 {
+			// On macOS/BSD shutdown() on a listening AF_UNIX socket does not
+			// wake a thread blocked in accept(). Poll with a bounded timeout
+			// (matching session_daemon_accept_loop) so stop() always returns.
+			mut pfd := DaemonPollFd{
+				fd:     i32(srv.server_fd)
+				events: i16(C.POLLIN)
+			}
+			rc := C.witty_posix_poll(&pfd, 1, 50)
+			if rc == 0 {
+				continue
+			}
+			if rc < 0 {
+				if !srv.running {
+					break
+				}
+				continue
+			}
+			if !srv.running {
+				break
+			}
 			client_fd, _ := security.accept_authenticated_unix_client(srv.server_fd) or {
 				if !srv.running {
 					break
