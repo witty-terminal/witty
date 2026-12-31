@@ -937,6 +937,16 @@ pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 	}
 }
 
+// vt_bidi_direction handles ECMA-48 SCP (0), SPD (1), and SDS (2).
+pub fn (mut self ReadonlyHandler) vt_bidi_direction(kind u8, dir BidiDirection) {
+	match kind {
+		0 { self.terminal.set_bidi_character_path(dir) }
+		1 { self.terminal.set_bidi_presentation_direction(dir) }
+		2 { self.terminal.set_bidi_directed_string(dir) }
+		else {}
+	}
+}
+
 fn (mut self ReadonlyHandler) horizontal_tab(count u16) {
 	for _ in 0 .. int(count) {
 		x := self.terminal.screens.active.cursor.x
@@ -1076,6 +1086,9 @@ fn (mut self ReadonlyHandler) set_mode(mode Mode, enabled bool) ! {
 	// Some modes require additional processing
 	match mode {
 		.autorepeat, .reverse_colors {}
+		.bidi {
+			self.terminal.flags.set_dirty_clear(true)
+		}
 		.origin {
 			self.terminal.set_cursor_pos(1, 1)
 		}
