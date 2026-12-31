@@ -165,6 +165,8 @@ fn C._exit(status int)
 
 fn C.witty_command_setup_fd(src int, target int) int
 
+fn C.witty_command_close_extra_fds()
+
 fn C.witty_command_write_exec_error()
 
 fn C.witty_command_start_windows(application &u16, command_line &u16, environment &u16, cwd &u16, stdin_fd int, stdout_fd int, stderr_fd int, pseudo_console voidptr, process_handle &voidptr, process_id &u32) u32
@@ -416,6 +418,10 @@ $if !windows {
 		if pre_exec_fn := self.pre_exec {
 			pre_exec_fn(mut self)
 		}
+
+		// Close any inherited file descriptors above stderr right before exec
+		// (after pre_exec, which may still need PTY descriptors such as TIOCSCTTY).
+		C.witty_command_close_extra_fds()
 
 		// Finally, replace our process.
 		// Note: we must use the "p"-variant of exec here because we

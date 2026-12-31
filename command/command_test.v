@@ -336,6 +336,43 @@ fn test_command_exec_failure_exits_child() {
 	})
 }
 
+fn test_command_closes_inherited_extra_fds() {
+	$if windows {
+		return
+	}
+	path := os.join_path(os.temp_dir(), 'witty-command-extra-fd-${os.getpid()}')
+	os.rm(path) or {}
+	defer {
+		os.rm(path) or {}
+	}
+	mut extra := os.create(path)!
+	defer {
+		extra.close()
+	}
+	extra_fd := extra.fd
+	assert extra_fd >= 3
+	// Ensure the descriptor would be inherited if Command did not close fds >= 3.
+	$if !windows {
+		flags := C.fcntl(extra_fd, C.F_GETFD, 0)
+		assert flags >= 0
+		assert C.fcntl(extra_fd, C.F_SETFD, flags & ~C.FD_CLOEXEC) == 0
+	}
+	fd_check := $if linux {
+		'test ! -e /proc/self/fd/${extra_fd}'
+	} $else {
+		'test ! -e /dev/fd/${extra_fd}'
+	}
+	mut cmd := Command{
+		path: '/bin/sh'
+		args: ['/bin/sh', '-c', fd_check]
+	}
+	testing_start(mut cmd) or { assert false, err.msg() }
+	exit := cmd.wait(true) or { panic(err) }
+	assert exit == Exit(ExitNormal{
+		status: 0
+	})
+}
+
 fn testing_start(mut cmd Command) ! {
 	cmd.start() or {
 		if is_exec_failed_in_child(err) {

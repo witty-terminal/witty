@@ -550,3 +550,52 @@ fn test_decode_zlib_bounded_rejects_corrupt_streams() {
 		assert false, 'a bad checksum must fail'
 	}
 }
+
+fn test_windows_kitty_path_guards() {
+	unsafe_paths := [
+		'',
+		r'\\server\share\img.png',
+		r'//server/share/img.png',
+		r'\/server/share/img.png',
+		r'/\server/share/img.png',
+		r'\\.\pipe\witty',
+		r'\\?\C:\tmp\img.png',
+		r'\\?\UNC\server\share\img.png',
+		r'\??\C:\tmp\img.png',
+		r'/??/C:/tmp/img.png',
+		'CON',
+		'con.png',
+		r'C:\tmp\PRN',
+		r'C:\tmp\aux.txt',
+		r'C:\tmp\NUL:stream',
+		r'C:\tmp\nul .png',
+		r'C:\tmp\COM1',
+		r'C:\tmp\com9.data',
+		r'C:\tmp\LPT1',
+		r'C:\tmp\lpt9.png',
+		r'C:\COM3\img.png',
+	]
+	for p in unsafe_paths {
+		assert is_unsafe_windows_kitty_path(p), 'expected unsafe path: ${p}'
+		assert !is_drive_absolute_windows_path(p), 'expected non-drive-absolute/unsafe: ${p}'
+	}
+
+	safe_paths := [
+		r'C:\Users\alice\Pictures\cat.png',
+		r'D:\tmp\tty-graphics-protocol-1234.data',
+		r'c:\tmp\console.png',
+		r'C:\tmp\auxiliary.png',
+		r'C:\tmp\null.png',
+		r'C:\tmp\COM10.png',
+		r'C:\tmp\LPT0.png',
+	]
+	for p in safe_paths {
+		assert !is_unsafe_windows_kitty_path(p), 'expected safe path: ${p}'
+		assert is_drive_absolute_windows_path(p), 'expected drive-absolute path: ${p}'
+	}
+
+	// Relative and POSIX-style paths are not drive-absolute Windows paths.
+	assert !is_drive_absolute_windows_path(r'relative\cat.png')
+	assert !is_drive_absolute_windows_path(r'C:relative.png')
+	assert !is_drive_absolute_windows_path(r'\rooted\cat.png')
+}
