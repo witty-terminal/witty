@@ -61,13 +61,33 @@ static inline bool witty_ui_x11_resize(unsigned int width, unsigned int height) 
     return true;
 }
 
-static inline double witty_ui_x11_scale(void) {
-    double scale = (double)sapp_dpi_scale();
-    if (!isfinite(scale) || scale <= 0.0) {
-        scale = 0.0;
+static inline double witty_ui_x11_scale_resolve(double raw_scale, double xft_dpi, const char *gdk_scale) {
+    double scale = (isfinite(raw_scale) && raw_scale > 0.0) ? raw_scale : 0.0;
+    if ((scale == 0.0 || scale == 1.0) && isfinite(xft_dpi) && xft_dpi > 0.0) {
+        scale = xft_dpi / 96.0;
     }
+    if ((scale <= 0.0 || scale == 1.0) && gdk_scale && gdk_scale[0]) {
+        double parsed = atof(gdk_scale);
+        if (isfinite(parsed) && parsed > 0.0) {
+            scale = parsed;
+        }
+    }
+    if (!isfinite(scale) || scale <= 0.0) {
+        return 1.0;
+    }
+    if (scale < 0.5) return 0.5;
+    if (scale > 8.0) return 8.0;
+    return scale;
+}
+
+static inline double witty_ui_x11_scale(void) {
+    double raw_scale = (double)sapp_dpi_scale();
+    if (!isfinite(raw_scale) || raw_scale <= 0.0) {
+        raw_scale = 0.0;
+    }
+    double xft_dpi = 0.0;
     Display *display = (Display *)sapp_x11_get_display();
-    if (display && scale == 0.0) {
+    if (display && (raw_scale == 0.0 || raw_scale == 1.0)) {
         XrmInitialize();
         char *rms = XResourceManagerString(display);
         if (rms) {
@@ -79,28 +99,14 @@ static inline double witty_ui_x11_scale(void) {
                     type && strcmp(type, "String") == 0 && value.addr) {
                     double dpi = atof(value.addr);
                     if (isfinite(dpi) && dpi > 0.0) {
-                        scale = dpi / 96.0;
+                        xft_dpi = dpi;
                     }
                 }
                 XrmDestroyDatabase(db);
             }
         }
     }
-    if (scale <= 0.0 || scale == 1.0) {
-        const char *gdk_scale = getenv("GDK_SCALE");
-        if (gdk_scale && gdk_scale[0]) {
-            double parsed = atof(gdk_scale);
-            if (isfinite(parsed) && parsed > 0.0) {
-                scale = parsed;
-            }
-        }
-    }
-    if (!isfinite(scale) || scale <= 0.0) {
-        return 1.0;
-    }
-    if (scale < 0.5) return 0.5;
-    if (scale > 8.0) return 8.0;
-    return scale;
+    return witty_ui_x11_scale_resolve(raw_scale, xft_dpi, getenv("GDK_SCALE"));
 }
 
 #endif

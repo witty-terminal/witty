@@ -484,6 +484,19 @@ fn test_wayland_alpha_and_fractional_scale_readiness() {
 	px := size_in_pixels(ui.rect(0, 0, 801, 601), 1.25)
 	assert px.width == 1001
 	assert px.height == 751
+
+	$if linux && !vinix ? {
+		// Regression test for issue #144: when sapp_dpi_scale() reports 1.0 on
+		// X11/XWayland, Xft.dpi (e.g. 120 = 1.25x, 144 = 1.5x) must still apply.
+		assert C.witty_ui_x11_scale_resolve(1.0, 120.0, c'') == 1.25
+		assert C.witty_ui_x11_scale_resolve(1.0, 144.0, c'') == 1.5
+		assert C.witty_ui_x11_scale_resolve(0.0, 192.0, c'') == 2.0
+		assert C.witty_ui_x11_scale_resolve(1.0, 96.0, c'2') == 2.0
+		assert C.witty_ui_x11_scale_resolve(1.5, 120.0, c'2') == 1.5
+		assert C.witty_ui_x11_scale_resolve(1.0, 0.0, c'') == 1.0
+		assert C.witty_ui_x11_scale_resolve(1.0, 1000.0, c'') == 8.0
+		assert C.witty_ui_x11_scale_resolve(1.0, 12.0, c'') == 0.5
+	}
 }
 
 fn test_ipc_server_starts_and_stops_without_poll_delay() ! {

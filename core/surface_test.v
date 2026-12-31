@@ -1001,6 +1001,30 @@ fn test_content_scale_callback_unchanged_dpi_is_noop() ! {
 	assert surf.font_size.ydpi == u16(default_dpi)
 }
 
+fn test_compute_font_dpi_fractional_and_text_scaling() {
+	base := f64(default_dpi)
+	// Exact rounding on fractional display scales (1.25, 1.5, 2.0).
+	for scale in [f32(1.0), 1.25, 1.5, 2.0] {
+		xdpi, ydpi := compute_font_dpi(apprt.ContentScale{ x: scale, y: scale }, 1.0)
+		expected := u16(math.round(f64(scale) * base))
+		assert xdpi == expected
+		assert ydpi == expected
+	}
+	// Combined Hyprland 1.25 display scale * 1.1818 GTK text-scaling-factor.
+	xdpi, ydpi := compute_font_dpi(apprt.ContentScale{ x: 1.25, y: 1.25 }, 1.1818)
+	expected_combined := u16(math.round(1.25 * base * 1.1818))
+	assert xdpi == expected_combined
+	assert ydpi == expected_combined
+
+	// Invalid / non-positive text scaling factor falls back to 1.0.
+	bx, by := compute_font_dpi(apprt.ContentScale{ x: 1.25, y: 1.25 }, 0.0)
+	assert bx == u16(math.round(1.25 * base))
+	assert by == bx
+	nx, ny := compute_font_dpi(apprt.ContentScale{ x: 1.25, y: 1.25 }, f32(math.nan()))
+	assert nx == u16(math.round(1.25 * base))
+	assert ny == nx
+}
+
 fn test_size_callback_no_change() ! {
 	mut surf := make_test_surface()
 	surf.size = rendererpkg.Size{

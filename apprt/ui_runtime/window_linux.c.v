@@ -11,6 +11,7 @@ $if !vinix ? {
 	fn C.witty_ui_x11_set_opacity(opacity f64)
 	fn C.witty_ui_x11_resize(width u32, height u32) bool
 	fn C.witty_ui_x11_scale() f64
+	fn C.witty_ui_x11_scale_resolve(raw_scale f64, xft_dpi f64, gdk_scale &char) f64
 	fn C.witty_ui_wayland_sync_opaque_region(display voidptr, surface voidptr, opaque bool, width i32, height i32, commit bool) bool
 	fn C.witty_ui_wayland_set_translucent(display voidptr, surface voidptr, translucent bool)
 

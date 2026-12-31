@@ -167,11 +167,24 @@ fn render_pane(id string, _ ui.Rect, scale f64, _ f64) {
 	if app.tabs.len == 0 { return }
 	// Backends using the previous layout may still report the old tab's panes.
 	mut pane := app.tabs[app.active_tab].pane_by_id(id.all_after('terminal-').int()) or { return }
-	effective_scale := sanitize_render_scale(scale)
+	effective_scale := effective_render_scale(scale)
 	app.draw(mut pane, effective_scale) or {
 		app.failure = err
 		quit_window()
 	}
+}
+
+fn effective_render_scale(scale f64) f64 {
+	s := sanitize_render_scale(scale)
+	$if linux {
+		if !ui.is_wayland() && s == 1.0 {
+			x11_scale := linux_x11_scale()
+			if x11_scale > 0 && x11_scale == x11_scale && x11_scale != 1.0 {
+				return sanitize_render_scale(x11_scale)
+			}
+		}
+	}
+	return s
 }
 
 pub fn sanitize_render_scale(scale f64) f64 {
