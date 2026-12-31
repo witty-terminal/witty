@@ -1603,6 +1603,9 @@ pub mut:
 
 	// Last handled binding trigger hash.
 	last_trigger ?u64
+
+	// Delayed continuation hint state for active sequences and key tables.
+	hints input.KeyHintController
 }
 
 struct KeyTableEntry {
@@ -1836,6 +1839,7 @@ pub mut:
 	links_lazy                       &LazyLinksState = unsafe { nil }
 	link_previews                    configpkg.LinkPreviews
 	scroll_to_bottom_keystroke       bool
+	multi_key_hint_delay_ns          u64 = input.default_multi_key_hint_delay_ns
 	font                             DerivedFontConfig
 }
 
@@ -1989,6 +1993,7 @@ pub fn DerivedConfig.from_config(config &Config) !DerivedConfig {
 		links_lazy:                       links_lazy
 		link_previews:                    config.link_previews
 		scroll_to_bottom_keystroke:       config.scroll_to_bottom.keystroke()
+		multi_key_hint_delay_ns:          config.multi_key_hint_delay.duration
 		font:                             font.DerivedConfig.init(config)!
 	}
 }
@@ -2366,6 +2371,7 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 	}
 
 	self.config = derived_config
+	self.keyboard.hints.delay_ns = derived_config.multi_key_hint_delay_ns
 	config_owned = true
 	defer {
 		if !init_ok {
@@ -3158,6 +3164,8 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 		|| !desired_font_size_equal(self.font_size, font_size)
 	self.config.deinit()
 	self.config = derived
+	self.keyboard.hints.delay_ns = derived.multi_key_hint_delay_ns
+	self.clear_key_hints()
 
 	// If mouse hiding was disabled but mouse is hidden, show it
 	if !self.config.mouse_hide_while_typing && self.mouse.hidden {
@@ -3830,6 +3838,10 @@ pub fn (mut self Surface) focus_callback(focused bool) ! {
 
 	// Update terminal focus flag
 	self.renderer_state.mutex.lock()
+	if !focused {
+		self.keyboard.hints.cancel()
+		self.renderer_state.key_hints = none
+	}
 	self.renderer_state.terminal_.flags.set_focused(focused)
 	self.renderer_state.mutex.unlock()
 
@@ -4048,6 +4060,10 @@ pub fn (mut self Surface) mouse_button_callback(button_action input.MouseButtonS
 	// Show mouse on click.
 	if self.mouse.hidden {
 		self.show_mouse()
+	}
+
+	if button_action == .press {
+		self.clear_key_hints()
 	}
 
 	// Update our modifiers if they changed.
@@ -5140,10 +5156,12 @@ pub fn (mut self Surface) perform_binding_action(action input.Action) !bool {
 				1 {
 					// Final key table active, clear our state.
 					self.keyboard.table_stack.clear()
+					self.clear_key_hints()
 				}
 				else {
 					// Restore the prior key table.
 					self.keyboard.table_stack.delete_last()
+					self.refresh_key_table_hints()
 				}
 			}
 			self.rt_app.perform_action(
@@ -5360,6 +5378,7 @@ fn (mut self Surface) activate_key_table(name string, once bool) !bool {
 		once: once
 		name: name
 	}
+	self.refresh_key_table_hints()
 
 	// Notify the UI.
 	self.rt_app.perform_action(
@@ -5371,6 +5390,62 @@ fn (mut self Surface) activate_key_table(name string, once bool) !bool {
 	}
 
 	return true
+}
+
+// ---- Multi-key shortcut continuation hints ----
+
+// key_hint_deadline_ns returns the monotonic deadline when pending hints
+// should become visible, or none when disabled, idle, or already shown.
+pub fn (self &Surface) key_hint_deadline_ns() ?i64 {
+	return self.keyboard.hints.next_deadline_ns()
+}
+
+// key_hint_snapshot returns the current visible continuation hint snapshot,
+// or none when hidden or disabled.
+pub fn (self &Surface) key_hint_snapshot() ?input.KeyHintSnapshot {
+	return self.keyboard.hints.snapshot()
+}
+
+// tick_key_hints advances the hint timer against now_ns and publishes the
+// overlay snapshot to RenderState when transitioning from hidden to visible.
+pub fn (mut self Surface) tick_key_hints(now_ns i64) bool {
+	if !self.keyboard.hints.tick(now_ns) {
+		return false
+	}
+	self.publish_key_hints()
+	return true
+}
+
+fn (mut self Surface) refresh_key_table_hints() {
+	if self.keyboard.hints.delay_ns == 0 || self.keyboard.table_stack.len == 0 {
+		self.clear_key_hints()
+		return
+	}
+	mut sets := []&input.Set{cap: self.keyboard.table_stack.len}
+	for i in 0 .. self.keyboard.table_stack.len {
+		sets << &self.keyboard.table_stack[i].set
+	}
+	top_name := self.keyboard.table_stack[self.keyboard.table_stack.len - 1].name
+	self.keyboard.hints.begin_table(time.sys_mono_now(), top_name, sets,
+		&self.config.keybind.set, false)
+	self.publish_key_hints()
+}
+
+fn (mut self Surface) clear_key_hints() {
+	if !self.keyboard.hints.cancel() {
+		return
+	}
+	self.publish_key_hints()
+}
+
+fn (mut self Surface) publish_key_hints() {
+	if self.renderer_state.mutex != unsafe { nil } {
+		self.renderer_state.mutex.lock()
+		self.renderer_state.key_hints = self.keyboard.hints.snapshot()
+		self.renderer_state.mutex.unlock()
+	} else {
+		self.renderer_state.key_hints = self.keyboard.hints.snapshot()
+	}
 }
 
 // ---- Private helper methods ----
@@ -6112,6 +6187,11 @@ fn (mut self Surface) end_key_sequence(action KeySequenceQueued, mem KeySequence
 	// No matter what we clear our current sequence set. This restores
 	// the set we look at to the root set.
 	self.keyboard.sequence_set = none
+	if self.keyboard.table_stack.len > 0 {
+		self.refresh_key_table_hints()
+	} else {
+		self.clear_key_hints()
+	}
 
 	if self.keyboard.sequence_queued.len == 0 {
 		return
@@ -6145,6 +6225,7 @@ fn (mut self Surface) deactivate_all_key_tables() !bool {
 		return false
 	}
 	self.keyboard.table_stack.clear()
+	self.clear_key_hints()
 
 	// Notify the UI.
 	self.rt_app.perform_action(
@@ -6275,6 +6356,10 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	if leader is input.Leader {
 		// Setup the next set we'll look at.
 		self.keyboard.sequence_set = *leader.set
+		if self.keyboard.hints.delay_ns > 0 {
+			self.keyboard.hints.begin_sequence(time.sys_mono_now(), entry.trigger, leader.set)
+			self.publish_key_hints()
+		}
 
 		// Store this event so that we can drain and encode on invalid.
 		// We don't need to cap this because it is naturally capped by

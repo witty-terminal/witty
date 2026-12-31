@@ -98,6 +98,9 @@ pub mut:
 	// over the cursor.
 	preedit ?RenderPreedit
 
+	// Multi-key shortcut continuation hint overlay snapshot (none when hidden).
+	key_hints ?input.KeyHintSnapshot
+
 	// Mouse state. This only contains state relevant to what renderers
 	// need about the mouse.
 	mouse RenderMouse
