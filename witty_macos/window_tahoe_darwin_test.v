@@ -79,8 +79,15 @@ fn tahoe_test_size(view ObjId) ObjCSize {
 }
 
 fn tahoe_test_drain() {
-	msg_void1(msg_id(get_class('NSRunLoop'), 'currentRunLoop'), 'runUntilDate:',
-		msg_id_f64(get_class('NSDate'), 'dateWithTimeIntervalSinceNow:', 0.1))
+	run_loop := msg_id(get_class('NSRunLoop'), 'currentRunLoop')
+	date_cls := get_class('NSDate')
+	for _ in 0 .. 200 {
+		msg_void1(run_loop, 'runUntilDate:',
+			msg_id_f64(date_cls, 'dateWithTimeIntervalSinceNow:', 0.01))
+		if g_tahoe_window_tasks.len == 0 {
+			return
+		}
+	}
 }
 
 fn tahoe_test_readd_tab_accessory(window ObjId) {

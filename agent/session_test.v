@@ -242,6 +242,24 @@ fn test_session_ipc_0600_uid_and_roundtrip() {
 		assert got_unsupported
 		return
 	} $else {
+		// Isolate IPC sockets in a per-process runtime dir so parallel test binaries
+		// (e.g. agent/session_test.v and cli/session_test.v) never scan each other's sockets.
+		// Keep the path short to stay well under macOS's 104-byte sun_path limit.
+		tmp_xdg := '/tmp/wa-${os.getpid()}'
+		os.rmdir_all(tmp_xdg) or {}
+		os.mkdir_all(tmp_xdg) or { panic(err) }
+		os.chmod(tmp_xdg, 0o700) or { panic(err) }
+		old_xdg := os.getenv_opt('XDG_RUNTIME_DIR')
+		os.setenv('XDG_RUNTIME_DIR', tmp_xdg, true)
+		defer {
+			if val := old_xdg {
+				os.setenv('XDG_RUNTIME_DIR', val, true)
+			} else {
+				os.unsetenv('XDG_RUNTIME_DIR')
+			}
+			os.rmdir_all(tmp_xdg) or {}
+		}
+
 		mut sess := HeadlessSession.start(HeadlessConfig{
 			session_id: sid
 			command:    ['/bin/sh']
@@ -258,11 +276,12 @@ fn test_session_ipc_0600_uid_and_roundtrip() {
 			sess.close()
 		}
 
+		dir_path := apprt.ipc_socket_dir()
+		assert dir_path == os.join_path(tmp_xdg, 'witty')
 		sock_path := session_socket_path(sid) or { panic(err) }
 		assert os.exists(sock_path)
 		st := os.stat(sock_path) or { panic(err) }
 		assert (st.get_mode().bitmask() & 0o777) == 0o600
-		dir_path := apprt.ipc_socket_dir()
 		dst := os.stat(dir_path) or { panic(err) }
 		assert (dst.get_mode().bitmask() & 0o777) == 0o700
 
