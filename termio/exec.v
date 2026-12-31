@@ -711,6 +711,23 @@ fn (self ArgsFormatter) str() string {
 	return result.join(', ')
 }
 
+fn scrub_inherited_env_var(mut env map[string]string, name string) {
+	$if windows {
+		target := name.to_upper()
+		mut to_delete := []string{}
+		for key in env.keys() {
+			if key.to_upper() == target {
+				to_delete << key
+			}
+		}
+		for key in to_delete {
+			env.delete(key)
+		}
+	} $else {
+		env.delete(name)
+	}
+}
+
 // Add our executable directory to the child environment. Flatpak commands run
 // on the host, where a binary inside the sandbox cannot be reached.
 fn add_executable_to_path(mut env map[string]string, executable string, flatpak bool) {
@@ -819,6 +836,10 @@ pub fn Subprocess.init(cfg ExecConfig) !Subprocess {
 	// VTE_VERSION is set by gnome-terminal and other VTE-based terminals.
 	// We don't want our child processes to think we're running under VTE.
 	env.delete('VTE_VERSION')
+
+	// OSC7577_TOKEN authenticates parent-terminal control protocols; never
+	// inherit it into child processes.
+	scrub_inherited_env_var(mut env, 'OSC7577_TOKEN')
 
 	// Setup our shell integration, if we can.
 	default_shell_command := cfg.command or {

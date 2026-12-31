@@ -77,21 +77,23 @@ void main() {
 
         case ATLAS_COLOR:
         {
-            // For now, we assume that color glyphs
-            // are already premultiplied linear colors.
+            // Color glyph atlases store premultiplied sRGB BGRA pixels in a
+            // non-sRGB texture so hardware sampling does not linearize
+            // premultiplied channels before alpha is divided out.
             vec4 color = texture(atlas_color, in_data.tex_coord);
 
-            // If we are doing linear blending, we can return this right away.
-            if (use_linear_blending) {
+            // In non-linear (gamma) blending mode the premultiplied sRGB
+            // sample is already in the target encoding.
+            if (!use_linear_blending) {
                 out_FragColor = color;
                 return;
             }
 
-            // Otherwise we need to unlinearize the color. Since the alpha is
-            // premultiplied, we need to divide it out before unlinearizing.
+            // In linear blending mode unpremultiply, decode sRGB to linear,
+            // and re-multiply by alpha.
             if (color.a > 0.0) {
                 color.rgb /= vec3(color.a);
-                color = unlinearize(color);
+                color = linearize(color);
                 color.rgb *= vec3(color.a);
             }
 

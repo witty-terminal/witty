@@ -160,12 +160,95 @@ static inline DWORD witty_command_wait_windows(
 #include <fcntl.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #if defined(__linux__)
+#include <sys/syscall.h>
 extern int dup3(int oldfd, int newfd, int flags);
 #endif
+
+/*
+ * Close all inherited file descriptors >= 3 before exec in a forked child.
+ * Async-signal-safe: avoids malloc, opendir, and readdir.
+ */
+static inline void witty_command_close_extra_fds(void) {
+#if defined(__linux__)
+#ifdef SYS_close_range
+    if (syscall(SYS_close_range, 3u, ~0u, 0u) == 0) {
+        return;
+    }
+#endif
+    int dir_fd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir_fd >= 0) {
+        struct witty_linux_dirent64 {
+            uint64_t d_ino;
+            int64_t d_off;
+            unsigned short d_reclen;
+            unsigned char d_type;
+            char d_name[];
+        };
+        char buf[4096];
+        for (;;) {
+            long nread = syscall(SYS_getdents64, dir_fd, buf, sizeof(buf));
+            if (nread <= 0) {
+                break;
+            }
+            long pos = 0;
+            while (pos < nread) {
+                struct witty_linux_dirent64 *entry =
+                    (struct witty_linux_dirent64 *)(buf + pos);
+                if (entry->d_reclen == 0) {
+                    pos = nread;
+                    break;
+                }
+                const char *name = entry->d_name;
+                if (name[0] >= '0' && name[0] <= '9') {
+                    int fd = 0;
+                    int valid = 1;
+                    for (size_t i = 0; name[i] != '\0'; ++i) {
+                        if (name[i] < '0' || name[i] > '9') {
+                            valid = 0;
+                            break;
+                        }
+                        if (fd > 200000000) {
+                            valid = 0;
+                            break;
+                        }
+                        fd = fd * 10 + (name[i] - '0');
+                    }
+                    if (valid && fd >= 3 && fd != dir_fd) {
+                        (void)close(fd);
+                    }
+                }
+                pos += entry->d_reclen;
+            }
+        }
+        (void)close(dir_fd);
+        return;
+    }
+#elif defined(__FreeBSD__)
+    closefrom(3);
+    return;
+#endif
+    long max_fd = 1024;
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) {
+        max_fd = (long)rl.rlim_cur;
+    } else {
+        long sc = sysconf(_SC_OPEN_MAX);
+        if (sc > 0) {
+            max_fd = sc;
+        }
+    }
+    if (max_fd > 65536) {
+        max_fd = 65536;
+    }
+    for (int fd = 3; fd < (int)max_fd; ++fd) {
+        (void)close(fd);
+    }
+}
 
 /* Translate Command.setupFd without exposing platform errno macros to V. */
 static inline int witty_command_setup_fd(int src, int target) {

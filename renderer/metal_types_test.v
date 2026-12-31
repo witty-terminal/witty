@@ -622,7 +622,7 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 		assert !gray.usage.render_target()
 
 		bgra := api.atlas_texture_options(.bgra)!
-		assert bgra.pixel_format == .bgra8unorm_srgb
+		assert bgra.pixel_format == .bgra8unorm
 
 		if _ := api.atlas_texture_options(font.AtlasFormat.bgr) {
 			assert false

@@ -753,20 +753,22 @@ float4 glyph_color(CellTextVertexOut in, texture2d<float> textureGrayscale,
     }
 
     case ATLAS_COLOR: {
-      // For now, we assume that color glyphs
-      // are already premultiplied linear colors.
+      // Color glyph atlases store premultiplied sRGB BGRA pixels in a
+      // non-sRGB texture so hardware sampling does not linearize premultiplied
+      // channels before alpha is divided out.
       float4 color = textureColor.sample(textureSampler, in.tex_coord);
       if (color.a == 0.0f) return float4(0.0f);
 
-      // If we're doing linear blending, we can return this right away.
-      if (uniforms.use_linear_blending) {
+      // In non-linear (gamma) blending mode the premultiplied sRGB sample is
+      // already in the target encoding.
+      if (!uniforms.use_linear_blending) {
         return color;
       }
 
-      // Otherwise we need to unlinearize the color. Since the alpha is
-      // premultiplied, we need to divide it out before unlinearizing.
+      // In linear blending mode unpremultiply, decode sRGB to linear, and
+      // re-multiply by alpha.
       color.rgb /= color.a;
-      color = unlinearize(color);
+      color = linearize(color);
       color.rgb *= color.a;
 
       return color;

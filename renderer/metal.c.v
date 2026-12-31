@@ -332,7 +332,7 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 				MetalPixelFormat.r8unorm
 			}
 			.bgra {
-				MetalPixelFormat.bgra8unorm_srgb
+				MetalPixelFormat.bgra8unorm
 			}
 			.bgr {
 				return error('BGR font atlases are unsupported by Metal')

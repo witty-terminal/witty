@@ -125,7 +125,11 @@ $if !windows {
 	#include <sys/stat.h>
 	#include <fcntl.h>
 	#include <unistd.h>
+} $else {
+	#include "@VMODROOT/terminal/kitty_graphics_win32.h"
 }
+
+fn C.witty_kitty_is_canonical_drive_absolute_fd(fd int) int
 
 fn C.shm_open(name &char, oflag int, mode u32) int
 
@@ -275,17 +279,27 @@ pub fn LoadingImage.init_from_cmd(cmd &Command) !LoadingImage {
 	}
 
 	// For file / temporary_file we resolve to the absolute (real) path.
+	// On Windows reject UNC / device / NT object / reserved DOS names before
+	// calling real_path so SMB authentication is never triggered.
 	// For shared_memory we use the raw path as-is (it names a shm object,
 	// not a filesystem path).
+	raw_path := cmd.data.bytestr()
+	$if windows {
+		if t.medium == .file || t.medium == .temporary_file {
+			if is_unsafe_windows_kitty_path(raw_path) {
+				return error('invalid data: unsafe file path ${raw_path}')
+			}
+		}
+	}
 	path := match t.medium {
 		.direct {
 			return error('invalid data: unreachable')
 		}
 		.file, .temporary_file {
-			os.real_path(cmd.data.bytestr())
+			os.real_path(raw_path)
 		}
 		.shared_memory {
-			cmd.data.bytestr()
+			raw_path
 		}
 	}
 
@@ -402,6 +416,84 @@ fn (mut self LoadingImage) read_shared_memory(t Transmission, path string) ! {
 	}
 }
 
+// is_windows_path_sep reports whether b is a Windows path separator.
+fn is_windows_path_sep(b u8) bool {
+	return b == `\\` || b == `/`
+}
+
+// is_windows_drive_letter reports whether b is an ASCII drive letter.
+fn is_windows_drive_letter(b u8) bool {
+	return (b >= `A` && b <= `Z`) || (b >= `a` && b <= `z`)
+}
+
+// is_reserved_dos_device_name reports whether a single path component names a
+// reserved DOS device (CON, PRN, AUX, NUL, COM1..COM9, LPT1..LPT9), ignoring
+// extensions, alternate data streams, and trailing dots/spaces.
+fn is_reserved_dos_device_name(component string) bool {
+	if component.len == 0 {
+		return false
+	}
+	mut end := component.len
+	for i, b in component {
+		if b == `.` || b == `:` {
+			end = i
+			break
+		}
+	}
+	for end > 0 && (component[end - 1] == ` ` || component[end - 1] == `.`) {
+		end--
+	}
+	base := component[..end].to_upper()
+	if base == 'CON' || base == 'PRN' || base == 'AUX' || base == 'NUL' {
+		return true
+	}
+	if base.len == 4 && (base.starts_with('COM') || base.starts_with('LPT')) {
+		digit := base[3]
+		return digit >= `1` && digit <= `9`
+	}
+	return false
+}
+
+// is_unsafe_windows_kitty_path rejects UNC paths, Win32 device namespaces,
+// NT object paths, and reserved DOS device names. Pure helper for cross-platform
+// unit testing.
+fn is_unsafe_windows_kitty_path(path string) bool {
+	if path.len == 0 {
+		return true
+	}
+	// Block UNC (\\server\share, //server/share), Win32 device (\\.\, \\?\).
+	if path.len >= 2 && is_windows_path_sep(path[0]) && is_windows_path_sep(path[1]) {
+		return true
+	}
+	// Block NT object namespace (\??\ or /??/).
+	if path.len >= 3 && is_windows_path_sep(path[0]) && path[1] == `?` && path[2] == `?`
+		&& (path.len == 3 || is_windows_path_sep(path[3])) {
+		return true
+	}
+	mut start := 0
+	for i := 0; i <= path.len; i++ {
+		if i == path.len || is_windows_path_sep(path[i]) {
+			if i > start {
+				if is_reserved_dos_device_name(path[start..i]) {
+					return true
+				}
+			}
+			start = i + 1
+		}
+	}
+	return false
+}
+
+// is_drive_absolute_windows_path reports whether path is a safe local
+// drive-absolute Windows path (X:\...).
+fn is_drive_absolute_windows_path(path string) bool {
+	if is_unsafe_windows_kitty_path(path) {
+		return false
+	}
+	return path.len >= 3 && is_windows_drive_letter(path[0]) && path[1] == `:`
+		&& path[2] == `\\`
+}
+
 // Reads the data from a regular / temporary file and appends it to the
 // loading image. This applies Kitty's "safe file" checks and, for
 // temporary files, deletes the file after reading (regardless of success).
@@ -411,6 +503,11 @@ fn (mut self LoadingImage) read_file(medium TransmissionMedium, t Transmission, 
 	if path.starts_with('/proc/') || path.starts_with('/sys/')
 		|| (path.starts_with('/dev/') && !path.starts_with('/dev/shm/')) {
 		return error('invalid data: unsafe file path ${path}')
+	}
+	$if windows {
+		if !is_drive_absolute_windows_path(path) {
+			return error('invalid data: unsafe file path ${path}')
+		}
 	}
 
 	// Temporary file logic
@@ -444,6 +541,11 @@ fn (mut self LoadingImage) read_file(medium TransmissionMedium, t Transmission, 
 	}
 	mut f := os.open(path) or { return error('InvalidData: failed to open file ${path}') }
 	defer { f.close() }
+	$if windows {
+		if C.witty_kitty_is_canonical_drive_absolute_fd(f.fd) == 0 {
+			return error('invalid data: unsafe file path ${path}')
+		}
+	}
 	if t.offset > 0 {
 		f.seek(i64(t.offset), .start) or { return error('InvalidData: failed to seek file') }
 	}

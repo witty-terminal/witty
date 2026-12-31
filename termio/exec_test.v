@@ -212,6 +212,25 @@ fn test_subprocess_init_with_env_override() {
 	}
 }
 
+fn test_subprocess_init_scrubs_osc7577_token() {
+	sub := Subprocess.init(ExecConfig{
+		env: {
+			'OSC7577_TOKEN': 'secret-token'
+			'KEEP_ME':       'ok'
+		}
+	}) or {
+		assert false, 'should succeed'
+		return
+	}
+
+	if env := sub.env {
+		assert 'OSC7577_TOKEN' !in env
+		assert env['KEEP_ME'] == 'ok'
+	} else {
+		assert false, 'expected child env'
+	}
+}
+
 fn test_subprocess_resize() {
 	mut sub := Subprocess.init(ExecConfig{}) or { return }
 
