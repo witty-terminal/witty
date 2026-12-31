@@ -957,8 +957,9 @@ $if linux && !vinix ? {
 				}
 			}
 			.show_child_exited {
-				w.closed = true
-				return true
+				// Return false so core/surface.v preserves abnormal-exit messages
+				// and respects wait_after_command before calling close_surface.
+				return false
 			}
 			else {}
 		}
@@ -1471,6 +1472,10 @@ $if linux && !vinix ? {
 			}
 			if any_dirty {
 				app.core.tick(mut app.runtime) or { log.error('terminal update failed: ${err}') }
+				app.reap_closed_windows()
+				if !app.server_mode && app.windows.len == 0 {
+					break
+				}
 				for mut w in app.windows {
 					if w.needs_render || w.present_pending {
 						w.needs_render = false
