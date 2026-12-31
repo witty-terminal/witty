@@ -505,6 +505,7 @@ $if linux && !vinix ? {
 		clamped := sw_sanitize_scale(scale)
 		if math.abs(w.scale - clamped) > 0.001 {
 			w.scale = clamped
+			w.sync_all_panes_scale()
 			w.sync_active_pane_size()
 			w.needs_render = true
 			w.force_present = true
@@ -736,6 +737,25 @@ $if linux && !vinix ? {
 		C.witty_wl_set_ime_rect(w.wl_win, i32(math.round(pos.x / s)), i32(math.round(pos.y / s)),
 			i32(math.max(2.0, math.round(pos.width / s))),
 			i32(math.max(1.0, math.round(pos.height / s))))
+	}
+
+	fn (mut w SwWindow) sync_all_panes_scale() {
+		s := sw_sanitize_scale(w.scale)
+		cs := apprt.ContentScale{ x: f32(s), y: f32(s) }
+		for mut tab in w.tabs {
+			mut iterator := tab.tree.iterator()
+			for {
+				entry := iterator.next() or { break }
+				if isnil(entry.view) {
+					continue
+				}
+				mut p := unsafe { entry.view }
+				if p.host.content_scale.x != cs.x || p.host.content_scale.y != cs.y {
+					p.host.content_scale = cs
+					p.surface.content_scale_callback(cs) or { log.warn(err.msg()) }
+				}
+			}
+		}
 	}
 
 	fn (mut w SwWindow) sync_active_pane_size() {

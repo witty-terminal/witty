@@ -66,7 +66,7 @@ $if (linux || windows) && !vinix ? {
 			if raw <= 0 || raw != raw {
 				return x11_scale
 			}
-			if raw == 1.0 && x11_scale > 1.0 {
+			if raw == 1.0 && x11_scale != 1.0 && x11_scale > 0 {
 				return x11_scale
 			}
 		}

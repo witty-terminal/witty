@@ -2099,11 +2099,12 @@ pub mut:
 	rt_app     &apprt.RuntimeApp     = unsafe { nil }
 	rt_surface &apprt.RuntimeSurface = unsafe { nil }
 
-	font_grid_key      FontGridKey
-	font_grid          &font.SharedGrid = unsafe { nil }
-	font_size          DesiredSize
-	font_size_adjusted bool
-	font_metrics       FontMetrics
+	font_grid_key       FontGridKey
+	font_grid           &font.SharedGrid = unsafe { nil }
+	font_size           DesiredSize
+	font_size_adjusted  bool
+	font_metrics        FontMetrics
+	text_scaling_factor f32 = 1.0
 
 	renderer           Renderer
 	renderer_state     RendererState
@@ -2260,15 +2261,19 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 
 	// Determine our DPI configurations so we can properly configure
 	// font points to pixels and handle other high-DPI scaling factors.
+	// content_scale tracks physical/logical display scale (window geometry,
+	// padding, mouse, IME); text_scaling_factor scales font DPI only.
 	content_scale := rt_surface.get_content_scale()!
 	x_dpi := content_scale.x * default_dpi
 	y_dpi := content_scale.y * default_dpi
+	self.text_scaling_factor = font.linux_text_scaling_factor()
+	font_xdpi, font_ydpi := compute_font_dpi(content_scale, self.text_scaling_factor)
 
 	// The font size we desire along with the DPI determined for the surface
 	self.font_size = DesiredSize{
 		points: derived_config.original_font_size
-		xdpi:   u16(x_dpi)
-		ydpi:   u16(y_dpi)
+		xdpi:   font_xdpi
+		ydpi:   font_ydpi
 	}
 	if self.font_size.points <= 0 || self.font_size.points != self.font_size.points {
 		return error('invalid font size: ${self.font_size.points}')
@@ -2495,10 +2500,11 @@ pub fn (mut self Surface) finish_renderer_init() ! {
 		pre.content_scale = content_scale
 		x_dpi := content_scale.x * default_dpi
 		y_dpi := content_scale.y * default_dpi
+		font_xdpi, font_ydpi := compute_font_dpi(content_scale, self.text_scaling_factor)
 		new_font_size := DesiredSize{
 			points: self.config.original_font_size
-			xdpi:   u16(x_dpi)
-			ydpi:   u16(y_dpi)
+			xdpi:   font_xdpi
+			ydpi:   font_ydpi
 		}
 		if !desired_font_size_equal(new_font_size, self.font_size) {
 			new_key, new_grid := self.app.font_grid_set.ref(&self.config.font, new_font_size)!
@@ -3126,14 +3132,25 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 	derived := DerivedConfig.from_config(&resolved)!
 	termio_config := termiopkg.DerivedConfig.init(&resolved)!
 	prev_original_font_size := self.config.original_font_size
-	font_size := if self.font_size_adjusted && derived.original_font_size == prev_original_font_size {
+	refreshed_text_scale := font.refresh_linux_text_scaling_factor()
+	text_scale_changed := refreshed_text_scale != self.text_scaling_factor
+	self.text_scaling_factor = refreshed_text_scale
+	font_size := if self.font_size_adjusted && derived.original_font_size == prev_original_font_size
+		&& !text_scale_changed {
 		self.font_size
 	} else {
 		if derived.original_font_size != prev_original_font_size {
 			self.font_size_adjusted = false
 		}
 		mut s := self.font_size
-		s.points = derived.original_font_size
+		if !self.font_size_adjusted || derived.original_font_size != prev_original_font_size {
+			s.points = derived.original_font_size
+		}
+		if text_scale_changed {
+			if cs := self.rt_surface.get_content_scale() {
+				s.xdpi, s.ydpi = compute_font_dpi(cs, self.text_scaling_factor)
+			}
+		}
 		s
 	}
 	font_changed := self.font_grid == unsafe { nil }
@@ -3968,6 +3985,19 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 	}
 }
 
+fn compute_font_dpi(content_scale apprt.ContentScale, text_scaling_factor f32) (u16, u16) {
+	ts := if text_scaling_factor > 0 && text_scaling_factor == text_scaling_factor {
+		text_scaling_factor
+	} else {
+		f32(1.0)
+	}
+	rx := math.round(f64(content_scale.x) * f64(default_dpi) * f64(ts))
+	ry := math.round(f64(content_scale.y) * f64(default_dpi) * f64(ts))
+	xdpi := u16(math.max(1.0, math.min(65535.0, rx)))
+	ydpi := u16(math.max(1.0, math.min(65535.0, ry)))
+	return xdpi, ydpi
+}
+
 // content_scale_callback is called when the DPI content scale changes.
 pub fn (mut self Surface) content_scale_callback(content_scale apprt.ContentScale) ! {
 	crash.set_thread_state(self.crash_thread_state())
@@ -3977,11 +4007,12 @@ pub fn (mut self Surface) content_scale_callback(content_scale apprt.ContentScal
 
 	x_dpi := content_scale.x * default_dpi
 	y_dpi := content_scale.y * default_dpi
+	font_xdpi, font_ydpi := compute_font_dpi(content_scale, self.text_scaling_factor)
 
-	// Update font size with new DPI
+	// Update font size with new DPI (display scale * desktop text-scaling-factor).
 	mut new_size := self.font_size
-	new_size.xdpi = u16(x_dpi)
-	new_size.ydpi = u16(y_dpi)
+	new_size.xdpi = font_xdpi
+	new_size.ydpi = font_ydpi
 	if new_size.xdpi == self.font_size.xdpi && new_size.ydpi == self.font_size.ydpi {
 		return
 	}
