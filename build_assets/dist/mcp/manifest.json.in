@@ -1,0 +1,74 @@
+{
+  "manifest_version": "0.3",
+  "name": "witty-mcp",
+  "display_name": "Witty Terminal MCP",
+  "version": "__VERSION__",
+  "description": "Local stdio MCP server for headless Witty terminal sessions, screen snapshots, diffs, and waits.",
+  "author": {
+    "name": "Witty Terminal contributors",
+    "url": "https://github.com/witty-terminal/witty"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/witty-terminal/witty"
+  },
+  "homepage": "https://witty-terminal.github.io/",
+  "documentation": "https://witty-terminal.github.io/docs/",
+  "support": "https://github.com/witty-terminal/witty/issues",
+  "icon": "icon.png",
+  "license": "MIT",
+  "keywords": [
+    "terminal",
+    "mcp",
+    "headless",
+    "pty",
+    "automation",
+    "stdio"
+  ],
+  "server": {
+    "type": "binary",
+    "entry_point": "__ENTRY_POINT__",
+    "mcp_config": {
+      "command": "${__dirname}/__ENTRY_POINT__",
+      "args": [
+        "mcp"
+      ]
+    }
+  },
+  "compatibility": {
+    "platforms": [
+      "__PLATFORM__"
+    ]
+  },
+  "tools": [
+    {
+      "name": "session_list",
+      "description": "List active local UID-owned headless Witty terminal sessions."
+    },
+    {
+      "name": "session_create",
+      "description": "Start a local headless Witty terminal session with explicit command or shell."
+    },
+    {
+      "name": "session_inspect",
+      "description": "Inspect session dimensions, cursor, alt_screen, sequence, and honest OSC 133 command status."
+    },
+    {
+      "name": "terminal_screen",
+      "description": "Observe terminal screen snapshot or incremental diff since a sequence number."
+    },
+    {
+      "name": "session_resize",
+      "description": "Resize a local terminal session (updates grid and delivers SIGWINCH)."
+    },
+    {
+      "name": "session_wait",
+      "description": "Wait for terminal idle, substring match, sequence advance, or child exit."
+    },
+    {
+      "name": "session_close",
+      "description": "Close a local headless terminal session and clean up its PTY and socket."
+    }
+  ],
+  "tools_generated": true
+}
