@@ -49,7 +49,7 @@ pub fn gen_actions() ActionHelp {
 	mut entries := []HelpEntry{}
 	for name in ['version', 'help', 'list-fonts', 'list-keybinds', 'list-themes', 'list-colors',
 		'list-actions', 'ssh-cache', 'edit-config', 'show-config', 'validate-config',
-		'show-face', 'crash-report', 'boo', 'new-window'] {
+		'show-face', 'crash-report', 'boo', 'new-window', 'init-config'] {
 		for entry in parsed { if entry.name == name { entries << entry; break } }
 	}
 	return ActionHelp{

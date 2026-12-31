@@ -142,6 +142,7 @@ pub enum Action as u8 {
 	crash_report
 	boo
 	new_window
+	init_config
 }
 
 // DetectActionResult preserves Ghostty's `!?Action` return contract. V cannot
@@ -181,7 +182,7 @@ pub fn (action Action) file() string {
 pub fn actions() []Action {
 	return [.version, .help, .list_fonts, .list_keybinds, .list_themes, .list_colors, .list_actions,
 		.ssh_cache, .edit_config, .show_config, .validate_config, .show_face, .crash_report, .boo,
-		.new_window]
+		.new_window, .init_config]
 }
 
 // detect_special_case preserves Ghostty's Action.detectSpecialCase hook.

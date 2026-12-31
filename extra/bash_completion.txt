@@ -437,6 +437,7 @@ _witty() {
     local validate_config="--config-file= --help"
     local show_face="--cp= --string= --style= --presentation= --help"
     local new_window="--class= --help"
+    local init_config="'--force ' --path= '--stdout ' --help"
 
     case "${COMP_WORDS[1]}" in
       +help)
@@ -521,6 +522,14 @@ _witty() {
           *) mapfile -t COMPREPLY < <( compgen -W "$new_window" -- "$cur" ) ;;
         esac
       ;;
+      +init-config)
+        case $prev in
+          --force) return ;;
+          --path) return ;;
+          --stdout) return ;;
+          *) mapfile -t COMPREPLY < <( compgen -W "$init_config" -- "$cur" ) ;;
+        esac
+      ;;
       *) mapfile -t COMPREPLY < <( compgen -W "--help" -- "$cur" ) ;;
     esac
 
@@ -546,6 +555,7 @@ _witty() {
   topLevel+=" +crash-report"
   topLevel+=" +boo"
   topLevel+=" +new-window"
+  topLevel+=" +init-config"
 
   local cur=""; local prev=""; local prevWasEq=false; COMPREPLY=()
   local ghostty="$1"

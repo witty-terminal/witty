@@ -240,6 +240,7 @@ _witty() {
         '+crash-report'
         '+boo'
         '+new-window'
+        '+init-config'
       )
       _describe '' opt
       _describe -t action 'action' actions
@@ -312,6 +313,12 @@ _witty() {
         (+new-window)
           _arguments \
             '--class=-:::( )' \
+        ;;
+        (+init-config)
+          _arguments \
+            '--force' \
+            '--path=-:::_files' \
+            '--stdout' \
         ;;
       esac
     ;;
