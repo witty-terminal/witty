@@ -237,7 +237,6 @@ struct WittyWlDisplay {
 	WittyWlWindow *kbd_focus;
 	WittyWlWindow *ptr_focus;
 	WittyWlWindow *ime_focus;
-
 	int32_t int_scale;
 	int32_t refresh_mhz;
 	uint32_t pointer_serial;
@@ -1965,15 +1964,79 @@ void witty_wl_set_maximized(void *win_ptr, bool maximized) {
 	if (win->disp->display) wl_display_flush(win->disp->display);
 }
 
-void witty_wl_set_opaque(void *win_ptr, bool opaque) {
+static volatile sig_atomic_t g_witty_wl_sigusr2_pending = 0;
+static volatile sig_atomic_t g_witty_wl_sigusr2_efd = -1;
+
+static void witty_wl_sigusr2_handler(int sig) {
+	(void)sig;
+	int saved_errno = errno;
+	g_witty_wl_sigusr2_pending = 1;
+	int efd = (int)g_witty_wl_sigusr2_efd;
+	if (efd >= 0) {
+		uint64_t one = 1;
+		ssize_t unused = write(efd, &one, sizeof(one));
+		(void)unused;
+	}
+	errno = saved_errno;
+}
+
+bool witty_wl_display_sigusr2_install(void *disp_ptr) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
+	g_witty_wl_sigusr2_pending = 0;
+	g_witty_wl_sigusr2_efd = (disp && disp->wakeup_efd >= 0) ? (sig_atomic_t)disp->wakeup_efd : -1;
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = witty_wl_sigusr2_handler;
+	sigemptyset(&sa.sa_mask);
+	sa.sa_flags = SA_RESTART;
+	return sigaction(SIGUSR2, &sa, NULL) == 0;
+}
+
+bool witty_wl_sigusr2_install(void *win_ptr) {
 	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
-	if (!win || !win->surface || !win->disp || !win->disp->compositor) return;
+	return witty_wl_display_sigusr2_install(win ? win->disp : NULL);
+}
+
+void witty_wl_sigusr2_uninstall(void) {
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = SIG_DFL;
+	sigemptyset(&sa.sa_mask);
+	(void)sigaction(SIGUSR2, &sa, NULL);
+	g_witty_wl_sigusr2_efd = -1;
+	g_witty_wl_sigusr2_pending = 0;
+}
+
+bool witty_wl_sigusr2_take_pending(void) {
+	if (g_witty_wl_sigusr2_pending != 0) {
+		g_witty_wl_sigusr2_pending = 0;
+		return true;
+	}
+	return false;
+}
+
+bool witty_wl_opaque_region_dims(bool opaque, int32_t width, int32_t height, int32_t *out_w, int32_t *out_h) {
+	if (!opaque) {
+		if (out_w) *out_w = 0;
+		if (out_h) *out_h = 0;
+		return false;
+	}
+	int32_t w = width > 0 ? width : INT32_MAX;
+	int32_t h = height > 0 ? height : INT32_MAX;
+	if (out_w) *out_w = w;
+	if (out_h) *out_h = h;
+	return true;
+}
+
+static bool witty_wl_sync_opaque_internal(WittyWlWindow *win, bool opaque) {
+	if (!win || !win->surface || !win->disp || !win->disp->compositor) return false;
 	win->opaque_wanted = opaque;
-	int32_t target_w = win->logical_w > 0 ? win->logical_w : INT32_MAX;
-	int32_t target_h = win->logical_h > 0 ? win->logical_h : INT32_MAX;
-	if (opaque) {
+	int32_t target_w = 0;
+	int32_t target_h = 0;
+	bool want_region = witty_wl_opaque_region_dims(opaque, win->logical_w, win->logical_h, &target_w, &target_h);
+	if (want_region) {
 		if (win->opaque_region_set && win->opaque_region_w == target_w && win->opaque_region_h == target_h) {
-			return;
+			return false;
 		}
 		struct wl_region *reg = wl_compositor_create_region(win->disp->compositor);
 		if (reg) {
@@ -1983,12 +2046,30 @@ void witty_wl_set_opaque(void *win_ptr, bool opaque) {
 			win->opaque_region_set = true;
 			win->opaque_region_w = target_w;
 			win->opaque_region_h = target_h;
+			return true;
 		}
-	} else if (win->opaque_region_set) {
+		return false;
+	}
+	if (win->opaque_region_set) {
 		wl_surface_set_opaque_region(win->surface, NULL);
 		win->opaque_region_set = false;
 		win->opaque_region_w = 0;
 		win->opaque_region_h = 0;
+		return true;
+	}
+	return false;
+}
+
+void witty_wl_set_opaque(void *win_ptr, bool opaque) {
+	(void)witty_wl_sync_opaque_internal((WittyWlWindow *)win_ptr, opaque);
+}
+
+void witty_wl_set_opaque_and_commit(void *win_ptr, bool opaque) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->surface || !win->disp) return;
+	if (witty_wl_sync_opaque_internal(win, opaque)) {
+		wl_surface_commit(win->surface);
+		if (win->disp->display) wl_display_flush(win->disp->display);
 	}
 }
 

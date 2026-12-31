@@ -119,6 +119,13 @@ fn window_event(event &gg.Event) bool {
 			}
 			return false
 		}
+		.resized {
+			$if linux {
+				sync_window_opaque_region(&app.runtime.config, event.window_width,
+					event.window_height, false)
+			}
+			return false
+		}
 		.quit_requested {
 			if app.core.needs_confirm_quit() {
 				sapp.cancel_quit()

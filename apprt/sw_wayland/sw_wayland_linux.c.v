@@ -76,6 +76,12 @@ $if linux && !vinix ? {
 	fn C.witty_wl_set_fullscreen(win voidptr, fullscreen bool)
 	fn C.witty_wl_set_maximized(win voidptr, maximized bool)
 	fn C.witty_wl_set_opaque(win voidptr, opaque bool)
+	fn C.witty_wl_set_opaque_and_commit(win voidptr, opaque bool)
+	fn C.witty_wl_opaque_region_dims(opaque bool, width i32, height i32, out_w &i32, out_h &i32) bool
+	fn C.witty_wl_sigusr2_install(win voidptr) bool
+	fn C.witty_wl_display_sigusr2_install(disp voidptr) bool
+	fn C.witty_wl_sigusr2_uninstall()
+	fn C.witty_wl_sigusr2_take_pending() bool
 	fn C.witty_wl_set_cursor_shape(win voidptr, shape u32)
 	fn C.witty_wl_set_cursor_visible(win voidptr, visible bool)
 	fn C.witty_wl_set_ime_rect(win voidptr, x i32, y i32, width i32, height i32)
@@ -906,7 +912,7 @@ $if linux && !vinix ? {
 				for mut win in app.windows {
 					win.opaque = opaque
 					if win.wl_win != unsafe { nil } {
-						C.witty_wl_set_opaque(win.wl_win, opaque)
+						C.witty_wl_set_opaque_and_commit(win.wl_win, opaque)
 					}
 					win.force_present = true
 					win.needs_render = true
@@ -1392,10 +1398,12 @@ $if linux && !vinix ? {
 			return error(msg)
 		}
 		defer {
+			C.witty_wl_sigusr2_uninstall()
 			C.witty_wl_display_term_signal_uninstall()
 			app.destroy_all()
 		}
 		_ = C.witty_wl_display_term_signal_install(app.disp)
+		_ = C.witty_wl_display_sigusr2_install(app.disp)
 
 		app.refresh_hz = u16(math.min(240, math.max(60, (C.witty_wl_display_refresh_mhz(app.disp) + 500) / 1000)))
 		app.core.focus_event(true)
@@ -1412,6 +1420,32 @@ $if linux && !vinix ? {
 			if C.witty_wl_display_term_signal_take_pending() {
 				app.quit_ordered = true
 				break
+			}
+			if C.witty_wl_sigusr2_take_pending() {
+				if reloaded := configpkg.Config.load_argv(raw_args) {
+					mut next_cfg := reloaded
+					if class_override.len > 0 {
+						next_cfg.class = class_override
+					}
+					if path != '' {
+						next_cfg.wait_after_command = true
+						next_cfg.window_show_tab_bar = .never
+					}
+					app.core.update_config(mut app.runtime, &next_cfg) or {
+						log.warn('config apply on SIGUSR2 failed: ${err}')
+					}
+					opaque := effective_window_opaque(&app.runtime.config)
+					for mut w in app.windows {
+						w.opaque = opaque
+						if w.wl_win != unsafe { nil } {
+							C.witty_wl_set_opaque_and_commit(w.wl_win, opaque)
+						}
+						w.force_present = true
+						w.needs_render = true
+					}
+				} else {
+					log.warn('config reload on SIGUSR2 failed: ${err}')
+				}
 			}
 			app.reap_closed_windows()
 			if !app.server_mode && app.windows.len == 0 {

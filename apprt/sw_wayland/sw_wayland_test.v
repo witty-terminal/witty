@@ -8,6 +8,12 @@ import renderer
 import sync
 import terminal
 
+$if linux && !vinix ? {
+	#include <signal.h>
+
+	fn C.raise(sig int) int
+}
+
 fn test_sw_wayland_startup_gating() {
 	old_wl := os.getenv_opt('WAYLAND_DISPLAY')
 	defer {
@@ -28,6 +34,33 @@ fn test_sw_wayland_startup_gating() {
 		assert is_supported()
 	} $else {
 		assert !is_supported()
+	}
+}
+
+fn test_opaque_region_dims_and_sigusr2_reload_flag() {
+	$if linux && !vinix ? {
+		mut out_w := i32(-1)
+		mut out_h := i32(-1)
+		assert C.witty_wl_opaque_region_dims(true, 1024, 768, &out_w, &out_h)
+		assert out_w == 1024
+		assert out_h == 768
+
+		assert C.witty_wl_opaque_region_dims(true, 0, -5, &out_w, &out_h)
+		assert out_w == max_i32
+		assert out_h == max_i32
+
+		assert !C.witty_wl_opaque_region_dims(false, 1024, 768, &out_w, &out_h)
+		assert out_w == 0
+		assert out_h == 0
+
+		assert C.witty_wl_sigusr2_install(unsafe { nil })
+		defer {
+			C.witty_wl_sigusr2_uninstall()
+		}
+		assert !C.witty_wl_sigusr2_take_pending()
+		assert C.raise(C.SIGUSR2) == 0
+		assert C.witty_wl_sigusr2_take_pending()
+		assert !C.witty_wl_sigusr2_take_pending()
 	}
 }
 
