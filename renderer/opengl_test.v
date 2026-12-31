@@ -188,7 +188,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ?|| ( !renderer_metal ?
 
 		bgra := api.atlas_texture_options(.bgra)!
 		assert bgra.format == .bgra
-		assert bgra.internal_format == .srgba
+		assert bgra.internal_format == .rgba
 		assert bgra.target == .rectangle
 
 		if _ := api.atlas_texture_options(font.AtlasFormat.bgr) {
@@ -671,5 +671,27 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ?|| ( !renderer_metal ?
 		assert shared_opengl_device_stats().surface_count == before.surface_count + 1
 		api2.deinit()
 		assert shared_opengl_device_stats().surface_count == before.surface_count
+	}
+
+	fn test_atlas_color_shaders_decode_premultiplied_srgb() ! {
+		gl_idx := gl_cell_text_fragment_shader_raw.index('case ATLAS_COLOR:') or {
+			return error('missing ATLAS_COLOR branch in cell_text.f.glsl')
+		}
+		gl_branch := gl_cell_text_fragment_shader_raw[gl_idx..]
+		assert gl_branch.contains('if (!use_linear_blending)')
+		assert gl_branch.contains('color = linearize(color);')
+		assert !gl_branch.contains('unlinearize(')
+
+		metal_src := os.read_file(os.join_path(os.dir(@FILE), 'shaders.metal'))!
+		metal_idx := metal_src.index('case ATLAS_COLOR:') or {
+			return error('missing ATLAS_COLOR branch in shaders.metal')
+		}
+		metal_end := metal_src.index_after('fragment float4 cell_text_fragment', metal_idx) or {
+			return error('missing cell_text_fragment after ATLAS_COLOR in shaders.metal')
+		}
+		metal_branch := metal_src[metal_idx..metal_end]
+		assert metal_branch.contains('if (!uniforms.use_linear_blending)')
+		assert metal_branch.contains('color = linearize(color);')
+		assert !metal_branch.contains('unlinearize(')
 	}
 }

@@ -435,7 +435,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			.bgra {
 				GLTextureOptions{
 					format:          .bgra
-					internal_format: .srgba
+					internal_format: .rgba
 					target:          .rectangle
 					min_filter:      .nearest
 					mag_filter:      .nearest
