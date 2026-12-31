@@ -52,7 +52,15 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 			font_shaper.deinit()
 			return err
 		}
-		software_requested := os.getenv('WITTY_RENDERER') == 'software'
+		renderer_env := os.getenv('WITTY_RENDERER')
+		if renderer_env == 'vulkan' {
+			if probe_vulkan_runtime('libvulkan.so.1') {
+				log.info('vulkan backend available; falling back to OpenGL 4.3 for full swapchain parity until presentation integration completes')
+			} else {
+				log.warn('WITTY_RENDERER=vulkan requested, but libvulkan.so.1 or a compatible GPU is unavailable; falling back to OpenGL 4.3')
+			}
+		}
+		software_requested := renderer_env == 'software'
 		detected_tier := api.refresh_capabilities()
 		use_software_fallback := software_requested || api.caps.major == 0
 			|| detected_tier == .unsupported
