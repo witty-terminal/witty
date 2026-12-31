@@ -1,5 +1,6 @@
 module agent
 
+import build_meta
 import json2
 import os
 import security
@@ -246,7 +247,7 @@ pub fn (mut m McpServer) handle_jsonrpc(raw_json string) ?string {
 				})
 				'serverInfo':      json2.Any({
 					'name':    json2.Any('witty-mcp')
-					'version': json2.Any('0.1.0')
+					'version': json2.Any(build_meta.version_string)
 				})
 			})
 			return mcp_result_response(id_val, result)

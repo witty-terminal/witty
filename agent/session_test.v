@@ -1,6 +1,7 @@
 module agent
 
 import apprt
+import build_meta
 import json2
 import os
 import terminal
@@ -365,7 +366,12 @@ fn test_mcp_server_stdio_jsonrpc_roundtrip() {
 		panic('missing initialize response')
 	}
 	init_doc := json2.decode[json2.Any](init_resp_raw) or { panic(err) }
-	assert init_doc.as_map()['id'] or { json2.Any(0) }.int() == 1
+	init_map := init_doc.as_map()
+	assert init_map['id'] or { json2.Any(0) }.int() == 1
+	init_result := (init_map['result'] or { json2.Any(map[string]json2.Any{}) }).as_map()
+	server_info := (init_result['serverInfo'] or { json2.Any(map[string]json2.Any{}) }).as_map()
+	assert (server_info['name'] or { json2.Any('') }).str() == 'witty-mcp'
+	assert (server_info['version'] or { json2.Any('') }).str() == build_meta.version_string
 
 	// Notifications must produce no response.
 	assert srv.handle_jsonrpc('{"jsonrpc":"2.0","method":"notifications/initialized"}') == none

@@ -122,16 +122,18 @@ pub fn (self &Source) encode() string {
 pub fn (self &Source) xtgettcap_map() map[string]string {
 	mut result := map[string]string{}
 
-	// We have all of our capabilities plus TN, Co, and RGB which aren't in the
-	// capabilities list but are query-able.
+	// We have all of our capabilities plus TN, Co, and RGB. ncurses terminfo
+	// encodes RGB as a boolean flag, while XTGETTCAP reports '8' bits per
+	// channel, so emit RGB='8' after the capability list.
 	mut pairs := [][2]string{cap: self.capabilities.len + 3}
 	pairs << ['TN', self.names[0]]!
 	pairs << ['Co', '256']!
-	pairs << ['RGB', '8']!
 
 	for cap in self.capabilities {
 		pairs << [cap.name, xtgettcap_raw_value(cap.value)]!
 	}
+
+	pairs << ['RGB', '8']!
 
 	for pair in pairs {
 		key := hexencode(pair[0])

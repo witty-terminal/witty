@@ -1,5 +1,7 @@
 module terminfo
 
+import os
+
 // Ports of the two tests in ghostty/src/terminfo/Source.zig.
 
 fn test_xtgettcap_map() {
@@ -55,7 +57,7 @@ fn test_witty_terminfo_entry() {
 	assert u8(CapabilityValueTag.numeric) == 2
 	assert u8(CapabilityValueTag.string) == 3
 	assert witty.names == ['xterm-witty', 'witty', 'Witty']
-	assert witty.capabilities.len == 268
+	assert witty.capabilities.len == 276
 
 	// Spot-check one of each value kind, in source order.
 	assert witty.capabilities[0].name == 'am'
@@ -73,21 +75,99 @@ fn test_witty_terminfo_entry() {
 			CapabilityValueCanceled { assert false, 'no canceled capability in the source entry' }
 		}
 	}
-	assert boolean_count == 15
+	assert boolean_count == 17
 	assert numeric_count == 5
-	assert string_count == 248
+	assert string_count == 254
 
 	// The encoded entry starts with the name line and the first capability.
 	encoded := witty.encode()
 	assert encoded.starts_with('xterm-witty|witty|Witty,\n\tam,\n')
 	assert encoded.ends_with(',\n')
 
-	for required in ['\tTc,', '\tSu,', '\tfullkbd,', '\tSmulx=', '\tSetulc=', '\tMs=',
-		'\tSync=', '\tBE=', '\tBD=', '\tXM=', '\txm=', '\tsmcup=', '\trmcup=', '\tfe=', '\tfd='] {
+	for required in ['\tTc,', '\tRGB,', '\tSu,', '\tEsgr,', '\tfullkbd,', '\tSmulx=',
+		'\tSmol=\\E[53m,', '\tSetulc=', '\tSetulc1=\\E[58:5:%p1%dm,', '\tol=\\E[59m,',
+		'\tCs=\\E]12;%p1%s\\007,', '\tCr=\\E]112\\007,', '\tMs=', '\tHls=', '\tSync=',
+		'\tBE=', '\tBD=', '\tPS=', '\tPE=', '\tXM=', '\txm=', '\tsmcup=', '\trmcup=',
+		'\tfe=', '\tfd=', '\txr=\\EP>\\\\|[ -~]+\\E\\\\,'] {
 		assert encoded.contains(required), 'missing required capability ${required}'
 	}
+	assert !encoded.contains('[ -~]+a\\E')
+	assert !encoded.contains('%&%d%;m')
+
 	tcap := witty.xtgettcap_map()
 	assert tcap[hexencode('TN')] == '\x1bP1+r544E=${hexencode("xterm-witty")}\x1b\\'
 	assert tcap[hexencode('Tc')] == '\x1bP1+r5463\x1b\\'
 	assert tcap[hexencode('RGB')] == '\x1bP1+r524742=38\x1b\\'
+	assert tcap[hexencode('Cs')] == '\x1bP1+r${hexencode("Cs")}=${hexencode("\\E]12;%p1%s\\007")}\x1b\\'
+	assert tcap[hexencode('Cr')] == '\x1bP1+r${hexencode("Cr")}=${hexencode("\x1b]112\\007")}\x1b\\'
+	assert tcap[hexencode('Smol')] == '\x1bP1+r${hexencode("Smol")}=${hexencode("\x1b[53m")}\x1b\\'
+	assert tcap[hexencode('xr')] == '\x1bP1+r${hexencode("xr")}=${hexencode("\x1bP>\\\\|[ -~]+\x1b\\\\")}\x1b\\'
+}
+
+fn run_tool(exe string, args []string, extra_env map[string]string) (int, string) {
+	mut p := os.new_process(exe)
+	p.set_args(args)
+	p.set_redirect_stdio()
+	if extra_env.len > 0 {
+		mut env := os.environ()
+		for k, v in extra_env {
+			env[k] = v
+		}
+		p.set_environment(env)
+	}
+	p.run()
+	mut out := p.stdout_slurp()
+	out += p.stderr_slurp()
+	p.wait()
+	code := p.code
+	p.close()
+	return code, out
+}
+
+fn test_witty_terminfo_compiles_with_tic() {
+	tic_bin := os.find_abs_path_of_executable('tic') or { return }
+	infocmp_bin := os.find_abs_path_of_executable('infocmp') or { return }
+	tmp_dir := os.join_path(os.temp_dir(), 'witty_terminfo_test_${os.getpid()}')
+	os.rmdir_all(tmp_dir) or {}
+	os.mkdir_all(tmp_dir) or { panic(err) }
+	defer {
+		os.rmdir_all(tmp_dir) or {}
+	}
+	ti_path := os.join_path(tmp_dir, 'witty.ti')
+	db_dir := os.join_path(tmp_dir, 'db')
+	os.mkdir_all(db_dir) or { panic(err) }
+	os.write_file(ti_path, witty.encode()) or { panic(err) }
+
+	check_code, check_out := run_tool(tic_bin, ['-c', '-x', ti_path], {})
+	assert check_code == 0, 'tic -c -x failed: ${check_out}'
+	assert !check_out.contains('Setulc'), 'unexpected Setulc warning: ${check_out}'
+
+	compile_code, compile_out := run_tool(tic_bin, ['-x', '-o', db_dir, ti_path], {})
+	assert compile_code == 0, 'tic -x failed: ${compile_out}'
+
+	// Keep the compiled entry within macOS ncurses 5.7 MAX_ENTRY_SIZE (4096 bytes)
+	// and using legacy 16-bit terminfo magic (0x011a).
+	compiled_path := if os.exists(os.join_path(db_dir, 'x', 'xterm-witty')) {
+		os.join_path(db_dir, 'x', 'xterm-witty')
+	} else {
+		os.join_path(db_dir, '78', 'xterm-witty')
+	}
+	compiled_bytes := os.read_bytes(compiled_path) or { panic(err) }
+	assert compiled_bytes.len <= 4096, 'compiled xterm-witty is ${compiled_bytes.len} bytes (> 4096 macOS ncurses 5.7 limit)'
+	assert compiled_bytes.len >= 2 && compiled_bytes[0] == 0x1a && compiled_bytes[1] == 0x01, 'expected legacy 16-bit terminfo magic 0x011a, got 0x${compiled_bytes[1]:02x}${compiled_bytes[0]:02x}'
+
+	$if !windows {
+		info_code, info_out := run_tool(infocmp_bin, ['-x', 'xterm-witty'], {
+			'TERMINFO': db_dir
+		})
+		assert info_code == 0, 'infocmp -x failed: ${info_out}'
+		// ncurses 5.7 (macOS) escapes ':' as '\:' in reconstructed infocmp output.
+		normalized := info_out.replace('\\:', ':')
+		for expected in ['RGB', 'Esgr', 'Cs=\\E]12;%p1%s\\007', 'Cr=\\E]112\\007', 'Smol=\\E[53m',
+			'Setulc1=\\E[58:5:%p1%dm', 'ol=\\E[59m', 'Hls=\\E]8;', 'xr=\\EP>\\\\|[ -~]+\\E\\\\'] {
+			assert normalized.contains(expected), 'infocmp missing ${expected}: ${info_out}'
+		}
+		assert !normalized.contains('[ -~]+a\\E')
+	}
+	_ = infocmp_bin
 }

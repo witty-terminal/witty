@@ -50,11 +50,17 @@ pub const witty = Source{
 		// can display 24-bit RGB colors.
 		Capability{ name: 'Tc', value: CapabilityValueBoolean{} },
 
+		// ncurses / tmux extended boolean flag for 24-bit RGB direct color.
+		Capability{ name: 'RGB', value: CapabilityValueBoolean{} },
+
 		// Colored underlines. https://sw.kovidgoyal.net/kitty/underlines/
 		Capability{ name: 'Su', value: CapabilityValueBoolean{} },
 
 		// Terminal supports a number of xterm extensions
 		Capability{ name: 'XT', value: CapabilityValueBoolean{} },
+
+		// ECMA-48 separate SGR attribute resets (22, 23, 24, 25, 27, 28, 29, 55).
+		Capability{ name: 'Esgr', value: CapabilityValueBoolean{} },
 
 		// Full keyboard support using Kitty's keyboard protocol:
 		// https://sw.kovidgoyal.net/kitty/keyboard-protocol/
@@ -86,8 +92,15 @@ pub const witty = Source{
 		// Curly, dashed, etc underlines
 		Capability{ name: 'Smulx', value: CapabilityValueString{ value: '\\E[4:%p1%dm' } },
 
+		// Overline (SGR 53)
+		Capability{ name: 'Smol', value: CapabilityValueString{ value: '\\E[53m' } },
+
 		// Colored underlines
-		Capability{ name: 'Setulc', value: CapabilityValueString{ value: '\\E[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m' } },
+		Capability{ name: 'Setulc', value: CapabilityValueString{ value: '\\E[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm' } },
+
+		// Indexed underline color (SGR 58:5:n) and reset (SGR 59)
+		Capability{ name: 'Setulc1', value: CapabilityValueString{ value: '\\E[58:5:%p1%dm' } },
+		Capability{ name: 'ol', value: CapabilityValueString{ value: '\\E[59m' } },
 
 		// Cursor styles
 		Capability{ name: 'Ss', value: CapabilityValueString{ value: '\\E[%p1%d q' } },
@@ -95,8 +108,15 @@ pub const witty = Source{
 		// Cursor style reset
 		Capability{ name: 'Se', value: CapabilityValueString{ value: '\\E[2 q' } },
 
+		// Cursor color (OSC 12 / OSC 112)
+		Capability{ name: 'Cs', value: CapabilityValueString{ value: '\\E]12;%p1%s\\007' } },
+		Capability{ name: 'Cr', value: CapabilityValueString{ value: '\\E]112\\007' } },
+
 		// OSC 52 Clipboard
 		Capability{ name: 'Ms', value: CapabilityValueString{ value: '\\E]52;%p1%s;%p2%s\\007' } },
+
+		// OSC 8 hyperlinks
+		Capability{ name: 'Hls', value: CapabilityValueString{ value: '\\E]8;%?%p1%l%tid=%p1%s%;;%p2%s\\E\\\\' } },
 
 		// Synchronized output
 		Capability{ name: 'Sync', value: CapabilityValueString{ value: '\\E[?2026%?%p1%{1}%-%tl%eh%;' } },
@@ -118,7 +138,7 @@ pub const witty = Source{
 
 		// XTVERSION
 		Capability{ name: 'XR', value: CapabilityValueString{ value: '\\E[>0q' } },
-		Capability{ name: 'xr', value: CapabilityValueString{ value: '\\EP>\\\\|[ -~]+a\\E\\\\' } },
+		Capability{ name: 'xr', value: CapabilityValueString{ value: '\\EP>\\\\|[ -~]+\\E\\\\' } },
 
 		// DECSLRM (Left/Right Margins)
 		Capability{ name: 'Enmg', value: CapabilityValueString{ value: '\\E[?69h' } },

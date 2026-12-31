@@ -52,7 +52,7 @@ fn test_generate_build_data_matches_witty_artifacts() {
 		BuildDataAction.vim_ftdetect: '0d39522cbe44c40eeed72e7474dccd157f20130a4d1e73ac383e0f6556277076'
 		BuildDataAction.vim_ftplugin: '90b46564eac99d4ad50e79ff07e57bb5d1df7c416baaed4580bf87f0463e0c82'
 		BuildDataAction.vim_compiler: '137e96714e6adf30d7f31eac1a71c27064c371c57fce734333bcd2e823a2afce'
-		BuildDataAction.terminfo:     'e6781d7c6d2e7c76735f95d6c7eea54ab90b60c4ff6bad1ba49b0102fb16eaa3'
+		BuildDataAction.terminfo:     '8e42d6d7f3538d6928a44b48e2b06195ee998f30b7af6074ad38fe17433b48c2'
 	}
 	for action, digest in expected {
 		actual := sha256.sum(generate_build_data(action).bytes()).hex()
