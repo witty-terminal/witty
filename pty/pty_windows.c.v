@@ -46,6 +46,11 @@ mut:
 
 const pipe_name_counter = &PipeNameCounter{}
 
+// Win32 pipe buffer sizes are advisory; matching the output pipe to termio's
+// 512 KiB coalescing batch avoids stalling conhost.exe on the 4 KiB default.
+const conpty_in_pipe_buffer_size = u32(262144)
+const conpty_out_pipe_buffer_size = u32(524288)
+
 pub struct Pty {
 pub mut:
 	out_pipe                  voidptr
@@ -87,7 +92,7 @@ pub fn Pty.open(size Winsize) !Pty {
 		}
 	}
 	p.in_pipe = C.CreateNamedPipeW(path_w, u32(0x00000002 | 0x00080000 | 0x40000000),
-		0, 1, 4096, 4096, 0, &attributes)
+		0, 1, conpty_in_pipe_buffer_size, conpty_in_pipe_buffer_size, 0, &attributes)
 	if p.in_pipe == voidptr(uint(-1)) { return error('Unexpected: ${C.GetLastError()}') }
 	mut read_attributes := attributes
 	p.in_pipe_pty = C.CreateFileW(path_w, 0x80000000, 0, &read_attributes,
@@ -95,7 +100,7 @@ pub fn Pty.open(size Winsize) !Pty {
 	if p.in_pipe_pty == voidptr(uint(-1)) { return error('Unexpected: ${C.GetLastError()}') }
 	// The input uses an overlapped named pipe; anonymous pipes cannot be used
 	// with the libxev IOCP writer. The output reader remains blocking.
-	if !C.CreatePipe(&p.out_pipe, &p.out_pipe_pty, unsafe { nil }, 0) {
+	if !C.CreatePipe(&p.out_pipe, &p.out_pipe_pty, unsafe { nil }, conpty_out_pipe_buffer_size) {
 		return error('Unexpected: ${C.GetLastError()}')
 	}
 	for handle in [p.in_pipe, p.in_pipe_pty, p.out_pipe, p.out_pipe_pty] {
