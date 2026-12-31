@@ -20,3 +20,15 @@ pub fn click_interval() ?u32 {
 	}
 	return interval
 }
+
+fn C.witty_current_scroll(x &f64, y &f64) int
+
+// current_scroll returns AppKit points for precise devices and lines for wheels.
+pub fn current_scroll() ?(f64, f64, bool) {
+	mut x, mut y := 0.0, 0.0
+	precision := C.witty_current_scroll(&x, &y)
+	if precision < 0 {
+		return none
+	}
+	return x, y, precision != 0
+}

@@ -1706,6 +1706,28 @@ fn test_scroll_callback_uses_precision_multiplier_and_accumulates_pixels() {
 	assert surf.mouse.pending_scroll_y == 0
 }
 
+fn test_scroll_callback_preserves_partial_cells_across_sgr_wheel_reports() {
+	mut runtime := apprt.RuntimeSurface{ cursor_pos: apprt.CursorPos{ x: 15, y: 25 } }
+	mut surf := make_test_surface()
+	surf.rt_surface = &runtime
+	surf.size = make_test_size()
+	surf.config.mouse_reporting = true
+	surf.renderer_state.terminal_.flags.set_mouse_event(.normal)
+	surf.renderer_state.terminal_.flags.set_mouse_format(.sgr)
+	precise := input.ScrollMods.init(true, .none_)
+	surf.scroll_callback(16, -32, precise)!
+	assert surf.mouse.pending_scroll_x == 6
+	assert surf.mouse.pending_scroll_y == -12
+	surf.scroll_callback(4, -8, precise)!
+	assert surf.mouse.pending_scroll_x == 0
+	assert surf.mouse.pending_scroll_y == 0
+	assert surf.io.messages.len == 4
+	for i in [0, 2] {
+		assert surf.io.messages[i].write_slice().bytestr() == '\x1b[<65;2;2M'
+		assert surf.io.messages[i + 1].write_slice().bytestr() == '\x1b[<66;2;2M'
+	}
+}
+
 fn test_scroll_callback_alternate_screen_emits_cursor_sequences() {
 	mut surf := make_test_surface()
 	surf.size.cell = rendererpkg.CellSize{ width: 10, height: 10 }

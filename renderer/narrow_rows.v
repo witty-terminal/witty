@@ -3,7 +3,9 @@ module renderer
 import internal_hash
 import terminal
 
-const rows_per_bucket = 4
+// Wider buckets reduce eviction when scrolling a viewport of related rows.
+// Keep the total capacity at 128 rows.
+const rows_per_bucket = 16
 
 // Scrolling often moves the same text to another row. Keep a bounded set of
 // foreground glyphs for narrow codepoints with default backgrounds. The owning
@@ -11,12 +13,14 @@ const rows_per_bucket = 4
 struct NarrowRows {
 mut:
 	entries []NarrowRow
-	next    [32]u8
+	next    [8]u8
+	hash    u64
 	key     []u64
 }
 
 struct NarrowRow {
 mut:
+	hash   u64
 	key    []u64
 	glyphs []CellText
 }
@@ -28,7 +32,7 @@ fn rgb_key(color terminal.RGB) u64 {
 // Include both the original color identity (run boundaries) and the resolved
 // palette value. A hash selects a slot, but only an exact match can reuse it.
 @[direct_array_access]
-fn (mut cache NarrowRows) lookup(cells []terminal.RenderCell, colors &terminal.RenderColors, bold_is_bright bool) int {
+fn (mut cache NarrowRows) lookup(cells []terminal.RenderCell, colors &terminal.RenderColors, bold_is_bright bool, cursor_x ?u16) int {
 	if cells.len < 32 || cells.len > 512 {
 		return -1
 	}
@@ -36,6 +40,16 @@ fn (mut cache NarrowRows) lookup(cells []terminal.RenderCell, colors &terminal.R
 		cache.key = []u64{len: cells.len + 1}
 	}
 	cache.key[0] = rgb_key(colors.foreground) | (rgb_key(colors.background) << 24)
+	// The cursor can split a ligature. Reserve zero for rows with no
+	// shaping break and encode the column above the two 24-bit colors.
+	if x := cursor_x {
+		if int(x) >= cells.len {
+			return -1
+		}
+		cache.key[0] |= (u64(x) + 1) << 48
+	}
+	// Mix each packed cell as we build the key to avoid rereading the row.
+	mut fingerprint := cache.key[0]
 	for x in 0 .. cells.len {
 		cell := &cells[x]
 		if cell.raw.content_tag != .codepoint || cell.raw.wide != .narrow
@@ -71,19 +85,23 @@ fn (mut cache NarrowRows) lookup(cells []terminal.RenderCell, colors &terminal.R
 			}
 		}
 		cache.key[x + 1] = key
+		fingerprint = (fingerprint ^ key) * u64(0x9e3779b97f4a7c15)
 	}
 	if cache.entries.len == 0 {
 		cache.entries = []NarrowRow{len: cache.next.len * rows_per_bucket}
 	}
-	return int(internal_hash.wyhash_ptr(cache.key.data, cache.key.len * int(sizeof(u64)), 0) %
-		u64(cache.next.len)) * rows_per_bucket
+	cache.hash = internal_hash.auto_hash_u64(fingerprint)
+	return int(cache.hash % u64(cache.next.len)) * rows_per_bucket
 }
 
 fn (cache &NarrowRows) restore(slot int, mut cells CellContents, y u16, background terminal.RGB) bool {
-	// Neighboring rows can hash to the same bucket on every redraw.
-	// Check four candidates before evicting a previously rendered row.
+	// Filter with the full hash before comparing potentially long keys.
 	mut index := slot
-	for index < slot + rows_per_bucket && cache.entries[index].key != cache.key {
+	for index < slot + rows_per_bucket {
+		candidate := &cache.entries[index]
+		if candidate.hash == cache.hash && candidate.key == cache.key {
+			break
+		}
 		index++
 	}
 	if index == slot + rows_per_bucket {
@@ -110,6 +128,7 @@ fn (mut cache NarrowRows) store(slot int, glyphs []CellText) {
 	bucket := slot / rows_per_bucket
 	mut entry := &cache.entries[slot + int(cache.next[bucket])]
 	cache.next[bucket] = (cache.next[bucket] + 1) % rows_per_bucket
+	entry.hash = cache.hash
 	entry.key.clear()
 	entry.key << cache.key
 	entry.glyphs.clear()

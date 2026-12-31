@@ -2,6 +2,7 @@ module ui_runtime
 
 import apprt
 import input
+import internal_os
 import log
 import math
 import terminal
@@ -84,6 +85,25 @@ pub fn scale_scroll_deltas(dx f64, dy f64, scroll_mods input.ScrollMods) (f64, f
 		return dx * 10.0, dy * 10.0
 	}
 	return dx, dy
+}
+
+fn native_scroll_deltas(dx f64, dy f64, precise bool, scale f64) (f64, f64, input.ScrollMods) {
+	// Cell sizes are in framebuffer pixels. Wheel lines are independent of DPI.
+	factor := if precise { scale } else { 1.0 }
+	return dx * factor, dy * factor, input.ScrollMods.init(precise, .none_)
+}
+
+fn window_scroll_deltas(dx f64, dy f64, scale f64) (f64, f64, input.ScrollMods) {
+	$if macos {
+		// gg divides both axes by the display scale, so even one wheel
+		// notch can look like a fractional trackpad delta.
+		if x, y, precise := internal_os.current_scroll() {
+			return native_scroll_deltas(x, y, precise, scale)
+		}
+	}
+	mods := scroll_mods_from_deltas(dx, dy)
+	x, y := scale_scroll_deltas(dx, dy, mods)
+	return x, y, mods
 }
 
 fn (mut app App) apply_scrollbar_drag(mut pane Pane, y f64) {
@@ -267,8 +287,7 @@ fn (mut app App) pointer_event(phase PointerPhase, button input.MouseButton, x f
 			app.sync_pointer_cursor(x, y)
 		}
 	} else if phase == .scroll {
-		scroll_mods := scroll_mods_from_deltas(dx, dy)
-		scaled_dx, scaled_dy := scale_scroll_deltas(dx, dy, scroll_mods)
+		scaled_dx, scaled_dy, scroll_mods := window_scroll_deltas(dx, dy, scale)
 		pane.surface.scroll_callback(scaled_dx, scaled_dy, scroll_mods) or {
 			log.warn(err.msg())
 		}

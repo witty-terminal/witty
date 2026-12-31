@@ -2618,7 +2618,7 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 
 	// Iterate text runs in order, shaping only when foreground emission needs them.
 	cursor_x := if viewport := state.cursor.viewport {
-		if viewport.y == y {
+		if viewport.y == y && self.config.font_shaping_break.cursor() {
 			?u16(viewport.x)
 		} else {
 			?u16(none)
@@ -2652,21 +2652,21 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 	}
 
 	mut cache_slot := -1
-	if !has_selection && !has_highlights && !has_links && !preedit_on_row && cursor_x == none
+	if !has_selection && !has_highlights && !has_links && !preedit_on_row
 		&& cells_len == row.cells.len {
-		cache_slot = self.narrow_rows.lookup(row.cells, &state.colors, self.config.bold_color != none)
+		cache_slot = self.narrow_rows.lookup(row.cells, &state.colors, self.config.bold_color != none,
+			cursor_x)
 		if cache_slot >= 0 && self.narrow_rows.restore(cache_slot, mut self.cells, y, state.colors.background) {
 			return
 		}
 	}
 
-	mut run_opts := font.RunOptions{
+	run_opts := font.RunOptions{
 		grid:         self.font_grid
 		render_cells: unsafe { row.cells[..cells_len] }
 		selection:    row.selection
 		cursor_x:     cursor_x
 	}
-	run_opts.apply_break_config(self.config.font_shaping_break.cursor())
 	mut run_iter := self.font_shaper.run_iterator(run_opts)
 	run_iter.use_cache(mut self.font_shaper_cache)
 	first_run := run_iter.next()!

@@ -59,6 +59,8 @@ fn run_stream_slice_vs_byte(rows u16, cols u16, payload []u8) ! {
 			assert sc.content_tag == bc.content_tag
 			assert sc.codepoint == bc.codepoint
 			assert sc.wide == bc.wide
+			assert sc.is_protected == bc.is_protected
+			assert sc.semantic_content == bc.semantic_content
 			assert sc.has_hyperlink == bc.has_hyperlink
 			assert sc_pin.style(sc) == bc_pin.style(bc)
 		}
@@ -95,6 +97,28 @@ fn test_print_ascii_run_parity_graph_redraw() ! {
 	frame := '\x1b[0m\x1b[2J\x1b[H\x1b[38;2;32;180;220m┌── main ──┐\x1b[0m\r\n' +
 		'│ \x1b[1;32mcmp\x1b[0m eax\x1b[32m, \x1b[33m1\x1b[0m │\r\n\x1b[48;5;42mbranch\x1b[K\x1b[0m'
 	run_stream_slice_vs_byte(5, 24, frame.repeat(4).bytes())!
+}
+
+fn test_long_ascii_runs_on_partially_styled_rows() ! {
+	for n in [15, 16, 17, 64] {
+		text := 'x'.repeat(n)
+		// Plain suffix of a styled row, styled overwrite, and a wide cell
+		// inside an otherwise plain destination.
+		run_stream_slice_vs_byte(4, 80, ('\x1b[32m|\x1b[0m' + text +
+			'\r\x1b[31m' + text + '\x1b[0m\r' + text + '\r\n12345678界\r' + text).bytes())!
+	}
+	mut t := Terminal.init(Options{ rows: 2, cols: 80 })!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	stream.next_slice(('\x1b[32m' + 'a'.repeat(64) + '\x1b[0m').bytes())!
+	page := &t.screens.active.cursor.page_pin.node.data
+	id := page.styles.live_ids()[0]
+	assert page.styles.ref_count(id) == 64
+	stream.next_slice(('\r' + 'b'.repeat(32)).bytes())!
+	assert page.styles.ref_count(id) == 32
+	stream.next_slice('\x1b[2J'.bytes())!
+	assert page.styles.count() == 0
 }
 
 fn test_short_ascii_spans_and_partial_style_release() ! {

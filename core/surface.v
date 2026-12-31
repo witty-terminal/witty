@@ -3861,9 +3861,9 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 		if math.abs(poff) < cell_size {
 			self.mouse.pending_scroll_y = poff
 		} else {
-			amount := poff / cell_size
+			amount := int(poff / cell_size)
 			self.mouse.pending_scroll_y = poff - (amount * cell_size)
-			y.delta = int(amount)
+			y.delta = amount
 		}
 	}
 
@@ -3877,11 +3877,16 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 			if math.abs(poff) < cell_size {
 				self.mouse.pending_scroll_x = poff
 			} else {
-				amount := poff / cell_size
+				amount := int(poff / cell_size)
 				self.mouse.pending_scroll_x = poff - (amount * cell_size)
-				x.delta = int(amount)
+				x.delta = amount
 			}
 		}
+	}
+
+	// Sub-cell motion only changes the accumulators.
+	if x.delta == 0 && y.delta == 0 {
+		return
 	}
 
 	mut should_render := false

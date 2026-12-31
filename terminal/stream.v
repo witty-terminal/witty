@@ -2077,6 +2077,16 @@ fn (mut self Stream[H]) consume_all_escapes(input []u8, start uint) !uint {
 			mut acc_idx := u8(0)
 			mut p_idx := 0
 			mut sep_bits := u32(0)
+			// Skip the fixed prefix of semicolon RGB colors. Parse the
+			// channels and final byte normally, including partial CSI fallback.
+			if inter_len == 0 && p + 5 < uint(input.len) && input[p] in [`3`, `4`, `5`]
+				&& input[p + 1] == `8` && input[p + 2] == `;` && input[p + 3] == `2`
+				&& input[p + 4] == `;` {
+				self.parser.params[0] = u16(input[p] - `0`) * 10 + 8
+				self.parser.params[1] = 2
+				p_idx = 2
+				p += 5
+			}
 			mut fast_done := false
 			for p < uint(input.len) {
 				b := input[p]

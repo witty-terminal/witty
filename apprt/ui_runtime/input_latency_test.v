@@ -266,6 +266,31 @@ fn test_dispatch_window_event_pairs_printable_key_and_flushes_pending_key() ! {
 	}
 }
 
+fn test_native_scroll_preserves_wheel_lines_and_scales_trackpad_points() ! {
+	mut h := new_input_latency_harness()!
+	defer { h.close() }
+	h.term.flags.set_mouse_event(.button)
+	h.term.flags.set_mouse_format(.sgr)
+	h.surf.rt_surface.cursor_pos = apprt.CursorPos{ x: 710, y: 440 }
+	wx, wy, wheel := native_scroll_deltas(0, -1, false, 2)
+	assert !wheel.precision()
+	assert wx == 0 && wy == -1
+	h.surf.scroll_callback(wx, wy, wheel)!
+	for _ in 0 .. 3 {
+		assert (h.pop_written_bytes() or { '' }) == '\x1b[<65;72;23M'
+	}
+	assert h.pop_written_bytes() == none
+
+	tx, ty, trackpad := native_scroll_deltas(1.5, -20, true, 2)
+	assert trackpad.precision()
+	assert tx == 3 && ty == -40
+	h.surf.scroll_callback(tx, ty, trackpad)!
+	for _ in 0 .. 2 {
+		assert (h.pop_written_bytes() or { '' }) == '\x1b[<65;72;23M'
+	}
+	assert h.pop_written_bytes() == none
+}
+
 fn test_scroll_mods_and_scale_scroll_deltas() {
 	coarse := scroll_mods_from_deltas(0.0, 3.0)
 	assert !coarse.precision()
