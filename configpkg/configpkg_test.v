@@ -4221,3 +4221,17 @@ fn test_default_copy_paste_keybinds_match_platform() {
 		})
 	}
 }
+
+fn test_harden_graphics_protocol_option() {
+	def := Config.default_config()
+	assert !def.harden_graphics_protocol
+
+	mut cfg := Config.default_config()
+	cfg.load_string('harden-graphics-protocol = true\n')
+	assert cfg.harden_graphics_protocol
+	assert def.changed(&cfg, 'harden-graphics-protocol')
+
+	cfg.load_string('harden-graphics-protocol = false\n')
+	assert !cfg.harden_graphics_protocol
+	assert !def.changed(&cfg, 'harden-graphics-protocol')
+}

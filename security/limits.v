@@ -83,6 +83,9 @@ pub enum KittyMedium as u8 {
 	file
 	temporary_file
 	shared_memory
+	verified_file
+	verified_temporary_file
+	verified_shared_memory
 }
 
 pub fn kitty_medium_from_code(code u8) !KittyMedium {
@@ -91,17 +94,43 @@ pub fn kitty_medium_from_code(code u8) !KittyMedium {
 		`f` { .file }
 		`t` { .temporary_file }
 		`s` { .shared_memory }
+		`F` { .verified_file }
+		`T` { .verified_temporary_file }
+		`S` { .verified_shared_memory }
 		else { return error('unknown Kitty transmission medium') }
 	}
+}
+
+pub fn (m KittyMedium) is_verified_non_direct() bool {
+	return m == .verified_file || m == .verified_temporary_file || m == .verified_shared_memory
+}
+
+pub fn (m KittyMedium) is_unverified_non_direct() bool {
+	return m == .file || m == .temporary_file || m == .shared_memory
+}
+
+// constant_time_equal compares two byte slices without short-circuiting on the
+// first differing byte.
+pub fn constant_time_equal(a []u8, b []u8) bool {
+	if a.len != b.len {
+		return false
+	}
+	mut diff := u8(0)
+	for i in 0 .. a.len {
+		diff |= a[i] ^ b[i]
+	}
+	return diff == 0
 }
 
 pub struct KittyTransmissionPolicy {
 pub:
 	allow_non_direct  bool
-	max_width         u32   = max_kitty_image_dimension
-	max_height        u32   = max_kitty_image_dimension
-	max_pixels        u64   = max_kitty_image_pixels
-	max_payload_bytes uint  = default_max_kitty_image_bytes
+	allow_verified    bool = true
+	harden_graphics   bool
+	max_width         u32  = max_kitty_image_dimension
+	max_height        u32  = max_kitty_image_dimension
+	max_pixels        u64  = max_kitty_image_pixels
+	max_payload_bytes uint = default_max_kitty_image_bytes
 }
 
 pub struct KittyTransmissionRequest {
@@ -109,17 +138,27 @@ pub:
 	medium      KittyMedium = .direct
 	width       u32
 	height      u32
-	bpp         u32  = 4
+	bpp         u32 = 4
 	payload_len uint
 	is_png      bool
 }
 
-// validate_kitty_transmission enforces default-deny for non-direct Kitty
-// graphics mediums (t=f, t=t, t=s) and caps pixel dimensions and byte sizes
-// without integer overflow.
+// validate_kitty_transmission enforces default-deny for unverified non-direct
+// Kitty graphics mediums (t=f, t=t, t=s), rejects them with EPERM when
+// harden_graphics is enabled, allows verified mediums (t=F, t=T, t=S) by
+// default, and caps pixel dimensions and byte sizes without integer overflow.
 pub fn validate_kitty_transmission(req KittyTransmissionRequest, policy KittyTransmissionPolicy) ! {
-	if req.medium != .direct && !policy.allow_non_direct {
-		return error('unsupported medium: non-direct Kitty transmission is disabled by default')
+	if req.medium.is_unverified_non_direct() {
+		if policy.harden_graphics {
+			return error('EPERM: unverified graphics transmission medium is disabled')
+		}
+		if !policy.allow_non_direct {
+			return error('unsupported medium: non-direct Kitty transmission is disabled by default')
+		}
+	} else if req.medium.is_verified_non_direct() {
+		if !policy.allow_verified && !policy.allow_non_direct {
+			return error('unsupported medium: verified Kitty transmission is disabled')
+		}
 	}
 	if req.width > policy.max_width || req.height > policy.max_height {
 		return error('dimensions too large: exceeds ${policy.max_width}x${policy.max_height}')

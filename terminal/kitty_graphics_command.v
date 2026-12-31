@@ -515,15 +515,20 @@ pub fn (self TransmissionFormat) bpp() u8 {
 }
 
 pub enum TransmissionMedium as u8 {
-	direct         // d
-	file           // f
-	temporary_file // t
-	shared_memory  // s
+	direct                  // d
+	file                    // f
+	temporary_file          // t
+	shared_memory           // s
+	verified_file           // F
+	verified_temporary_file // T
+	verified_shared_memory  // S
 }
 
 pub enum TransmissionCompression as u8 {
 	none_
 	zlib_deflate // z
+	zstd         // s
+	zstd_planar  // p
 }
 
 fn Transmission.parse(kv map[u8]u32) !Transmission {
@@ -552,6 +557,9 @@ fn Transmission.parse(kv map[u8]u32) !Transmission {
 			`f` { TransmissionMedium.file }
 			`t` { TransmissionMedium.temporary_file }
 			`s` { TransmissionMedium.shared_memory }
+			`F` { TransmissionMedium.verified_file }
+			`T` { TransmissionMedium.verified_temporary_file }
+			`S` { TransmissionMedium.verified_shared_memory }
 			else {
 				return error('InvalidFormat: unknown medium ${c}')
 			}
@@ -588,10 +596,16 @@ fn Transmission.parse(kv map[u8]u32) !Transmission {
 		c := u8(v)
 		result.compression = match c {
 			`z` { TransmissionCompression.zlib_deflate }
+			`s` { TransmissionCompression.zstd }
+			`p` { TransmissionCompression.zstd_planar }
 			else {
 				return error('InvalidFormat: unknown compression ${c}')
 			}
 		}
+	}
+
+	if result.format_ == .png && (result.compression == .zstd || result.compression == .zstd_planar) {
+		return error('InvalidFormat: zstd compression is not supported for PNG format')
 	}
 
 	// If the transmission medium is a local-only medium, ignore the "m"

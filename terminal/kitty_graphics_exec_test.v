@@ -720,3 +720,95 @@ fn test_graphics_execute_rejects_oversized_dimensions_and_decoded_bytes() ! {
 	assert !bytes_resp.ok()
 	assert bytes_resp.message == 'EINVAL: image too large'
 }
+
+fn test_graphics_execute_harden_graphics_protocol_returns_eperm() ! {
+	mut t := make_graphics_terminal()!
+	t.harden_graphics_protocol = true
+	defer {
+		t.deinit()
+	}
+
+	tmp := os.join_path(os.temp_dir(), 'tty-graphics-protocol-witty-harden-${os.getpid()}.data')
+	os.write_file(tmp, 'AAA')!
+	defer {
+		os.rm(tmp) or {}
+	}
+	encoded_path := base64.encode_str(tmp)
+
+	for medium in ['f', 't', 's'] {
+		for action in ['t', 'T', 'q'] {
+			cmd := CommandParser.parse_string('a=${action},f=24,t=${medium},i=21,s=1,v=1;${encoded_path}')!
+			resp := kitty_graphics_execute(mut t, &cmd) or {
+				return error('expected EPERM response for t=${medium} a=${action}')
+			}
+			assert !resp.ok()
+			assert resp.message == 'EPERM: operation not permitted'
+		}
+	}
+
+	// Non-existent path must return the exact same EPERM response (no oracle).
+	missing_path := base64.encode_str('/tmp/tty-graphics-protocol-definitely-missing-${os.getpid()}')
+	missing_cmd := CommandParser.parse_string('a=q,f=24,t=f,i=22,s=1,v=1;${missing_path}')!
+	missing_resp := kitty_graphics_execute(mut t, &missing_cmd) or {
+		return error('expected EPERM response for missing path')
+	}
+	assert missing_resp.message == 'EPERM: operation not permitted'
+
+	// Animation frames must also reject unverified mediums with EPERM.
+	base := CommandParser.parse_string('a=t,f=24,t=d,i=23,s=1,v=1;AAAA')!
+	assert (kitty_graphics_execute(mut t, &base) or { panic('expected base response') }).ok()
+	anim := CommandParser.parse_string('a=f,f=24,t=t,i=23,s=1,v=1;${encoded_path}')!
+	anim_resp := kitty_graphics_execute(mut t, &anim) or {
+		return error('expected EPERM response for animation frame')
+	}
+	assert anim_resp.message == 'EPERM: operation not permitted'
+
+	assert os.exists(tmp)
+}
+
+fn test_graphics_execute_verified_media_generic_error_without_unlink() ! {
+	mut t := make_graphics_terminal()!
+	t.harden_graphics_protocol = true
+	defer {
+		t.deinit()
+	}
+
+	tmp := os.join_path(os.temp_dir(), 'verified-exec-mismatch-${os.getpid()}.data')
+	mut raw := []u8{len: 64}
+	magic := 'tty-graphics-protocol'.bytes()
+	for i in 0 .. magic.len {
+		raw[i] = magic[i]
+	}
+	for i in 0 .. 16 {
+		raw[48 + i] = u8(i + 1)
+	}
+	raw << [u8(1), 2, 3]
+	os.write_bytes(tmp, raw)!
+	defer {
+		os.rm(tmp) or {}
+	}
+
+	wrong_token := '00000000000000000000000000000000'
+	bad_temp_payload := base64.encode_str('${wrong_token}:${tmp}')
+	bad_temp_cmd := CommandParser.parse_string('a=t,f=24,t=T,i=30,s=1,v=1;${bad_temp_payload}')!
+	bad_temp_resp := kitty_graphics_execute(mut t, &bad_temp_cmd) or {
+		return error('expected response for mismatched t=T')
+	}
+	assert !bad_temp_resp.ok()
+	assert bad_temp_resp.message == 'EINVAL: invalid data'
+	assert os.exists(tmp)
+
+	missing_temp_payload := base64.encode_str('${wrong_token}:${tmp}.missing')
+	missing_temp_cmd := CommandParser.parse_string('a=t,f=24,t=T,i=31,s=1,v=1;${missing_temp_payload}')!
+	missing_temp_resp := kitty_graphics_execute(mut t, &missing_temp_cmd) or {
+		return error('expected response for missing t=T')
+	}
+	assert missing_temp_resp.message == bad_temp_resp.message
+
+	bad_file_payload := base64.encode_str('1,2,3,4:wrong-system-id:${tmp}')
+	bad_file_cmd := CommandParser.parse_string('a=q,f=24,t=F,i=32,s=1,v=1;${bad_file_payload}')!
+	bad_file_resp := kitty_graphics_execute(mut t, &bad_file_cmd) or {
+		return error('expected response for mismatched t=F')
+	}
+	assert bad_file_resp.message == 'EINVAL: invalid data'
+}

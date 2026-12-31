@@ -333,6 +333,7 @@ pub fn (mut t Termio) init(opts TermioOpts) ! {
 			screen.kitty_images.set_limit(mut screen, uint(opts.config.image_storage_limit))
 		}
 	}
+	term.harden_graphics_protocol = opts.config.harden_graphics_protocol
 
 	// Setup our backend.
 	mut backend := opts.backend
@@ -465,6 +466,9 @@ pub mut:
 	// The image storage limit in bytes.
 	image_storage_limit int
 
+	// Reject unverified Kitty graphics transmission mediums (t=f, t=t, t=s) with EPERM.
+	harden_graphics_protocol bool
+
 	// The conditional state, used for the color scheme (light/dark) report.
 	conditional_state configpkg.ConditionalState
 }
@@ -483,7 +487,8 @@ pub fn DerivedConfig.init(config &configpkg.Config) !DerivedConfig {
 		} else {
 			none
 		}
-		image_storage_limit:     int(config.image_storage_limit)
+		image_storage_limit:      int(config.image_storage_limit)
+		harden_graphics_protocol: config.harden_graphics_protocol
 		cursor_style:            config.cursor_style
 		cursor_blink:            config.cursor_style_blink
 		osc_color_report_format: config.osc_color_report_format
@@ -666,6 +671,7 @@ pub fn (mut t Termio) change_config(mut td ThreadData, config &DerivedConfig) ! 
 			screen.kitty_images.set_limit(mut screen, uint(config.image_storage_limit))
 		}
 	}
+	t.terminal.harden_graphics_protocol = config.harden_graphics_protocol
 }
 
 // resize resizes the terminal.

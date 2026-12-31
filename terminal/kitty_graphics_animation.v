@@ -200,7 +200,7 @@ fn exec_animation_frame(mut t Terminal, cmd &Command, transmission Transmission)
 			medium:  transmission.medium
 			width:   loading.image.width
 			height:  loading.image.height
-		}, uint(loading.data.len) + uint(cmd.data.len)) or {
+		}, uint(loading.data.len) + uint(cmd.data.len), t.harden_graphics_protocol) or {
 			mut reply := loading.response
 			encode_error(mut reply, err.msg())
 			storage.abort_loading()
@@ -225,7 +225,7 @@ fn exec_animation_frame(mut t Terminal, cmd &Command, transmission Transmission)
 		reply.message = err.msg()
 		return reply
 	}
-	validate_kitty_transmission_security(transmission, uint(cmd.data.len)) or {
+	validate_kitty_transmission_security(transmission, uint(cmd.data.len), t.harden_graphics_protocol) or {
 		encode_error(mut reply, err.msg())
 		return reply
 	}

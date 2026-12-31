@@ -3780,6 +3780,7 @@ pub mut:
 	selection_clear_on_typing      bool = true
 	selection_word_chars           SelectionWordChars
 	vt_kam_allowed                 bool
+	harden_graphics_protocol       bool
 	wait_after_command             bool
 	window_padding_x               WindowPadding        = WindowPadding{12, 12}
 	window_padding_y               WindowPadding        = WindowPadding{10, 10}
@@ -7534,7 +7535,8 @@ fn is_boolean_config_key(key string) bool {
 	return key in ['font-thicken', 'background-opacity-cells', 'background-image-repeat', 'window-vsync',
 		'clipboard-trim-trailing-spaces', 'clipboard-paste-protection', 'clipboard-paste-bracketed-safe',
 		'cursor-click-to-move', 'desktop-notifications', 'mouse-hide-while-typing', 'mouse-reporting',
-		'selection-clear-on-copy', 'selection-clear-on-typing', 'vt-kam-allowed', 'wait-after-command',
+		'selection-clear-on-copy', 'selection-clear-on-typing', 'vt-kam-allowed',
+		'harden-graphics-protocol', 'wait-after-command',
 		'window-padding-balance', 'title-report', 'link-url', 'maximize', 'fullscreen',
 		'focus-follows-mouse', 'window-inherit-working-directory', 'tab-inherit-working-directory',
 		'split-inherit-working-directory', 'window-inherit-font-size', 'window-step-resize',
@@ -8371,7 +8373,8 @@ fn (mut c Config) apply_kv(key string, value string) {
 		'clipboard-trim-trailing-spaces', 'clipboard-paste-protection',
 		'clipboard-paste-bracketed-safe', 'cursor-click-to-move', 'desktop-notifications',
 		'mouse-hide-while-typing', 'mouse-reporting', 'selection-clear-on-copy',
-		'selection-clear-on-typing', 'vt-kam-allowed', 'wait-after-command', 'title-report',
+		'selection-clear-on-typing', 'vt-kam-allowed', 'harden-graphics-protocol',
+		'wait-after-command', 'title-report',
 		'link-url', 'maximize', 'fullscreen', 'focus-follows-mouse',
 		'window-inherit-working-directory', 'tab-inherit-working-directory',
 		'split-inherit-working-directory', 'window-inherit-font-size', 'window-step-resize',
@@ -8420,6 +8423,9 @@ fn (mut c Config) apply_kv(key string, value string) {
 				}
 				'vt-kam-allowed' {
 					c.vt_kam_allowed = parsed
+				}
+				'harden-graphics-protocol' {
+					c.harden_graphics_protocol = parsed
 				}
 				'wait-after-command' {
 					c.wait_after_command = parsed

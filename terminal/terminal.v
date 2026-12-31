@@ -1569,6 +1569,10 @@ pub mut:
 
 	// These are just a packed set of flags we may set on the terminal.
 	flags TerminalFlags
+
+	// Reject unverified Kitty graphics transmission mediums (t=f, t=t, t=s)
+	// with EPERM without opening, deleting, or probing target objects.
+	harden_graphics_protocol bool
 }
 
 // ============================================================
@@ -1721,6 +1725,10 @@ pub:
 	max_scrollback_lines uint
 	compact_pages        bool
 	colors               Colors = terminal.colors_default
+
+	// Reject unverified Kitty graphics transmission mediums (t=f, t=t, t=s)
+	// with EPERM without opening, deleting, or probing target objects.
+	harden_graphics_protocol bool
 
 	// The default mode state. When the terminal gets a reset, it
 	// will revert back to this state.
@@ -1946,10 +1954,11 @@ pub fn Terminal.init(opts Options) !Terminal {
 			right:  cols - 1
 		}
 		colors:           opts.colors
-		modes:            ModeState{
+		modes:                    ModeState{
 			values:  opts.default_modes
 			default: opts.default_modes
 		}
+		harden_graphics_protocol: opts.harden_graphics_protocol
 	}
 }
 

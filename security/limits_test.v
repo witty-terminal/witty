@@ -108,3 +108,40 @@ fn test_agent_and_mcp_resource_caps() {
 		assert false, 'oversized MCP payload must fail'
 	}
 }
+
+fn test_kitty_verified_mediums_hardening_and_constant_time_equal() {
+	assert kitty_medium_from_code(`F`)! == .verified_file
+	assert kitty_medium_from_code(`T`)! == .verified_temporary_file
+	assert kitty_medium_from_code(`S`)! == .verified_shared_memory
+
+	// Hardening rejects unverified mediums with EPERM while allowing direct
+	// and verified mediums.
+	for medium in [KittyMedium.file, .temporary_file, .shared_memory] {
+		validate_kitty_transmission(KittyTransmissionRequest{
+			medium:      medium
+			width:       1
+			height:      1
+			bpp:         3
+			payload_len: 3
+		}, KittyTransmissionPolicy{ harden_graphics: true }) or {
+			assert err.msg().contains('EPERM')
+			continue
+		}
+		assert false, 'expected EPERM for unverified medium ${medium} under harden_graphics'
+	}
+	for medium in [KittyMedium.direct, .verified_file, .verified_temporary_file, .verified_shared_memory] {
+		validate_kitty_transmission(KittyTransmissionRequest{
+			medium:      medium
+			width:       4
+			height:      4
+			bpp:         4
+			payload_len: 64
+		}, KittyTransmissionPolicy{ harden_graphics: true })!
+	}
+
+	assert constant_time_equal([]u8{}, []u8{})
+	assert constant_time_equal([u8(1), 2, 3, 4], [u8(1), 2, 3, 4])
+	assert !constant_time_equal([u8(1), 2, 3, 4], [u8(0), 2, 3, 4])
+	assert !constant_time_equal([u8(1), 2, 3, 4], [u8(1), 2, 3, 5])
+	assert !constant_time_equal([u8(1), 2, 3], [u8(1), 2, 3, 4])
+}
