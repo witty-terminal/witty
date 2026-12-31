@@ -964,3 +964,29 @@ fn test_stream_handler_xtqmodkeys() ! {
 	s.next_slice('\x1b[?99m'.bytes())!
 	ctx.assert_no_io_messages()
 }
+
+fn test_stream_handler_kitty_dnd_end_to_end() ! {
+	mut handler, mut ctx := make_test_handler()
+	defer { ctx.t.deinit() }
+
+	mut s := terminal.Stream.init_alloc[StreamHandler](voidptr(1), handler)
+	defer { s.deinit() }
+
+	// Query support with multiplexer ID and ST terminator.
+	s.next_slice('\x1b]72;t=q:i=77\x1b\\'.bytes())!
+	assert write_msg_str(mut ctx) == '\x1b]72;t=q:i=77\x1b\\'
+	ctx.assert_no_io_messages()
+
+	// Accept drops and confirm state updated on terminal.dnd.
+	s.next_slice('\x1b]72;t=a:i=77;text/plain text/uri-list\x07'.bytes())!
+	assert s.handler.terminal.dnd.accepting_drops
+	assert s.handler.terminal.dnd.accept_mimes == ['text/plain', 'text/uri-list']
+	assert s.handler.terminal.dnd.drop_client_id == 77
+	assert s.handler.terminal.dnd.drop_terminator == .bel
+	ctx.assert_no_io_messages()
+
+	// Stop accepting drops.
+	s.next_slice('\x1b]72;t=A\x1b\\'.bytes())!
+	assert !s.handler.terminal.dnd.accepting_drops
+	ctx.assert_no_io_messages()
+}

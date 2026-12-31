@@ -1202,10 +1202,11 @@ fn test_stream_action_key_c_abi_layout_and_ordinals() {
 		assert i32(enum_value.value) == i32(action_count)
 		action_count++
 	}
-	assert action_count == 94
+	assert action_count == 95
 	assert i32(ActionKey.print) == 0
 	assert i32(ActionKey.semantic_prompt) == 92
 	assert i32(ActionKey.query_modify_key_format) == 93
+	assert i32(ActionKey.kitty_dnd) == 94
 }
 
 // ActionRecorder records every action the stream dispatches, in order.

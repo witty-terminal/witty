@@ -276,6 +276,7 @@ pub enum CommandType as i32 {
 	conemu_xterm_emulation
 	conemu_comment
 	kitty_text_sizing
+	kitty_dnd
 }
 
 // This generally shouldn't ever be set except as an initial zero value.
@@ -435,6 +436,7 @@ pub type Command = ChangeWindowIcon
 	| HyperlinkStart
 	| InvalidCommand
 	| KittyColorOSC
+	| KittyDnd
 	| KittyTextSizing
 	| MouseShape
 	| ProgressReport
@@ -467,6 +469,7 @@ pub fn (self Command) key() CommandType {
 		ConEmuXtermEmulation { .conemu_xterm_emulation }
 		ConEmuComment { .conemu_comment }
 		KittyTextSizing { .kitty_text_sizing }
+		KittyDnd { .kitty_dnd }
 	}
 }
 
@@ -512,6 +515,7 @@ pub enum OscParserState as u8 {
 	s_133
 	s_777
 	s_1337
+	s_72
 }
 
 // OscWriter tracks the source writer selected for a payload. Normal OSCs use
@@ -820,6 +824,9 @@ pub fn (mut self Parser) next(c u8) {
 		.s_7 {
 			match c {
 				`;` { self.write_to_fixed() }
+				`2` {
+					self.state = .s_72
+				}
 				`7` {
 					self.state = .s_77
 				}
@@ -857,7 +864,7 @@ pub fn (mut self Parser) next(c u8) {
 				}
 			}
 		}
-		.s_52, .s_66 {
+		.s_52, .s_66, .s_72 {
 			match c {
 				`;` { self.write_to_allocating() }
 				else {
@@ -928,9 +935,16 @@ pub fn (mut self Parser) write_byte(b u8) {
 	}
 	length := self.buf.len
 	is_clipboard := self.writer == .allocating && self.state == .s_52
-	security.validate_osc_payload(uint(length + 1), is_clipboard) or {
-		self.state = .invalid
-		return
+	if self.state == .s_72 {
+		if uint(length + 1) > security.max_osc_dnd_bytes {
+			self.state = .invalid
+			return
+		}
+	} else {
+		security.validate_osc_payload(uint(length + 1), is_clipboard) or {
+			self.state = .invalid
+			return
+		}
 	}
 	if self.writer == .fixed {
 		if length >= max_buf { self.state = .invalid; return }
@@ -970,9 +984,16 @@ fn (mut self Parser) write_slice(bytes []u8) {
 	length := self.buf.len
 	new_len := length + bytes.len
 	is_clipboard := self.writer == .allocating && self.state == .s_52
-	security.validate_osc_payload(uint(new_len), is_clipboard) or {
-		self.state = .invalid
-		return
+	if self.state == .s_72 {
+		if uint(new_len) > security.max_osc_dnd_bytes {
+			self.state = .invalid
+			return
+		}
+	} else {
+		security.validate_osc_payload(uint(new_len), is_clipboard) or {
+			self.state = .invalid
+			return
+		}
 	}
 	if self.writer == .fixed {
 		if new_len > max_buf {
@@ -1066,6 +1087,9 @@ pub fn (mut self Parser) end(terminator_ch ?u8) ?Command {
 		}
 		.s_66 {
 			return parse_kitty_text_sizing(mut self, terminator_ch)
+		}
+		.s_72 {
+			return parse_kitty_dnd(mut self, terminator_ch)
 		}
 		.s_77 {
 			// OSC 77 is not a valid OSC by itself (bridge state to 777)

@@ -1554,6 +1554,9 @@ pub mut:
 	// The last reported pwd, if any.
 	pwd string
 
+	// Kitty Drag-and-Drop protocol (OSC 72) state machine.
+	dnd KittyDndState
+
 	// The color state for this terminal.
 	colors Colors
 

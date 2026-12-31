@@ -422,6 +422,7 @@ pub enum ActionKey as i32 {
 	color_operation
 	semantic_prompt
 	query_modify_key_format
+	kitty_dnd
 }
 
 // The value of an action whose union field is `void`.
@@ -553,6 +554,7 @@ pub type ActionValue = ActionClipboardContents
 	| StatusDisplay
 	| bool
 	| osc.KittyColorOSC
+	| osc.KittyDnd
 	| osc.ProgressReport
 	| osc.SemanticPrompt
 	| u16
@@ -3888,6 +3890,9 @@ fn (mut self Stream[H]) osc_dispatch(cmd osc.Command) ! {
 		}
 		osc.ProgressReport {
 			self.handler.vt(.progress_report, cmd)!
+		}
+		osc.KittyDnd {
+			self.handler.vt(.kitty_dnd, cmd)!
 		}
 		osc.ConEmuSleep, osc.ConEmuShowMessageBox, osc.ConEmuChangeTabTitle, osc.ConEmuWaitInput,
 		osc.ConEmuGuiMacro, osc.ConEmuComment, osc.ConEmuXtermEmulation,

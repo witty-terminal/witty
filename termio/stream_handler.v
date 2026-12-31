@@ -916,6 +916,11 @@ pub fn (mut self StreamHandler) vt(action terminal.ActionKey, value terminal.Act
 				self.kitty_color_report(value)!
 			}
 		}
+		.kitty_dnd {
+			if value is osc.KittyDnd {
+				self.handle_kitty_dnd(value)!
+			}
+		}
 		.color_operation {
 			if value is terminal.ActionColorOperation {
 				// OSC color operations: set/query/reset palette and dynamic colors.
@@ -1682,6 +1687,15 @@ pub fn (mut self StreamHandler) query_kitty_keyboard() ! {
 	flags := self.terminal.screens.active.kitty_keyboard.current()
 	resp := '\x1b[?${flags.int()}u'
 	self.message_writer(Message.write_req(resp))
+}
+
+// handle_kitty_dnd dispatches an OSC 72 Kitty Drag-and-Drop frame through the
+// terminal state machine and forwards wire replies to the PTY.
+pub fn (mut self StreamHandler) handle_kitty_dnd(cmd osc.KittyDnd) ! {
+	out := self.terminal.dnd.handle_osc(cmd)
+	for reply in out.replies {
+		self.message_writer(Message.write_req(reply))
+	}
 }
 
 // ============================================================

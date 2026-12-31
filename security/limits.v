@@ -6,6 +6,7 @@ pub const default_max_kitty_image_bytes = uint(64 * 1024 * 1024)
 pub const hard_max_kitty_image_bytes = uint(400 * 1024 * 1024)
 
 pub const default_osc_normal_bytes = uint(2048)
+pub const max_osc_dnd_bytes = uint(8192)
 pub const max_osc_clipboard_bytes = uint(2 * 1024 * 1024)
 pub const max_apc_payload_bytes = uint(16 * 1024 * 1024)
 
