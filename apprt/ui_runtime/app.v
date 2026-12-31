@@ -179,6 +179,12 @@ fn window_ready(_ voidptr) {
 	identify_window_with_instance(app.runtime.config.class or { default_window_class() },
 		app.runtime.config.x11_instance_name or { 'witty' })
 	configure_window_background(&app.runtime.config)
+	$if linux || windows {
+		if scheme := detect_system_color_scheme() {
+			app.core.color_scheme_event(mut app.runtime, scheme) or {}
+			app.core.color_scheme_surfaces(scheme)
+		}
+	}
 	app.attach_initial_tab() or {
 		app.failure = err
 		quit_window()
