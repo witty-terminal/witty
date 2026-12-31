@@ -1,5 +1,12 @@
 # Witty Terminal
 
+[![Release](https://img.shields.io/github/v/release/witty-terminal/witty?style=flat-square)](https://github.com/witty-terminal/witty/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/witty-terminal/witty/total?style=flat-square)](https://github.com/witty-terminal/witty/releases)
+[![AUR](https://img.shields.io/aur/version/witty?style=flat-square)](https://aur.archlinux.org/packages/witty-bin)
+[![Scoop](https://img.shields.io/scoop/v/witty?bucket=https%3A%2F%2Fgithub.com%2Fwitty-terminal%2Fscoop-bucket&style=flat-square)](https://github.com/witty-terminal/scoop-bucket)
+[![Release Pipeline](https://img.shields.io/github/actions/workflow/status/witty-terminal/witty/release.yml?label=release&style=flat-square)](https://github.com/witty-terminal/witty/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/github/license/witty-terminal/witty?style=flat-square)](https://github.com/witty-terminal/witty/blob/master/LICENSE)
+[![Signed: Cosign + SLSA](https://img.shields.io/badge/signed-Cosign%20%2B%20SLSA-2ea44f?style=flat-square)](https://github.com/witty-terminal/witty/releases/latest)
 [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-witty-terminal-witty-4ac474df/badge.svg)](https://www.tensorblock.co/mcp/servers/github-witty-terminal-witty-4ac474df)
 
 **Built for humans and AI agents.**
