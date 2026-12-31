@@ -8,9 +8,17 @@ module terminal
 // value and question bit into a u16 using a packed struct. In V we represent
 // it as a regular enum and provide from_int/to_tag helpers.
 pub enum DeviceStatusRequest as u16 {
-	operating_status = 5 // value=5, question=false
-	cursor_position  = 6 // value=6, question=false
-	color_scheme     = 33764 // value=996, question=true
+	operating_status  = 5 // value=5, question=false
+	cursor_position   = 6 // value=6, question=false
+	printer_status    = 32783 // value=15, question=true
+	udk_status        = 32793 // value=25, question=true
+	locator_status    = 32823 // value=55, question=true
+	locator_type      = 32824 // value=56, question=true
+	macro_space       = 32830 // value=62, question=true
+	data_integrity    = 32843 // value=75, question=true
+	multiple_sessions = 32853 // value=85, question=true
+	color_scheme      = 33764 // value=996, question=true
+	visibility        = 33766 // value=998, question=true
 }
 
 // The tag type for our enum is a u16 but we use a packed value
@@ -62,16 +70,25 @@ pub fn DeviceStatusTag.from_u16(v u16) DeviceStatusTag {
 // Build a DeviceStatusRequest from a numeric value and question flag,
 // or return none if the combination is not recognized.
 pub fn req_from_int(v u16, question bool) ?DeviceStatusRequest {
-	if v == 5 && !question {
-		return .operating_status
+	if !question {
+		return match v {
+			5 { .operating_status }
+			6 { .cursor_position }
+			else { none }
+		}
 	}
-	if v == 6 && !question {
-		return .cursor_position
+	return match v {
+		15 { .printer_status }
+		25 { .udk_status }
+		55 { .locator_status }
+		56 { .locator_type }
+		62 { .macro_space }
+		75 { .data_integrity }
+		85 { .multiple_sessions }
+		996 { .color_scheme }
+		998 { .visibility }
+		else { none }
 	}
-	if v == 996 && question {
-		return .color_scheme
-	}
-	return none
 }
 
 // Returns the DeviceStatusTag for a given request.

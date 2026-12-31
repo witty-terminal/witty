@@ -787,10 +787,9 @@ pub fn (mut t Termio) clear_screen(mut td ThreadData, history bool) ! {
 			return
 		}
 
-		// At a prompt, we want to first fully clear the screen, and then
-		// after send a FF (0x0C) to the shell so that it can repaint the
-		// screen.
-		t.terminal.erase_display(.complete, false)
+		// At a prompt, clear the active screen without scrolling active lines
+		// into scrollback, then send FF (0x0C) so the shell can repaint.
+		t.terminal.clear_active_display(false)
 	}
 
 	// If we reached here it means we're at a prompt, so we send a form-feed.

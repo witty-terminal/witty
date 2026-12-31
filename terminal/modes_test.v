@@ -242,3 +242,14 @@ fn test_mode_mask_o1_parity_with_mode_entries() {
 	}
 	assert seen == (u64(1) << mode_entries.len) - 1
 }
+
+fn test_report_visibility_mode_2033() {
+	m := mode_from_int(2033, false) or {
+		assert false, 'expected report_visibility'
+		return
+	}
+	assert m == .report_visibility
+	assert mode_from_int(2033, true) == none
+	assert mode_value(.report_visibility) == u16(2033)
+	assert !mode_is_ansi(.report_visibility)
+}

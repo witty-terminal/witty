@@ -884,3 +884,83 @@ fn test_stream_handler_direct_unboxed_vt_hooks() ! {
 	handler.vt_start_hyperlink('https://example.com/', '')!
 	handler.vt_end_hyperlink()!
 }
+
+fn write_msg_str(mut ctx TestContext) string {
+	msg := ctx.mailbox.spsc.queue.pop() or { panic('expected terminal I/O reply message') }
+	if msg is MessageWriteStable {
+		return msg.data
+	}
+	return msg.write_slice().bytestr()
+}
+
+fn test_stream_handler_extended_decdsr_queries() ! {
+	mut handler, mut ctx := make_test_handler()
+	defer { ctx.t.deinit() }
+
+	cases := [
+		['\x1b[?15n', '\x1b[?13n'],
+		['\x1b[?25n', '\x1b[?21n'],
+		['\x1b[?55n', '\x1b[?50n'],
+		['\x1b[?56n', '\x1b[?57;0n'],
+		['\x1b[?62n', '\x1b[0*{'],
+		['\x1b[?75n', '\x1b[?70n'],
+		['\x1b[?85n', '\x1b[?83n'],
+		['\x1b[?998n', '\x1b[?999;1n'],
+	]
+
+	mut s := terminal.Stream.init[StreamHandler](handler)
+	defer { s.deinit() }
+
+	for case in cases {
+		s.next_slice(case[0].bytes())!
+		assert write_msg_str(mut ctx) == case[1], 'unexpected reply for ${case[0]}'
+		ctx.assert_no_io_messages()
+	}
+
+	// Visibility report reflects flags.visible() == false.
+	s.handler.terminal.flags.set_visible(false)
+	s.next_slice('\x1b[?998n'.bytes())!
+	assert write_msg_str(mut ctx) == '\x1b[?999;2n'
+	ctx.assert_no_io_messages()
+
+	// Enabling mode 2033 emits the current visibility state.
+	s.next_slice('\x1b[?2033h'.bytes())!
+	assert s.handler.terminal.modes.get(.report_visibility)
+	assert write_msg_str(mut ctx) == '\x1b[?999;2n'
+	ctx.assert_no_io_messages()
+}
+
+fn test_stream_handler_xtqmodkeys() ! {
+	mut handler, mut ctx := make_test_handler()
+	defer { ctx.t.deinit() }
+
+	mut s := terminal.Stream.init[StreamHandler](handler)
+	defer { s.deinit() }
+
+	// Default modifyOtherKeys is 0.
+	s.next_slice('\x1b[?4m'.bytes())!
+	assert write_msg_str(mut ctx) == '\x1b[>4;0m'
+	ctx.assert_no_io_messages()
+
+	// Enable modifyOtherKeys level 2 and query again (fast slice and byte-by-byte).
+	s.next_slice('\x1b[>4;2m\x1b[?4m'.bytes())!
+	assert s.handler.terminal.flags.modify_other_keys_2()
+	assert write_msg_str(mut ctx) == '\x1b[>4;2m'
+	ctx.assert_no_io_messages()
+
+	for b in '\x1b[?4m'.bytes() {
+		s.next(b)!
+	}
+	assert write_msg_str(mut ctx) == '\x1b[>4;2m'
+	ctx.assert_no_io_messages()
+
+	// Reset modifyOtherKeys back to 0.
+	s.next_slice('\x1b[>4;0m\x1b[?4m'.bytes())!
+	assert !s.handler.terminal.flags.modify_other_keys_2()
+	assert write_msg_str(mut ctx) == '\x1b[>4;0m'
+	ctx.assert_no_io_messages()
+
+	// Unknown resource parameter produces no reply.
+	s.next_slice('\x1b[?99m'.bytes())!
+	ctx.assert_no_io_messages()
+}

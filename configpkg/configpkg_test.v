@@ -3612,6 +3612,45 @@ palette = 17=DeepSkyBlue
 	assert cfg.diagnostics.len == 0
 }
 
+fn test_css_oklch_and_lab_colors_in_config() {
+	mut cfg := Config.default_config()
+	cfg.load_string('
+foreground = oklch(100% 0 0)
+background = lab(0% 0 0)
+cursor-color = oklch(0.627955 0.257683 29.233885)
+selection-background = lab(53.585 0 0)
+palette = 1=oklch(0.627955 0.257683 29.233885deg)
+palette = 2=lab(87.8181 -79.2873 80.9902)
+')
+	assert cfg.diagnostics.len == 0
+	assert cfg.foreground == ColorRGB{255, 255, 255}
+	assert cfg.background == ColorRGB{0, 0, 0}
+	assert cfg.foreground.format_buf() == '#ffffff'
+	assert cfg.background.format_buf() == '#000000'
+	assert cfg.palette.value[1].r >= 253
+	assert cfg.palette.value[1].g <= 2
+	assert cfg.palette.value[1].b <= 2
+	assert cfg.palette.value[2].r <= 2
+	assert cfg.palette.value[2].g >= 253
+	assert cfg.palette.value[2].b <= 2
+	cursor := cfg.cursor_color or { panic('expected cursor-color') }
+	assert cursor is TerminalColorColor
+	assert (cursor as TerminalColorColor).color == cfg.palette.value[1]
+	sel_bg := cfg.selection_background or { panic('expected selection-background') }
+	assert sel_bg is TerminalColorColor
+	assert (sel_bg as TerminalColorColor).color.r >= 127
+	assert (sel_bg as TerminalColorColor).color.r <= 129
+
+	// Invalid CSS Color 4 values emit diagnostics cleanly.
+	mut bad := Config.default_config()
+	bad.load_string('
+foreground = oklch(0.5 0.1 50%)
+background = lab(NaN 0 0)
+palette = 3=oklch(0.5 Inf 120)
+')
+	assert bad.diagnostics.len == 3
+}
+
 fn test_repeatable_path_parses_required_optional_quotes_and_reset() {
 	mut paths := RepeatablePath{}
 	paths.parse_cli('one.glsl')!

@@ -421,6 +421,7 @@ pub enum ActionKey as i32 {
 	kitty_color_report
 	color_operation
 	semantic_prompt
+	query_modify_key_format
 }
 
 // The value of an action whose union field is `void`.
@@ -1945,7 +1946,7 @@ fn (mut self Stream[H]) dispatch_fast_csi_no_inter(final_byte u8, p_idx int) !bo
 }
 
 // dispatch_fast_csi_inter handles common single-intermediate CSI commands
-// (?h, ?l, ?n, >c, >q, >m) without constructing borrowed_array/CSIAction structs.
+// (?h, ?l, ?m, ?n, >c, >q, >m) without constructing borrowed_array/CSIAction structs.
 @[direct_array_access; inline]
 fn (mut self Stream[H]) dispatch_fast_csi_inter(inter u8, final_byte u8, p_idx int) !bool {
 	match inter {
@@ -1970,6 +1971,12 @@ fn (mut self Stream[H]) dispatch_fast_csi_inter(inter u8, final_byte u8, p_idx i
 						} else {
 							self.log_unsupported_once(unsupported_csi_key(`?`, `l`, mode_int))
 						}
+					}
+					return true
+				}
+				`m` {
+					if p_idx == 1 {
+						self.handler.vt(.query_modify_key_format, self.parser.params[0])!
 					}
 					return true
 				}
@@ -3202,6 +3209,9 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 						`>` {
 							self.csi_modify_key_format(input)!
 						}
+						`?` {
+							self.csi_query_modify_key_format(input)!
+						}
 						else {
 							// unknown CSI m with intermediate
 						}
@@ -3210,8 +3220,6 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 				else {
 					// Nothing, but I wanted a place to put this comment:
 					// there are others forms of CSI m that have intermediates.
-					// `vim --clean` uses `CSI ? 4 m` and I don't know what
-					// that means.
 				}
 			}
 		}
@@ -3740,6 +3748,14 @@ fn (mut self Stream[H]) csi_modify_key_format(input CSIAction) ! {
 	}
 
 	self.handler.vt(.modify_key_format, format)!
+}
+
+// The `'?'` prong of CSI m (XTQMODKEYS): query the modify key format.
+fn (mut self Stream[H]) csi_query_modify_key_format(input CSIAction) ! {
+	if input.params.len != 1 {
+		return
+	}
+	self.handler.vt(.query_modify_key_format, input.params[0])!
 }
 
 // The `decrqm` block of CSI p.
