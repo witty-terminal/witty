@@ -1834,6 +1834,15 @@ pub fn (mut self TerminalFlags) set_dirty_preedit(value bool) {
 	self.set_bit(1 << 18, value)
 }
 
+// Stored inverted so a zero-initialized TerminalFlags defaults to visible.
+pub fn (self TerminalFlags) visible() bool {
+	return self.value & (1 << 19) == 0
+}
+
+pub fn (mut self TerminalFlags) set_visible(value bool) {
+	self.set_bit(1 << 19, !value)
+}
+
 pub fn (self TerminalFlags) int() u32 {
 	return self.value
 }
@@ -4760,6 +4769,16 @@ pub fn (mut self Terminal) erase_line(mode EraseLine, protected_req bool) {
 	self.screens.active.clear_unprotected_cells(mut page, mut row, mut cells)
 }
 
+// clear_active_display clears the entire active viewport without triggering
+// the prompt scroll-into-scrollback heuristic. When respect_protected is false,
+// protected cells are also erased.
+pub fn (mut self Terminal) clear_active_display(respect_protected bool) {
+	self.screens.active.clear_rows(Point.new(.active, Coordinate{}), ?Point(none), respect_protected)
+	self.screens.active.cursor.pending_wrap = false
+	self.screens.active.kitty_images.clear_screen_images(mut self)
+	self.flags.set_dirty_clear(true)
+}
+
 // Erase the display.
 pub fn (mut self Terminal) erase_display(mode EraseDisplay, protected_req bool) {
 	// We respect protected attributes if explicitly requested or if our
@@ -5037,8 +5056,9 @@ pub fn (mut self Terminal) deccolm(mode DeccolmMode) ! {
 	}
 	self.resize(new_cols, self.rows)!
 
-	// Erase our display and move our cursor.
-	self.erase_display(.complete, false)
+	// Erase our display unconditionally (without scrolling into scrollback)
+	// and move our cursor to the home position.
+	self.clear_active_display(false)
 	self.set_cursor_pos(1, 1)
 }
 
@@ -5184,10 +5204,10 @@ pub fn (mut self Terminal) switch_screen_mode(mode SwitchScreenMode, enabled boo
 	match mode {
 		.mode_47 {}
 		// If we're disabling 1047 and we're on alt screen then
-		// we clear the screen.
+		// we clear the screen, including protected cells.
 		.mode_1047 {
 			if !enabled && self.screens.active_key == .alternate {
-				self.erase_display(.complete, false)
+				self.clear_active_display(false)
 			}
 		}
 
@@ -5222,11 +5242,9 @@ pub fn (mut self Terminal) switch_screen_mode(mode SwitchScreenMode, enabled boo
 		// Mode 1049 restores cursor on the primary screen when disabled.
 		.mode_1049 {
 			if enabled {
-				self.erase_display(.complete, false)
-
-				// When we enter alt screen with 1049, we always copy the
-				// cursor from the primary screen (if we weren't already
-				// on it).
+				// Copy the cursor from the primary screen before clearing the
+				// alternate screen so cursor state and BCE attributes match
+				// the entering context.
 				if old := old_.previous {
 					old_cursor := old.cursor
 					self.screens.active.cursor_copy(old_cursor, CursorCopyOptions{
@@ -5235,6 +5253,10 @@ pub fn (mut self Terminal) switch_screen_mode(mode SwitchScreenMode, enabled boo
 						// cursor copy failed entering alt screen
 					}
 				}
+
+				// Erase the alternate screen unconditionally, including any
+				// protected cells left over from a previous session.
+				self.clear_active_display(false)
 			} else {
 				self.restore_cursor()
 			}

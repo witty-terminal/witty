@@ -7454,3 +7454,71 @@ fn test_print_codepoint_run_zwj_and_combining_parity() ! {
 		}
 	}
 }
+
+fn test_terminal_flags_visible_default_and_toggle() {
+	mut flags := TerminalFlags{}
+	assert flags.visible()
+	flags.set_visible(false)
+	assert !flags.visible()
+	flags.set_visible(true)
+	assert flags.visible()
+}
+
+fn test_mode_1049_copies_cursor_before_clear_and_erases_protected_cells() ! {
+	mut t := create_test_terminal(10, 4)!
+	defer { t.deinit() }
+
+	// Enter alt screen and write ISO-protected cells.
+	t.switch_screen_mode(.mode_1049, true)!
+	t.set_protected_mode(.iso)
+	t.print_string('KEEP')!
+	t.switch_screen_mode(.mode_1049, false)!
+
+	// On primary screen, move cursor and set a distinct style.
+	t.set_cursor_pos(2, 4)
+	t.set_attribute(SgrAttribute(SgrDirectColorBg{ rgb: RGB{ r: 10, g: 20, b: 30 } }))!
+	t.print_string('P')!
+	expected_x := t.screens.active.cursor.x
+	expected_y := t.screens.active.cursor.y
+	expected_bg := t.screens.active.cursor.style.bg_color
+
+	// Re-entering mode 1049 copies cursor before clearing and erases protected cells.
+	t.switch_screen_mode(.mode_1049, true)!
+	assert t.screens.active_key == .alternate
+	assert t.screens.active.cursor.x == expected_x
+	assert t.screens.active.cursor.y == expected_y
+	assert t.screens.active.cursor.style.bg_color == expected_bg
+	assert t.plain_string()! == ''
+}
+
+fn test_mode_1047_exit_erases_protected_cells() ! {
+	mut t := create_test_terminal(10, 4)!
+	defer { t.deinit() }
+
+	t.switch_screen_mode(.mode_1047, true)!
+	t.set_protected_mode(.iso)
+	t.print_string('PROT')!
+	assert t.plain_string()! == 'PROT'
+
+	t.switch_screen_mode(.mode_1047, false)!
+	assert t.screens.active_key == .primary
+
+	t.switch_screen_mode(.mode_47, true)!
+	assert t.plain_string()! == ''
+}
+
+fn test_deccolm_clears_without_scrolling_prompt_to_scrollback() ! {
+	mut t := create_test_terminal(80, 4)!
+	defer { t.deinit() }
+
+	t.print_string('line1\r\nline2\r\nline3\r\n$ ')!
+	t.screens.active.cursor.page_row.header.semantic_prompt = .prompt
+	t.modes.set(.enable_mode_3, true)
+
+	t.deccolm(.cols_132)!
+	assert t.cols == 132
+	assert t.screens.active.cursor.x == 0
+	assert t.screens.active.cursor.y == 0
+	assert t.plain_string()! == ''
+	assert t.screens.active.pages.total_rows == 4
+}

@@ -35,6 +35,11 @@ pub fn (mut self CsiInterCaptureH) vt(action ActionKey, value ActionValue) ! {
 				self.events << 'mkf:${value}'
 			}
 		}
+		.query_modify_key_format {
+			if value is u16 {
+				self.events << 'qmkf:${value}'
+			}
+		}
 		else {}
 	}
 }
@@ -152,7 +157,7 @@ fn test_stream_log_unsupported_once_64_slots() {
 }
 
 fn test_stream_fast_csi_intermediate_dispatch_parity() ! {
-	payload := '\x1b[?25l\x1b[?25h\x1b[4h\x1b[4l\x1b[?6n\x1b[>c\x1b[>q\x1b[>4;2m\x1b[>m\x1b[?9999h\x1b[?9999h'.bytes()
+	payload := '\x1b[?25l\x1b[?25h\x1b[4h\x1b[4l\x1b[?6n\x1b[?15n\x1b[?998n\x1b[?4m\x1b[>c\x1b[>q\x1b[>4;2m\x1b[>m\x1b[?9999h\x1b[?9999h'.bytes()
 
 	mut fast_s := Stream.init[CsiInterCaptureH](CsiInterCaptureH{})
 	defer { fast_s.deinit() }
@@ -165,7 +170,10 @@ fn test_stream_fast_csi_intermediate_dispatch_parity() ! {
 	}
 
 	assert fast_s.handler.events == byte_s.handler.events
-	assert fast_s.handler.events.len == 8
+	assert fast_s.handler.events.len == 11
+	assert 'dsr:printer_status' in fast_s.handler.events
+	assert 'dsr:visibility' in fast_s.handler.events
+	assert 'qmkf:4' in fast_s.handler.events
 }
 
 fn test_stream_raw_sgr_matches_byte_parser_with_fallback() ! {

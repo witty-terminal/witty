@@ -836,6 +836,11 @@ pub fn (mut self StreamHandler) vt(action terminal.ActionKey, value terminal.Act
 				self.set_modify_key_format(value)!
 			}
 		}
+		.query_modify_key_format {
+			if value is u16 {
+				self.query_modify_key_format(value)!
+			}
+		}
 		.protected_mode_off {
 			self.terminal.set_protected_mode(.off)
 		}
@@ -1276,6 +1281,19 @@ pub fn (mut self StreamHandler) set_modify_key_format(format terminal.ModifyKeyF
 	}
 }
 
+// query_modify_key_format handles XTQMODKEYS (CSI ? Pp m).
+pub fn (mut self StreamHandler) query_modify_key_format(resource u16) ! {
+	if resource != 4 {
+		return
+	}
+	resp := if self.terminal.flags.modify_other_keys_2() {
+		'\x1b[>4;2m'
+	} else {
+		'\x1b[>4;0m'
+	}
+	self.message_writer(MessageWriteStable{ data: resp })
+}
+
 // ============================================================
 // Mode request/response
 // ============================================================
@@ -1408,6 +1426,11 @@ pub fn (mut self StreamHandler) set_mode(mode terminal.Mode, enabled bool) ! {
 				self.message_writer(MessageSizeReport{ style: .mode_2048 })
 			}
 		}
+		.report_visibility {
+			if enabled {
+				self.visibility_report()
+			}
+		}
 		.focus_event {
 			if enabled {
 				self.message_writer(MessageFocused{ value: self.terminal.flags.focused() })
@@ -1534,10 +1557,43 @@ pub fn (mut self StreamHandler) device_status_report(req terminal.DeviceStatusRe
 			resp := '\x1b[${pos_y + 1};${pos_x + 1}R'
 			self.message_writer(Message.write_req(resp))
 		}
+		.printer_status {
+			self.message_writer(MessageWriteStable{ data: '\x1b[?13n' })
+		}
+		.udk_status {
+			self.message_writer(MessageWriteStable{ data: '\x1b[?21n' })
+		}
+		.locator_status {
+			self.message_writer(MessageWriteStable{ data: '\x1b[?50n' })
+		}
+		.locator_type {
+			self.message_writer(MessageWriteStable{ data: '\x1b[?57;0n' })
+		}
+		.macro_space {
+			self.message_writer(MessageWriteStable{ data: '\x1b[0*{' })
+		}
+		.data_integrity {
+			self.message_writer(MessageWriteStable{ data: '\x1b[?70n' })
+		}
+		.multiple_sessions {
+			self.message_writer(MessageWriteStable{ data: '\x1b[?83n' })
+		}
 		.color_scheme {
 			self.message_writer(MessageColorSchemeReport{ force: true })
 		}
+		.visibility {
+			self.visibility_report()
+		}
 	}
+}
+
+fn (mut self StreamHandler) visibility_report() {
+	resp := if self.terminal.flags.visible() {
+		'\x1b[?999;1n'
+	} else {
+		'\x1b[?999;2n'
+	}
+	self.message_writer(MessageWriteStable{ data: resp })
 }
 
 // ============================================================

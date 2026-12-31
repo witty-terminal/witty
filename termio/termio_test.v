@@ -676,3 +676,23 @@ fn test_idle_compress_runtime_tick_and_timer_quiesces_safely() ! {
 	plain := tio.terminal.plain_string()!
 	assert plain.contains('TERMIO_IDLE_AFTER_THAW')
 }
+
+fn test_termio_clear_screen_at_prompt_does_not_scroll_to_scrollback() {
+	mut tio := Termio{}
+	tio.init(make_termio_opts())!
+	defer {
+		tio.deinit()
+	}
+
+	rows_before := tio.terminal.screens.active.pages.total_rows
+	tio.terminal.print_string('output1\r\noutput2\r\n$ ')!
+	tio.terminal.screens.active.cursor.page_row.header.semantic_prompt = .prompt
+	assert tio.terminal.cursor_is_at_prompt()
+
+	mut td := ThreadData{}
+	td.backend.exec.exited = true
+	tio.clear_screen(mut td, false)!
+
+	assert tio.terminal.plain_string()! == ''
+	assert tio.terminal.screens.active.pages.total_rows == rows_before
+}

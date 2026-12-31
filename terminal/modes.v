@@ -62,6 +62,7 @@ pub enum Mode as u16 {
 	synchronized_output                = 2026
 	grapheme_cluster                   = 2027
 	report_color_scheme                = 2031
+	report_visibility                  = 2033
 	in_band_size_reports               = 2048
 	win32_input_mode                   = 9001
 }
@@ -172,6 +173,7 @@ const mode_entries = [
 	ModeEntry{ mode: .report_color_scheme, value: 2031, ansi: false, default_val: false },
 	ModeEntry{ mode: .in_band_size_reports, value: 2048, ansi: false, default_val: false },
 	ModeEntry{ mode: .win32_input_mode, value: 9001, ansi: false, default_val: false },
+	ModeEntry{ mode: .report_visibility, value: 2033, ansi: false, default_val: false },
 ]
 
 // Build the default ModePacked from the mode table's default flags. This
@@ -233,6 +235,7 @@ fn mode_mask(mode Mode) u64 {
 		.report_color_scheme { u64(1) << 38 }
 		.in_band_size_reports { u64(1) << 39 }
 		.win32_input_mode { u64(1) << 40 }
+		.report_visibility { u64(1) << 41 }
 	}
 }
 
