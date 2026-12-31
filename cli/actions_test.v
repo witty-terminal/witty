@@ -231,11 +231,42 @@ fn test_show_config_accepts_config_flags_and_app_id_alias() {
 	assert file_output.contains('font-size = 21.0\n')
 }
 
+fn test_show_config_filters_requested_keys_and_respects_changes_only() {
+	default_filtered := show_config_output(['--config-default-files=false', 'font-size',
+		'background'])!
+	assert default_filtered.contains(default_font_size_line)
+	assert default_filtered.contains('background = #11131a\n')
+	assert !default_filtered.contains('foreground = ')
+	assert !default_filtered.contains('palette = ')
+
+	changed_only := show_config_output(['--config-default-files=false', '--changes-only=true',
+		'--font-size=19', 'font-size', 'background'])!
+	assert changed_only == 'font-size = 19.0\n'
+
+	explicit_bare_changes_only := show_config_output(['--config-default-files=false',
+		'--changes-only', '--font-size=19', 'font-size', 'background'])!
+	assert explicit_bare_changes_only == 'font-size = 19.0\n'
+
+	alias_filtered := show_config_output(['--config-default-files=false', '--app-id=com.example.id',
+		'app-id'])!
+	assert alias_filtered == 'class = com.example.id\n'
+
+	docs_filtered := show_config_output(['--config-default-files=false', '--docs', 'font-size'])!
+	assert docs_filtered.contains('# Font size in points.')
+	assert docs_filtered.contains('\n' + default_font_size_line)
+	assert !docs_filtered.contains('background = ')
+}
+
 fn test_show_config_rejects_unknown_options_and_bare_fields() {
 	show_config_output(['--no-such-option=1']) or {
 		assert err.msg() == 'invalid field'
 		show_config_output(['bare-token']) or {
 			assert err.msg() == 'invalid field'
+			show_config_output(['-x']) or {
+				assert err.msg() == 'invalid field'
+				return
+			}
+			assert false
 			return
 		}
 		assert false

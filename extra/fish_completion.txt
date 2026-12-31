@@ -1,4 +1,4 @@
-set -l commands "+version +help +list-fonts +list-keybinds +list-themes +list-colors +list-actions +ssh-cache +edit-config +show-config +validate-config +show-face +crash-report +boo +new-window +init-config"
+set -l commands "+version +help +list-fonts +list-keybinds +list-themes +list-colors +list-actions +ssh-cache +edit-config +show-config +validate-config +show-face +crash-report +boo +new-window +init-config +ssh"
 complete -c witty -f
 complete -c witty -s e -l help -f
 complete -c witty -n "not __fish_seen_subcommand_from $commands" -l version -f
@@ -188,7 +188,7 @@ complete -c witty -n "not __fish_seen_subcommand_from $commands" -l enquiry-resp
 complete -c witty -n "not __fish_seen_subcommand_from $commands" -l async-backend -r -f -a "auto epoll io_uring" -d "Configures the low-level API to use for async IO, eventing, etc."
 complete -c witty -n "not __fish_seen_subcommand_from $commands" -l auto-update -r -f -d "Control the auto-update functionality of Witty."
 complete -c witty -n "not __fish_seen_subcommand_from $commands" -l auto-update-channel -r -f -d "The release channel to use for auto-updates."
-complete -c witty -n "string match -q -- '+*' (commandline -pt)" -f -a "+version +help +list-fonts +list-keybinds +list-themes +list-colors +list-actions +ssh-cache +edit-config +show-config +validate-config +show-face +crash-report +boo +new-window +init-config"
+complete -c witty -n "string match -q -- '+*' (commandline -pt)" -f -a "+version +help +list-fonts +list-keybinds +list-themes +list-colors +list-actions +ssh-cache +edit-config +show-config +validate-config +show-face +crash-report +boo +new-window +init-config +ssh"
 complete -c witty -n "__fish_seen_subcommand_from +list-fonts" -l family -r -f
 complete -c witty -n "__fish_seen_subcommand_from +list-fonts" -l style -r -f
 complete -c witty -n "__fish_seen_subcommand_from +list-fonts" -l bold -f
@@ -218,3 +218,8 @@ complete -c witty -n "__fish_seen_subcommand_from +new-window" -l class -r -f
 complete -c witty -n "__fish_seen_subcommand_from +init-config" -l force -f
 complete -c witty -n "__fish_seen_subcommand_from +init-config" -l path -r -F
 complete -c witty -n "__fish_seen_subcommand_from +init-config" -l stdout -f
+complete -c witty -n "__fish_seen_subcommand_from +ssh" -l forward-env -f
+complete -c witty -n "__fish_seen_subcommand_from +ssh" -l terminfo -f
+complete -c witty -n "__fish_seen_subcommand_from +ssh" -l cache -f
+complete -c witty -n "__fish_seen_subcommand_from +ssh" -l ssh -r -F
+complete -c witty -n "__fish_seen_subcommand_from +ssh" -l verbose -f

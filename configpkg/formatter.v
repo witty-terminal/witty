@@ -149,10 +149,24 @@ pub fn (c Config) format_config(changes_only bool) string {
 // public configuration field and optionally places its generated help text
 // immediately above the field as configuration comments.
 pub fn (c Config) format_config_with_docs(changes_only bool, docs bool) string {
+	return c.format_config_filtered(changes_only, docs, []string{})
+}
+
+// format_config_filtered emits either every modeled field (when keys is empty)
+// or only the requested configuration keys (canonicalizing `app-id` to `class`).
+pub fn (c Config) format_config_filtered(changes_only bool, docs bool, keys []string) string {
 	groups := config_entry_groups(c)
 	default_config := Config.default_config()
+	mut filter := map[string]bool{}
+	for key in keys {
+		canonical := if key == 'app-id' { 'class' } else { key }
+		filter[canonical] = true
+	}
 	mut output := ''
 	for group in groups {
+		if filter.len > 0 && group.key !in filter {
+			continue
+		}
 		if changes_only && !default_config.changed(&c, group.key) {
 			continue
 		}

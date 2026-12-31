@@ -18,6 +18,7 @@ fn test_generated_action_help_covers_source_action_enum() {
 		'boo',
 		'new-window',
 		'init-config',
+		'ssh',
 	]
 	for name in names {
 		help := action_help_output(name) or { panic('missing action help for ${name}') }

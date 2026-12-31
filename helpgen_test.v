@@ -10,10 +10,11 @@ fn test_helpgen_extracts_config_fields() {
 
 fn test_helpgen_extracts_cli_actions() {
 	help := gen_actions()
-	assert help.entries.len == 16
+	assert help.entries.len == 17
 	assert help.entries[0].name == 'version'
 	assert help.entries.any(it.name == 'list-themes')
 	assert help.entries.any(it.name == 'init-config')
+	assert help.entries.any(it.name == 'ssh')
 	crash := help.entries.filter(it.name == 'crash-report')
 	assert crash.len == 1
 	assert crash[0].text.contains('Viewing\nand sending crash reports is unimplemented')

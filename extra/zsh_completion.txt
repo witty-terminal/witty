@@ -241,6 +241,7 @@ _witty() {
         '+boo'
         '+new-window'
         '+init-config'
+        '+ssh'
       )
       _describe '' opt
       _describe -t action 'action' actions
@@ -319,6 +320,14 @@ _witty() {
             '--force' \
             '--path=-:::_files' \
             '--stdout' \
+        ;;
+        (+ssh)
+          _arguments \
+            '--forward-env' \
+            '--terminfo' \
+            '--cache' \
+            '--ssh=-:::_files' \
+            '--verbose' \
         ;;
       esac
     ;;
