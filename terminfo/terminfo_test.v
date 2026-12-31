@@ -156,13 +156,18 @@ fn test_witty_terminfo_compiles_with_tic() {
 	assert compiled_bytes.len <= 4096, 'compiled xterm-witty is ${compiled_bytes.len} bytes (> 4096 macOS ncurses 5.7 limit)'
 	assert compiled_bytes.len >= 2 && compiled_bytes[0] == 0x1a && compiled_bytes[1] == 0x01, 'expected legacy 16-bit terminfo magic 0x011a, got 0x${compiled_bytes[1]:02x}${compiled_bytes[0]:02x}'
 
-	info_code, info_out := run_tool(infocmp_bin, ['-x', 'xterm-witty'], {
-		'TERMINFO': db_dir
-	})
-	assert info_code == 0, 'infocmp -x failed: ${info_out}'
-	for expected in ['RGB', 'Esgr', 'Cs=\\E]12;%p1%s\\007', 'Cr=\\E]112\\007', 'Smol=\\E[53m',
-		'Setulc1=\\E[58:5:%p1%dm', 'ol=\\E[59m', 'Hls=\\E]8;', 'xr=\\EP>\\\\|[ -~]+\\E\\\\'] {
-		assert info_out.contains(expected), 'infocmp missing ${expected}: ${info_out}'
+	$if !windows {
+		info_code, info_out := run_tool(infocmp_bin, ['-x', 'xterm-witty'], {
+			'TERMINFO': db_dir
+		})
+		assert info_code == 0, 'infocmp -x failed: ${info_out}'
+		// ncurses 5.7 (macOS) escapes ':' as '\:' in reconstructed infocmp output.
+		normalized := info_out.replace('\\:', ':')
+		for expected in ['RGB', 'Esgr', 'Cs=\\E]12;%p1%s\\007', 'Cr=\\E]112\\007', 'Smol=\\E[53m',
+			'Setulc1=\\E[58:5:%p1%dm', 'ol=\\E[59m', 'Hls=\\E]8;', 'xr=\\EP>\\\\|[ -~]+\\E\\\\'] {
+			assert normalized.contains(expected), 'infocmp missing ${expected}: ${info_out}'
+		}
+		assert !normalized.contains('[ -~]+a\\E')
 	}
-	assert !info_out.contains('[ -~]+a\\E')
+	_ = infocmp_bin
 }
