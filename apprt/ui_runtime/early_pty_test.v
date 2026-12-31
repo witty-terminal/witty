@@ -34,6 +34,18 @@ fn test_early_wakeup_is_noop_before_ready() {
 		app.ready = true
 		wakeup(unsafe { nil })
 		assert ui.render_stats().requests == before + 1
+
+		// .render is already drained inside on_frame()'s build_screen() before
+		// render_pane() and present(), so it must not queue a duplicate frame.
+		after_wakeup := ui.render_stats().requests
+		assert !should_refresh_after_app_action(.render)
+		assert should_refresh_after_app_action(.toggle_command_palette)
+		assert dispatch_action(voidptr(app), apprt.RuntimeAction{
+			target: apprt.Target(apprt.AppTarget{})
+			action: .render
+			data:   apprt.ActionVoid{}
+		}) or { false }
+		assert ui.render_stats().requests == after_wakeup
 	} $else {
 		wakeup(unsafe { nil })
 	}
