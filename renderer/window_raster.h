@@ -30,6 +30,11 @@ typedef struct {
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#elif defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 #ifdef __clang__
 typedef float witty_raster_color __attribute__((ext_vector_type(4)));
@@ -464,10 +469,26 @@ static inline void witty_raster_fill(const witty_raster_frame *frame, uint32_t p
     if (right > frame->width) right = frame->width;
     if (bottom > frame->height) bottom = frame->height;
     if (left >= right || top >= bottom) return;
+#if defined(__SSE2__)
+    const __m128i vpx = _mm_set1_epi32((int)pixel);
+#elif defined(__ARM_NEON)
+    const uint32x4_t vpx = vdupq_n_u32(pixel);
+#endif
     const uint64_t pair = ((uint64_t)pixel << 32) | (uint64_t)pixel;
     for (int y = top; y < bottom; ++y) {
         uint32_t *row = frame->pixels + (size_t)y * frame->stride;
         int x = left;
+#if defined(__SSE2__)
+        while (x + 4 <= right) {
+            _mm_storeu_si128((__m128i *)(row + x), vpx);
+            x += 4;
+        }
+#elif defined(__ARM_NEON)
+        while (x + 4 <= right) {
+            vst1q_u32(row + x, vpx);
+            x += 4;
+        }
+#endif
         if (x < right && (((uintptr_t)(row + x)) & 7u)) {
             row[x++] = pixel;
         }
@@ -531,7 +552,126 @@ static inline uint32_t witty_raster_load_bg_cell(const uint8_t rgba[4], uint32_t
     return witty_raster_blend(bg, witty_raster_load(rgba, frame->display_p3, false, frame->srgb_output));
 }
 
-static inline void witty_window_raster_background(const witty_raster_frame *frame) {
+/* Exact-rounding SIMD blend for the common sRGB opaque-fg grayscale glyph span.
+ * Produces bit-for-bit identical output to scalar witty_raster_blend_u8(). */
+static inline void witty_blend_gray_span_opaque_u8(uint32_t *row, int left, int right,
+    const uint8_t *mask, uint8_t cr, uint8_t cg, uint8_t cb, uint32_t opaque_pixel) {
+    int x = left;
+#if defined(__SSE2__)
+    const __m128i v_zero = _mm_setzero_si128();
+    const __m128i v_128 = _mm_set1_epi16(128);
+    const __m128i v_255 = _mm_set1_epi16(255);
+    const __m128i v_sr = _mm_set1_epi16((short)cr);
+    const __m128i v_sg = _mm_set1_epi16((short)cg);
+    const __m128i v_sb = _mm_set1_epi16((short)cb);
+    const __m128i v_ff = _mm_set1_epi32(0xff);
+    while (x + 4 <= right) {
+        uint32_t m4;
+        memcpy(&m4, mask, 4);
+        if (m4 == 0u) {
+            x += 4;
+            mask += 4;
+            continue;
+        }
+        if (m4 == 0xffffffffu) {
+            _mm_storeu_si128((__m128i *)(row + x), _mm_set1_epi32((int)opaque_pixel));
+            x += 4;
+            mask += 4;
+            continue;
+        }
+        const __m128i vm_bytes = _mm_cvtsi32_si128((int)m4);
+        const __m128i vm = _mm_unpacklo_epi8(vm_bytes, v_zero);
+        const __m128i vm4 = _mm_unpacklo_epi16(vm, v_zero); /* lanes 0..3 as 32-bit -> truncate to 16-bit */
+        const __m128i vm16 = _mm_packs_epi32(vm4, v_zero);  /* low 4 lanes hold m0..m3 */
+        const __m128i vinv = _mm_sub_epi16(v_255, vm16);
+        const __m128i dst = _mm_loadu_si128((const __m128i *)(row + x));
+        const __m128i db = _mm_packs_epi32(_mm_and_si128(dst, v_ff), v_zero);
+        const __m128i dg = _mm_packs_epi32(_mm_and_si128(_mm_srli_epi32(dst, 8), v_ff), v_zero);
+        const __m128i dr = _mm_packs_epi32(_mm_and_si128(_mm_srli_epi32(dst, 16), v_ff), v_zero);
+        const __m128i da = _mm_packs_epi32(_mm_srli_epi32(dst, 24), v_zero);
+
+        #define WITTY_SSE2_MUL255(a, b) \
+            _mm_srli_epi16(_mm_add_epi16(_mm_add_epi16(_mm_mullo_epi16((a), (b)), v_128), \
+                _mm_srli_epi16(_mm_add_epi16(_mm_mullo_epi16((a), (b)), v_128), 8)), 8)
+
+        const __m128i out_r = _mm_min_epi16(v_255, _mm_add_epi16(WITTY_SSE2_MUL255(v_sr, vm16), WITTY_SSE2_MUL255(dr, vinv)));
+        const __m128i out_g = _mm_min_epi16(v_255, _mm_add_epi16(WITTY_SSE2_MUL255(v_sg, vm16), WITTY_SSE2_MUL255(dg, vinv)));
+        const __m128i out_b = _mm_min_epi16(v_255, _mm_add_epi16(WITTY_SSE2_MUL255(v_sb, vm16), WITTY_SSE2_MUL255(db, vinv)));
+        const __m128i out_a = _mm_min_epi16(v_255, _mm_add_epi16(vm16, WITTY_SSE2_MUL255(da, vinv)));
+        #undef WITTY_SSE2_MUL255
+
+        const __m128i r32 = _mm_slli_epi32(_mm_unpacklo_epi16(out_r, v_zero), 16);
+        const __m128i g32 = _mm_slli_epi32(_mm_unpacklo_epi16(out_g, v_zero), 8);
+        const __m128i b32 = _mm_unpacklo_epi16(out_b, v_zero);
+        const __m128i a32 = _mm_slli_epi32(_mm_unpacklo_epi16(out_a, v_zero), 24);
+        const __m128i res = _mm_or_si128(_mm_or_si128(a32, r32), _mm_or_si128(g32, b32));
+        _mm_storeu_si128((__m128i *)(row + x), res);
+        x += 4;
+        mask += 4;
+    }
+#elif defined(__ARM_NEON)
+    const uint16x8_t v_128 = vdupq_n_u16(128);
+    const uint16x8_t v_255 = vdupq_n_u16(255);
+    const uint16x8_t v_sr = vdupq_n_u16(cr);
+    const uint16x8_t v_sg = vdupq_n_u16(cg);
+    const uint16x8_t v_sb = vdupq_n_u16(cb);
+    while (x + 8 <= right) {
+        uint64_t m8;
+        memcpy(&m8, mask, 8);
+        if (m8 == 0ull) {
+            x += 8;
+            mask += 8;
+            continue;
+        }
+        if (m8 == 0xffffffffffffffffull) {
+            const uint32x4_t op = vdupq_n_u32(opaque_pixel);
+            vst1q_u32(row + x, op);
+            vst1q_u32(row + x + 4, op);
+            x += 8;
+            mask += 8;
+            continue;
+        }
+        const uint8x8_t vm8 = vld1_u8(mask);
+        const uint16x8_t vm = vmovl_u8(vm8);
+        const uint16x8_t vinv = vsubq_u16(v_255, vm);
+        const uint8x8x4_t dst = vld4_u8((const uint8_t *)(row + x));
+        const uint16x8_t db = vmovl_u8(dst.val[0]);
+        const uint16x8_t dg = vmovl_u8(dst.val[1]);
+        const uint16x8_t dr = vmovl_u8(dst.val[2]);
+        const uint16x8_t da = vmovl_u8(dst.val[3]);
+        #define WITTY_NEON_MUL255(a, b) \
+            vshrq_n_u16(vaddq_u16(vaddq_u16(vmulq_u16((a), (b)), v_128), \
+                vshrq_n_u16(vaddq_u16(vmulq_u16((a), (b)), v_128), 8)), 8)
+        uint8x8x4_t out;
+        out.val[0] = vqmovn_u16(vaddq_u16(WITTY_NEON_MUL255(v_sb, vm), WITTY_NEON_MUL255(db, vinv)));
+        out.val[1] = vqmovn_u16(vaddq_u16(WITTY_NEON_MUL255(v_sg, vm), WITTY_NEON_MUL255(dg, vinv)));
+        out.val[2] = vqmovn_u16(vaddq_u16(WITTY_NEON_MUL255(v_sr, vm), WITTY_NEON_MUL255(dr, vinv)));
+        out.val[3] = vqmovn_u16(vaddq_u16(vm, WITTY_NEON_MUL255(da, vinv)));
+        #undef WITTY_NEON_MUL255
+        vst4_u8((uint8_t *)(row + x), out);
+        x += 8;
+        mask += 8;
+    }
+#endif
+    for (; x < right; ++x, ++mask) {
+        const uint8_t m = *mask;
+        if (!m) continue;
+        if (m == 255) {
+            row[x] = opaque_pixel;
+        } else {
+            row[x] = witty_raster_blend_u8(
+                row[x],
+                (uint8_t)witty_mul255_u8(cr, m),
+                (uint8_t)witty_mul255_u8(cg, m),
+                (uint8_t)witty_mul255_u8(cb, m),
+                m
+            );
+        }
+    }
+}
+
+static inline void witty_window_raster_background_band(const witty_raster_frame *frame,
+    int row_start, int row_end) {
     const uint32_t bg = (frame->display_p3 || frame->srgb_output)
         ? (((uint32_t)frame->background[3] << 24)
             | ((uint32_t)((frame->background[3] == 255) ? frame->background[0] : witty_mul255_u8(frame->background[0], frame->background[3])) << 16)
@@ -542,20 +682,29 @@ static inline void witty_window_raster_background(const witty_raster_frame *fram
         && frame->dirty_rows_count == (size_t)frame->rows
         && frame->rows > 0 && frame->cell_height > 0;
 
+    if (row_start < 0) row_start = 0;
+    if (row_end > frame->rows) row_end = frame->rows;
+
     if (!has_dirty_rows) {
+        if (row_start == 0 && row_end >= frame->rows) {
 #ifdef __APPLE__
-        if ((size_t)frame->width == frame->stride) {
-            memset_pattern4(frame->pixels, &bg, frame->stride * frame->height * sizeof(bg));
-        } else {
-            for (int y = 0; y < frame->height; ++y) {
-                memset_pattern4(frame->pixels + (size_t)y * frame->stride, &bg, (size_t)frame->width * sizeof(bg));
+            if ((size_t)frame->width == frame->stride) {
+                memset_pattern4(frame->pixels, &bg, frame->stride * frame->height * sizeof(bg));
+            } else {
+                for (int y = 0; y < frame->height; ++y) {
+                    memset_pattern4(frame->pixels + (size_t)y * frame->stride, &bg, (size_t)frame->width * sizeof(bg));
+                }
             }
-        }
 #else
-        witty_raster_fill(frame, bg, 0, 0, frame->width, frame->height);
+            witty_raster_fill(frame, bg, 0, 0, frame->width, frame->height);
 #endif
+        } else if (row_start < row_end) {
+            const int band_top = witty_raster_row_band_top(frame, row_start);
+            const int band_bottom = witty_raster_row_band_bottom(frame, row_end - 1);
+            witty_raster_fill(frame, bg, 0, band_top, frame->width, band_bottom);
+        }
     } else {
-        for (int y = 0; y < frame->rows; ++y) {
+        for (int y = row_start; y < row_end; ++y) {
             if (!frame->dirty_rows[y]) continue;
             int span_left, span_right;
             witty_raster_row_span(frame, y, &span_left, &span_right);
@@ -567,7 +716,7 @@ static inline void witty_window_raster_background(const witty_raster_frame *fram
     }
 
     if ((size_t)frame->columns * frame->rows != frame->bg_count) return;
-    for (int y = 0; y < frame->rows; ++y) {
+    for (int y = row_start; y < row_end; ++y) {
         if (has_dirty_rows && !frame->dirty_rows[y]) continue;
         int span_left = 0, span_right = frame->width;
         if (has_dirty_rows) {
@@ -593,6 +742,10 @@ static inline void witty_window_raster_background(const witty_raster_frame *fram
             witty_raster_fill(frame, color, left, top, right, bottom);
         }
     }
+}
+
+static inline void witty_window_raster_background(const witty_raster_frame *frame) {
+    witty_window_raster_background_band(frame, 0, frame->rows > 0 ? frame->rows : 1);
 }
 
 static inline float witty_raster_luminance(witty_raster_color color) {
@@ -662,12 +815,15 @@ static inline witty_raster_color witty_raster_emoji(const uint8_t bgra[4]) {
     return (witty_raster_color){r * unit, g * unit, b * unit, a * unit};
 }
 
-static inline void witty_window_raster_glyphs(const witty_raster_frame *frame,
-    const void *data, size_t count) {
+static inline void witty_window_raster_glyphs_band(const witty_raster_frame *frame,
+    const void *data, size_t count, int clip_top, int clip_bottom) {
     const uint8_t *records = data;
     const bool has_dirty_rows = frame->dirty_rows != NULL
         && frame->dirty_rows_count == (size_t)frame->rows
         && frame->rows > 0 && frame->cell_height > 0;
+    if (clip_top < 0) clip_top = 0;
+    if (clip_bottom > frame->height) clip_bottom = frame->height;
+    if (clip_top >= clip_bottom) return;
     for (size_t i = 0; i < count; ++i) {
         witty_raster_glyph record;
         memcpy(&record, records + i * sizeof(record), sizeof(record));
@@ -680,9 +836,10 @@ static inline void witty_window_raster_glyphs(const witty_raster_frame *frame,
         const int x0 = frame->glyph_x + glyph->cell[0] * frame->cell_width + glyph->bearings[0];
         const int y0 = frame->glyph_y + (glyph->cell[1] + 1) * frame->cell_height - glyph->bearings[1];
         const int x1 = x0 + (int)glyph->size[0], y1 = y0 + (int)glyph->size[1];
-        const int left = x0 < 0 ? 0 : x0, top = y0 < 0 ? 0 : y0;
+        const int left = x0 < 0 ? 0 : x0;
+        const int top = y0 < clip_top ? clip_top : y0;
         const int right = x1 > frame->width ? frame->width : x1;
-        const int bottom = y1 > frame->height ? frame->height : y1;
+        const int bottom = y1 > clip_bottom ? clip_bottom : y1;
         if (left >= right || top >= bottom) continue;
 
         if (has_dirty_rows) {
@@ -735,13 +892,15 @@ static inline void witty_window_raster_glyphs(const witty_raster_frame *frame,
                         row[x] = witty_raster_blend_u8(row[x], er, eg, eb, ea);
                     }
                 }
+            } else if (ca == 255) {
+                witty_blend_gray_span_opaque_u8(row, row_left, row_right, frame->grayscale + source, cr, cg, cb, opaque_pixel);
             } else {
                 const uint8_t *mask = frame->grayscale + source;
                 for (int x = row_left; x < row_right; ++x, ++mask) {
                     const uint8_t m = *mask;
                     if (!m) continue;
                     if (m == 255) {
-                        row[x] = (ca == 255) ? opaque_pixel : witty_raster_blend_u8(row[x], cr, cg, cb, ca);
+                        row[x] = witty_raster_blend_u8(row[x], cr, cg, cb, ca);
                     } else {
                         row[x] = witty_raster_blend_u8(
                             row[x],
@@ -755,6 +914,11 @@ static inline void witty_window_raster_glyphs(const witty_raster_frame *frame,
             }
         }
     }
+}
+
+static inline void witty_window_raster_glyphs(const witty_raster_frame *frame,
+    const void *data, size_t count) {
+    witty_window_raster_glyphs_band(frame, data, count, 0, frame->height);
 }
 
 static inline void witty_window_raster_overlay(const witty_raster_frame *frame, const void *data) {

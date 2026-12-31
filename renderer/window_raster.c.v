@@ -2,6 +2,16 @@ module renderer
 
 $if !wasm32 && !renderer_webgl ? {
 	#include "@VMODROOT/renderer/window_raster.h"
+	#include "@VMODROOT/renderer/window_raster_mt.h"
+	$if linux || macos {
+		#flag -pthread
+	}
+
+	@[typedef]
+	struct C.witty_raster_glyph_run {
+		data  voidptr
+		count uint
+	}
 
 	@[typedef]
 	struct C.witty_raster_frame {
@@ -39,5 +49,6 @@ $if !wasm32 && !renderer_webgl ? {
 
 	fn C.witty_window_raster_background(frame &C.witty_raster_frame)
 	fn C.witty_window_raster_glyphs(frame &C.witty_raster_frame, data voidptr, count uint)
+	fn C.witty_window_raster_frame_mt(frame &C.witty_raster_frame, runs &C.witty_raster_glyph_run, run_count uint, dirty_rows int, requested_workers int) int
 	fn C.witty_window_raster_bgra_to_rgba(bgra &u32, rgba &u8, pixel_count uint)
 }

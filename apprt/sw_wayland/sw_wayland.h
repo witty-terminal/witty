@@ -78,11 +78,36 @@ enum {
 /* Pure C helpers (usable directly in unit tests without a Wayland compositor). */
 int witty_wl_sync_shm_dirty(const uint32_t *src, uint32_t *dst, uint32_t width, uint32_t height, bool full_sync, WittyWlRect *out_rects, int max_rects);
 int witty_wl_sync_shm_double_buffered(const uint32_t *src, uint32_t *dst, const uint32_t *front, uint32_t width, uint32_t height, bool dst_full_sync, WittyWlRect *out_rects, int max_rects);
+int32_t witty_wl_detect_vertical_scroll(const uint32_t *prev, const uint32_t *next, uint32_t width, uint32_t height);
 void witty_wl_bgra_to_rgba(const uint32_t *bgra, uint8_t *rgba, uint64_t pixel_count);
 int witty_wl_create_shm_fd(uint64_t size_bytes);
 void *witty_wl_shm_mmap(int fd, uint64_t size_bytes);
 void witty_wl_shm_munmap(void *ptr, uint64_t size_bytes);
 void witty_wl_close_fd(int fd);
+
+typedef struct WittyWlSparseScrollPool {
+	int fd;
+	uint8_t *map;
+	size_t pool_bytes;
+	size_t page_size;
+	size_t cur_offset;
+	size_t punched_up_to;
+	uint32_t width;
+	uint32_t height;
+	size_t stride;
+	size_t frame_bytes;
+	bool hole_punch_ok;
+	bool has_live_offset;
+	size_t live_offset;
+	uint64_t zero_copy_scrolls;
+	uint64_t hole_punches;
+	uint64_t wraps;
+} WittyWlSparseScrollPool;
+
+bool witty_wl_sparse_pool_init(WittyWlSparseScrollPool *pool, uint32_t width, uint32_t height, size_t pool_bytes);
+void witty_wl_sparse_pool_deinit(WittyWlSparseScrollPool *pool);
+uint32_t *witty_wl_sparse_pool_cur_pixels(const WittyWlSparseScrollPool *pool);
+bool witty_wl_sparse_pool_scroll_up(WittyWlSparseScrollPool *pool, const uint32_t *next_frame, uint32_t scroll_rows);
 
 /* Shared multi-window Wayland display connection API. */
 void *witty_wl_display_init(char *err_buf, int err_buf_len);
@@ -116,6 +141,7 @@ void witty_wl_set_cursor_visible(void *win, bool visible);
 void witty_wl_set_ime_rect(void *win, int32_t x, int32_t y, int32_t width, int32_t height);
 void witty_wl_set_ime_enabled(void *win, bool enabled);
 int witty_wl_present_bgra(void *win, const uint32_t *bgra, uint32_t width, uint32_t height, int32_t logical_width, int32_t logical_height, bool opaque);
+bool witty_wl_sparse_stats(void *win, uint64_t *zero_copy, uint64_t *hole_punches, uint64_t *wraps);
 bool witty_wl_clipboard_write(void *win, const char *data, int32_t len);
 int32_t witty_wl_clipboard_read(void *win, char *buf, int32_t max_len);
 void witty_wl_wakeup(void *win);

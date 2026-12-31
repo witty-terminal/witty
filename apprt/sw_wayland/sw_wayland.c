@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <linux/falloc.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -156,6 +157,15 @@ typedef struct WittyWlWindow {
 	WittyWlShmSlot slots[2];
 	int next_slot;
 	int front_slot;
+
+	/* Sparse memfd ring for zero-copy vertical scroll frames */
+	WittyWlSparseScrollPool sparse_pool;
+	struct wl_shm_pool *sparse_shm_pool;
+	WittyWlShmSlot sparse_slots[2];
+	int sparse_next_slot;
+	bool sparse_opaque;
+	bool front_is_sparse;
+	const uint32_t *front_pixels;
 
 	bool configured;
 	bool activated;
@@ -556,6 +566,173 @@ int witty_wl_sync_shm_double_buffered(const uint32_t *src, uint32_t *dst, const 
 	return rect_count;
 }
 
+static uint32_t witty_hash_row_u32(const uint32_t *row, uint32_t width) {
+	/* Fast strided FNV-1a row signature; always confirmed by exact memcmp. */
+	uint32_t h = 2166136261u;
+	uint32_t step = width > 64u ? (width / 64u) : 1u;
+	for (uint32_t x = 0; x < width; x += step) {
+		h ^= row[x];
+		h *= 16777619u;
+	}
+	if (width > 0) {
+		h ^= row[width - 1];
+		h *= 16777619u;
+	}
+	return h;
+}
+
+int32_t witty_wl_detect_vertical_scroll(const uint32_t *prev, const uint32_t *next, uint32_t width, uint32_t height) {
+	if (!prev || !next || width == 0 || height < 4) {
+		return 0;
+	}
+	uint32_t max_shift = height / 2;
+	if (max_shift == 0) return 0;
+	uint32_t *hp = (uint32_t *)malloc((size_t)height * sizeof(uint32_t));
+	uint32_t *hn = (uint32_t *)malloc((size_t)height * sizeof(uint32_t));
+	if (!hp || !hn) {
+		free(hp);
+		free(hn);
+		return 0;
+	}
+	for (uint32_t y = 0; y < height; ++y) {
+		hp[y] = witty_hash_row_u32(prev + (size_t)y * width, width);
+		hn[y] = witty_hash_row_u32(next + (size_t)y * width, width);
+	}
+	const size_t row_bytes = (size_t)width * sizeof(uint32_t);
+	int32_t found = 0;
+	for (uint32_t shift = 1; shift < max_shift; ++shift) {
+		uint32_t overlap = height - shift;
+		bool match = true;
+		for (uint32_t y = 0; y < overlap; ++y) {
+			if (hn[y] != hp[y + shift]) {
+				match = false;
+				break;
+			}
+		}
+		if (match) {
+			if (memcmp(next, prev + (size_t)shift * width, (size_t)overlap * row_bytes) == 0) {
+				found = (int32_t)shift;
+				break;
+			}
+		}
+	}
+	free(hp);
+	free(hn);
+	return found;
+}
+
+bool witty_wl_sparse_pool_init(WittyWlSparseScrollPool *pool, uint32_t width, uint32_t height, size_t pool_bytes) {
+	if (!pool || width == 0 || height == 0) return false;
+	memset(pool, 0, sizeof(*pool));
+	pool->fd = -1;
+	long pg = sysconf(_SC_PAGESIZE);
+	size_t page_size = (pg > 0) ? (size_t)pg : 4096u;
+	if (width > 16384u || height > 16384u) return false;
+	size_t stride = (size_t)width * sizeof(uint32_t);
+	if ((size_t)height > SIZE_MAX / stride) return false;
+	size_t frame_bytes = stride * (size_t)height;
+	if (frame_bytes > SIZE_MAX - page_size) return false;
+	size_t aligned_frame = (frame_bytes + page_size - 1u) & ~(page_size - 1u);
+	if (aligned_frame > SIZE_MAX / 8u) return false;
+	if (pool_bytes < aligned_frame * 2u) {
+		pool_bytes = aligned_frame * 8u;
+	}
+	if (pool_bytes > SIZE_MAX - page_size) return false;
+	pool_bytes = (pool_bytes + page_size - 1u) & ~(page_size - 1u);
+	int fd = witty_wl_create_shm_fd(pool_bytes);
+	if (fd < 0) return false;
+	void *map = mmap(NULL, pool_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (map == MAP_FAILED) {
+		close(fd);
+		return false;
+	}
+	pool->fd = fd;
+	pool->map = (uint8_t *)map;
+	pool->pool_bytes = pool_bytes;
+	pool->page_size = page_size;
+	pool->cur_offset = 0;
+	pool->punched_up_to = 0;
+	pool->width = width;
+	pool->height = height;
+	pool->stride = stride;
+	pool->frame_bytes = frame_bytes;
+	/* Probe FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE support once up front. */
+	pool->hole_punch_ok = (fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 0, (off_t)page_size) == 0);
+	return true;
+}
+
+void witty_wl_sparse_pool_deinit(WittyWlSparseScrollPool *pool) {
+	if (!pool) return;
+	if (pool->map && pool->map != MAP_FAILED && pool->pool_bytes > 0) {
+		munmap(pool->map, pool->pool_bytes);
+	}
+	if (pool->fd >= 0) {
+		close(pool->fd);
+	}
+	memset(pool, 0, sizeof(*pool));
+	pool->fd = -1;
+}
+
+uint32_t *witty_wl_sparse_pool_cur_pixels(const WittyWlSparseScrollPool *pool) {
+	if (!pool || !pool->map) return NULL;
+	return (uint32_t *)(pool->map + pool->cur_offset);
+}
+
+bool witty_wl_sparse_pool_scroll_up(WittyWlSparseScrollPool *pool, const uint32_t *next_frame, uint32_t scroll_rows) {
+	if (!pool || !pool->map || !next_frame || scroll_rows == 0 || scroll_rows >= pool->height / 2) {
+		return false;
+	}
+	size_t delta_bytes = (size_t)scroll_rows * pool->stride;
+	size_t new_offset = pool->cur_offset + delta_bytes;
+	if (new_offset + pool->frame_bytes > pool->pool_bytes) {
+		if (pool->has_live_offset) {
+			/* Compositor still holds an older buffer in this pool; caller falls back. */
+			return false;
+		}
+		/* Wrap back to offset 0, copy frame once, and punch the unused tail. */
+		memcpy(pool->map, next_frame, pool->frame_bytes);
+		if (pool->hole_punch_ok) {
+			size_t tail_start = (pool->frame_bytes + pool->page_size - 1u) & ~(pool->page_size - 1u);
+			if (tail_start < pool->pool_bytes) {
+				if (fallocate(pool->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
+						(off_t)tail_start, (off_t)(pool->pool_bytes - tail_start)) == 0) {
+					pool->hole_punches++;
+				}
+			}
+		}
+		pool->cur_offset = 0;
+		pool->punched_up_to = 0;
+		pool->wraps++;
+		return true;
+	}
+
+	/* Zero-copy scroll: advance offset, copy ONLY newly exposed bottom rows,
+	 * and punch reclaimed full pages behind cur_offset (never touching a live buffer). */
+	size_t exposed_rows = (size_t)scroll_rows;
+	size_t kept_bytes = (size_t)(pool->height - scroll_rows) * pool->stride;
+	const uint8_t *src_bottom = (const uint8_t *)next_frame + kept_bytes;
+	uint8_t *dst_bottom = pool->map + new_offset + kept_bytes;
+	memcpy(dst_bottom, src_bottom, exposed_rows * pool->stride);
+
+	if (pool->hole_punch_ok) {
+		size_t safe_end = new_offset;
+		if (pool->has_live_offset && pool->live_offset < safe_end) {
+			safe_end = pool->live_offset;
+		}
+		size_t punch_end = safe_end & ~(pool->page_size - 1u);
+		if (punch_end > pool->punched_up_to) {
+			if (fallocate(pool->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
+					(off_t)pool->punched_up_to, (off_t)(punch_end - pool->punched_up_to)) == 0) {
+				pool->punched_up_to = punch_end;
+				pool->hole_punches++;
+			}
+		}
+	}
+	pool->cur_offset = new_offset;
+	pool->zero_copy_scrolls++;
+	return true;
+}
+
 static uint16_t witty_xkb_mods_mask(const WittyWlDisplay *disp) {
 	if (!disp->xkb_state || !g_xkb.ready) {
 		return 0;
@@ -668,7 +845,59 @@ static const struct wl_callback_listener witty_wl_frame_listener = {
 };
 
 /* --- wl_shm --- */
+static void witty_destroy_sparse_shm(WittyWlWindow *win) {
+	for (int i = 0; i < 2; ++i) {
+		if (win->sparse_slots[i].buffer) {
+			wl_proxy_set_user_data((struct wl_proxy *)win->sparse_slots[i].buffer, NULL);
+			wl_buffer_destroy(win->sparse_slots[i].buffer);
+			win->sparse_slots[i].buffer = NULL;
+		}
+		win->sparse_slots[i].pixels = NULL;
+		win->sparse_slots[i].busy = false;
+	}
+	if (win->sparse_shm_pool) {
+		wl_shm_pool_destroy(win->sparse_shm_pool);
+		win->sparse_shm_pool = NULL;
+	}
+	if (win->sparse_pool.map || win->sparse_pool.fd >= 0) {
+		witty_wl_sparse_pool_deinit(&win->sparse_pool);
+	}
+	win->sparse_pool.fd = -1;
+	win->sparse_next_slot = 0;
+	if (win->front_is_sparse) {
+		win->front_is_sparse = false;
+		win->front_pixels = NULL;
+	}
+}
+
+static bool witty_ensure_sparse_shm(WittyWlWindow *win, uint32_t width, uint32_t height, bool opaque) {
+	if (!win->disp || !win->disp->shm || width == 0 || height == 0) {
+		return false;
+	}
+	if (win->sparse_shm_pool && win->sparse_pool.width == width && win->sparse_pool.height == height && win->sparse_opaque == opaque) {
+		return true;
+	}
+	witty_destroy_sparse_shm(win);
+	if (!witty_wl_sparse_pool_init(&win->sparse_pool, width, height, 0)) {
+		return false;
+	}
+	if (win->sparse_pool.pool_bytes > (size_t)INT32_MAX) {
+		witty_wl_sparse_pool_deinit(&win->sparse_pool);
+		return false;
+	}
+	struct wl_shm_pool *pool = wl_shm_create_pool(win->disp->shm, win->sparse_pool.fd, (int32_t)win->sparse_pool.pool_bytes);
+	if (!pool) {
+		witty_wl_sparse_pool_deinit(&win->sparse_pool);
+		return false;
+	}
+	win->sparse_shm_pool = pool;
+	win->sparse_opaque = opaque;
+	win->sparse_next_slot = 0;
+	return true;
+}
+
 static void witty_destroy_shm(WittyWlWindow *win) {
+	witty_destroy_sparse_shm(win);
 	for (int i = 0; i < 2; ++i) {
 		if (win->slots[i].buffer) {
 			wl_proxy_set_user_data((struct wl_proxy *)win->slots[i].buffer, NULL);
@@ -691,11 +920,14 @@ static void witty_destroy_shm(WittyWlWindow *win) {
 	if (win->shm_fd >= 0) {
 		close(win->shm_fd);
 		win->shm_fd = -1;
+	win->sparse_pool.fd = -1;
 	}
 	win->shm_width = 0;
 	win->shm_height = 0;
 	win->next_slot = 0;
 	win->front_slot = -1;
+	win->front_pixels = NULL;
+	win->front_is_sparse = false;
 }
 
 static bool witty_ensure_shm(WittyWlWindow *win, uint32_t width, uint32_t height, bool opaque) {
@@ -1579,6 +1811,7 @@ void *witty_wl_window_create(void *disp_ptr, const char *app_id, const char *tit
 	}
 	win->disp = disp;
 	win->shm_fd = -1;
+	win->sparse_pool.fd = -1;
 	win->front_slot = -1;
 	win->logical_w = width > 0 ? width : 800;
 	win->logical_h = height > 0 ? height : 600;
@@ -1825,6 +2058,86 @@ int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, u
 		return -1;
 	}
 
+	/* Zero-copy memfd vertical scroll fast path when consecutive frames share
+	 * dimensions and differ by a pure vertical row shift. */
+	const uint32_t *prev_front = win->front_pixels
+		? win->front_pixels
+		: (win->front_slot >= 0 ? win->slots[win->front_slot].pixels : NULL);
+	if (prev_front && width >= 64 && height >= 64) {
+		int32_t scroll_rows = witty_wl_detect_vertical_scroll(prev_front, bgra, width, height);
+		if (scroll_rows > 0 && (uint32_t)scroll_rows < height / 2) {
+			int sidx = -1;
+			for (int attempt = 0; attempt < 2; ++attempt) {
+				int idx = (win->sparse_next_slot + attempt) & 1;
+				if (!win->sparse_slots[idx].busy) {
+					sidx = idx;
+					break;
+				}
+			}
+			if (sidx >= 0 && witty_ensure_sparse_shm(win, width, height, opaque)) {
+				if (!win->front_is_sparse) {
+					uint32_t *seed = witty_wl_sparse_pool_cur_pixels(&win->sparse_pool);
+					if (seed) {
+						memcpy(seed, prev_front, win->sparse_pool.frame_bytes);
+					}
+				}
+				int other = 1 - sidx;
+				if (win->sparse_slots[other].busy && win->sparse_slots[other].pixels) {
+					win->sparse_pool.has_live_offset = true;
+					win->sparse_pool.live_offset = (size_t)((const uint8_t *)win->sparse_slots[other].pixels - win->sparse_pool.map);
+				} else {
+					win->sparse_pool.has_live_offset = false;
+					win->sparse_pool.live_offset = 0;
+				}
+				if (witty_wl_sparse_pool_scroll_up(&win->sparse_pool, bgra, (uint32_t)scroll_rows)) {
+					if (win->sparse_slots[sidx].buffer) {
+						wl_proxy_set_user_data((struct wl_proxy *)win->sparse_slots[sidx].buffer, NULL);
+						wl_buffer_destroy(win->sparse_slots[sidx].buffer);
+						win->sparse_slots[sidx].buffer = NULL;
+					}
+					uint32_t fmt = opaque ? WL_SHM_FORMAT_XRGB8888 : WL_SHM_FORMAT_ARGB8888;
+					struct wl_buffer *buf = wl_shm_pool_create_buffer(
+						win->sparse_shm_pool,
+						(int32_t)win->sparse_pool.cur_offset,
+						(int32_t)width,
+						(int32_t)height,
+						(int32_t)win->sparse_pool.stride,
+						fmt);
+					if (buf) {
+						wl_buffer_add_listener(buf, &witty_wl_buffer_listener, &win->sparse_slots[sidx]);
+						win->sparse_slots[sidx].buffer = buf;
+						win->sparse_slots[sidx].pixels = witty_wl_sparse_pool_cur_pixels(&win->sparse_pool);
+						win->sparse_slots[sidx].busy = true;
+						win->sparse_next_slot = other;
+						win->front_is_sparse = true;
+						win->front_pixels = win->sparse_slots[sidx].pixels;
+						win->slots[0].needs_full_sync = true;
+						win->slots[1].needs_full_sync = true;
+
+						witty_wl_set_opaque(win, opaque);
+						if (win->viewport && logical_width > 0 && logical_height > 0) {
+							wl_surface_set_buffer_scale(win->surface, 1);
+							wp_viewport_set_destination(win->viewport, logical_width, logical_height);
+						} else {
+							wl_surface_set_buffer_scale(win->surface, win->disp->int_scale > 0 ? win->disp->int_scale : 1);
+						}
+						wl_surface_attach(win->surface, buf, 0, 0);
+						wl_surface_damage_buffer(win->surface, 0, 0, (int32_t)width, (int32_t)height);
+						if (!win->frame_cb) {
+							win->frame_cb = wl_surface_frame(win->surface);
+							if (win->frame_cb) {
+								wl_callback_add_listener(win->frame_cb, &witty_wl_frame_listener, win);
+							}
+						}
+						wl_surface_commit(win->surface);
+						wl_display_flush(win->disp->display);
+						return 0;
+					}
+				}
+			}
+		}
+	}
+
 	int slot_idx = -1;
 	for (int attempt = 0; attempt < 2; ++attempt) {
 		int idx = (win->next_slot + attempt) & 1;
@@ -1881,10 +2194,21 @@ int witty_wl_present_bgra(void *win_ptr, const uint32_t *bgra, uint32_t width, u
 	}
 	slot->busy = true;
 	win->front_slot = slot_idx;
+	win->front_is_sparse = false;
+	win->front_pixels = slot->pixels;
 	win->next_slot = (slot_idx + 1) & 1;
 	wl_surface_commit(win->surface);
 	wl_display_flush(disp->display);
 	return 0;
+}
+
+bool witty_wl_sparse_stats(void *win_ptr, uint64_t *zero_copy, uint64_t *hole_punches, uint64_t *wraps) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win) return false;
+	if (zero_copy) *zero_copy = win->sparse_pool.zero_copy_scrolls;
+	if (hole_punches) *hole_punches = win->sparse_pool.hole_punches;
+	if (wraps) *wraps = win->sparse_pool.wraps;
+	return win->sparse_shm_pool != NULL;
 }
 
 bool witty_wl_clipboard_write(void *win_ptr, const char *data, int32_t len) {

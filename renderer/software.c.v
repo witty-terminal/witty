@@ -200,24 +200,56 @@ $if !wasm32 && !renderer_webgl ? {
 			grayscale_size:   grid.atlas_grayscale.size
 			color_size:       grid.atlas_color.size
 		}
-		C.witty_window_raster_background(&frame)
-		for y, glyphs in r.cells.fg_rows.lists {
-			if glyphs.len == 0 {
-				continue
-			}
-			// CellContents.fg_rows stores the block cursor at index 0, screen rows
-			// 0..row_count-1 at indices 1..row_count, and non-block cursors at
-			// index row_count + 1.
-			if can_partial && y >= 1 && y <= row_count {
-				screen_row := y - 1
-				row_dirty := r.software_dirty_rows[screen_row] != 0
-					|| (screen_row > 0 && r.software_dirty_rows[screen_row - 1] != 0)
-					|| (screen_row + 1 < row_count && r.software_dirty_rows[screen_row + 1] != 0)
-				if !row_dirty {
-					continue
+		mut dirty_count := row_count
+		if can_partial {
+			dirty_count = 0
+			for dirty in r.software_dirty_rows {
+				if dirty != 0 {
+					dirty_count++
 				}
 			}
-			C.witty_window_raster_glyphs(&frame, glyphs.data, uint(glyphs.len))
+		}
+		if dirty_count >= 8 {
+			mut runs := []C.witty_raster_glyph_run{len: r.cells.fg_rows.lists.len}
+			for y, glyphs in r.cells.fg_rows.lists {
+				if glyphs.len == 0 {
+					continue
+				}
+				if can_partial && y >= 1 && y <= row_count {
+					screen_row := y - 1
+					row_dirty := r.software_dirty_rows[screen_row] != 0
+						|| (screen_row > 0 && r.software_dirty_rows[screen_row - 1] != 0)
+						|| (screen_row + 1 < row_count && r.software_dirty_rows[screen_row + 1] != 0)
+					if !row_dirty {
+						continue
+					}
+				}
+				runs[y] = C.witty_raster_glyph_run{
+					data:  glyphs.data
+					count: uint(glyphs.len)
+				}
+			}
+			_ = C.witty_window_raster_frame_mt(&frame, runs.data, uint(runs.len), dirty_count, 0)
+		} else {
+			C.witty_window_raster_background(&frame)
+			for y, glyphs in r.cells.fg_rows.lists {
+				if glyphs.len == 0 {
+					continue
+				}
+				// CellContents.fg_rows stores the block cursor at index 0, screen rows
+				// 0..row_count-1 at indices 1..row_count, and non-block cursors at
+				// index row_count + 1.
+				if can_partial && y >= 1 && y <= row_count {
+					screen_row := y - 1
+					row_dirty := r.software_dirty_rows[screen_row] != 0
+						|| (screen_row > 0 && r.software_dirty_rows[screen_row - 1] != 0)
+						|| (screen_row + 1 < row_count && r.software_dirty_rows[screen_row + 1] != 0)
+					if !row_dirty {
+						continue
+					}
+				}
+				C.witty_window_raster_glyphs(&frame, glyphs.data, uint(glyphs.len))
+			}
 		}
 		r.software_last_pixels = pixels
 		r.software_full_dirty = false
