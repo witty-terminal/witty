@@ -167,6 +167,7 @@ fn run_cli_action_main(action global_state.Action, args []string) !int {
 		.show_config { cli.run_show_config(action_args(args, action))! }
 		.show_face { cli.run_show_face(action_args(args, action))! }
 		.ssh_cache { cli.run_ssh_cache(action_args(args, action))! }
+		.ssh { cli.run_ssh(action_args(args, action))! }
 		.crash_report { cli.run_crash_report(action_args(args, action))! }
 		.boo { cli.run_boo(action_args(args, action))! }
 		.new_window { cli.run_new_window(action_args(args, action))! }

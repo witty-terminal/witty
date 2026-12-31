@@ -438,6 +438,7 @@ _witty() {
     local show_face="--cp= --string= --style= --presentation= --help"
     local new_window="--class= --help"
     local init_config="'--force ' --path= '--stdout ' --help"
+    local ssh="'--forward-env ' '--terminfo ' '--cache ' --ssh= '--verbose ' --help"
 
     case "${COMP_WORDS[1]}" in
       +help)
@@ -530,6 +531,16 @@ _witty() {
           *) mapfile -t COMPREPLY < <( compgen -W "$init_config" -- "$cur" ) ;;
         esac
       ;;
+      +ssh)
+        case $prev in
+          --forward-env) return ;;
+          --terminfo) return ;;
+          --cache) return ;;
+          --ssh) return ;;
+          --verbose) return ;;
+          *) mapfile -t COMPREPLY < <( compgen -W "$ssh" -- "$cur" ) ;;
+        esac
+      ;;
       *) mapfile -t COMPREPLY < <( compgen -W "--help" -- "$cur" ) ;;
     esac
 
@@ -556,6 +567,7 @@ _witty() {
   topLevel+=" +boo"
   topLevel+=" +new-window"
   topLevel+=" +init-config"
+  topLevel+=" +ssh"
 
   local cur=""; local prev=""; local prevWasEq=false; COMPREPLY=()
   local ghostty="$1"

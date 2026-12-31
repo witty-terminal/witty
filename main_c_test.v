@@ -58,12 +58,13 @@ fn test_action_args_preserve_action_for_parser_location() {
 
 fn test_all_declared_actions_are_dispatched() {
 	// Every Action enum value is explicitly covered by run_cli_action's match.
-	assert global_state.actions().len == 16
+	assert global_state.actions().len == 17
 }
 
 fn test_cli_action_help_error_is_handled_centrally() {
 	assert run_cli_action(.crash_report, ['+crash-report', '--help'])! == 0
 	assert run_cli_action(.init_config, ['+init-config', '--help'])! == 0
+	assert run_cli_action(.ssh, ['+ssh', '--help'])! == 0
 }
 
 fn test_cli_help_action_rejects_unknown_fields() {

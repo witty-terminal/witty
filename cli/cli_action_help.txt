@@ -157,6 +157,11 @@ When executed without any arguments this will output the current
 configuration that is different from the default configuration. If you're
 using the default configuration this will output nothing.
 
+You can also pass one or more option names (for example `font-size` or
+`background`) to display only those options. When explicit option names are
+given, `--changes-only` defaults to `false` unless `--changes-only=true` is
+explicitly specified.
+
 If you are a new user and want to see all available options with
 documentation, run `witty +show-config --default --docs`.
 
@@ -251,4 +256,34 @@ Flags:
 
   * `--stdout`: Print the starter configuration to stdout without creating
     any files or directories.
+@@ssh
+The `ssh` command wraps `ssh` with Witty environment forwarding and
+automatic `xterm-witty` terminfo installation on first connection.
+
+When a remote host is not present in Witty's SSH terminfo cache (managed via
+`+ssh-cache`), Witty compiles and installs `xterm-witty` on the remote host
+via `tic -x -` before executing `ssh`. On success, the host is added to the
+cache so subsequent connections skip installation.
+
+When `--forward-env` is enabled (the default), Witty forwards non-empty
+`COLORTERM`, `TERM_PROGRAM`, and `TERM_PROGRAM_VERSION` values using OpenSSH
+`SetEnv`, unless the caller already passed an explicit `-o SetEnv=...` option.
+
+Flags:
+
+  * `--forward-env[=bool]`: Forward `COLORTERM`, `TERM_PROGRAM`, and
+    `TERM_PROGRAM_VERSION` via `SetEnv` (default: `true`).
+
+  * `--terminfo[=bool]`: Automatically install `xterm-witty` terminfo on
+    uncached remote hosts (default: `true`).
+
+  * `--cache[=bool]`: Read and update the `+ssh-cache` disk cache
+    (default: `true`).
+
+  * `--ssh=<path>`: Path or executable name for `ssh` (default: `ssh`).
+
+  * `--verbose[=bool]`: Print diagnostic messages to stderr
+    (default: `false`).
+
+Pass `--` before `ssh` arguments if needed to stop Witty flag parsing.
 @@__end

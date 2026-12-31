@@ -44,9 +44,9 @@ fn test_generate_build_data_emits_each_artifact() {
 fn test_generate_build_data_matches_witty_artifacts() {
 	// Hashes pin the generated Witty artifacts.
 	expected := {
-		BuildDataAction.bash:         'e4ae7e6d6108aca330d477d745d3c3a5160f8d0f5efa4dab95d67ae9f22d1eb3'
-		BuildDataAction.fish:         '2dc61a12e6c1c42dd9386c4dd44594d73e446b2fd14d08aeef9104c490bf6160'
-		BuildDataAction.zsh:          'e390f831c61522203d53c386c010ddb08a1897e9789f94a7224ba388ff2d9084'
+		BuildDataAction.bash:         '3f988a153937cb11436a28e575650c6f318456d24b4ea959712a4eeb4cb218a5'
+		BuildDataAction.fish:         '589cdfb2ad85e6f8afa705ac1938a5f66a9fdb89adfe9fdda085f638294b7275'
+		BuildDataAction.zsh:          '53de9ef531ed64274337a82094cce3e76b461e439e53090c1be0b146cd86d34c'
 		BuildDataAction.sublime:      '677eeef0fa5988017f3b465bc5b34a84de5fbfebe0160f3e1900e0c94271e9e2'
 		BuildDataAction.vim_syntax:   '91d8adcbbe91497df24f4bd17c485c2efb3e3bd197dd9e83dec654c854447d5e'
 		BuildDataAction.vim_ftdetect: '0d39522cbe44c40eeed72e7474dccd157f20130a4d1e73ac383e0f6556277076'

@@ -372,15 +372,24 @@ pub fn (opts ShowConfigOptions) help() ! {
 }
 
 pub fn show_config_output(args []string) !string {
-	action_flags, config_flags := split_show_config_args(args)
+	action_flags, config_flags, filter_keys := split_show_config_args(args)
 	opts := parse_show_config_options(action_flags)!
 	validate_show_config_cli_flags(config_flags)!
+	validate_show_config_filter_keys(filter_keys)!
 	config := if opts.default_ {
 		configpkg.Config.default_config()
 	} else {
 		configpkg.Config.load_args(config_flags)!
 	}
-	return config.format_config_with_docs(!opts.default_ && opts.changes_only, opts.docs)
+	changes_only_explicit := action_flags.any(it == '--changes-only'
+		|| it.starts_with('--changes-only='))
+	effective_changes_only := if filter_keys.len > 0 && !changes_only_explicit {
+		false
+	} else {
+		opts.changes_only
+	}
+	return config.format_config_filtered(!opts.default_ && effective_changes_only, opts.docs,
+		filter_keys)
 }
 
 pub fn run_show_config(args []string) !int {
@@ -388,19 +397,30 @@ pub fn run_show_config(args []string) !int {
 	return 0
 }
 
-fn split_show_config_args(args []string) ([]string, []string) {
+fn split_show_config_args(args []string) ([]string, []string, []string) {
 	mut action_flags := []string{}
 	mut config_flags := []string{}
+	mut filter_keys := []string{}
 	for arg in args {
 		if arg.starts_with('+') || arg in ['-h', '--help', '--default', '--changes-only', '--docs']
 			|| arg.starts_with('--default=') || arg.starts_with('--changes-only=')
 			|| arg.starts_with('--docs=') {
 			action_flags << arg
+		} else if arg.len > 0 && !arg.starts_with('-') {
+			filter_keys << arg
 		} else {
 			config_flags << arg
 		}
 	}
-	return action_flags, config_flags
+	return action_flags, config_flags, filter_keys
+}
+
+fn validate_show_config_filter_keys(keys []string) ! {
+	for key in keys {
+		if !configpkg.is_config_key(key) {
+			return error('invalid field')
+		}
+	}
 }
 
 fn validate_show_config_cli_flags(args []string) ! {
