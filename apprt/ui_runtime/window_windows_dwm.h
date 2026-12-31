@@ -128,6 +128,72 @@ static inline int witty_win_set_client_size(void *hwnd_ptr, unsigned int width,
 		: 0;
 }
 
+static inline int witty_win_set_window_position(void *hwnd_ptr, int x, int y) {
+	HWND hwnd = (HWND)hwnd_ptr;
+	if (!hwnd) {
+		return 0;
+	}
+	return SetWindowPos(hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+		? 1
+		: 0;
+}
+
+static inline void witty_win_set_maximized(void *hwnd_ptr, int maximized) {
+	HWND hwnd = (HWND)hwnd_ptr;
+	if (!hwnd || !maximized) {
+		return;
+	}
+	ShowWindow(hwnd, SW_MAXIMIZE);
+}
+
+static inline int witty_win_get_geometry(void *hwnd_ptr, int *x, int *y,
+	unsigned int *width, unsigned int *height, int *maximized) {
+	HWND hwnd = (HWND)hwnd_ptr;
+	if (!hwnd || !x || !y || !width || !height || !maximized) {
+		return 0;
+	}
+	BOOL zoomed = IsZoomed(hwnd);
+	*maximized = zoomed ? 1 : 0;
+	WINDOWPLACEMENT wp;
+	wp.length = sizeof(WINDOWPLACEMENT);
+	RECT win_rect;
+	RECT client_rect;
+	if (!GetWindowRect(hwnd, &win_rect) || !GetClientRect(hwnd, &client_rect)) {
+		return 0;
+	}
+	if ((zoomed || IsIconic(hwnd)) && GetWindowPlacement(hwnd, &wp)) {
+		RECT border = {0, 0, 0, 0};
+		DWORD style = (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE);
+		DWORD ex_style = (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+		int b_w = 0;
+		int b_h = 0;
+		if (AdjustWindowRectEx(&border, style, FALSE, ex_style)) {
+			b_w = border.right - border.left;
+			b_h = border.bottom - border.top;
+		}
+		int nw = (wp.rcNormalPosition.right - wp.rcNormalPosition.left) - b_w;
+		int nh = (wp.rcNormalPosition.bottom - wp.rcNormalPosition.top) - b_h;
+		if (nw <= 0 || nh <= 0) {
+			return 0;
+		}
+		*x = wp.rcNormalPosition.left;
+		*y = wp.rcNormalPosition.top;
+		*width = (unsigned int)nw;
+		*height = (unsigned int)nh;
+		return 1;
+	}
+	int cw = client_rect.right - client_rect.left;
+	int ch = client_rect.bottom - client_rect.top;
+	if (cw <= 0 || ch <= 0) {
+		return 0;
+	}
+	*x = win_rect.left;
+	*y = win_rect.top;
+	*width = (unsigned int)cw;
+	*height = (unsigned int)ch;
+	return 1;
+}
+
 #endif
 #endif
 

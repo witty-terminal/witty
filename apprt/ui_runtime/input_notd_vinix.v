@@ -58,6 +58,15 @@ fn key_event(event &gg.Event) input.KeyEvent {
 	} else {
 		u32(0)
 	}
+	mods := input.Mods.from_int(u16(event.modifiers & 0x0f))
+	mut utf8 := ''
+	mut consumed_mods := input.Mods{}
+	// Map Ctrl+Shift+= (Ctrl++ on US layouts) so TriggerKeyUnicode '+' matches
+	// the default increase_font_size binding via effective_mods().
+	if event.key_code == .equal && mods.shift() && (mods.ctrl() || mods.super_()) && !mods.alt() {
+		utf8 = '+'
+		consumed_mods = input.Mods.init(true, false, false, false, false, false, input.SideInfo{})
+	}
 	return input.KeyEvent{
 		key:                 physical_key(event.key_code)
 		action:              if event.typ == .key_up {
@@ -67,7 +76,9 @@ fn key_event(event &gg.Event) input.KeyEvent {
 		} else {
 			.press
 		}
-		mods:                input.Mods.from_int(u16(event.modifiers & 0x0f))
+		mods:                mods
+		consumed_mods:       consumed_mods
+		utf8:                utf8
 		unshifted_codepoint: unshifted
 	}
 }

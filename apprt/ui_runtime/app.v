@@ -52,6 +52,10 @@ mut:
 	server_mode           bool
 	ipc_server            IpcServerState
 	a11y                  A11yRuntimeState
+	pending_window_x      i32
+	pending_window_y      i32
+	pending_window_pos    bool
+	pending_maximize      bool
 }
 
 __global g_app = &App(unsafe { nil })
@@ -179,6 +183,16 @@ fn window_ready(_ voidptr) {
 	identify_window_with_instance(app.runtime.config.class or { default_window_class() },
 		app.runtime.config.x11_instance_name or { 'witty' })
 	configure_window_background(&app.runtime.config)
+	if app.screenshot == '' && !app.runtime.config.fullscreen {
+		if app.pending_window_pos {
+			_ = set_initial_window_position(app.pending_window_x, app.pending_window_y)
+			app.pending_window_pos = false
+		}
+		if app.pending_maximize {
+			set_initial_window_maximized(true)
+			app.pending_maximize = false
+		}
+	}
 	$if linux || windows {
 		if scheme := detect_system_color_scheme() {
 			app.core.color_scheme_event(mut app.runtime, scheme) or {}
@@ -217,6 +231,14 @@ fn config_diagnostics(config &configpkg.Config) ?string {
 fn window_cleanup() {
 	stop_reload_signal()
 	mut app := g_app
+	if app.screenshot == ''
+		&& apprt.should_save_window_state(app.runtime.config.window_save_state, false) {
+		if saved := get_window_geometry() {
+			apprt.save_window_state(saved) or {
+				log.warn('failed to save window state: ${err}')
+			}
+		}
+	}
 	app.a11y.deinit()
 	app.stop_ipc_server()
 	app.ready = false

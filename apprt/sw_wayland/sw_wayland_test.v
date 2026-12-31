@@ -91,6 +91,10 @@ fn test_xkb_evdev_and_cursor_mappings() {
 		assert translate_xkb_keysym(0xff52) == .arrow_up
 		assert translate_xkb_keysym(0xffc2) == .f5
 		assert translate_xkb_keysym(0xffe3) == .control_left
+		assert translate_xkb_keysym(0x002b) == .equal
+		assert translate_xkb_keysym(0x003d) == .equal
+		assert translate_xkb_keysym(0x002d) == .minus
+		assert translate_xkb_keysym(0x0030) == .digit_0
 
 		assert translate_evdev_button(0x110) == input.MouseButton.left
 		assert translate_evdev_button(0x111) == input.MouseButton.right

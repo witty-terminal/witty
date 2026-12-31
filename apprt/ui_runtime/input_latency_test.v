@@ -521,3 +521,25 @@ fn test_dispatch_window_event_100_keys_avoids_stale_pre_echo_frames() ! {
 		assert h.surf.queue_render_count == before + 2
 	}
 }
+
+fn test_ui_runtime_font_size_shortcuts_resolve_default_bindings() {
+	cfg := configpkg.Config.default_config()
+	ctrl := u32(gg.Modifier.ctrl)
+	ctrl_shift := u32(gg.Modifier.ctrl) | u32(gg.Modifier.shift)
+
+	ev_eq := key_event(&gg.Event{ typ: .key_down, key_code: .equal, modifiers: ctrl })
+	e_eq := cfg.keybind.set.get_event(ev_eq) or { panic('Ctrl+= binding missing') }
+	assert (e_eq.value as input.Leaf).action.tag() == .increase_font_size
+
+	ev_plus := key_event(&gg.Event{ typ: .key_down, key_code: .equal, modifiers: ctrl_shift })
+	e_plus := cfg.keybind.set.get_event(ev_plus) or { panic('Ctrl+Shift+= (Ctrl++) binding missing') }
+	assert (e_plus.value as input.Leaf).action.tag() == .increase_font_size
+
+	ev_minus := key_event(&gg.Event{ typ: .key_down, key_code: .minus, modifiers: ctrl })
+	e_minus := cfg.keybind.set.get_event(ev_minus) or { panic('Ctrl+- binding missing') }
+	assert (e_minus.value as input.Leaf).action.tag() == .decrease_font_size
+
+	ev_zero := key_event(&gg.Event{ typ: .key_down, key_code: ._0, modifiers: ctrl })
+	e_zero := cfg.keybind.set.get_event(ev_zero) or { panic('Ctrl+0 binding missing') }
+	assert (e_zero.value as input.Leaf).action.tag() == .reset_font_size
+}

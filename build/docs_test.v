@@ -13,15 +13,15 @@ fn pinned_version(page string) string {
 fn test_web_document_generators_match_witty_output() {
 	cases := {
 		'web-commands':         [gen_web_actions(), 'e8032fa34692f3f4dc51916d96b21fab9636709efdd9d65cf7859d1b1fc0f54d']
-		'web-config':           [gen_web_config(), 'cc84a984e5573261922757121ef0915ae454695d6ccf27867704348b68dcefa2']
+		'web-config':           [gen_web_config(), '8bb6bbab296419a892a6bb2c9ac8e66203474fcf54ee386bfa2cb8d2b024dd91']
 		'web-actions':          [gen_web_keybind_actions(), '3afb740ba6f9ce4b91b26a7202c5b7b28268a3b2cd38843617bb215177effa36']
 		'man-actions':          [gen_actions(), 'b78dbfafbdf609b4ee4212c634dee81343928e2d1ff34f1843dc0f6e958aa025']
-		'man-config-cli':       [gen_config(true), '29c76ae12e44f78065071832a71a566f844847f599f1c6c8069616fe4a9b07a6']
-		'man-config':           [gen_config(false), '2bf344b2f3c9a89dd91db0d2e419db59a11a8499888559e02005a1254e376633']
+		'man-config-cli':       [gen_config(true), '265c9adb574e7d7ec4527f3a7ae4fc6dce43fb55f417144ee5dd3bd0925a0f82']
+		'man-config':           [gen_config(false), '9dfc77ca26aa8ff6fd75e20d864a2fd6e664c509f8d662e167d61d9df77a0b4e']
 		'man-keybinds':         [gen_keybind_actions(), '0e038dfb0e449902bf7b0494984d09fd2e1a3e28da297ed38009385f77f132f5']
-		'witty-1':              [pinned_version(witty_1()), 'f9551595624ebde19d84f0454671fa59b84a73335fe27cf7bfb5c56a5c52fdb9']
-		'witty-5':              [pinned_version(witty_5()), '7d23f2069ece139cf93f6d7d859a29acf82235389e714cc526f54bd5b02e50de']
-		'config-help-data':     [$embed_file('../configpkg/config_help.txt').to_string(), '2977d6993aefddc548b7d8b97c6947488b618ab65f6c3ed9765ec10ddaae0f37']
+		'witty-1':              [pinned_version(witty_1()), '47bcbb07d6379e715fcef6993b3b0796fe6d4dfb4fa8b386c16b4818cb9b2ea9']
+		'witty-5':              [pinned_version(witty_5()), '6fcb4dd69145ed9053c6a6b3a4d492f5e55049cf69af906c2fde6e05f60aa33c']
+		'config-help-data':     [$embed_file('../configpkg/config_help.txt').to_string(), '220c66e786972d7c6ab82cee2e0da367f887ed39b9e605ebde69b1e9aba7112e']
 		'cli-action-help-data': [$embed_file('../cli/cli_action_help.txt').to_string(), 'f44819bc44da3cfb5ace5639a76c4cbae95f42df650d81e677a9f559131bb6fe']
 	}
 	for name, values in cases {

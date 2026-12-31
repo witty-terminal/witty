@@ -3908,6 +3908,16 @@ pub fn (s &Set) get_event(event KeyEvent) ?&SetEntry {
 			if v := s.get(trigger) {
 				return v
 			}
+			effective := event.effective_mods().binding()
+			if effective != trigger.mods {
+				eff_trigger := Trigger{
+					mods: effective
+					key:  TriggerKeyUnicode{ codepoint: u32(runes[0]) }
+				}
+				if v := s.get(eff_trigger) {
+					return v
+				}
+			}
 		}
 	}
 
