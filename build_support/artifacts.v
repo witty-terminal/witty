@@ -7,6 +7,19 @@ import os
 // incremental mode. Build V's bundled collector with that handler disabled.
 const macos_bundled_gc_options = ['-d', 'use_bundled_libgc', '-cflags', '-DNO_MPROTECT_VDB=1']
 
+// Linux glibc debug builds otherwise link V's prebuilt thirdparty/tcc/lib/libgc.a,
+// which predates vlang/v#39524 (76e41b8b) and can abort with
+// `Too many retries in GC_alloc_large` under Mesa llvmpipe.
+fn (d Driver) bundled_gc_options(backend string) []string {
+	if d.cfg.target.os == 'macos' {
+		return macos_bundled_gc_options
+	}
+	if d.cfg.target.os == 'linux' && d.cfg.target.abi != 'musl' && !d.tinycc(backend) {
+		return ['-d', 'use_bundled_libgc']
+	}
+	return []string{}
+}
+
 fn (d Driver) artifact_path(name string) string {
 	if d.cfg.target.os == 'vinix' {
 		return d.cache_path('artifacts-vinix-${d.cfg.target.arch}', name)
@@ -534,8 +547,8 @@ pub fn (d Driver) build_executable(deps NativeDeps) !string {
 	if !d.tinycc(backend) {
 		args << d.gcc_pgo_v_flags('witty')
 	}
+	args << d.bundled_gc_options(backend)
 	if d.cfg.target.os == 'macos' {
-		args << macos_bundled_gc_options
 		args << ['-ldflags', '-Wl,-dead_strip_dylibs']
 		if d.cfg.mode in [.debug, .release_safe] && !d.tinycc(backend) {
 			args << ['-d', 'mapped_embedded_fonts']
