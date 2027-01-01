@@ -816,7 +816,7 @@ pub mut:
 	// GPU-side image state (Kitty graphics and debug overlays).
 	images ImageRenderState
 	kitty_animation_deadline ?u64
-	// CPU-side inspector overlay surface, when at least one feature is enabled.
+	// Shared inspector and key hint overlay, allocated only when visible.
 	overlay ?Overlay
 
 	// Compiled built-in and custom shader pipelines.
@@ -1367,6 +1367,7 @@ mut:
 	preedit                ?RenderPreedit
 	scrollbar              terminal.Scrollbar
 	overlay_features       []OverlayFeature
+	key_hints              ?input.KeyHintSnapshot
 	smooth_scroll_offset_y f32
 }
 
@@ -1459,13 +1460,12 @@ fn (mut self Renderer) end_update(mut critical UpdateFrameCritical, cursor_blink
 		}
 	}
 
-	// Rebuild the inspector overlay after terminal-state highlights have been
-	// updated, matching Ghostty's renderer update order.
-	self.rebuild_overlay(critical.overlay_features) or {
-		log.warn('error rebuilding overlay surface err=${err}')
-	}
+	// Software draws read the same overlay pixels as GPU uploads.
 	if self.draw_mutex != unsafe { nil } {
 		self.draw_mutex.lock()
+	}
+	self.rebuild_overlay(critical.overlay_features, critical.key_hints) or {
+		log.warn('error rebuilding overlay surface err=${err}')
 	}
 
 	bg_alpha := background_color_alpha(self.config.background_opacity, self.config.background_blur)
@@ -1509,6 +1509,7 @@ fn (mut self Renderer) end_update(mut critical UpdateFrameCritical, cursor_blink
 			log.warn('error rebuilding GPU cells err=${err}')
 		}
 		if overlay_hash != self.last_overlay_hash {
+			self.software_full_dirty = true
 			self.images.overlay_update(self.overlay)
 		}
 		self.has_rendered_frame = true
@@ -1664,6 +1665,7 @@ fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
 		preedit:                preedit
 		scrollbar:              scrollbar
 		overlay_features:       overlay_features
+		key_hints:              state.key_hints
 		smooth_scroll_offset_y: self.terminal_state.smooth_scroll_offset_y
 	}
 }
@@ -1675,8 +1677,8 @@ fn (mut self Renderer) update_frame_critical(state &RenderState) ?UpdateFrameCri
 // rebuild_overlay builds or reuses the CPU overlay surface for the selected
 // inspector features. Size and cell metrics are part of the cached surface's
 // identity, exactly as in Ghostty's generic renderer.
-fn (mut self Renderer) rebuild_overlay(features []OverlayFeature) ! {
-	if features.len == 0 {
+fn (mut self Renderer) rebuild_overlay(features []OverlayFeature, hints ?input.KeyHintSnapshot) ! {
+	if features.len == 0 && hints == none {
 		if mut old := self.overlay {
 			old.deinit()
 		}
@@ -1690,17 +1692,20 @@ fn (mut self Renderer) rebuild_overlay(features []OverlayFeature) ! {
 			&& current.cell_size.width == self.size.cell.width
 			&& current.cell_size.height == self.size.cell.height {
 			current.reset()
-			current.apply_features(&self.terminal_state, features)
-			self.overlay = current
-			return
+		} else {
+			current.deinit()
+			self.overlay = none
 		}
-		current.deinit()
-		self.overlay = none
 	}
-
-	mut overlay := Overlay.init(self.size)!
-	overlay.apply_features(&self.terminal_state, features)
-	self.overlay = overlay
+	if self.overlay == none {
+		self.overlay = Overlay.init(self.size)!
+	}
+	if mut overlay := self.overlay {
+		overlay.apply_features(&self.terminal_state, features)
+		if snapshot := hints {
+			overlay.draw_key_hints(snapshot, mut self.font_grid, self.grid_metrics)
+		}
+	}
 }
 
 fn render_flattened_highlight(src highlight.Flattened) terminal.RenderFlattenedHighlight {

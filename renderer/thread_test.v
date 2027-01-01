@@ -1,6 +1,7 @@
 module renderer
 
 import configpkg
+import input
 import datastruct
 import internal_os
 import sync
@@ -61,6 +62,7 @@ fn renderer_test_thread(render &Renderer, config ThreadDerivedConfig, flags Thre
 		render_h: xev.Timer.init()!
 		draw_h:   xev.Timer.init()!
 		draw_now: xev.Async.init()!
+		hint_h: xev.Timer.init()!
 		cursor_h: xev.Timer.init()!
 		renderer: unsafe { render }
 		mailbox:  Mailbox.create()!
@@ -404,4 +406,128 @@ fn test_renderer_thread_skips_update_when_hidden_and_rebuilds_on_visible() ! {
 	assert render_thread.flags.visible()
 	assert render.surface_visible
 	assert render.cells_rebuilt
+}
+
+fn test_hint_timer_fires_without_input_and_cancels_or_replaces_deadlines() ! {
+	mut term := terminal.Terminal.init(terminal.Options{cols: 20, rows: 3})!
+	defer { term.deinit() }
+	term.modes.set(.cursor_visible, false)
+	mut render := Renderer{
+		images: ImageRenderState.empty()
+		size: Size{
+			screen: ScreenSize{width: 200, height: 48}
+			cell: CellSize{width: 10, height: 16}
+		}
+	}
+	mut state := RenderState{mutex: sync.new_mutex(), terminal_: &term}
+	defer { state.mutex.destroy() }
+	mut t := renderer_test_thread(&render, ThreadDerivedConfig{}, ThreadFlags{})!
+	defer { t.deinit() }
+	t.state = &state
+	mut capture := RedrawCapture{}
+	t.draw_from_app_thread = true
+	t.app_redraw = Wakeup{user_data: voidptr(&capture), notify_fn: capture_redraw}
+	mut bindings := input.Set{}
+	bindings.parse_and_put('n=new_window')!
+	trigger := input.Trigger.parse('ctrl+a')!
+	t.sync_hint_timer()
+	assert t.hint_c.state() == .dead
+	state.hint_controller.delay_ns = 1_000_000_000
+	assert state.hint_controller.begin_sequence(time.sys_mono_now(), trigger, &bindings)
+	_ = t.mailbox.push(RendererMessage(KeyHintsChanged{}), datastruct.blocking_queue_instant)
+	t.drain_mailbox()!
+	assert t.hint_c.state() == .active
+	state.hint_controller.cancel()
+	t.sync_hint_timer()
+	t.loop.run(.until_done)!
+	assert t.hint_c.state() == .dead
+	assert state.key_hints == none
+	assert capture.count == 0
+
+	assert state.hint_controller.begin_sequence(time.sys_mono_now(), trigger, &bindings)
+	t.sync_hint_timer()
+	state.hint_controller.delay_ns = 2_000_000
+	assert state.hint_controller.begin_sequence(time.sys_mono_now(), trigger, &bindings)
+	deadline := state.key_hint_deadline_ns() or { panic('no deadline') }
+	t.sync_hint_timer()
+	t.loop.run(.until_done)!
+	assert i64(time.sys_mono_now()) >= deadline
+	assert capture.count == 1
+	assert render.images.overlay_placements.len == 1
+	assert t.hint_c.state() == .dead
+	assert state.key_hint_deadline_ns() == none
+	snapshot := state.key_hints or { panic('timer failed to publish') }
+	assert snapshot.prefix_label == 'ctrl+a>ctrl+a>'
+	assert snapshot.entries[0].label == 'new_window'
+}
+
+fn test_idle_key_hint_deadline_wakes_renderer_once() ! {
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 20, rows: 4 })!
+	defer { term.deinit() }
+	mut state := RenderState{
+		mutex: sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+	mut render := Renderer{
+		images: ImageRenderState.empty()
+		size: Size{
+			screen: ScreenSize{ width: 200, height: 64 }
+			cell: CellSize{ width: 10, height: 16 }
+		}
+	}
+	render.enable_software_fallback()
+	mut worker := renderer_test_thread(&render, ThreadDerivedConfig{}, ThreadFlags{})!
+	defer { worker.deinit() }
+	worker.state = &state
+	mut capture := RedrawCapture{}
+	worker.draw_from_app_thread = true
+	worker.app_redraw = Wakeup{
+		user_data: voidptr(&capture)
+		notify_fn: capture_redraw
+	}
+	worker.flags.set_focused(false)
+	mut keys := input.Set{}
+	keys.parse_and_put('n=new_window')!
+	state.hint_controller.delay_ns = 50_000_000
+	assert state.hint_controller.begin_sequence(time.sys_mono_now(), input.Trigger.parse('f1')!, &keys)
+	_ = worker.mailbox.push(RendererMessage(KeyHintsChanged{}), datastruct.blocking_queue_instant)
+	_ = renderer_thread_wakeup_callback(&worker, unsafe { nil }, unsafe { nil }, none)
+	assert state.key_hints == none
+	assert worker.hint_c.state() == .active
+	worker.loop.run(.until_done)!
+	assert worker.hint_c.state() == .dead
+	assert state.key_hint_deadline_ns() == none
+	snapshot := state.key_hints or { panic('missing hint snapshot') }
+	assert snapshot.format_overlay_lines(10) == ['f1>', 'n  new_window']
+	assert capture.count == 2
+	assert state.key_hints != none
+}
+
+fn test_hint_cancel_ack_waits_for_queued_timer_callback() ! {
+	mut render := Renderer{}
+	mut state := RenderState{}
+	mut t := renderer_test_thread(&render, ThreadDerivedConfig{}, ThreadFlags{})!
+	defer { t.deinit() }
+	t.state = &state
+	mut keys := input.Set{}
+	keys.parse_and_put('n=new_window')!
+	assert state.hint_controller.begin_sequence(time.sys_mono_now(), input.Trigger.parse('f1')!, &keys)
+	replacement := state.key_hint_deadline_ns() or { return error('missing replacement deadline') }
+
+	// Model IOCP cancelling before submission. Both completions report dead,
+	// but the old timer's cancellation result is still queued behind the ack.
+	t.hint_deadline = replacement - 1
+	_ = hint_cancel_callback(&t, &t.loop, &t.hint_cancel, none)
+	assert t.hint_c.state() == .dead
+	assert t.hint_deadline == replacement - 1
+	_ = hint_timer_callback(&t, &t.loop, &t.hint_c, xev.ErrorKind.canceled)
+	assert t.hint_c.state() == .active
+	assert t.hint_deadline == replacement
+
+	state.hint_controller.cancel()
+	t.sync_hint_timer()
+	t.loop.run(.until_done)!
+	assert t.hint_deadline == 0
+	assert t.hint_c.state() == .dead
 }

@@ -3976,6 +3976,9 @@ pub mut:
 	quick_terminal_keyboard_interactivity QuickTerminalKeyboardInteractivity = .on_demand
 	// How long recently closed terminal operations remain undoable (macOS only).
 	undo_timeout Duration = Duration{ duration: 5_000_000_000 }
+	// Delay before displaying multi-key shortcut continuation hints.
+	// A value of 0 disables the hint overlay with zero timer wakeups.
+	multi_key_hint_delay Duration = Duration{ duration: 500_000_000 }
 	// Whether to enable OSC 133 based right-click actions.
 	right_click_action RightClickAction = .context_menu
 	// Interval in ms for detecting repeated clicks. 0 uses the system default.
@@ -8306,6 +8309,12 @@ fn (mut c Config) apply_kv(key string, value string) {
 		}
 		'undo-timeout' {
 			c.undo_timeout = Duration.parse_cli(value) or {
+				c.invalid_config_value(key, value)
+				return
+			}
+		}
+		'multi-key-hint-delay' {
+			c.multi_key_hint_delay = Duration.parse_cli(value) or {
 				c.invalid_config_value(key, value)
 				return
 			}

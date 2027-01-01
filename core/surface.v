@@ -1838,6 +1838,7 @@ pub mut:
 	links_lazy                       &LazyLinksState = unsafe { nil }
 	link_previews                    configpkg.LinkPreviews
 	scroll_to_bottom_keystroke       bool
+	multi_key_hint_delay_ns          u64 = input.default_multi_key_hint_delay_ns
 	font                             DerivedFontConfig
 }
 
@@ -1993,6 +1994,7 @@ pub fn DerivedConfig.from_config(config &Config) !DerivedConfig {
 		links_lazy:                       links_lazy
 		link_previews:                    config.link_previews
 		scroll_to_bottom_keystroke:       config.scroll_to_bottom.keystroke()
+		multi_key_hint_delay_ns:          config.multi_key_hint_delay.duration
 		font:                             font.DerivedConfig.init(config)!
 	}
 }
@@ -3162,6 +3164,7 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 		|| !desired_font_size_equal(self.font_size, font_size)
 	self.config.deinit()
 	self.config = derived
+	self.clear_key_hints()
 
 	if !self.config.smooth_scrollback {
 		self.renderer_state.mutex.lock()
@@ -3174,13 +3177,12 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 		self.show_mouse()
 	}
 
-	// Clear any active key sequence
-	self.end_key_sequence(.drop, .free)
-
-	// Deactivate all key tables (pointers may be stale after config change)
+	// Drop tables before ending the sequence so we never refresh stale hints.
 	self.deactivate_all_key_tables() or {
 		log.warn('failed to deactivate key tables err=${err}')
 	}
+
+	self.end_key_sequence(.drop, .free)
 
 	// Update font grid only when font configuration or effective font size changed.
 	if font_changed {
@@ -3831,17 +3833,20 @@ pub fn (mut self Surface) focus_callback(focused bool) ! {
 		}
 	}
 
-	// Schedule render which also drains our mailbox.
-	self.queue_render()!
-
 	// Focus changes always reveal the mouse. This also repairs cases where a
 	// platform loses the matching mouse-motion event while switching apps.
 	self.show_mouse()
 
+	if !focused {
+		self.clear_key_hints()
+	}
 	// Update terminal focus flag
 	self.renderer_state.mutex.lock()
 	self.renderer_state.terminal_.flags.set_focused(focused)
 	self.renderer_state.mutex.unlock()
+
+	// Publish focus and dismissal before waking the renderer.
+	self.queue_render()!
 
 	// Notify IO thread
 	self.queue_io(termiopkg.MessageFocused{ value: focused }, .unlocked)
@@ -4087,6 +4092,10 @@ pub fn (mut self Surface) mouse_button_callback(button_action input.MouseButtonS
 	// Show mouse on click.
 	if self.mouse.hidden {
 		self.show_mouse()
+	}
+
+	if button_action == .press {
+		self.clear_key_hints()
 	}
 
 	// Update our modifiers if they changed.
@@ -5206,10 +5215,12 @@ pub fn (mut self Surface) perform_binding_action(action input.Action) !bool {
 				1 {
 					// Final key table active, clear our state.
 					self.keyboard.table_stack.clear()
+					self.clear_key_hints()
 				}
 				else {
 					// Restore the prior key table.
 					self.keyboard.table_stack.delete_last()
+					self.refresh_key_table_hints()
 				}
 			}
 			self.rt_app.perform_action(
@@ -5426,6 +5437,7 @@ fn (mut self Surface) activate_key_table(name string, once bool) !bool {
 		once: once
 		name: name
 	}
+	self.refresh_key_table_hints()
 
 	// Notify the UI.
 	self.rt_app.perform_action(
@@ -5437,6 +5449,76 @@ fn (mut self Surface) activate_key_table(name string, once bool) !bool {
 	}
 
 	return true
+}
+
+// ---- Multi-key shortcut continuation hints ----
+
+// key_hint_deadline_ns returns the monotonic deadline when pending hints
+// should become visible, or none when disabled, idle, or already shown.
+pub fn (self &Surface) key_hint_deadline_ns() ?i64 {
+	return self.renderer_state.key_hint_deadline_ns()
+}
+
+// key_hint_snapshot returns the current visible continuation hint snapshot,
+// or none when hidden or disabled.
+pub fn (self &Surface) key_hint_snapshot() ?input.KeyHintSnapshot {
+	mut state := unsafe { &RendererState(&self.renderer_state) }
+	state.lock_demand()
+	defer { state.unlock_demand() }
+	return state.hint_controller.snapshot()
+}
+
+// tick_key_hints advances the hint timer against now_ns and publishes the
+// overlay snapshot to RenderState when transitioning from hidden to visible.
+pub fn (mut self Surface) tick_key_hints(now_ns i64) bool {
+	changed := self.renderer_state.tick_key_hints(now_ns)
+	if changed {
+		self.notify_key_hint_change()
+	}
+	return changed
+}
+
+fn (mut self Surface) refresh_key_table_hints() {
+	if self.config.multi_key_hint_delay_ns == 0 || self.keyboard.table_stack.len == 0 {
+		self.clear_key_hints()
+		return
+	}
+	mut sets := []&input.Set{cap: self.keyboard.table_stack.len}
+	for i in 0 .. self.keyboard.table_stack.len {
+		sets << &self.keyboard.table_stack[i].set
+	}
+	top_name := self.keyboard.table_stack[self.keyboard.table_stack.len - 1].name
+	self.renderer_state.lock_demand()
+	self.renderer_state.hint_controller.delay_ns = self.config.multi_key_hint_delay_ns
+	self.renderer_state.hint_controller.begin_table(time.sys_mono_now(), top_name, sets,
+		&self.config.keybind.set, false)
+	self.publish_key_hints()
+}
+
+fn (mut self Surface) clear_key_hints() {
+	// Only input changes active. The renderer only changes visibility.
+	if !self.renderer_state.hint_controller.active {
+		return
+	}
+	self.renderer_state.lock_demand()
+	self.renderer_state.hint_controller.cancel()
+	self.publish_key_hints()
+}
+
+// Called locked after arming or cancelling. Both hide the previous popup.
+fn (mut self Surface) publish_key_hints() {
+	self.renderer_state.key_hints = none
+	self.renderer_state.unlock_demand()
+	self.notify_key_hint_change()
+}
+
+fn (mut self Surface) notify_key_hint_change() {
+	if isnil(self.renderer_thread.mailbox) {
+		return
+	}
+	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.KeyHintsChanged{}),
+		datastruct.blocking_queue_forever)
+	self.queue_render() or { log.warn('failed to schedule key hints err=${err}') }
 }
 
 // ---- Private helper methods ----
@@ -6178,6 +6260,9 @@ fn (mut self Surface) end_key_sequence(action KeySequenceQueued, mem KeySequence
 
 	// No matter what we clear our current sequence set. This restores
 	// the set we look at to the root set.
+	if self.keyboard.sequence_set != none {
+		self.clear_key_hints()
+	}
 	self.keyboard.sequence_set = none
 
 	if self.keyboard.sequence_queued.len == 0 {
@@ -6212,6 +6297,7 @@ fn (mut self Surface) deactivate_all_key_tables() !bool {
 		return false
 	}
 	self.keyboard.table_stack.clear()
+	self.clear_key_hints()
 
 	// Notify the UI.
 	self.rt_app.perform_action(
@@ -6277,7 +6363,13 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 		.press, .repeat {}
 	}
 
+	if event.key == .escape {
+		self.clear_key_hints()
+	}
+
 	// Find an entry in the keybind set that matches our event.
+	mut popped_one_shot := false
+	mut binding_table := ''
 	mut entry := &input.SetEntry(unsafe { nil })
 	if set := self.keyboard.sequence_set {
 		// Handle key sequences first. Get our entry from the set for the
@@ -6315,6 +6407,7 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 			rev_i := table_items.len - 1 - i
 			table := table_items[rev_i]
 			if v := table.set.get_event(event) {
+				binding_table = table.name
 				// If this is a one-shot activation AND its the currently
 				// active table, then we deactivate it after this.
 				// Note: we may want to change the semantics here to
@@ -6322,6 +6415,7 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 				// maybe.
 				if table.once && i == 0 {
 					_ = self.perform_binding_action(input.ActionDeactivateKeyTable{})!
+					popped_one_shot = true
 				}
 
 				entry = v
@@ -6340,7 +6434,18 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	// Determine if this entry has an action or if its a leader key.
 	leader := entry.value
 	if leader is input.Leader {
-		// Setup the next set we'll look at.
+		if self.config.multi_key_hint_delay_ns > 0 {
+			self.renderer_state.lock_demand()
+			// A one-shot pop or a fallback lookup can leave a different
+			// table on top. Keep the first leader's source for the whole chord.
+			if self.keyboard.sequence_set == none {
+				self.renderer_state.hint_controller.table_name = binding_table
+			}
+			self.renderer_state.hint_controller.delay_ns = self.config.multi_key_hint_delay_ns
+			self.renderer_state.hint_controller.begin_sequence(time.sys_mono_now(), entry.trigger, leader.set)
+			self.publish_key_hints()
+		}
+
 		self.keyboard.sequence_set = *leader.set
 
 		// Store this event so that we can drain and encode on invalid.
@@ -6375,7 +6480,13 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	// perform an action (below)
 	self.keyboard.last_trigger = none
 
+	// Popping a one-shot already dismissed its hints and may have armed
+	// the outer table. Clear only the hints owned by this binding.
+	if !popped_one_shot {
+		self.clear_key_hints()
+	}
 	// An action also always resets the sequence set.
+	was_sequence := self.keyboard.sequence_set != none
 	self.keyboard.sequence_set = none
 
 	// Setup our actions
@@ -6419,6 +6530,9 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 		// effect of "ignored".
 		for action in actions {
 			if action is input.ActionIgnore {
+				if was_sequence {
+					self.end_key_sequence(.drop, .retain)
+				}
 				return MaybeHandleBindingResult{
 					value: .ignored
 				}
