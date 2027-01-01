@@ -167,20 +167,28 @@ fn session_daemon_accept_loop(mut d SessionPoolDaemon) {
 				}
 				continue
 			}
-			handle_pool_rpc_client(mut d, client_fd)
-			os.fd_close(client_fd)
+			if !handle_pool_rpc_client(mut d, client_fd) {
+				os.fd_close(client_fd)
+			}
 		}
 	}
 }
 
-fn handle_pool_rpc_client(mut d SessionPoolDaemon, client_fd int) {
+fn daemon_subscribe_worker(mut d SessionPoolDaemon, mut target HeadlessSession, client_fd int, req SessionRpcRequest) {
+	defer {
+		os.fd_close(client_fd)
+	}
+	stream_session_events_with_flag(mut target, &d.running, client_fd, req)
+}
+
+fn handle_pool_rpc_client(mut d SessionPoolDaemon, client_fd int) bool {
 	raw_line := read_fd_line_bounded(client_fd, max_rpc_request_bytes) or {
 		resp := SessionRpcResponse{ ok: false, error: err.msg() }
 		write_fd_line_bounded(client_fd, json2.encode(resp,
 			escape_unicode: true
 			time_as_unix:   true
 		)) or {}
-		return
+		return false
 	}
 	req := json2.decode[SessionRpcRequest](raw_line) or {
 		resp := SessionRpcResponse{ ok: false, error: 'invalid JSON request: ${err}' }
@@ -188,7 +196,7 @@ fn handle_pool_rpc_client(mut d SessionPoolDaemon, client_fd int) {
 			escape_unicode: true
 			time_as_unix:   true
 		)) or {}
-		return
+		return false
 	}
 	security.validate_mcp_payload('session.' + req.op, uint(raw_line.len), security.AgentResourceLimits{}) or {
 		resp := SessionRpcResponse{ ok: false, error: err.msg() }
@@ -196,7 +204,30 @@ fn handle_pool_rpc_client(mut d SessionPoolDaemon, client_fd int) {
 			escape_unicode: true
 			time_as_unix:   true
 		)) or {}
-		return
+		return false
+	}
+	if req.op == 'subscribe' {
+		sid := validate_session_id(req.session_id) or {
+			resp := SessionRpcResponse{ ok: false, error: err.msg() }
+			write_fd_line_bounded(client_fd, json2.encode(resp,
+				escape_unicode: true
+				time_as_unix:   true
+			)) or {}
+			return false
+		}
+		d.mu.lock()
+		mut target := d.sessions[sid] or {
+			d.mu.unlock()
+			resp := SessionRpcResponse{ ok: false, error: 'session not found: ${sid}' }
+			write_fd_line_bounded(client_fd, json2.encode(resp,
+				escape_unicode: true
+				time_as_unix:   true
+			)) or {}
+			return false
+		}
+		d.mu.unlock()
+		spawn daemon_subscribe_worker(mut d, mut target, client_fd, req)
+		return true
 	}
 	resp := dispatch_pool_rpc(mut d, req)
 	encoded := json2.encode(resp, escape_unicode: true, time_as_unix: true)
@@ -206,9 +237,10 @@ fn handle_pool_rpc_client(mut d SessionPoolDaemon, client_fd int) {
 			escape_unicode: true
 			time_as_unix:   true
 		)) or {}
-		return
+		return false
 	}
 	write_fd_line_bounded(client_fd, encoded) or {}
+	return false
 }
 
 pub fn dispatch_pool_rpc(mut d SessionPoolDaemon, req SessionRpcRequest) SessionRpcResponse {

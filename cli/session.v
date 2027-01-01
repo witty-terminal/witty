@@ -692,6 +692,82 @@ pub fn run_session_command(args []string) !int {
 			}
 			return run_session_pool_daemon()
 		}
+		'record' {
+			out_path := parsed.flags['output'] or {
+				if parsed.positional.len > 0 { parsed.positional[0] } else { '' }
+			}
+			if out_path.len == 0 {
+				return error('witty session record requires --output=<path.cast>')
+			}
+			cols := u16(parse_bounded_int_flag(&parsed, ['cols'], 80, 1, 1000, '--cols')!)
+			rows := u16(parse_bounded_int_flag(&parsed, ['rows'], 24, 1, 1000, '--rows')!)
+			ver := parse_bounded_int_flag(&parsed, ['version'], 2, 2, 3, '--version')!
+			mut sess := agent.HeadlessSession.start(agent.HeadlessConfig{
+				command:    parsed.command
+				cols:       cols
+				rows:       rows
+				agent_mode: true
+			})!
+			defer {
+				sess.close()
+			}
+			t0 := time.sys_mono_now()
+			mut events := []agent.CastEvent{}
+			mut last_seq := u64(0)
+			for sess.alive {
+				_ = sess.poll()
+				info := sess.inspect()
+				if info.sequence > last_seq {
+					if snap := sess.snapshot(agent.SnapshotOptions{
+						include_ansi: true
+						include_text: false
+					}) {
+						dt := f64(time.sys_mono_now() - t0) / 1_000_000_000.0
+						if snap.ansi.len > 0 {
+							events << agent.CastEvent{
+								time: dt
+								kind: 'o'
+								data: '\x1b[2J\x1b[H' + snap.ansi
+							}
+						}
+					}
+					last_seq = info.sequence
+				}
+				time.sleep(15 * time.millisecond)
+			}
+			hdr := agent.CastHeader{
+				version:   ver
+				width:     cols
+				height:    rows
+				timestamp: time.now().unix()
+			}
+			encoded := if ver == 3 {
+				agent.encode_cast_v3(hdr, events)
+			} else {
+				agent.encode_cast_v2(hdr, events)
+			}
+			os.write_file(os.abs_path(out_path), encoded)!
+			println('{"recorded":true,"path":"${out_path}","version":${ver},"events":${events.len}}')
+			return 0
+		}
+		'replay' {
+			in_path := if parsed.positional.len > 0 {
+				parsed.positional[0]
+			} else {
+				parsed.flags['input'] or { '' }
+			}
+			if in_path.len == 0 {
+				return error('witty session replay requires a .cast file path')
+			}
+			raw := os.read_file(in_path)!
+			res := agent.replay_cast_to_terminal(raw)!
+			if parsed.bool_flags['json'] {
+				println(json2.encode(res, escape_unicode: true, time_as_unix: true))
+			} else if res.text.len > 0 {
+				println(res.text)
+			}
+			return 0
+		}
 		'close' {
 			sid := resolve_cli_session_id(&parsed)!
 			_ = agent.send_session_rpc(sid, agent.SessionRpcRequest{ op: 'close' })!

@@ -1,6 +1,7 @@
 module agent
 
 import build_meta
+import encoding.base64
 import json2
 import os
 import security
@@ -146,7 +147,70 @@ pub fn mcp_tool_catalog(allow_input bool) []McpToolSpec {
 				'required':   json2.Any([json2.Any('input')])
 			}
 		}
+		tools << McpToolSpec{
+			name:        'session_send_key'
+			description: 'Send a structured named key and modifier chord (e.g. Ctrl+C, Shift+Tab, Alt+Enter, ArrowUp, F5) encoded via Witty VT key encoder.'
+			schema:      {
+				'type':       json2.Any('object')
+				'properties': json2.Any({
+					'session_id': json2.Any({
+						'type': json2.Any('string')
+					})
+					'key':        json2.Any({
+						'type': json2.Any('string')
+					})
+					'mods':       json2.Any({
+						'type':  json2.Any('array')
+						'items': json2.Any({
+							'type': json2.Any('string')
+						})
+					})
+					'action':     json2.Any({
+						'type': json2.Any('string')
+					})
+				})
+				'required':   json2.Any([json2.Any('key')])
+			}
+		}
 	}
+	tools << [
+		McpToolSpec{
+			name:        'terminal_screenshot'
+			description: 'Render a headless software PNG screenshot of a terminal session without requiring X11/Wayland.'
+			schema:      {
+				'type':       json2.Any('object')
+				'properties': json2.Any({
+					'session_id':  json2.Any({
+						'type': json2.Any('string')
+					})
+					'output_path': json2.Any({
+						'type': json2.Any('string')
+					})
+					'base64':      json2.Any({
+						'type': json2.Any('boolean')
+					})
+				})
+			}
+		},
+		McpToolSpec{
+			name:        'session_blocks'
+			description: 'Return recent OSC 133 semantic command blocks (command text, cwd, exit code, duration, bounded output) with optional secret redaction.'
+			schema:      {
+				'type':       json2.Any('object')
+				'properties': json2.Any({
+					'session_id': json2.Any({
+						'type': json2.Any('string')
+					})
+					'limit':      json2.Any({
+						'type': json2.Any('integer')
+					})
+					'redact':     json2.Any({
+						'type': json2.Any('boolean')
+					})
+				})
+			}
+		},
+	]
 	tools << [
 		McpToolSpec{
 			name:        'session_resize'
@@ -243,7 +307,10 @@ pub fn (mut m McpServer) handle_jsonrpc(raw_json string) ?string {
 			result := json2.Any({
 				'protocolVersion': json2.Any(mcp_protocol_version)
 				'capabilities':    json2.Any({
-					'tools': json2.Any(map[string]json2.Any{})
+					'tools':     json2.Any(map[string]json2.Any{})
+					'resources': json2.Any({
+						'subscribe': json2.Any(true)
+					})
 				})
 				'serverInfo':      json2.Any({
 					'name':    json2.Any('witty-mcp')
@@ -253,6 +320,78 @@ pub fn (mut m McpServer) handle_jsonrpc(raw_json string) ?string {
 			return mcp_result_response(id_val, result)
 		}
 		'ping' {
+			return mcp_result_response(id_val, json2.Any(map[string]json2.Any{}))
+		}
+		'resources/list' {
+			mut resources := []json2.Any{}
+			mut seen := map[string]bool{}
+			for entry in list_live_sessions() {
+				seen[entry.session_id] = true
+				resources << json2.Any({
+					'uri':      json2.Any('witty://session/${entry.session_id}/screen')
+					'name':     json2.Any('${entry.session_id} screen')
+					'mimeType': json2.Any('application/json')
+				})
+				resources << json2.Any({
+					'uri':      json2.Any('witty://session/${entry.session_id}/blocks')
+					'name':     json2.Any('${entry.session_id} blocks')
+					'mimeType': json2.Any('application/json')
+				})
+			}
+			for sid, _ in m.owned_sessions {
+				if sid in seen {
+					continue
+				}
+				resources << json2.Any({
+					'uri':      json2.Any('witty://session/${sid}/screen')
+					'name':     json2.Any('${sid} screen')
+					'mimeType': json2.Any('application/json')
+				})
+				resources << json2.Any({
+					'uri':      json2.Any('witty://session/${sid}/blocks')
+					'name':     json2.Any('${sid} blocks')
+					'mimeType': json2.Any('application/json')
+				})
+			}
+			return mcp_result_response(id_val, json2.Any({
+				'resources': json2.Any(resources)
+			}))
+		}
+		'resources/read' {
+			uri := (params['uri'] or { json2.Any('') }).str()
+			if !uri.starts_with('witty://session/') {
+				return mcp_error_response(id_val, -32602, 'unsupported resource URI: ${uri}')
+			}
+			rest := uri.all_after('witty://session/')
+			slash := rest.index_u8(`/`)
+			if slash <= 0 {
+				return mcp_error_response(id_val, -32602, 'invalid session resource URI: ${uri}')
+			}
+			sid := rest[..slash]
+			kind := rest[slash + 1..]
+			tool := match kind {
+				'screen' { 'terminal_screen' }
+				'blocks' { 'session_blocks' }
+				else { return mcp_error_response(id_val, -32602, 'unknown resource kind: ${kind}') }
+			}
+			text, is_err := m.call_tool(tool, {
+				'session_id': json2.Any(sid)
+				'redact':     json2.Any(true)
+			})
+			if is_err {
+				return mcp_error_response(id_val, -32603, text)
+			}
+			return mcp_result_response(id_val, json2.Any({
+				'contents': json2.Any([
+					json2.Any({
+						'uri':      json2.Any(uri)
+						'mimeType': json2.Any('application/json')
+						'text':     json2.Any(text)
+					}),
+				])
+			}))
+		}
+		'resources/subscribe' {
 			return mcp_result_response(id_val, json2.Any(map[string]json2.Any{}))
 		}
 		'tools/list' {
@@ -452,6 +591,91 @@ fn (mut m McpServer) call_tool_inner(name string, args map[string]json2.Any) !st
 			})!
 			info := resp.inspect or { return error('missing inspect payload') }
 			return json2.encode(info, escape_unicode: true, time_as_unix: true)
+		}
+		'session_send_key' {
+			if !m.allow_input {
+				return error('session_send_key disabled unless --allow-input is passed')
+			}
+			sid := m.resolve_target_session_id(args)!
+			key_name := (args['key'] or { json2.Any('') }).str()
+			action := (args['action'] or { json2.Any('press') }).str()
+			mut mods := []string{}
+			if mods_raw := args['mods'] {
+				for item in mods_raw.as_array() {
+					mods << item.str()
+				}
+			}
+			encoded := encode_agent_key(key_name, mods, action)!
+			if mut sess := m.owned_sessions[sid] {
+				sess.send_input(encoded, false)!
+				return json2.encode(sess.inspect(), escape_unicode: true, time_as_unix: true)
+			}
+			resp := send_session_rpc(sid, SessionRpcRequest{
+				op:       'send'
+				input:    encoded.bytestr()
+				linefeed: false
+			})!
+			info := resp.inspect or { return error('missing inspect payload') }
+			return json2.encode(info, escape_unicode: true, time_as_unix: true)
+		}
+		'terminal_screenshot' {
+			sid := m.resolve_target_session_id(args)!
+			want_b64 := (args['base64'] or { json2.Any(false) }).bool()
+			raw_out := (args['output_path'] or { json2.Any('') }).str()
+			out_path := if raw_out.len > 0 {
+				candidate := os.abs_path(raw_out)
+				if candidate.contains('\x00') || !candidate.to_lower().ends_with('.png') {
+					return error('output_path must be a .png file path without NUL bytes')
+				}
+				parent := os.dir(candidate)
+				if !os.is_dir(parent) {
+					return error('output_path parent directory does not exist: ${parent}')
+				}
+				if os.is_dir(candidate) {
+					return error('output_path points to a directory: ${candidate}')
+				}
+				candidate
+			} else {
+				os.join_path(os.temp_dir(), 'witty-mcp-${sid}-${os.getpid()}.png')
+			}
+			if mut sess := m.owned_sessions[sid] {
+				sess.screenshot_png(out_path)!
+			} else {
+				_ = send_session_rpc(sid, SessionRpcRequest{
+					op:          'screenshot'
+					output_path: out_path
+				})!
+			}
+			if want_b64 {
+				bytes := os.read_bytes(out_path)!
+				if raw_out.len == 0 {
+					os.rm(out_path) or {}
+				}
+				return json2.encode(json2.Any({
+					'mimeType': json2.Any('image/png')
+					'data':     json2.Any(base64.encode(bytes))
+					'bytes':    json2.Any(bytes.len)
+				}), escape_unicode: true, time_as_unix: true)
+			}
+			return json2.encode(json2.Any({
+				'path': json2.Any(out_path)
+			}), escape_unicode: true, time_as_unix: true)
+		}
+		'session_blocks' {
+			sid := m.resolve_target_session_id(args)!
+			limit := (args['limit'] or { json2.Any(32) }).int()
+			want_redact := (args['redact'] or { json2.Any(true) }).bool()
+			if mut sess := m.owned_sessions[sid] {
+				blks := sess.recent_blocks_redacted(limit, want_redact)
+				return json2.encode(blks, escape_unicode: true, time_as_unix: true)
+			}
+			resp := send_session_rpc(sid, SessionRpcRequest{
+				op:         'blocks'
+				max_events: limit
+				redact:     want_redact
+			})!
+			blks := resp.blocks or { []CommandBlock{} }
+			return json2.encode(blks, escape_unicode: true, time_as_unix: true)
 		}
 		'session_resize' {
 			sid := m.resolve_target_session_id(args)!
