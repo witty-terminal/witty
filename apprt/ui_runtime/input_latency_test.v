@@ -521,3 +521,26 @@ fn test_dispatch_window_event_100_keys_avoids_stale_pre_echo_frames() ! {
 		assert h.surf.queue_render_count == before + 2
 	}
 }
+
+fn test_ui_runtime_font_size_shortcuts_resolve_default_bindings() {
+	cfg := configpkg.Config.default_config()
+	// Default font-size bindings use ctrl_or_super_mods (Super/Cmd on macOS, Ctrl elsewhere).
+	primary := $if macos { u32(gg.Modifier.super) } $else { u32(gg.Modifier.ctrl) }
+	primary_shift := primary | u32(gg.Modifier.shift)
+
+	ev_eq := key_event(&gg.Event{ typ: .key_down, key_code: .equal, modifiers: primary })
+	e_eq := cfg.keybind.set.get_event(ev_eq) or { panic('font increase (=) binding missing') }
+	assert (e_eq.value as input.Leaf).action.tag() == .increase_font_size
+
+	ev_plus := key_event(&gg.Event{ typ: .key_down, key_code: .equal, modifiers: primary_shift })
+	e_plus := cfg.keybind.set.get_event(ev_plus) or { panic('font increase (Shift+=) binding missing') }
+	assert (e_plus.value as input.Leaf).action.tag() == .increase_font_size
+
+	ev_minus := key_event(&gg.Event{ typ: .key_down, key_code: .minus, modifiers: primary })
+	e_minus := cfg.keybind.set.get_event(ev_minus) or { panic('font decrease (-) binding missing') }
+	assert (e_minus.value as input.Leaf).action.tag() == .decrease_font_size
+
+	ev_zero := key_event(&gg.Event{ typ: .key_down, key_code: ._0, modifiers: primary })
+	e_zero := cfg.keybind.set.get_event(ev_zero) or { panic('font reset (0) binding missing') }
+	assert (e_zero.value as input.Leaf).action.tag() == .reset_font_size
+}

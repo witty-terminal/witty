@@ -61,6 +61,37 @@ static inline bool witty_ui_x11_resize(unsigned int width, unsigned int height) 
     return true;
 }
 
+static inline bool witty_ui_x11_move(int x, int y) {
+    Display *display = (Display *)sapp_x11_get_display();
+    Window window = (Window)sapp_x11_get_window();
+    if (!display || !window) return false;
+    XMoveWindow(display, window, x, y);
+    XFlush(display);
+    return true;
+}
+
+static inline bool witty_ui_x11_get_geometry(int *x, int *y, unsigned int *width, unsigned int *height) {
+    if (!x || !y || !width || !height) return false;
+    Display *display = (Display *)sapp_x11_get_display();
+    Window window = (Window)sapp_x11_get_window();
+    if (!display || !window) return false;
+    XWindowAttributes attrs;
+    if (!XGetWindowAttributes(display, window, &attrs)) return false;
+    if (attrs.width <= 0 || attrs.height <= 0) return false;
+    int gx = 0;
+    int gy = 0;
+    Window child = 0;
+    if (!XTranslateCoordinates(display, window, DefaultRootWindow(display), 0, 0, &gx, &gy, &child)) {
+        gx = attrs.x;
+        gy = attrs.y;
+    }
+    *x = gx;
+    *y = gy;
+    *width = (unsigned int)attrs.width;
+    *height = (unsigned int)attrs.height;
+    return true;
+}
+
 static inline double witty_ui_x11_scale_resolve(double raw_scale, double xft_dpi, const char *gdk_scale) {
     double scale = (isfinite(raw_scale) && raw_scale > 0.0) ? raw_scale : 0.0;
     if ((scale == 0.0 || scale == 1.0) && isfinite(xft_dpi) && xft_dpi > 0.0) {

@@ -1,5 +1,6 @@
 module ui_runtime
 
+import apprt
 import configpkg
 import gg
 import log
@@ -46,15 +47,35 @@ fn run_window(mut app App) {
 	}
 	mut width, mut height := 800, 600
 	$if windows || linux {
-		if path == '' && !config.fullscreen && config.window_width > 0 && config.window_height > 0 {
-			if !isnil(app.preinit_pane) {
-				if size := app.preinit_pane.surface.preinit_window_size() {
+		if path == '' && !config.fullscreen {
+			if config.window_width > 0 && config.window_height > 0 {
+				if !isnil(app.preinit_pane) {
+					if size := app.preinit_pane.surface.preinit_window_size() {
+						width, height = int(size.width), int(size.height)
+					}
+				} else if size := app.core.initial_window_size(&config) {
 					width, height = int(size.width), int(size.height)
+				} else {
+					log.warn('Unable to calculate initial window size: ${err}')
 				}
-			} else if size := app.core.initial_window_size(&config) {
-				width, height = int(size.width), int(size.height)
+			}
+			saved := if apprt.should_restore_window_state(config.window_save_state, false) {
+				apprt.load_window_state()
 			} else {
-				log.warn('Unable to calculate initial window size: ${err}')
+				apprt.SavedWindowState{}
+			}
+			geom := apprt.resolve_startup_geometry(&config, saved, u32(width), u32(height), true,
+				false)
+			if geom.from_saved {
+				width, height = int(geom.width), int(geom.height)
+			}
+			if geom.has_position {
+				app.pending_window_x = geom.x
+				app.pending_window_y = geom.y
+				app.pending_window_pos = true
+			}
+			if geom.maximized {
+				app.pending_maximize = true
 			}
 		}
 	}

@@ -1239,3 +1239,41 @@ fn test_set_value_generic_chained_leaf() {
 	leader := SetValue(Leader{})
 	assert leader.generic() == none
 }
+
+fn test_get_event_matches_unicode_with_consumed_shift_mod() {
+	mut s := Set{}
+	s.parse_and_put('ctrl++=increase_font_size:1') or { panic(err.msg()) }
+	s.parse_and_put('ctrl+==increase_font_size:1') or { panic(err.msg()) }
+	s.parse_and_put('ctrl+-=decrease_font_size:1') or { panic(err.msg()) }
+	s.parse_and_put('ctrl+0=reset_font_size') or { panic(err.msg()) }
+
+	ctrl_shift := Mods.init(true, true, false, false, false, false, SideInfo{})
+	shift_only := Mods.init(true, false, false, false, false, false, SideInfo{})
+	ctrl_only := Mods.init(false, true, false, false, false, false, SideInfo{})
+
+	// US layout Ctrl+Shift+= (Ctrl++): shift is consumed to produce '+'.
+	ev_plus := KeyEvent{
+		key:                 .equal
+		mods:                ctrl_shift
+		consumed_mods:       shift_only
+		utf8:                '+'
+		unshifted_codepoint: u32(`=`)
+	}
+	entry_plus := s.get_event(ev_plus) or { panic('expected Ctrl+Shift+= to match ctrl++') }
+	assert (entry_plus.value as Leaf).action.tag() == .increase_font_size
+
+	entry_eq := s.get_event(KeyEvent{ key: .equal, mods: ctrl_only, unshifted_codepoint: u32(`=`) }) or {
+		panic('expected Ctrl+= to match')
+	}
+	assert (entry_eq.value as Leaf).action.tag() == .increase_font_size
+
+	entry_minus := s.get_event(KeyEvent{ key: .minus, mods: ctrl_only, unshifted_codepoint: u32(`-`) }) or {
+		panic('expected Ctrl+- to match')
+	}
+	assert (entry_minus.value as Leaf).action.tag() == .decrease_font_size
+
+	entry_zero := s.get_event(KeyEvent{ key: .digit_0, mods: ctrl_only, unshifted_codepoint: u32(`0`) }) or {
+		panic('expected Ctrl+0 to match')
+	}
+	assert (entry_zero.value as Leaf).action.tag() == .reset_font_size
+}

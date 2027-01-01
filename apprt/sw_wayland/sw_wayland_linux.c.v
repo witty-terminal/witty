@@ -162,6 +162,8 @@ $if linux && !vinix ? {
 		initializing    &SwPane = unsafe { nil }
 		logical_w       i32     = 800
 		logical_h       i32     = 600
+		saved_w         i32     = 800
+		saved_h         i32     = 600
 		scale           f64     = 1.0
 		focused         bool    = true
 		fullscreen      bool
@@ -277,6 +279,7 @@ $if linux && !vinix ? {
 		match keysym {
 			0x0020 { return .space }
 			0x0027 { return .quote }
+			0x002b { return .equal }
 			0x002c { return .comma }
 			0x002d { return .minus }
 			0x002e { return .period }
@@ -462,6 +465,10 @@ $if linux && !vinix ? {
 		}
 		if height > 0 {
 			w.logical_h = height
+		}
+		if !fullscreen && !maximized && width > 0 && height > 0 {
+			w.saved_w = width
+			w.saved_h = height
 		}
 		w.fullscreen = fullscreen
 		w.maximized = maximized
@@ -1145,10 +1152,23 @@ $if linux && !vinix ? {
 	fn (mut app SwWaylandApp) open_window(cfg_in &configpkg.Config, app_id_override string, title_override string, fullscreen bool) !&SwWindow {
 		mut init_w := i32(800)
 		mut init_h := i32(600)
-		if app.screenshot == '' && !fullscreen && cfg_in.window_width > 0 && cfg_in.window_height > 0 {
-			if sz := app.core.initial_window_size(cfg_in) {
-				init_w = i32(math.max(1, sz.width))
-				init_h = i32(math.max(1, sz.height))
+		mut start_maximized := cfg_in.maximize
+		if app.screenshot == '' && !fullscreen {
+			if cfg_in.window_width > 0 && cfg_in.window_height > 0 {
+				if sz := app.core.initial_window_size(cfg_in) {
+					init_w = i32(math.max(1, sz.width))
+					init_h = i32(math.max(1, sz.height))
+				}
+			} else if apprt.should_restore_window_state(cfg_in.window_save_state, false) {
+				saved := apprt.load_window_state()
+				// Wayland compositors own global coordinates; restore size/maximize only.
+				geom := apprt.resolve_startup_geometry(cfg_in, saved, u32(init_w), u32(init_h),
+					false, false)
+				if geom.from_saved {
+					init_w = i32(geom.width)
+					init_h = i32(geom.height)
+				}
+				start_maximized = geom.maximized
 			}
 		}
 		app_id := if app_id_override.len > 0 { app_id_override } else { effective_window_app_id(cfg_in) }
@@ -1162,6 +1182,8 @@ $if linux && !vinix ? {
 			app:       app
 			logical_w: init_w
 			logical_h: init_h
+			saved_w:   init_w
+			saved_h:   init_h
 			scale:     f64(C.witty_wl_display_int_scale(app.disp))
 			title:     title
 			app_id:    app_id
@@ -1191,6 +1213,10 @@ $if linux && !vinix ? {
 		if w.wl_win != unsafe { nil } && effective_window_blur(&app.runtime.config) {
 			C.witty_wl_set_blur(w.wl_win, true)
 		}
+		if w.wl_win != unsafe { nil } && start_maximized && app.screenshot == '' && !fullscreen {
+			w.maximized = true
+			C.witty_wl_set_maximized(w.wl_win, true)
+		}
 		if w.wl_win == unsafe { nil } {
 			msg := unsafe { cstring_to_vstring(&err_buf[0]) }
 			return error(msg)
@@ -1213,6 +1239,17 @@ $if linux && !vinix ? {
 			return
 		}
 		mut w := app.windows[idx]
+		if app.screenshot == '' && !isnil(app.runtime)
+			&& apprt.should_save_window_state(app.runtime.config.window_save_state, false)
+			&& w.saved_w > 0 && w.saved_h > 0 {
+			apprt.save_window_state(apprt.SavedWindowState{
+				width:        u32(w.saved_w)
+				height:       u32(w.saved_h)
+				has_size:     true
+				has_position: false
+				maximized:    w.maximized
+			}) or { log.warn('failed to save Wayland window state: ${err}') }
+		}
 		for mut tab in w.tabs {
 			mut iterator := tab.tree.iterator()
 			for {
