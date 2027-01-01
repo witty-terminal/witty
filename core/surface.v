@@ -3742,7 +3742,7 @@ pub fn (mut self Surface) route_key(event_orig KeyEvent, bindings bool) !(apprt.
 			}
 		}
 		if self.config.scroll_to_bottom_keystroke {
-			if !self.renderer_state.terminal_.screens.active.viewport_is_bottom() {
+			if !self.viewport_at_bottom() {
 				self.renderer_state.terminal_.scroll_viewport(terminal.scroll_viewport_bottom) or {
 					self.renderer_state.mutex.unlock()
 					return err
@@ -6005,9 +6005,14 @@ fn (mut self Surface) report_initial_window_size(size apprt.InitialSize) ! {
 	)!
 }
 
+// A partial row can be visible while the last full row is still active.
+fn (self &Surface) viewport_at_bottom() bool {
+	return self.renderer_state.terminal_.screens.active.viewport_is_bottom()
+		&& self.renderer_state.terminal_.smooth_scroll.viewport_offset_px == 0
+}
+
 fn (mut self Surface) scroll_to_bottom() ! {
-	if self.renderer_state.terminal_.screens.active.viewport_is_bottom()
-		&& self.renderer_state.terminal_.smooth_scroll.viewport_offset_px == 0 {
+	if self.viewport_at_bottom() {
 		return
 	}
 	self.renderer_state.terminal_.scroll_viewport(terminal.scroll_viewport_bottom)!

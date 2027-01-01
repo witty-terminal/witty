@@ -553,6 +553,15 @@ fn broadcast_test_clipboard(data voidptr, _ apprt.Clipboard, request apprt.Clipb
 	return true
 }
 
+fn (mut h InputLatencyHarness) scroll_partial_row() ! {
+	h.term.scroll_up(3)!
+	h.surf.config.scroll_to_bottom_keystroke = true
+	h.surf.config.mouse_scroll_multiplier.precision = 1
+	h.surf.scroll_callback(0, 4, input.ScrollMods.init(true, .none_))!
+	assert h.term.screens.active.viewport_is_bottom()
+	assert h.term.smooth_scroll.viewport_offset_px == -4
+}
+
 fn test_broadcast_dispatch_paste_confirmation_and_close() ! {
 	mut peer := new_input_latency_harness()!
 	defer { peer.close() }
@@ -580,7 +589,11 @@ fn test_broadcast_dispatch_paste_confirmation_and_close() ! {
 	active := h.app.active_pane() or { panic('no active pane') }
 	assert active.id == h.pane.id
 	assert h.app.toggle_broadcast_input()
+	h.scroll_partial_row()!
+	peer.scroll_partial_row()!
 	h.app.dispatch_key(input.KeyEvent{ utf8: 'x' })
+	assert h.term.smooth_scroll.viewport_offset_px == 0
+	assert peer.term.smooth_scroll.viewport_offset_px == 0
 	assert (h.pop_written_bytes() or { '' }) == 'x'
 	assert (peer.pop_written_bytes() or { '' }) == 'x'
 
@@ -641,7 +654,11 @@ fn test_broadcast_dispatch_paste_confirmation_and_close() ! {
 	handle_control('dialog-confirm')
 	assert h.pop_written_bytes() == none
 	assert peer.pop_written_bytes() == none
+	h.scroll_partial_row()!
+	peer.scroll_partial_row()!
 	h.app.dispatch_key(input.KeyEvent{ utf8: 'y' })
+	assert h.term.smooth_scroll.viewport_offset_px == 0
+	assert peer.term.smooth_scroll.viewport_offset_px == -4
 	assert (h.pop_written_bytes() or { '' }) == 'y'
 	assert peer.pop_written_bytes() == none
 	assert h.app.toggle_broadcast_input()
