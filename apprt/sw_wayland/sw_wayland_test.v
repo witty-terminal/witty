@@ -14,6 +14,7 @@ $if linux && !vinix ? {
 	#include <signal.h>
 
 	fn C.raise(sig int) int
+	fn C.witty_wl_layer_version_supported(version u32) bool
 }
 
 fn test_sw_wayland_startup_gating() {
@@ -484,6 +485,16 @@ fn test_quick_terminal_geometry_uses_logical_output_size() ! {
 	}
 }
 
+fn test_quick_terminal_rejects_exclusive_only_compositors() {
+	$if linux && !vinix ? {
+		for version in 1 .. 4 {
+			assert !C.witty_wl_layer_version_supported(u32(version))
+		}
+		assert C.witty_wl_layer_version_supported(4)
+		assert C.witty_wl_layer_version_supported(5)
+	}
+}
+
 fn test_quick_terminal_autohide_requires_a_focus_transition() {
 	$if linux && !vinix ? {
 		mut app := &SwWaylandApp{
@@ -531,12 +542,17 @@ fn test_optional_live_layer_shell_maps_and_remaps() ! {
 			runtime: &apprt.RuntimeApp{}
 			disp:    disp
 		}
+		app.quick_only = true
+		app.server_mode = true
+		class_name := 'witty.quick-test-${os.getpid()}'
+		app.start_ipc_listener(class_name)!
+		defer { app.stop_ipc_listener() }
 		app.runtime.config.quick_terminal_size.parse_cli('50%')!
 		mut w := &SwWindow{ app: app, quick: true, focused: false }
 		app.windows << w
 		cbs := w.callbacks()
-		for _ in 0 .. 2 {
-			w.wl_win = C.witty_wl_layer_create(disp, 2, true, &cbs, &err_buf[0], 256)
+		for keyboard_mode in [u32(0), 2] {
+			w.wl_win = C.witty_wl_layer_create(disp, keyboard_mode, true, &cbs, &err_buf[0], 256)
 			assert w.wl_win != unsafe { nil }
 			mut pixels := &u32(unsafe { nil })
 			mut full := true
@@ -557,7 +573,22 @@ fn test_optional_live_layer_shell_maps_and_remaps() ! {
 				assert C.witty_wl_display_poll_step(disp, 50) >= 0
 			}
 			assert !C.witty_wl_frame_pending(w.wl_win)
-			sw_on_close(w)
+			if keyboard_mode == 0 {
+				// No local key event or focused window is needed to dismiss via IPC.
+				assert !w.focused
+				assert apprt.try_client_toggle_quick_terminal(class_name)!
+				for _ in 0 .. 50 {
+					rc := C.witty_wl_display_poll_step(disp, 50)
+					assert rc >= 0
+					if (rc & C.WITTY_WL_POLL_IPC) != 0 {
+						app.accept_pending_ipc()
+						break
+					}
+				}
+			} else {
+				sw_on_close(w)
+			}
+			assert w.hide_pending
 			app.reap_closed_windows()
 			assert C.witty_wl_display_window_count(disp) == 0
 			assert !w.closed && isnil(w.wl_win)

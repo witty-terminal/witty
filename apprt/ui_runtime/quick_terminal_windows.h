@@ -29,7 +29,7 @@ static BOOL CALLBACK witty_quick_find_parent(HWND hwnd, LPARAM parent) {
 
 static void witty_quick_hide(HWND hwnd) {
 	// ShowWindow can synchronously deliver another WM_ACTIVATE.
-	if (witty_quick_hiding) return;
+	if (witty_quick_hiding || !GetPropW(hwnd, WITTY_QUICK_PROP)) return;
 	witty_quick_hiding = 1;
 	// Without a working global hotkey leave the taskbar button usable.
 	witty_quick_parent = NULL;
@@ -139,6 +139,8 @@ static int witty_quick_work_area(int mouse, int *x, int *y, int *w, int *h) {
 }
 
 static int witty_quick_show(HWND hwnd, int x, int y, int w, int h) {
+	// Only the child HWND has the dropdown role. Never restyle the launcher.
+	if (!GetPropW(hwnd, WITTY_QUICK_PROP) || w <= 0 || h <= 0) return 0;
 	if (IsIconic(hwnd) || IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
 	LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
 	SetWindowLongPtrW(hwnd, GWL_STYLE, (style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);

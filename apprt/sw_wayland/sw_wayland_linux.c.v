@@ -1502,6 +1502,8 @@ $if linux && !vinix ? {
 			app.toggle_quick_terminal() or { log.warn('Quick Terminal: ${err}') }
 			return
 		}
+		// A dedicated dropdown must never spawn a normal window from IPC.
+		if app.quick_only { return }
 		app.open_window_from_ipc(action.new_window.arguments) or {
 			log.warn('failed to open server window from IPC: ${err}')
 		}
@@ -1667,7 +1669,7 @@ $if linux && !vinix ? {
 			cls := effective_window_app_id(&config)
 			app.start_ipc_listener(cls)!
 			if quick_only && !app.toggle_quick_terminal()! {
-				return error('compositor does not support layer-shell')
+				return error('quick terminal requires layer-shell v4')
 			}
 		} else {
 			fullscreen := path == '' && config.fullscreen

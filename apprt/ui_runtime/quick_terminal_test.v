@@ -38,3 +38,17 @@ fn test_quick_terminal_ignores_main_window_geometry_and_state() {
 	assert config.quick_terminal_position == .bottom
 	assert config.quick_terminal_autohide
 }
+
+$if windows {
+	#include "@VMODROOT/apprt/ui_runtime/quick_terminal_windows_test.h"
+	fn C.witty_test_quick_isolation(show int, topmost int) int
+}
+
+fn test_quick_terminal_dismissal_preserves_launcher_hwnd() {
+	$if windows {
+		for mode in [C.SW_SHOWNORMAL, C.SW_SHOWMAXIMIZED, C.SW_SHOWMINIMIZED] {
+			assert C.witty_test_quick_isolation(mode, 0) != 0
+			assert C.witty_test_quick_isolation(mode, 1) != 0
+		}
+	}
+}

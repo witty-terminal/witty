@@ -225,6 +225,7 @@ typedef struct WittyWlWindow {
 	struct zwlr_layer_surface_v1 *layer_surf;
 	bool layer_on_demand;
 	bool layer_has_focused;
+	struct wl_callback *layer_focus_sync;
 
 	WittyWlCallbacks cbs;
 } WittyWlWindow;
@@ -1264,19 +1265,43 @@ static void wl_keyboard_handle_keymap(void *data, struct wl_keyboard *kbd, uint3
 	munmap(map_str, size);
 }
 
-static void witty_layer_focus(WittyWlWindow *win, bool focused) {
-	if (!win || !win->layer_surf || win->closed) return;
+static void witty_layer_publish_focus(WittyWlWindow *win, bool focused) {
 	win->activated = focused;
-	if (focused && win->layer_on_demand) {
-		win->layer_has_focused = true;
-		/* After obtaining initial focus, allow normal focus changes. */
-		zwlr_layer_surface_v1_set_keyboard_interactivity(win->layer_surf,
-			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
-		wl_surface_commit(win->surface);
-	}
 	if (win->cbs.on_configure) {
 		win->cbs.on_configure(win->cbs.user_data, win->logical_w, win->logical_h, focused, false, false);
 	}
+}
+
+static void witty_layer_focus_done(void *data, struct wl_callback *cb, uint32_t serial) {
+	(void)serial;
+	WittyWlWindow *win = data;
+	wl_callback_destroy(cb);
+	win->layer_focus_sync = NULL;
+	if (win->closed || win->disp->kbd_focus != win) return;
+	win->layer_has_focused = true;
+	witty_layer_publish_focus(win, true);
+}
+
+static const struct wl_callback_listener layer_focus_listener = {
+	.done = witty_layer_focus_done,
+};
+
+static void witty_layer_focus(WittyWlWindow *win, bool focused) {
+	if (!win || !win->layer_surf || win->closed || win->layer_focus_sync) return;
+	if (focused && win->layer_on_demand && !win->layer_has_focused) {
+		/* Sway can immediately return focus to the prior toplevel on this
+		 * commit. Publish only sustained focus, otherwise autohide fires
+		 * at map time and subsequent shortcuts can refocus indefinitely. */
+		zwlr_layer_surface_v1_set_keyboard_interactivity(win->layer_surf,
+			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+		wl_surface_commit(win->surface);
+		win->layer_focus_sync = wl_display_sync(win->disp->display);
+		if (win->layer_focus_sync) {
+			wl_callback_add_listener(win->layer_focus_sync, &layer_focus_listener, win);
+			return;
+		}
+	}
+	witty_layer_publish_focus(win, focused);
 }
 
 static void wl_keyboard_handle_enter(void *data, struct wl_keyboard *kbd, uint32_t serial, struct wl_surface *surface, struct wl_array *keys) {
@@ -2186,8 +2211,9 @@ static void wl_registry_handle_global(void *data, struct wl_registry *reg, uint3
 		disp->color_mgr = (struct wp_color_manager_v1 *)wl_registry_bind(reg, name, &wp_color_manager_v1_interface, 1);
 		wp_color_manager_v1_add_listener(disp->color_mgr, &witty_color_mgr_listener, disp);
 	} else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
-		uint32_t v = version < 4 ? version : 4;
-		disp->layer_shell = (struct zwlr_layer_shell_v1 *)wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, v);
+		/* Earlier versions cannot release exclusive keyboard focus on demand. */
+		if (!witty_wl_layer_version_supported(version)) return;
+		disp->layer_shell = (struct zwlr_layer_shell_v1 *)wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, 4);
 	}
 }
 
@@ -2390,6 +2416,10 @@ static const struct zwlr_layer_surface_v1_listener witty_layer_listener = {
 	.closed = witty_layer_closed,
 };
 
+bool witty_wl_layer_version_supported(uint32_t version) {
+	return version >= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND_SINCE_VERSION;
+}
+
 bool witty_wl_display_has_layer_shell(void *disp_ptr) {
 	WittyWlDisplay *disp = disp_ptr;
 	return disp && disp->layer_shell;
@@ -2400,6 +2430,7 @@ bool witty_wl_layer_refocus(void *win_ptr) {
 	if (!win || !win->layer_surf || win->closed || !win->layer_has_focused ||
 			win->activated || !win->disp->keyboard) return false;
 	/* A subsequent keyboard enter restores normal on-demand behavior. */
+	win->layer_has_focused = false;
 	zwlr_layer_surface_v1_set_keyboard_interactivity(win->layer_surf,
 		ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
 	wl_surface_commit(win->surface);
@@ -2518,12 +2549,7 @@ void *witty_wl_window_create(void *disp_ptr, const char *app_id, const char *tit
 void *witty_wl_layer_create(void *disp_ptr, uint32_t keyboard_mode, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len) {
 	WittyWlDisplay *disp = disp_ptr;
 	if (!witty_wl_display_has_layer_shell(disp)) {
-		set_err(err_buf, err_buf_len, "compositor does not support layer-shell");
-		return NULL;
-	}
-	if (keyboard_mode == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND &&
-			zwlr_layer_shell_v1_get_version(disp->layer_shell) < 4) {
-		set_err(err_buf, err_buf_len, "on-demand keyboard focus requires layer-shell v4");
+		set_err(err_buf, err_buf_len, "quick terminal requires layer-shell v4");
 		return NULL;
 	}
 	return witty_create_window(disp, NULL, NULL, 800, 600, false, false, opaque,
@@ -2564,6 +2590,7 @@ void witty_wl_window_destroy(void *win_ptr) {
 	}
 	if (win->tearing_ctrl) wp_tearing_control_v1_destroy(win->tearing_ctrl);
 	if (win->bg_effect_surface) ext_background_effect_surface_v1_destroy(win->bg_effect_surface);
+	if (win->layer_focus_sync) wl_callback_destroy(win->layer_focus_sync);
 	if (win->layer_surf) zwlr_layer_surface_v1_destroy(win->layer_surf);
 	if (win->fractional_scale) wp_fractional_scale_v1_destroy(win->fractional_scale);
 	if (win->viewport) wp_viewport_destroy(win->viewport);

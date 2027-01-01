@@ -86,6 +86,18 @@ The default target is `aarch64-vinix`. Use `VINIX_TARGET=x86_64-vinix` with the 
 
 Vinix hosts the UI window and reads software-rendered terminal panes from shared memory. Register the executable with the compositor as a standalone hosted UI client with keyboard, pointer and polling enabled. The compositor passes `VINIX_REQUEST_FD` and `VINIX_RESPONSE_FD` to the process. Clipboard text stays within each Witty process. Custom shaders and terminal images require a GPU renderer.
 
+## Quick Terminal
+
+On Linux, bind the following command to a desktop shortcut. It works while another application has focus and requires a Wayland build and a compositor supporting `zwlr_layer_shell_v1` version 4 or newer.
+
+```sh
+witty +toggle-quick-terminal
+```
+
+The first invocation starts a dedicated dropdown. Later invocations use a private Unix socket to recall or dismiss it without restarting the shell. With the default on-demand keyboard mode, some compositors require a click inside the dropdown before typing. Check focus before entering commands. To target a separate dropdown, use the same `--class=NAME` or `--socket=PATH` on each invocation.
+
+On Windows, configure a global shortcut such as `keybind = global:ctrl+backquote=toggle_quick_terminal`. The dropdown runs in a separate window so the launcher keeps its decorations, position, and stacking order. Both platforms support `quick-terminal-position`, `quick-terminal-size`, and `quick-terminal-autohide`.
+
 ## Capturing the terminal
 
 Witty saves the rendered terminal viewport at backing-pixel resolution and exits.
