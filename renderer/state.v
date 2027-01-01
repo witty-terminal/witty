@@ -83,6 +83,7 @@ fn (self &RenderState) inspector_overlay_features() []OverlayFeature {
 // It holds thread-safe shared state between the terminal and renderer.
 pub struct RenderState {
 pub mut:
+	keyboard_overlay KeyboardOverlay
 	// The mutex that must be held while reading any of the data in the
 	// members of this state.
 	mutex &sync.Mutex = unsafe { nil }

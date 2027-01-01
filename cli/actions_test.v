@@ -7,7 +7,7 @@ fn test_list_actions_lists_keybinding_actions() {
 	output := list_actions_output([])!
 	assert output.starts_with('ignore\nunbind\ncsi\n')
 	assert output.contains('toggle_command_palette\n')
-	assert output.ends_with('crash\n')
+	assert output.ends_with('toggle_vi_mode\n')
 	assert !output.contains('list-fonts\n')
 }
 

@@ -5,14 +5,14 @@ fn test_binding_source_tag_layouts_and_ordinals() {
 	assert sizeof(TriggerKeyTag) == 4
 	assert [TriggerKeyTag.physical, .unicode, .catch_all].map(i32(it)) == [i32(0), 1, 2]
 
-	// Action is a source-inferred 82-case tagged union (u7 in Zig).
+	// Action is a source-inferred 84-case tagged union (u7 in Zig).
 	assert sizeof(ActionTag) == 1
 	mut action_count := 0
 	$for enum_value in ActionTag.values {
 		assert u8(enum_value.value) == u8(action_count)
 		action_count++
 	}
-	assert action_count == 82
+	assert action_count == 84
 	assert u8(ActionTag.ignore) == 0
 	assert u8(ActionTag.crash) == 81
 
@@ -1276,4 +1276,17 @@ fn test_get_event_matches_unicode_with_consumed_shift_mod() {
 		panic('expected Ctrl+0 to match')
 	}
 	assert (entry_zero.value as Leaf).action.tag() == .reset_font_size
+}
+
+fn test_keyboard_mode_action_round_trips() ! {
+	for spec in ['toggle_vi_mode', 'activate_hints:url', 'activate_hints:path:insert',
+		'activate_hints:hash:copy', 'activate_hints:custom:open', 'activate_hints:line'] {
+		action := Action.parse(spec)!
+		assert action.clone().format() == spec
+		assert action.scope() == .surface
+	}
+	for spec in ['toggle_vi_mode:url', 'activate_hints', 'activate_hints:bad',
+		'activate_hints:path:open', 'activate_hints:url:bad', 'activate_hints:hash:copy:insert'] {
+		if _ := Action.parse(spec) { assert false, spec }
+	}
 }

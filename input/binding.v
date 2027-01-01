@@ -1552,6 +1552,13 @@ pub struct ActionClearScreen {}
 // Select all text on the screen.
 pub struct ActionSelectAll {}
 
+pub struct ActionToggleViMode {}
+
+pub struct ActionActivateHints {
+pub:
+	value string
+}
+
 // Scroll to the top of the screen.
 pub struct ActionScrollToTop {}
 
@@ -1846,6 +1853,8 @@ pub type Action = ActionActivateKeyTable
 	| ActionSearch
 	| ActionSearchSelection
 	| ActionSelectAll
+	| ActionActivateHints
+	| ActionToggleViMode
 	| ActionSetFontSize
 	| ActionShowOnScreenKeyboard
 	| ActionStartSearch
@@ -1953,6 +1962,8 @@ pub enum ActionTag as u8 {
 	deactivate_all_key_tables
 	quit
 	crash
+	activate_hints
+	toggle_vi_mode
 }
 
 // The tag of the active action variant.
@@ -1981,6 +1992,8 @@ pub fn (a Action) tag() ActionTag {
 		ActionEndSearch { .end_search }
 		ActionClearScreen { .clear_screen }
 		ActionSelectAll { .select_all }
+		ActionActivateHints { .activate_hints }
+		ActionToggleViMode { .toggle_vi_mode }
 		ActionScrollToTop { .scroll_to_top }
 		ActionScrollToBottom { .scroll_to_bottom }
 		ActionScrollToSelection { .scroll_to_selection }
@@ -2083,6 +2096,7 @@ pub fn (a Action) clone() Action {
 				value: a.value.clone()
 			}
 		}
+		ActionActivateHints { return ActionActivateHints{ value: a.value.clone() } }
 		ActionSearch {
 			return ActionSearch{
 				value: a.value.clone()
@@ -2135,7 +2149,7 @@ pub fn (a Action) hash() u64 {
 		ActionText {
 			hasher.put_deep_string(a.value)
 		}
-		ActionSearch {
+		ActionActivateHints, ActionSearch {
 			hasher.put_deep_string(a.value)
 		}
 		ActionActivateKeyTable {
@@ -2234,6 +2248,7 @@ pub fn (a Action) format() string {
 		ActionCsi { '${name}:${zig_escape(a.value)}' }
 		ActionEsc { '${name}:${zig_escape(a.value)}' }
 		ActionText { '${name}:${zig_escape(a.value)}' }
+		ActionActivateHints { '${name}:${a.value}' }
 		ActionSearch { '${name}:${zig_escape(a.value)}' }
 		ActionActivateKeyTable { '${name}:${zig_escape(a.value)}' }
 		ActionActivateKeyTableOnce { '${name}:${zig_escape(a.value)}' }
@@ -2486,6 +2501,16 @@ pub fn Action.parse(input_str string) !Action {
 			}
 			return string_action(tag, input_str[colon_idx + 1..])
 		}
+		.activate_hints {
+			value := input_str.all_after_first(':')
+			parts := value.split(':')
+			if parts[0] !in ['url', 'path', 'line', 'hash', 'custom'] || parts.len > 2
+				|| (parts.len == 2 && parts[1] !in ['open', 'copy', 'insert'])
+				|| (parts.len == 2 && parts[1] == 'open' && parts[0] !in ['url', 'custom']) {
+				return error('InvalidFormat')
+			}
+			return ActionActivateHints{ value: value }
+		}
 		// Cursor keys can't be set currently
 		.cursor_key {
 			return error('InvalidAction')
@@ -2687,6 +2712,7 @@ fn void_action(tag ActionTag) ?Action {
 		.clear_screen {
 			return ActionClearScreen{}
 		}
+		.toggle_vi_mode { return ActionToggleViMode{} }
 		.select_all {
 			return ActionSelectAll{}
 		}

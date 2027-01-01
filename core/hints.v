@@ -1,281 +1,171 @@
 module core
 
-// HintKind selects which pattern class keyboard hints mode scans for.
-pub enum HintKind as u8 {
-	url
-	path
-	hash
-	line
-	custom
-}
+import input
+import oniguruma
+import renderer as rendererpkg
+import terminal
 
-// HintAction specifies what happens when a hint label is selected.
-pub enum HintAction as u8 {
+enum HintAction {
 	open
 	copy
 	insert
 }
 
-// HintMatch represents one labeled match inside the visible viewport.
-pub struct HintMatch {
-pub:
-	label     string
-	kind      HintKind
-	text      string
-	row       u16
-	start_col u16
-	end_col   u16
+struct HintMatch {
+	text string
+	row  int
+	col  int
+mut:
+	label string
 }
 
-// HintStepStatus reports the outcome of feeding one key into HintsState.
-pub enum HintStepStatus as u8 {
-	pending
-	matched
-	cancelled
-	no_match
-}
-
-pub struct HintStepResult {
-pub:
-	status HintStepStatus
-	match_ HintMatch
-	action HintAction
+struct HintsState {
+mut:
+	action   HintAction
+	typed    string
+	matches  []HintMatch
+	snapshot []GridLine
 }
 
 const hint_alphabet = 'asdfghjklqwertyuiopzxcvbnm'
 
-// generate_hint_labels builds short home-row jump labels for count matches.
-pub fn generate_hint_labels(count int) []string {
-	if count <= 0 {
-		return []string{}
-	}
-	alpha := hint_alphabet.bytes()
-	base := alpha.len
-	if count <= base {
-		mut out := []string{cap: count}
-		for i in 0 .. count {
-			out << [alpha[i]].bytestr()
-		}
-		return out
-	}
-	mut out := []string{cap: count}
+// Fixed-width base-26 labels are prefix-free, even on viewports with
+// more than 676 matches.
+fn generate_hint_labels(count int) []string {
+	mut width := 1
+	for n := count - 1; n >= hint_alphabet.len; n /= hint_alphabet.len { width++ }
+	mut out := []string{}
 	for i in 0 .. count {
-		hi := (i / base) % base
-		lo := i % base
-		out << [alpha[hi], alpha[lo]].bytestr()
+		mut n := i
+		mut bytes := []u8{len: width}
+		for j := width - 1; j >= 0; j-- {
+			bytes[j] = hint_alphabet[n % hint_alphabet.len]
+			n /= hint_alphabet.len
+		}
+		out << bytes.bytestr()
 	}
 	return out
 }
 
-fn is_url_byte(b u8) bool {
-	return (b >= `a` && b <= `z`) || (b >= `A` && b <= `Z`) || (b >= `0` && b <= `9`)
-		|| b in [`-`, `.`, `_`, `~`, `:`, `/`, `?`, `#`, `[`, `]`, `@`, `!`, `$`, `&`, `'`, `(`,
-		`)`, `*`, `+`, `,`, `;`, `=`, `%`]
-}
-
-fn trim_url_trailing(s string) string {
-	mut end := s.len
-	for end > 0 {
-		b := s[end - 1]
-		if b in [`.`, `,`, `;`, `:`, `)`, `]`, `>`, `'`, `"`] {
-			end--
-			continue
-		}
-		break
+fn hint_patterns(kind string, custom []string) []string {
+	return match kind {
+		'url' { [r'(?i)\b(?:https?|file)://[^\s<>"\x27]+'] }
+		'hash' { [r'\b[0-9a-fA-F]{7,40}\b'] }
+		'path' { [r'(?<![\w:/])(?:[~.\w+-]*/)+[\w.+-]+(?::\d+)*'] }
+		'line' { [r'(?<![\w:/])(?:[~.\w+-]*/)*[\w.+-]+:\d+(?::\d+)?\b'] }
+		else { custom.clone() }
 	}
-	return s[..end]
 }
 
-fn is_hex_byte(b u8) bool {
-	return (b >= `0` && b <= `9`) || (b >= `a` && b <= `f`) || (b >= `A` && b <= `F`)
-}
-
-fn is_word_or_hex_boundary(b u8) bool {
-	return !((b >= `a` && b <= `z`) || (b >= `A` && b <= `Z`) || (b >= `0` && b <= `9`) || b == `_`)
-}
-
-fn is_path_byte(b u8) bool {
-	return (b >= `a` && b <= `z`) || (b >= `A` && b <= `Z`) || (b >= `0` && b <= `9`)
-		|| b in [`/`, `.`, `_`, `-`, `:`, `+`, `~`]
-}
-
-// scan_hints extracts URL, file-path, file:line, or git-hash hint candidates
-// from visible viewport lines and assigns home-row jump labels.
-pub fn scan_hints(lines []string, kind HintKind) []HintMatch {
-	mut raw := []HintMatch{}
-	for row_idx, line in lines {
-		bytes := line.bytes()
-		mut i := 0
-		for i < bytes.len {
-			match kind {
-				.url {
-					mut prefix_len := 0
-					if i + 8 <= bytes.len && line[i..i + 8] == 'https://' {
-						prefix_len = 8
-					} else if i + 7 <= bytes.len && line[i..i + 7] == 'http://' {
-						prefix_len = 7
-					} else if i + 7 <= bytes.len && line[i..i + 7] == 'file://' {
-						prefix_len = 7
-					}
-					if prefix_len > 0 {
-						mut j := i + prefix_len
-						for j < bytes.len && is_url_byte(bytes[j]) {
-							j++
-						}
-						trimmed := trim_url_trailing(line[i..j])
-						if trimmed.len > prefix_len {
-							raw << HintMatch{
-								kind:      .url
-								text:      trimmed
-								row:       u16(row_idx)
-								start_col: u16(i)
-								end_col:   u16(i + trimmed.len - 1)
-							}
-							i += trimmed.len
-							continue
-						}
-					}
-				}
-				.hash {
-					if is_hex_byte(bytes[i]) && (i == 0 || is_word_or_hex_boundary(bytes[i - 1])) {
-						mut j := i
-						for j < bytes.len && is_hex_byte(bytes[j]) {
-							j++
-						}
-						hash_len := j - i
-						end_ok := j == bytes.len || is_word_or_hex_boundary(bytes[j])
-						if end_ok && hash_len >= 7 && hash_len <= 40 {
-							raw << HintMatch{
-								kind:      .hash
-								text:      line[i..j]
-								row:       u16(row_idx)
-								start_col: u16(i)
-								end_col:   u16(j - 1)
-							}
-						}
-						i = j
-						continue
-					}
-				}
-				.path, .line {
-					starts_path := (bytes[i] == `/` || (bytes[i] == `~` && i + 1 < bytes.len && bytes[i + 1] == `/`)
-						|| (bytes[i] == `.` && i + 1 < bytes.len && bytes[i + 1] == `/`))
-					if starts_path && (i == 0 || bytes[i - 1] in [` `, `\t`, `(`, `[`, `"`, `'`, `=`]) {
-						mut j := i
-						for j < bytes.len && is_path_byte(bytes[j]) {
-							j++
-						}
-						if j - i >= 3 {
-							text := line[i..j]
-							if kind == .path || text.contains(':') {
-								raw << HintMatch{
-									kind:      kind
-									text:      text
-									row:       u16(row_idx)
-									start_col: u16(i)
-									end_col:   u16(j - 1)
-								}
-							}
-						}
-						i = j
-						continue
-					}
-				}
-				.custom {}
-			}
-			i++
+fn trim_url(s string) string {
+	mut url := s.trim_right('.,;:!?')
+	for url.len > 0 {
+		if (url.ends_with(')') && url.count(')') > url.count('('))
+			|| (url.ends_with(']') && url.count(']') > url.count('[')) {
+			url = url[..url.len - 1]
+		} else {
+			break
 		}
 	}
-	labels := generate_hint_labels(raw.len)
-	mut out := []HintMatch{cap: raw.len}
-	for idx, m in raw {
-		out << HintMatch{
-			label:     labels[idx]
-			kind:      m.kind
-			text:      m.text
-			row:       m.row
-			start_col: m.start_col
-			end_col:   m.end_col
-		}
-	}
-	return out
+	return url
 }
 
-// HintsState manages an active keyboard-driven hint selection overlay.
-pub struct HintsState {
-pub mut:
-	active  bool
-	action  HintAction = .open
-	kind    HintKind   = .url
-	typed   string
-	matches []HintMatch
-}
-
-pub fn (mut self HintsState) activate(lines []string, kind HintKind, action HintAction) int {
-	self.kind = kind
-	self.action = action
-	self.typed = ''
-	self.matches = scan_hints(lines, kind)
-	self.active = self.matches.len > 0
-	return self.matches.len
-}
-
-pub fn (mut self HintsState) cancel() {
-	self.active = false
-	self.typed = ''
-	self.matches = []
-}
-
-// feed_key advances incremental label selection. Esc cancels immediately.
-pub fn (mut self HintsState) feed_key(ch u8) HintStepResult {
-	if !self.active {
-		return HintStepResult{
-			status: .cancelled
+// Map regex byte offsets back to the cells of each soft-wrapped line.
+fn (mut h HintsState) activate(p &terminal.PageList, top int, spec string, custom []string) ! {
+	kind := spec.all_before(':')
+	h = HintsState{
+		action: match spec.all_after(':') {
+			'insert' { HintAction.insert }
+			'open', 'url' { HintAction.open }
+			else { HintAction.copy }
 		}
 	}
-	if ch == 0x1B {
-		self.cancel()
-		return HintStepResult{
-			status: .cancelled
-		}
-	}
-	if ch == 0x08 || ch == 0x7F {
-		if self.typed.len > 0 {
-			self.typed = self.typed[..self.typed.len - 1]
-		}
-		return HintStepResult{
-			status: .pending
-		}
-	}
-	self.typed += [ch].bytestr().to_lower()
-	mut prefix_hits := 0
-	mut exact := ?HintMatch(none)
-	for m in self.matches {
-		if m.label == self.typed {
-			exact = m
-			prefix_hits++
-		} else if m.label.starts_with(self.typed) {
-			prefix_hits++
-		}
-	}
-	if m := exact {
-		if prefix_hits == 1 {
-			action := self.action
-			self.cancel()
-			return HintStepResult{
-				status: .matched
-				match_: m
-				action: action
+	mut links := []input.Link{}
+	for pat in hint_patterns(kind, custom) { links << input.Link{ regex: pat } }
+	mut set := rendererpkg.LinkSet.from_config(links)!
+	defer { set.deinit() }
+	mut text := ''
+	mut points := []terminal.Coordinate{}
+	mut seen := map[u64]bool{}
+	for y in 0 .. int(p.rows) {
+		l := grid_line(p, top + y)
+		h.snapshot << l
+		text += l.text
+		for i, x in l.cols {
+			for _ in l.offset(i) .. l.offset(i + 1) {
+				points << terminal.Coordinate{ x: u16(x), y: u32(y) }
 			}
 		}
+		if l.wrap && y + 1 < int(p.rows) { continue }
+		for mut link in set.links {
+			regex := link.ensure_compiled()!
+			mut region := oniguruma.Region{}
+			defer { region.deinit() }
+			mut offset := 0
+			for offset < text.len {
+				regex.search_advanced(text, uint(offset), uint(text.len), mut region, oniguruma.Options{}) or {
+					if oniguruma.is_error(err, .mismatch) { break }
+					return err
+				}
+				start := int(region.starts()[0])
+				end := int(region.ends()[0])
+				if end <= start {
+					offset = start + 1
+					for offset < text.len && text[offset] & 0xc0 == 0x80 { offset++ }
+					continue
+				}
+				offset = end
+				value := if kind == 'url' { trim_url(text[start..end]) } else { text[start..end] }
+				pt := points[start]
+				id := (u64(pt.y) << 16) | pt.x
+				if id in seen || value == '' { continue }
+				seen[id] = true
+				h.matches << HintMatch{ text: value, row: int(pt.y), col: int(pt.x) }
+			}
+		}
+		text = ''
+		points.clear()
 	}
-	if prefix_hits == 0 {
-		self.cancel()
-		return HintStepResult{
-			status: .no_match
+	labels := generate_hint_labels(h.matches.len)
+	for i, mut m in h.matches { m.label = labels[i] }
+}
+
+fn (mut h HintsState) feed(key string) ?string {
+	if key == 'esc' {
+		h.matches = []
+		return none
+	}
+	if key == 'backspace' {
+		if h.typed.len > 0 { h.typed = h.typed[..h.typed.len - 1] }
+		return none
+	}
+	h.typed += key.to_lower()
+	for m in h.matches {
+		if m.label == h.typed {
+			h.matches = []
+			return m.text
+		}
+		if m.label.starts_with(h.typed) { return none }
+	}
+	h.matches = []
+	return none
+}
+
+fn (h HintsState) decorate(mut o rendererpkg.KeyboardOverlay) {
+	for m in h.matches {
+		if m.label.starts_with(h.typed) {
+			o.labels << rendererpkg.KeyboardLabel{ x: clamp_int(m.col, 0, o.cols - m.label.len), y: m.row, text: m.label }
 		}
 	}
-	return HintStepResult{
-		status: .pending
+}
+
+// A PTY can replace a labelled target in place without scrolling.
+fn (h HintsState) unchanged(p &terminal.PageList, top int) bool {
+	for y, line in h.snapshot {
+		current := grid_line(p, top + y)
+		if current.text != line.text || current.cols != line.cols || current.wrap != line.wrap {
+			return false
+		}
 	}
+	return true
 }

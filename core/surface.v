@@ -1836,6 +1836,7 @@ pub mut:
 	title_report                     bool
 	links                            []DerivedConfigLink
 	links_lazy                       &LazyLinksState = unsafe { nil }
+	hint_pattern                     []string
 	link_previews                    configpkg.LinkPreviews
 	scroll_to_bottom_keystroke       bool
 	multi_key_hint_delay_ns          u64 = input.default_multi_key_hint_delay_ns
@@ -1992,6 +1993,7 @@ pub fn DerivedConfig.from_config(config &Config) !DerivedConfig {
 		title_report:                     config.title_report
 		links:                            []DerivedConfigLink{}
 		links_lazy:                       links_lazy
+		hint_pattern:                     config.hint_pattern.clone()
 		link_previews:                    config.link_previews
 		scroll_to_bottom_keystroke:       config.scroll_to_bottom.keystroke()
 		multi_key_hint_delay_ns:          config.multi_key_hint_delay.duration
@@ -2119,6 +2121,8 @@ pub mut:
 
 	mouse    Mouse
 	keyboard Keyboard
+	vi ViCursor
+	hints HintsState
 
 	io           TermIO
 	io_thread    IOThread
@@ -3541,6 +3545,7 @@ pub fn (mut self Surface) preedit_callback(preedit ?string) ! {
 
 // key_event_is_binding returns binding flags if the key event would trigger a keybinding.
 pub fn (mut self Surface) key_event_is_binding(event_orig KeyEvent) ?input.Flags {
+	if self.vi.active || self.hints.matches.len > 0 { return input.Flags{} }
 	// Apply physical modifier remappings before any binding lookup.
 	mut event := event_orig
 	if self.config.key_remaps.is_remapped(event_orig.mods) {
@@ -3607,6 +3612,11 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 				inspector_event.deinit()
 			}
 		}
+	}
+
+	if self.vi.active || self.hints.matches.len > 0 {
+		self.modal_key(event)!
+		return .consumed
 	}
 
 	// Handle keybindings first (press, repeat, release all checked)
@@ -5175,6 +5185,12 @@ pub fn (mut self Surface) perform_binding_action(action input.Action) !bool {
 				.show_on_screen_keyboard,
 				apprt.ActionVoid{},
 			)!
+		}
+		input.ActionToggleViMode {
+			self.start_keyboard_mode('')!
+		}
+		input.ActionActivateHints {
+			self.start_keyboard_mode(action.value)!
 		}
 		input.ActionSelectAll {
 			self.renderer_state.mutex.lock()

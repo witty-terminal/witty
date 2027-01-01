@@ -3797,6 +3797,7 @@ pub mut:
 	term                           string           = 'xterm-witty'
 	shell_integration              ShellIntegration = .detect
 	shell_integration_features     ShellIntegrationFeatures
+	hint_pattern                    []string
 	link_previews                  LinkPreviews = .true_
 	scroll_to_bottom               ScrollToBottom
 	// Renderer-related fields
@@ -4881,6 +4882,7 @@ pub fn (c Config) clone_empty() Config {
 pub fn (c Config) clone() Config {
 	mut result := c
 	result.font_family = c.font_family.clone()
+	result.hint_pattern = c.hint_pattern.clone()
 	result.font_family_bold = c.font_family_bold.clone()
 	result.font_family_italic = c.font_family_italic.clone()
 	result.font_family_bold_italic = c.font_family_bold_italic.clone()
@@ -8599,6 +8601,13 @@ fn (mut c Config) apply_kv(key string, value string) {
 			c.shell_integration = parse_shell_integration(value) or {
 				c.invalid_config_value(key, value)
 				return
+			}
+		}
+		'hint-pattern' {
+			if value == '' {
+				c.hint_pattern = []
+			} else {
+				c.hint_pattern << value.clone()
 			}
 		}
 		'link-previews' {

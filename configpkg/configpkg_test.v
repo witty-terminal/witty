@@ -4304,3 +4304,14 @@ fn test_precision_scrollback_options() {
 	assert !cfg.smooth_scrollback && !cfg.scroll_momentum
 	assert cfg.format_config(true).contains('smooth-scrollback = false')
 }
+
+fn test_custom_hint_patterns_repeat_clone_and_reset() {
+	mut cfg := Config.default_config()
+	cfg.load_string('hint-pattern = BUG-[0-9]+\nhint-pattern = ISSUE-[0-9]+\n')
+	assert cfg.hint_pattern == ['BUG-[0-9]+', 'ISSUE-[0-9]+']
+	copy := cfg.clone()
+	cfg.load_string('hint-pattern =\n')
+	assert cfg.hint_pattern.len == 0
+	assert copy.hint_pattern.len == 2
+	assert copy.format_config(true).contains('hint-pattern = BUG-[0-9]+')
+}

@@ -1592,7 +1592,9 @@ fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
 
 	// A new bottom row returns the viewport to live output before we snapshot
 	// it. Changes within an existing row leave the scroll position intact.
-	if self.config.scroll_to_bottom_on_output {
+	if state.keyboard_overlay.active {
+		state.keyboard_overlay.freeze(mut t)
+	} else if self.config.scroll_to_bottom_on_output {
 		if bottom := t.screens.active.pages.get_bottom_right(.screen) {
 			page := u64(voidptr(bottom.node))
 			if page != self.last_bottom_page || bottom.y != self.last_bottom_row {
@@ -1605,6 +1607,11 @@ fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
 
 	// Update our terminal state
 	self.terminal_state.update(mut t)
+	if state.keyboard_overlay.active {
+		state.keyboard_overlay.paint(mut self.terminal_state, t)
+		// Restore unmodified cells even when the next frame only removes the overlay.
+		t.screens.active.dirty.set_selection(true)
+	}
 
 	// If our terminal state is dirty at all we need to redo
 	// the viewport search.

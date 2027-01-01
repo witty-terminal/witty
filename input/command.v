@@ -206,6 +206,12 @@ fn action_commands(action ActionTag) []Command {
 		.paste_from_selection {
 			[cmd(ActionPasteFromSelection{}, 'Paste from Selection', 'Paste the contents of the selection clipboard.')]
 		}
+		.activate_hints {
+			[cmd(ActionActivateHints{ value: 'url' }, 'Open URL with Hints', 'Choose a visible URL by typing its label.')]
+		}
+		.toggle_vi_mode {
+			[cmd(ActionToggleViMode{}, 'Toggle Vi Copy Mode', 'Navigate and copy scrollback with the keyboard.')]
+		}
 		.start_search {
 			[
 				cmd(ActionStartSearch{}, 'Start Search', "Start a search if one isn't already active."),
