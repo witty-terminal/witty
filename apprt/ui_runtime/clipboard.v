@@ -645,45 +645,68 @@ fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.Clip
 		reject_nul:           true
 	})!
 
-	return deliver_clipboard(mut pane, request, text)
+	mut app := g_app
+	app.deliver_clipboard(pane, request, text)!
+	return true
 }
 
-fn deliver_clipboard(mut pane Pane, request apprt.ClipboardRequest, text string) !bool {
-	mut targets := [&pane]
-	if request.tag() == .paste && !isnil(g_app) && g_app.is_broadcast_active() {
-		tab := &g_app.tabs[g_app.active_tab]
-		if _ := tab.pane_by_id(pane.id) {
-			targets = broadcast_target_panes(tab)
-		}
-	}
-	// A bracketed source may have unbracketed peers. Ask once before any write.
-	mut confirm := targets.len > 1 && !input.is_safe(text)
+// Check the whole broadcast before writing anything. Even if the focused
+// terminal uses bracketed paste, another pane may be running a plain shell.
+fn (mut app App) deliver_clipboard(source &Pane, request apprt.ClipboardRequest, text string) ! {
+	paste := request.tag() == .paste
+	targets := if paste { app.input_targets(source) } else { [source] }
+	if targets.len == 0 { return }
+	broadcast := paste && app.is_broadcast_active()
+		&& app.tabs[app.active_tab].pane_by_id(source.id) != none
+	mut confirm := broadcast && (!input.is_safe(text) || text.contains('\r'))
 	if !confirm {
-		for mut target in targets {
-			target.surface.complete_clipboard_request(request, text, false) or {
+		for target in targets {
+			mut pane := unsafe { target }
+			pane.surface.complete_clipboard_request(request, text, false) or {
 				if err.msg() !in ['UnauthorizedPaste', 'UnsafePaste', 'BracketedPaste'] { return err }
 				confirm = true
 				break
 			}
 		}
 	}
-	if confirm {
-		mut app := g_app
-		app.dialog = Dialog{
-			title: if targets.len > 1 { 'Paste into ${targets.len} panes?' } else if request.tag() == .paste {
-				'Paste into terminal?'
-			} else { 'Allow reading the clipboard?' }
-			message: security.sanitize_clipboard_for_display(text, 512)
-			payload: text
-			button: if request.tag() == .paste { 'Paste' } else { 'Allow' }
-			action: .clipboard
-			pane_id: pane.id
-			panes: targets.map(it.id)
-			clipboard: request
+	if !confirm { return }
+	app.dialog = Dialog{
+		title:     if broadcast {
+			'Broadcast paste to ${targets.len} panes?'
+		} else if paste {
+			'Paste into terminal?'
+		} else {
+			'Allow reading the clipboard?'
 		}
-		ui.request_refresh()
+		message:   security.sanitize_clipboard_for_display(text, 512)
+		button:    if paste { 'Paste' } else { 'Allow' }
+		action:    .clipboard
+		pane_id:   source.id
+		panes:     targets.map(it.id)
+		clipboard: request
+		payload:   text
+		broadcast: broadcast
 	}
-	return true
+	ui.request_refresh()
+}
+
+// Keep the preview separate from the validated payload. Never extend consent
+// to a newly created pane, a different tab, or a changed routing mode.
+fn (app &App) confirm_clipboard(dialog Dialog) ! {
+	request := dialog.clipboard or { return }
+	if request.tag() != .paste {
+		mut pane := app.pane_by_id(dialog.pane_id) or { return }
+		pane.surface.complete_clipboard_request(request, dialog.payload, true)!
+		return
+	}
+	source := app.active_pane() or { return }
+	if source.id != dialog.pane_id || app.is_broadcast_active() != dialog.broadcast { return }
+	targets := app.input_targets(source)
+	if targets.map(it.id) != dialog.panes { return }
+	for target in targets {
+		mut pane := unsafe { target }
+		pane.surface.complete_clipboard_request(request, dialog.payload, true)!
+	}
 }
 
 fn set_clipboard(data voidptr, clipboard apprt.Clipboard, contents []apprt.ClipboardContent, confirm bool) ! {

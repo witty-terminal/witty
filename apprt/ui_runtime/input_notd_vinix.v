@@ -97,11 +97,6 @@ fn window_event(event &gg.Event) bool {
 			app.core.focus_event(app.focused)
 			app.apply_focus()
 			if !app.focused {
-				$if windows {
-					if g_win_quick_terminal_visible && app.runtime.config.quick_terminal_autohide {
-						toggle_quick_terminal_platform(&app.runtime.config)
-					}
-				}
 				app.update_preedit(none)
 				app.mouse_buttons = 0
 				app.mouse_pane = 0

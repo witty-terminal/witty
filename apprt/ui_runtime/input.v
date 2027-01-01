@@ -65,7 +65,9 @@ fn (app &App) sync_ime_cursor_rect() {
 
 fn on_ime_event(ev ui.ImeEvent) {
 	mut app := g_app
-	if app == unsafe { nil } || !app.ready {
+	if app == unsafe { nil } || !app.ready || app.dialog != none || app.palette
+		|| app.context_menu != none || ui.focused_id() == 'find-query'
+		|| ui.focused_id().starts_with('insp-') {
 		return
 	}
 	match ev.kind {

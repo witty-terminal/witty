@@ -1,8 +1,8 @@
 module sw_wayland
 
 import apprt
-import core
 import configpkg
+import core
 import font
 import input
 import os
@@ -457,65 +457,108 @@ int main(void) {
 	}
 }
 
-fn test_quick_terminal_focus_loss_and_compositor_dismissal() ! {
+fn test_quick_terminal_geometry_uses_logical_output_size() ! {
+	$if linux && !vinix ? {
+		mut size := configpkg.QuickTerminalSize{}
+		size.parse_cli('50%,75%')!
+		for pos in [configpkg.QuickTerminalPosition.top, .bottom, .left, .right, .center] {
+			anchor, width, height := sw_layer_geometry(pos, size, 1600, 900)
+			match pos {
+				.top, .bottom {
+					assert anchor == if pos == .top { 1 } else { 2 }
+					assert width == 1200 && height == 450
+				}
+				.left, .right {
+					assert anchor == if pos == .left { 4 } else { 8 }
+					assert width == 800 && height == 675
+				}
+				.center {
+					assert anchor == 0
+					assert width == 800 && height == 675
+				}
+			}
+		}
+		size.parse_cli('400px')!
+		_, w, h := sw_layer_geometry(.top, size, 480, 300)
+		assert w == 480 && h == 300
+	}
+}
+
+fn test_quick_terminal_autohide_requires_a_focus_transition() {
 	$if linux && !vinix ? {
 		mut app := &SwWaylandApp{
-			core: &core.App{}
-			runtime: &apprt.RuntimeApp{ config: configpkg.Config.default_config() }
+			core:    &core.App{}
+			runtime: &apprt.RuntimeApp{}
 		}
-		mut w := &SwWindow{ quick: true, app: app }
-		app.windows << w
-		app.runtime.config.quick_terminal_autohide = false
-		sw_on_configure(w, 640, 320, false, false, false)
-		assert !w.dismiss_pending
-		sw_on_configure(w, 640, 320, true, false, false)
 		app.runtime.config.quick_terminal_autohide = true
-		sw_on_configure(w, 640, 320, false, false, false)
-		assert w.dismiss_pending
-		app.update_quick()!
-		assert !w.dismiss_pending && !w.closed
+		mut w := &SwWindow{ app: app, quick: true, focused: false }
+		app.windows << w
+		sw_on_configure(w, 1280, 720, false, false, false)
+		assert !w.hide_pending
+		sw_on_configure(w, 1280, 400, true, false, false)
+		assert w.focused
+		sw_on_configure(w, 1280, 400, false, false, false)
+		assert w.hide_pending
+		app.reap_closed_windows()
+		assert app.windows.len == 1 && !w.hide_pending && !w.layer_sized
+		app.runtime.config.quick_terminal_autohide = false
+		sw_on_configure(w, 1280, 720, true, false, false)
+		sw_on_configure(w, 1280, 400, false, false, false)
+		assert !w.hide_pending
 		sw_on_close(w)
-		assert w.dismiss_pending && !w.closed
+		assert w.hide_pending && !w.closed
 		mut regular := &SwWindow{ app: app }
 		sw_on_close(regular)
 		assert regular.closed
 	}
 }
 
-// Run with WITTY_TEST_WAYLAND_LAYER=1 under a headless layer-shell compositor.
-fn test_quick_terminal_layer_maps_and_remaps_shm() ! {
+// Set WITTY_TEST_LAYER_SHELL=1 only on a test compositor with layer-shell v4.
+fn test_optional_live_layer_shell_maps_and_remaps() ! {
 	$if linux && !vinix ? {
-		if os.getenv('WITTY_TEST_WAYLAND_LAYER') != '1' { return }
+		if os.getenv('WITTY_TEST_LAYER_SHELL') != '1' && os.getenv('WITTY_TEST_WAYLAND_LAYER') != '1' {
+			return
+		}
 		mut err_buf := [256]char{}
 		disp := C.witty_wl_display_init(&err_buf[0], 256)
-		assert !isnil(disp)
-		defer { C.witty_wl_display_deinit(disp) }
+		assert disp != unsafe { nil }
+		defer {
+			C.witty_wl_display_deinit(disp)
+		}
 		assert C.witty_wl_display_has_layer_shell(disp)
 		mut app := &SwWaylandApp{
-			disp: disp
-			core: &core.App{}
-			runtime: &apprt.RuntimeApp{ config: configpkg.Config.default_config() }
+			core:    &core.App{}
+			runtime: &apprt.RuntimeApp{}
+			disp:    disp
 		}
-		mut w := &SwWindow{ quick: true, app: app, focused: false }
+		app.runtime.config.quick_terminal_size.parse_cli('50%')!
+		mut w := &SwWindow{ app: app, quick: true, focused: false }
 		app.windows << w
+		cbs := w.callbacks()
 		for _ in 0 .. 2 {
-			app.quick_pending = true
-			app.update_quick()!
-			assert C.witty_wl_display_window_count(disp) == 1
-			width, height := w.pixel_size()
+			w.wl_win = C.witty_wl_layer_create(disp, 2, true, &cbs, &err_buf[0], 256)
+			assert w.wl_win != unsafe { nil }
 			mut pixels := &u32(unsafe { nil })
-			mut sync_full := false
-			slot := C.witty_wl_shm_acquire(w.wl_win, width, height, true, &pixels, &sync_full)
-			assert slot >= 0 && !isnil(pixels)
+			mut full := true
+			assert C.witty_wl_shm_acquire(w.wl_win, 1, 1, true, &pixels, &full) < 0
+			for _ in 0 .. 30 {
+				if w.layer_sized { break }
+				assert C.witty_wl_display_poll_step(disp, 50) >= 0
+			}
+			assert w.layer_sized
+			pw, ph := w.pixel_size()
+			slot := C.witty_wl_shm_acquire(w.wl_win, pw, ph, true, &pixels, &full)
+			assert slot >= 0
+			unsafe { C.memset(pixels, 0, uint(pw) * ph * 4) }
 			assert C.witty_wl_shm_commit(w.wl_win, slot, w.logical_w, w.logical_h, true,
 				unsafe { nil }, 0) == 0
-			for _ in 0 .. 50 {
+			for _ in 0 .. 30 {
 				if !C.witty_wl_frame_pending(w.wl_win) { break }
 				assert C.witty_wl_display_poll_step(disp, 50) >= 0
 			}
 			assert !C.witty_wl_frame_pending(w.wl_win)
 			sw_on_close(w)
-			app.update_quick()!
+			app.reap_closed_windows()
 			assert C.witty_wl_display_window_count(disp) == 0
 			assert !w.closed && isnil(w.wl_win)
 		}

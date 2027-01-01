@@ -22,7 +22,7 @@ fn test_helpgen_extracts_cli_actions() {
 
 fn test_helpgen_extracts_keybind_docs() {
 	help := gen_keybind_actions()
-	assert help.entries.len == 82
+	assert help.entries.len == 83
 	ignore := help.entries.filter(it.name == 'ignore')
 	assert ignore.len == 1
 	assert ignore[0].text.contains('Witty will not process this combination')

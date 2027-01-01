@@ -6,95 +6,152 @@
 #include <windows.h>
 #include <commctrl.h>
 
-typedef void (*WittyQuickToggle)(void);
+// Each Sokol process has one HWND. Keep the launching process's HWND and
+// message loop intact, even when the dropdown has been hidden.
+#define WITTY_QUICK_TOGGLE (WM_APP + 0x112)
+#define WITTY_QUICK_PROP L"Witty.QuickTerminal"
+#define WITTY_QUICK_CONTROLLER L"Witty.QuickController"
+#define WITTY_QUICK_ID 0x5710
 
-static LRESULT CALLBACK witty_quick_proc(HWND hwnd, UINT msg, WPARAM wp,
-	LPARAM lp, UINT_PTR id, DWORD_PTR toggle) {
-	if (msg == WM_HOTKEY && wp == id) {
-		((WittyQuickToggle)toggle)();
+static void (*witty_quick_toggle)(void);
+static HWND witty_quick_parent;
+static int witty_quick_hiding;
+static int witty_quick_autohide;
+static int witty_quick_hotkeys;
+
+static BOOL CALLBACK witty_quick_find_parent(HWND hwnd, LPARAM parent) {
+	DWORD pid = 0;
+	GetWindowThreadProcessId(hwnd, &pid);
+	if (pid != (DWORD)parent || !GetPropW(hwnd, WITTY_QUICK_CONTROLLER)) return TRUE;
+	witty_quick_parent = hwnd;
+	return FALSE;
+}
+
+static void witty_quick_hide(HWND hwnd) {
+	// ShowWindow can synchronously deliver another WM_ACTIVATE.
+	if (witty_quick_hiding) return;
+	witty_quick_hiding = 1;
+	// Without a working global hotkey leave the taskbar button usable.
+	witty_quick_parent = NULL;
+	EnumWindows(witty_quick_find_parent, (LPARAM)GetPropW(hwnd, WITTY_QUICK_PROP));
+	if (witty_quick_parent && SetTimer(hwnd, WITTY_QUICK_ID, 1000, NULL)) {
+		ShowWindow(hwnd, SW_HIDE);
+	} else {
+		ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+	}
+	witty_quick_hiding = 0;
+}
+
+static LRESULT CALLBACK witty_quick_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+	UINT_PTR id, DWORD_PTR data) {
+	(void)data;
+	if (msg == WM_HOTKEY && wp >= WITTY_QUICK_ID && wp < WITTY_QUICK_ID + (UINT)witty_quick_hotkeys) {
+		witty_quick_toggle();
 		return 0;
 	}
-	if (msg == WM_NCDESTROY) {
-		UnregisterHotKey(hwnd, (int)id);
-		RemoveWindowSubclass(hwnd, witty_quick_proc, id);
+	if (GetPropW(hwnd, WITTY_QUICK_PROP)) {
+		if (msg == WITTY_QUICK_TOGGLE) {
+			witty_quick_toggle();
+			return 0;
+		}
+		if (msg == WM_ACTIVATE && LOWORD(wp) == WA_INACTIVE && witty_quick_autohide &&
+			IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+			witty_quick_hide(hwnd);
+		}
+		if (msg == WM_TIMER && wp == id) {
+			// A launcher exit or a configuration reload may remove the shortcut.
+			if (!witty_quick_parent || !GetPropW(witty_quick_parent, WITTY_QUICK_CONTROLLER)) {
+				KillTimer(hwnd, id);
+				witty_quick_parent = NULL;
+				if (!IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
+			}
+			return 0;
+		}
 	}
 	return DefSubclassProc(hwnd, msg, wp, lp);
 }
 
-static inline int witty_win_register_hotkey(void *hwnd_ptr, int id,
-	unsigned int mods, unsigned int vk, WittyQuickToggle toggle) {
-	HWND hwnd = (HWND)hwnd_ptr;
-	if (!hwnd || id <= 0 || vk == 0) {
-		return 0;
-	}
-	if (!RegisterHotKey(hwnd, id, mods, vk)) return 0;
-	if (SetWindowSubclass(hwnd, witty_quick_proc, id, (DWORD_PTR)toggle)) return 1;
-	UnregisterHotKey(hwnd, id);
-	return 0;
+static void witty_quick_unregister(HWND hwnd) {
+	RemovePropW(hwnd, WITTY_QUICK_CONTROLLER);
+	while (witty_quick_hotkeys) UnregisterHotKey(hwnd, WITTY_QUICK_ID + --witty_quick_hotkeys);
 }
 
-static inline int witty_win_unregister_hotkey(void *hwnd_ptr, int id) {
-	HWND hwnd = (HWND)hwnd_ptr;
-	if (!hwnd || id <= 0) {
-		return 0;
-	}
-	RemoveWindowSubclass(hwnd, witty_quick_proc, id);
-	return UnregisterHotKey(hwnd, id) ? 1 : 0;
-}
-
-static inline int witty_win_get_work_area(void *hwnd_ptr, int *out_x, int *out_y,
-	int *out_w, int *out_h) {
-	RECT rc;
-	memset(&rc, 0, sizeof(rc));
-	HWND hwnd = (HWND)hwnd_ptr;
-	if (hwnd) {
-		HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-		if (mon) {
-			MONITORINFO mi;
-			memset(&mi, 0, sizeof(mi));
-			mi.cbSize = sizeof(mi);
-			if (GetMonitorInfoW(mon, &mi)) {
-				rc = mi.rcWork;
-			}
-		}
-	}
-	if (rc.right <= rc.left || rc.bottom <= rc.top) {
-		if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &rc, 0)) {
-			return 0;
-		}
-	}
-	if (out_x) *out_x = (int)rc.left;
-	if (out_y) *out_y = (int)rc.top;
-	if (out_w) *out_w = (int)(rc.right - rc.left);
-	if (out_h) *out_h = (int)(rc.bottom - rc.top);
+static int witty_quick_register(HWND hwnd, unsigned int mods, unsigned int vk) {
+	if (!vk || !RegisterHotKey(hwnd, WITTY_QUICK_ID + witty_quick_hotkeys, mods, vk)) return 0;
+	witty_quick_hotkeys++;
+	SetPropW(hwnd, WITTY_QUICK_CONTROLLER, (HANDLE)(UINT_PTR)1);
 	return 1;
 }
 
-static inline int witty_win_apply_quick_terminal(void *hwnd_ptr, int visible,
-	int x, int y, int w, int h) {
-	HWND hwnd = (HWND)hwnd_ptr;
-	if (!hwnd) {
+static int witty_quick_init(HWND hwnd, unsigned int parent, int autohide, void (*toggle)(void)) {
+	witty_quick_toggle = toggle;
+	witty_quick_autohide = autohide;
+	if (!SetWindowSubclass(hwnd, witty_quick_proc, WITTY_QUICK_ID, 0)) return 0;
+	if (parent && !GetPropW(hwnd, WITTY_QUICK_PROP)) {
+		if (!SetPropW(hwnd, WITTY_QUICK_PROP, (HANDLE)(UINT_PTR)parent)) return 0;
+	}
+	return 1;
+}
+
+static void witty_quick_cleanup(HWND hwnd) {
+	witty_quick_unregister(hwnd);
+	KillTimer(hwnd, WITTY_QUICK_ID);
+	witty_quick_parent = NULL;
+	RemovePropW(hwnd, WITTY_QUICK_PROP);
+	RemoveWindowSubclass(hwnd, witty_quick_proc, WITTY_QUICK_ID);
+}
+
+static BOOL CALLBACK witty_quick_find(HWND hwnd, LPARAM param) {
+	DWORD pid = 0;
+	GetWindowThreadProcessId(hwnd, &pid);
+	if (pid != (DWORD)param || (UINT_PTR)GetPropW(hwnd, WITTY_QUICK_PROP) != GetCurrentProcessId()) return TRUE;
+	AllowSetForegroundWindow(pid);
+	PostMessageW(hwnd, WITTY_QUICK_TOGGLE, 0, 0);
+	return FALSE;
+}
+
+static void witty_quick_notify(int pid) {
+	EnumWindows(witty_quick_find, (LPARAM)pid);
+}
+
+static int witty_quick_focused(HWND hwnd) {
+	return IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetForegroundWindow() == hwnd;
+}
+
+static int witty_quick_work_area(int mouse, int *x, int *y, int *w, int *h) {
+	POINT pt;
+	HMONITOR monitor = mouse && GetCursorPos(&pt)
+		? MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+		: MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+	MONITORINFO info = {0};
+	info.cbSize = sizeof(info);
+	RECT rc;
+	if (GetMonitorInfoW(monitor, &info)) {
+		rc = info.rcWork;
+	} else if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &rc, 0)) {
 		return 0;
 	}
-	if (!visible) {
-		ShowWindow(hwnd, SW_HIDE);
-		return 1;
-	}
-	if (w <= 0 || h <= 0) {
-		return 0;
-	}
+	*x = rc.left;
+	*y = rc.top;
+	*w = rc.right - rc.left;
+	*h = rc.bottom - rc.top;
+	return *w > 0 && *h > 0;
+}
+
+static int witty_quick_show(HWND hwnd, int x, int y, int w, int h) {
+	if (IsIconic(hwnd) || IsZoomed(hwnd)) ShowWindow(hwnd, SW_RESTORE);
 	LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
 	SetWindowLongPtrW(hwnd, GWL_STYLE, (style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
-	if (IsZoomed(hwnd) || IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
-	BOOL ok = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
-	if (!ok) SetWindowLongPtrW(hwnd, GWL_STYLE, style);
-	if (ok) {
-		SetForegroundWindow(hwnd);
+	if (!SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW | SWP_FRAMECHANGED)) {
+		SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+		return 0;
 	}
-	return ok ? 1 : 0;
+	KillTimer(hwnd, WITTY_QUICK_ID);
+	witty_quick_parent = NULL;
+	SetForegroundWindow(hwnd);
+	return 1;
 }
 
 #endif
 #endif
-
 #endif

@@ -151,6 +151,12 @@ fn (mut app App) app_action(event apprt.RuntimeAction) !bool {
 				}
 			}
 		}
+		.toggle_broadcast_input {
+			target := app.action_pane(event.target) or { return false }
+			active := app.active_pane() or { return false }
+			if target.id != active.id { return false }
+			_ = app.toggle_broadcast_input()
+		}
 		.toggle_command_palette {
 			app.palette = !app.palette
 			app.palette_mode = .commands

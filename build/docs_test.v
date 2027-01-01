@@ -14,13 +14,13 @@ fn test_web_document_generators_match_witty_output() {
 	cases := {
 		'web-commands':         [gen_web_actions(), 'e8032fa34692f3f4dc51916d96b21fab9636709efdd9d65cf7859d1b1fc0f54d']
 		'web-config':           [gen_web_config(), '2b85e5e9e0002fe978d4a534ad1a52f14dc56d8ae2c250df8c8f9aee04eb1f26']
-		'web-actions':          [gen_web_keybind_actions(), '3afb740ba6f9ce4b91b26a7202c5b7b28268a3b2cd38843617bb215177effa36']
+		'web-actions':          [gen_web_keybind_actions(), 'c4da5989d994b8381ef23e68d12b4ad2d8bad1fb0910fab628a1b613d08e1b72']
 		'man-actions':          [gen_actions(), 'b78dbfafbdf609b4ee4212c634dee81343928e2d1ff34f1843dc0f6e958aa025']
 		'man-config-cli':       [gen_config(true), '801a4ee69ca859fa73ef55024a40a905fe2ccfe755411d325b61668e53f42deb']
 		'man-config':           [gen_config(false), '897ff7781016cee1dddd1009966c09012eb0ca08955b5b18958081662caf0091']
-		'man-keybinds':         [gen_keybind_actions(), '0e038dfb0e449902bf7b0494984d09fd2e1a3e28da297ed38009385f77f132f5']
+		'man-keybinds':         [gen_keybind_actions(), '826527231e2d88b4cc0d9ff903d708cfc41a396683af81f76183519c180994e8']
 		'witty-1':              [pinned_version(witty_1()), '446d4704e9ecca278ba645769d6d1d688497ec26a6be197fc47b257a52d9a2b6']
-		'witty-5':              [pinned_version(witty_5()), 'b1b4f20c6a9fc3ab2bf3054477194acec7686178fb71beedea0022d783312ef9']
+		'witty-5':              [pinned_version(witty_5()), '6f8ca8adc77de3cda77c1cd138cb210ad2f36620ca057ebb350860218ac5d611']
 		'config-help-data':     [$embed_file('../configpkg/config_help.txt').to_string(), '2f79b1267e9de68738067a6c476c9f38bbe4f5c2fcf448fb580f33a7b20edc1f']
 		'cli-action-help-data': [$embed_file('../cli/cli_action_help.txt').to_string(), 'f44819bc44da3cfb5ace5639a76c4cbae95f42df650d81e677a9f559131bb6fe']
 	}
@@ -56,7 +56,7 @@ fn test_manpage_generators_cover_all_translated_records() {
 	assert config_file.contains('**`font-family-bold`**\n\n')
 
 	keybinds := gen_keybind_actions()
-	assert keybinds.count('**`') == 82
+	assert keybinds.count('**`') == 83
 	assert keybinds.contains('**`ignore`**')
 	assert keybinds.contains('**`crash`**')
 

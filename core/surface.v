@@ -5132,6 +5132,13 @@ pub fn (mut self Surface) perform_binding_action(action input.Action) !bool {
 				apprt.ActionVoid{},
 			)!
 		}
+		input.ActionToggleBroadcastInput {
+			return self.rt_app.perform_action(
+				apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
+				.toggle_broadcast_input,
+				apprt.ActionVoid{},
+			)!
+		}
 		input.ActionToggleBackgroundOpacity {
 			return self.rt_app.perform_action(
 				apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),

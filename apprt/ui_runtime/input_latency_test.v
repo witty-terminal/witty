@@ -5,6 +5,7 @@ import buildcfg
 import configpkg
 import core
 import datastruct
+import encoding.base64
 import gg
 import input
 import math
@@ -547,7 +548,9 @@ fn test_ui_runtime_font_size_shortcuts_resolve_default_bindings() {
 
 fn broadcast_test_clipboard(data voidptr, _ apprt.Clipboard, request apprt.ClipboardRequest) !bool {
 	mut pane := unsafe { &Pane(data) }
-	return deliver_clipboard(mut pane, request, 'once')
+	mut app := g_app
+	app.deliver_clipboard(pane, request, 'once')!
+	return true
 }
 
 fn test_broadcast_dispatch_paste_confirmation_and_close() ! {
@@ -594,25 +597,59 @@ fn test_broadcast_dispatch_paste_confirmation_and_close() ! {
 
 	request := apprt.ClipboardRequest(apprt.ClipboardRequestPaste{})
 	text := 'a'.repeat(520) + '\nb'
-	assert deliver_clipboard(mut h.pane, request, text)!
+	h.app.deliver_clipboard(h.pane, request, text)!
 	assert h.app.dialog != none
 	handle_control('dialog-cancel')
 	assert h.app.dialog == none
 	assert h.pop_written_bytes() == none
 	assert peer.pop_written_bytes() == none
-	assert deliver_clipboard(mut h.pane, request, text)!
+	h.app.deliver_clipboard(h.pane, request, text)!
 	handle_control('dialog-confirm')
 	assert (h.pop_written_bytes() or { '' }) == text.replace('\n', '\r')
 	assert (peer.pop_written_bytes() or { '' }) == text.replace('\n', '\r')
 	assert h.pop_written_bytes() == none
 	assert peer.pop_written_bytes() == none
 
+	// Confirmation for a terminal clipboard query must use the original
+	// payload and reply only to the requesting pane, even in broadcast mode.
+	h.surf.config.clipboard_read = .ask
+	h.app.deliver_clipboard(h.pane, apprt.ClipboardRequestOsc52Read{ clipboard: .standard }, text)!
+	handle_control('dialog-confirm')
+	assert (h.pop_written_bytes() or { '' }) == '\x1b]52;c;' + base64.encode_str(text) + '\x1b\\'
+	assert peer.pop_written_bytes() == none
+
+	// A switch to another broadcasting tab cannot redirect the pending paste.
+	h.app.deliver_clipboard(h.pane, request, text)!
+	mut third := &Pane{
+		id:      3
+		surface: &peer.surf
+		host:    peer.pane.host
+	}
+	h.app.tabs << Tab{
+		id:              third.id
+		tree:            datastruct.SplitTree.new[Pane](third)
+		broadcast_input: true
+	}
+	h.app.active_tab = 1
+	handle_control('dialog-confirm')
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+	h.app.active_tab = 0
+
+	h.app.deliver_clipboard(h.pane, request, text)!
 	assert !h.app.toggle_broadcast_input()
+	handle_control('dialog-confirm')
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
 	h.app.dispatch_key(input.KeyEvent{ utf8: 'y' })
 	assert (h.pop_written_bytes() or { '' }) == 'y'
 	assert peer.pop_written_bytes() == none
 	assert h.app.toggle_broadcast_input()
+	h.app.deliver_clipboard(h.pane, request, text)!
 	h.app.close_pane(second.id)
+	handle_control('dialog-confirm')
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
 	assert h.app.broadcast_pane_count() == 1
 	h.app.dispatch_key(input.KeyEvent{ utf8: 'z' })
 	assert (h.pop_written_bytes() or { '' }) == 'z'

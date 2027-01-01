@@ -425,7 +425,7 @@ fn action_commands(action ActionTag) []Command {
 			[]Command{}
 		}
 		// No commands because they don't make sense in a command palette context.
-		.toggle_command_palette, .toggle_quick_terminal, .toggle_visibility, .previous_tab,
+		.toggle_broadcast_input, .toggle_command_palette, .toggle_quick_terminal, .toggle_visibility, .previous_tab,
 		.next_tab, .last_tab {
 			[]Command{}
 		}
