@@ -2723,3 +2723,50 @@ fn test_table_hint_focus_loss_and_disabled_delay() ! {
 	assert surf.queue_render_count == before
 	assert surf.key_hint_deadline_ns() == none
 }
+
+fn test_hint_deadlines_follow_leader_completion_table_changes_and_escape() ! {
+	mut runtime := apprt.RuntimeApp{ actions_handled: true }
+	mut surf := make_test_surface()
+	surf.rt_app = &runtime
+	defer {
+		surf.config.deinit()
+		surf.renderer_state.terminal_.deinit()
+		surf.renderer_state.mutex.destroy()
+		surf.renderer_thread.wakeup.deinit()
+		surf.renderer_thread.mailbox.destroy()
+	}
+	surf.config.keybind.set.parse_and_put('a>b=activate_key_table:nav')!
+	mut nav := input.Set{}
+	nav.parse_and_put('x=ignore')!
+	surf.config.keybind.tables['nav'] = nav
+	a := KeyEvent{action: .press, key: .key_a, utf8: 'a'}
+	b := KeyEvent{action: .press, key: .key_b, utf8: 'b'}
+	_ = surf.key_callback(a)!
+	assert pop_renderer_message(mut surf) is rendererpkg.KeyHintsChanged
+	first := surf.key_hint_deadline_ns() or { panic('missing leader deadline') }
+	assert !surf.tick_key_hints(first - 1)
+	assert surf.tick_key_hints(first)
+	leader := surf.key_hint_snapshot() or { panic('missing leader') }
+	assert leader.entries[0].label == 'activate_key_table:nav'
+	_ = surf.key_callback(b)!
+	assert surf.key_hint_snapshot() == none
+	second := surf.key_hint_deadline_ns() or { panic('missing table deadline') }
+	assert surf.tick_key_hints(second)
+	table := surf.key_hint_snapshot() or { panic('missing table') }
+	assert table.table_name == 'nav'
+	assert table.entries[0].key == 'x'
+	_ = surf.key_callback(KeyEvent{action: .press, key: .escape})!
+	assert surf.key_hint_snapshot() == none
+	assert surf.key_hint_deadline_ns() == none
+	surf.refresh_key_table_hints()
+	pending := surf.key_hint_deadline_ns() or { panic('missing renewed deadline') }
+	surf.mouse_button_callback(.press, .ten, input.Mods{})!
+	assert !surf.tick_key_hints(pending)
+	assert surf.key_hint_deadline_ns() == none
+	assert surf.deactivate_all_key_tables()!
+	surf.config.multi_key_hint_delay_ns = 0
+	before := surf.queue_render_count
+	_ = surf.key_callback(a)!
+	assert surf.key_hint_deadline_ns() == none
+	assert surf.queue_render_count == before
+}

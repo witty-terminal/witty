@@ -182,3 +182,18 @@ fn test_key_hint_controller_table_transitions() {
 	assert lines[0] == '[resize]'
 	assert lines.len == 3
 }
+
+fn test_modified_catch_all_only_shadows_matching_outer_modifiers() {
+	outer := make_binding_set(['ctrl+x=new_window', 'x=clear_screen'])
+	inner := make_binding_set(['ctrl+catch_all=ignore', 'ctrl+n=new_tab'])
+	hints := resolve_key_table_hints([&outer, &inner], &outer, false)
+	assert hints.len == 3
+	assert hints.any(it.key == 'x')
+	assert hints.any(it.key == 'ctrl+n')
+	assert !hints.any(it.key == 'ctrl+x')
+}
+
+fn test_hint_deadline_saturates_instead_of_wrapping() {
+	c := KeyHintController{active: true, pending_since_ns: 42, delay_ns: max_u64}
+	assert c.next_deadline_ns()? == max_i64
+}

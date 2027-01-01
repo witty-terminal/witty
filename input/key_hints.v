@@ -42,8 +42,8 @@ pub fn (s &KeyHintSnapshot) format_overlay_lines(max_entries int) []string {
 	}
 	mut max_key_len := 0
 	for i in 0 .. limit {
-		if s.entries[i].key.len > max_key_len {
-			max_key_len = s.entries[i].key.len
+		if s.entries[i].key.len_utf8() > max_key_len {
+			max_key_len = s.entries[i].key.len_utf8()
 		}
 	}
 	mut lines := []string{cap: limit + 2}
@@ -61,7 +61,7 @@ pub fn (s &KeyHintSnapshot) format_overlay_lines(max_entries int) []string {
 	}
 	for i in 0 .. limit {
 		e := s.entries[i]
-		pad := if max_key_len > e.key.len { ' '.repeat(max_key_len - e.key.len) } else { '' }
+		pad := if max_key_len > e.key.len_utf8() { ' '.repeat(max_key_len - e.key.len_utf8()) } else { '' }
 		lines << '${e.key}${pad}  ${e.label}'
 	}
 	if s.entries.len > limit {
@@ -106,7 +106,7 @@ pub fn resolve_key_table_hints(table_sets []&Set, root_set &Set, include_root bo
 
 fn set_has_catch_all(set &Set) bool {
 	for entry in set.bindings {
-		if entry.trigger.key is TriggerKeyCatchAll {
+		if entry.trigger.key is TriggerKeyCatchAll && entry.trigger.mods.empty() {
 			return true
 		}
 	}
@@ -126,8 +126,12 @@ fn append_set_hints(set &Set, is_table bool, mut seen []Trigger, mut out []KeyHi
 	if isnil(set) {
 		return
 	}
+	// A modified catch-all masks the same modifiers in outer tables, but
+	// explicit bindings in its own table still take priority.
+	inner_count := seen.len
 	for entry in set.bindings {
-		if trigger_already_seen(seen, entry.trigger) {
+		if trigger_already_seen(seen, entry.trigger)
+			|| seen[..inner_count].any(it.key is TriggerKeyCatchAll && it.mods == entry.trigger.mods) {
 			continue
 		}
 		seen << entry.trigger
@@ -235,6 +239,9 @@ pub fn (c &KeyHintController) next_deadline_ns() ?i64 {
 	if !c.enabled() || !c.active || c.visible {
 		return none
 	}
+	if c.delay_ns > u64(max_i64) || c.pending_since_ns > max_i64 - i64(c.delay_ns) {
+		return max_i64
+	}
 	return c.pending_since_ns + i64(c.delay_ns)
 }
 
@@ -304,6 +311,7 @@ pub fn (mut c KeyHintController) tick(now_ns i64) bool {
 pub fn (mut c KeyHintController) cancel() bool {
 	was := c.active || c.visible || c.entries.len > 0 || c.prefix_triggers.len > 0
 		|| c.table_name.len > 0
+	if !was { return false }
 	c.pending_since_ns = 0
 	c.active = false
 	c.visible = false

@@ -98,8 +98,8 @@ pub mut:
 	// over the cursor.
 	preedit ?RenderPreedit
 
-	// Input arms or cancels under mutex. The renderer advances the same
-	// controller and publishes an immutable snapshot on expiry.
+	// Input arms or cancels under mutex. The renderer publishes an immutable
+	// snapshot when the one-shot timer expires.
 	hint_controller input.KeyHintController
 	key_hints ?input.KeyHintSnapshot
 
@@ -116,15 +116,6 @@ mut:
 	// `handoff_gen_raw` advances on unlock_demand() to wake yielding IO batches.
 	demand_raw      u32
 	handoff_gen_raw u32
-}
-
-// Caller holds the render-state mutex.
-pub fn (mut self RenderState) tick_key_hints(now_ns i64) bool {
-	if !self.hint_controller.tick(now_ns) {
-		return false
-	}
-	self.key_hints = self.hint_controller.snapshot()
-	return true
 }
 
 pub fn (self &RenderState) has_demand() bool {
@@ -358,4 +349,22 @@ pub fn (self &RenderPreedit) range(start u16, max u16) (u16, u16, uint) {
 	start_offset := if end > max { end - max } else { u32(0) }
 	result_start := if start > start_offset { u16(start - start_offset) } else { u16(0) }
 	return result_start, u16(end - start_offset), cp_offset
+}
+
+pub fn (self &RenderState) key_hint_deadline_ns() ?i64 {
+	if !isnil(self.mutex) { self.mutex.lock() }
+	defer { if !isnil(self.mutex) { self.mutex.unlock() } }
+	return self.hint_controller.next_deadline_ns()
+}
+
+// Recheck the current controller under the same lock as cancellation. A late
+// callback for a previous prefix must never publish its snapshot.
+pub fn (mut self RenderState) tick_key_hints(now_ns i64) bool {
+	self.lock_demand()
+	defer { self.unlock_demand() }
+	if !self.hint_controller.tick(now_ns) {
+		return false
+	}
+	self.key_hints = self.hint_controller.snapshot()
+	return true
 }

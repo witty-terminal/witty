@@ -358,6 +358,12 @@ pub mut:
 	render_deadline u64
 	last_render_ns  i64
 
+	// Independent of frame coalescing and Kitty animation deadlines.
+	hint_h        xev.Timer
+	hint_c        xev.Completion
+	hint_cancel   xev.Completion
+	hint_deadline i64
+
 	// The timer used for draw calls. Draw calls don't update from the
 	// terminal state so they're much cheaper. They're used for animation
 	// and follow the configured animation policy and terminal visibility.
@@ -453,6 +459,11 @@ pub fn RendererThread.init(config &configpkg.Config, renderer_impl &Renderer, st
 		}
 	}
 
+	hint_h := xev.Timer.init()!
+	defer {
+		if !init_ok { hint_h.deinit() }
+	}
+
 	// Setup a timer for blinking the cursor
 	cursor_timer := xev.Timer.init()!
 	defer {
@@ -477,6 +488,7 @@ pub fn RendererThread.init(config &configpkg.Config, renderer_impl &Renderer, st
 		render_h:   render_h
 		draw_h:     draw_h
 		draw_now:   draw_now
+		hint_h:     hint_h
 		cursor_h:   cursor_timer
 		renderer:   unsafe { renderer_impl }
 		state:      unsafe { state }
@@ -520,6 +532,7 @@ pub fn (mut self RendererThread) deinit() {
 	self.render_h.deinit()
 	self.draw_h.deinit()
 	self.draw_now.deinit()
+	self.hint_h.deinit()
 	self.cursor_h.deinit()
 	self.loop.deinit()
 
@@ -797,6 +810,7 @@ fn (mut self RendererThread) drain_mailbox() ! {
 				self.renderer.search_selected_match = msg.match_
 				self.renderer.search_matches_dirty = true
 			}
+			KeyHintsChanged { self.sync_hint_timer() }
 			InspectorMessage {
 				self.flags.set_has_inspector(msg.active)
 			}
@@ -876,7 +890,7 @@ fn renderer_thread_wakeup_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 			t.render_deadline = 0
 			t.render_h.run(mut t.loop, &t.render_c, delay, t, renderer_thread_coalesced_render_callback)
 		} else if t.render_deadline != 0 && t.render_c_cancel.state() == .dead {
-			// A future render timer is armed; reset it to fire at the
+			// A future Kitty animation timer is armed; reset it to fire at the
 			// coalesced frame deadline so terminal updates are not delayed.
 			t.render_deadline = 0
 			t.render_h.reset(mut t.loop, &t.render_c, &t.render_c_cancel, delay, t,
@@ -967,7 +981,7 @@ fn renderer_thread_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 	t.flags.set_cursor_visible(cursor.visible && cursor.viewport != none && !cursor.password_input)
 	t.flags.set_cursor_blink_enabled(cursor.blinking)
 	t.sync_cursor_timer()
-	t.schedule_render_deadline()
+	t.schedule_kitty_animation()
 
 	// Draw immediately when waking from an idle-parked display link so the
 	// first frame after PTY output or input incurs zero added latency.
@@ -980,17 +994,11 @@ fn renderer_thread_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 	return .disarm
 }
 
-fn (mut t RendererThread) schedule_render_deadline() {
+fn (mut t RendererThread) schedule_kitty_animation() {
 	if !t.flags.visible() {
 		return
 	}
-	// Share one timer, always servicing the earlier deadline first.
-	mut deadline := t.renderer.kitty_animation_deadline or { t.renderer.key_hint_deadline_ms or { return } }
-	if hint := t.renderer.key_hint_deadline_ms {
-		if hint < deadline {
-			deadline = hint
-		}
-	}
+	deadline := t.renderer.kitty_animation_deadline or { return }
 	now := time.sys_mono_now() / u64(time.millisecond)
 	delay := if deadline > now { deadline - now } else { u64(1) }
 	if t.render_c.state() == .active {
@@ -1014,7 +1022,7 @@ fn renderer_thread_animation_callback(self_ voidptr, _ &xev.Loop, _ &xev.Complet
 	}
 	mut t := unsafe { &RendererThread(self_) }
 	t.render_deadline = 0
-	if t.flags.visible() && (t.renderer.kitty_animation_deadline != none || t.renderer.key_hint_deadline_ms != none) {
+	if t.flags.visible() && t.renderer.kitty_animation_deadline != none {
 		_ = renderer_thread_render_callback(t, unsafe { nil }, unsafe { nil }, none)
 	}
 	return .disarm
@@ -1099,4 +1107,41 @@ fn cursor_blink_interval() u64 {
 	}
 
 	return cursor_blink_interval_ms
+}
+
+// Only hint changes and timer completions come here. Ordinary frames and
+// cursor blinks never poll the controller.
+fn (mut t RendererThread) sync_hint_timer() {
+	if t.hint_cancel.state() == .active {
+		return
+	}
+	deadline := t.state.key_hint_deadline_ns() or { i64(0) }
+	if t.hint_c.state() == .active {
+		if deadline != t.hint_deadline {
+			t.hint_h.cancel(mut t.loop, &t.hint_c, &t.hint_cancel, t, hint_cancel_callback)
+		}
+		return
+	}
+	if deadline == 0 { return }
+	t.hint_deadline = deadline
+	remaining := deadline - i64(time.sys_mono_now())
+	delay := if remaining > 0 { u64(remaining - 1) / 1_000_000 + 1 } else { u64(1) }
+	t.hint_h.run(mut t.loop, &t.hint_c, delay, t, hint_timer_callback)
+}
+
+fn hint_cancel_callback(data voidptr, _ &xev.Loop, _ &xev.Completion, _ ?xev.ErrorKind) xev.CallbackAction {
+	mut t := unsafe { &RendererThread(data) }
+	t.sync_hint_timer()
+	return .disarm
+}
+
+fn hint_timer_callback(data voidptr, _ &xev.Loop, _ &xev.Completion, result ?xev.ErrorKind) xev.CallbackAction {
+	mut t := unsafe { &RendererThread(data) }
+	if err := result {
+		if err != .canceled { log.warn('hint timer failed err=${err}') }
+	} else if t.state.tick_key_hints(i64(time.sys_mono_now())) {
+		return renderer_thread_render_callback(data, unsafe { nil }, unsafe { nil }, none)
+	}
+	t.sync_hint_timer()
+	return .disarm
 }

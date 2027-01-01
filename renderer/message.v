@@ -15,8 +15,11 @@ pub type RendererMessage = CrashMessage
 	| ChangeConfigMessage
 	| SearchViewportMatchesMessage
 	| SearchSelectedMatchMessage
+	| KeyHintsChanged
 	| InspectorMessage
 	| MacosDisplayIdMessage
+
+pub struct KeyHintsChanged {}
 
 // Purposely crash the renderer. This is used for testing and debugging.
 // See the "crash" binding action.

@@ -3827,12 +3827,11 @@ pub fn (mut self Surface) focus_callback(focused bool) ! {
 	// platform loses the matching mouse-motion event while switching apps.
 	self.show_mouse()
 
+	if !focused {
+		self.clear_key_hints()
+	}
 	// Update terminal focus flag
 	self.renderer_state.mutex.lock()
-	if !focused {
-		self.renderer_state.hint_controller.cancel()
-		self.renderer_state.key_hints = none
-	}
 	self.renderer_state.terminal_.flags.set_focused(focused)
 	self.renderer_state.mutex.unlock()
 
@@ -5391,10 +5390,7 @@ fn (mut self Surface) activate_key_table(name string, once bool) !bool {
 // key_hint_deadline_ns returns the monotonic deadline when pending hints
 // should become visible, or none when disabled, idle, or already shown.
 pub fn (self &Surface) key_hint_deadline_ns() ?i64 {
-	mut state := unsafe { &RendererState(&self.renderer_state) }
-	state.lock_demand()
-	defer { state.unlock_demand() }
-	return state.hint_controller.next_deadline_ns()
+	return self.renderer_state.key_hint_deadline_ns()
 }
 
 // key_hint_snapshot returns the current visible continuation hint snapshot,
@@ -5409,11 +5405,9 @@ pub fn (self &Surface) key_hint_snapshot() ?input.KeyHintSnapshot {
 // tick_key_hints advances the hint timer against now_ns and publishes the
 // overlay snapshot to RenderState when transitioning from hidden to visible.
 pub fn (mut self Surface) tick_key_hints(now_ns i64) bool {
-	self.renderer_state.lock_demand()
 	changed := self.renderer_state.tick_key_hints(now_ns)
-	self.renderer_state.unlock_demand()
 	if changed {
-		self.queue_render() or { log.warn('failed to render key hints: ${err}') }
+		self.notify_key_hint_change()
 	}
 	return changed
 }
@@ -5436,20 +5430,29 @@ fn (mut self Surface) refresh_key_table_hints() {
 }
 
 fn (mut self Surface) clear_key_hints() {
-	self.renderer_state.lock_demand()
-	if !self.renderer_state.hint_controller.cancel() {
-		self.renderer_state.unlock_demand()
+	// Only input changes active. The renderer only changes visibility.
+	if !self.renderer_state.hint_controller.active {
 		return
 	}
+	self.renderer_state.lock_demand()
+	self.renderer_state.hint_controller.cancel()
 	self.publish_key_hints()
 }
 
 // Called locked after arming or cancelling. Both hide the previous popup.
-// Wake even on arm so an otherwise idle renderer can schedule the deadline.
 fn (mut self Surface) publish_key_hints() {
 	self.renderer_state.key_hints = none
 	self.renderer_state.unlock_demand()
-	self.queue_render() or { log.warn('failed to render key hints: ${err}') }
+	self.notify_key_hint_change()
+}
+
+fn (mut self Surface) notify_key_hint_change() {
+	if isnil(self.renderer_thread.mailbox) {
+		return
+	}
+	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.KeyHintsChanged{}),
+		datastruct.blocking_queue_forever)
+	self.queue_render() or { log.warn('failed to schedule key hints err=${err}') }
 }
 
 // ---- Private helper methods ----
@@ -6190,12 +6193,10 @@ fn (mut self Surface) end_key_sequence(action KeySequenceQueued, mem KeySequence
 
 	// No matter what we clear our current sequence set. This restores
 	// the set we look at to the root set.
-	self.keyboard.sequence_set = none
-	if self.keyboard.table_stack.len > 0 {
-		self.refresh_key_table_hints()
-	} else {
+	if self.keyboard.sequence_set != none {
 		self.clear_key_hints()
 	}
+	self.keyboard.sequence_set = none
 
 	if self.keyboard.sequence_queued.len == 0 {
 		return
@@ -6293,6 +6294,10 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 		}
 		// Carry on processing.
 		.press, .repeat {}
+	}
+
+	if event.key == .escape {
+		self.clear_key_hints()
 	}
 
 	// Find an entry in the keybind set that matches our event.
@@ -6399,6 +6404,8 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	// perform an action (below)
 	self.keyboard.last_trigger = none
 
+	// Clear before dispatch so a newly activated table keeps its own deadline.
+	self.clear_key_hints()
 	// An action also always resets the sequence set.
 	was_sequence := self.keyboard.sequence_set != none
 	self.keyboard.sequence_set = none
