@@ -3895,6 +3895,8 @@ pub mut:
 	// (abnormal_command_exit_runtime declared above.)
 	// The size of the scrollback buffer in bytes. Includes the active screen.
 	scrollback_limit u64 = 10_000_000 // 10MB
+	// Optional external pager command for viewing scrollback with ANSI preserved.
+	scrollback_pager ?string
 	// Control when the scrollbar is shown to scroll the scrollback buffer.
 	scrollbar Scrollbar = .system
 	// Enable or disable command-finished notifications. See docs above.
@@ -7961,6 +7963,9 @@ fn (mut c Config) apply_kv(key string, value string) {
 		}
 		'scrollback-limit' {
 			c.scrollback_limit = c.parse_config_u64(key, value) or { return }
+		}
+		'scrollback-pager' {
+			c.scrollback_pager = if value.len == 0 { ?string(none) } else { ?string(value) }
 		}
 		'background-opacity' {
 			c.background_opacity = c.parse_config_f64(key, value) or { return }

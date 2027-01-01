@@ -1126,6 +1126,10 @@ It is not currently possible to set an unlimited scrollback buffer.
 This is a future planned feature.
 
 This can be changed at runtime but will only affect new terminal surfaces.
+scrollback-pager
+Optional external pager command for viewing scrollback output with ANSI
+escape sequences preserved. An empty value disables the pager.
+
 scrollbar
 Control when the scrollbar is shown to scroll the scrollback buffer.
 
