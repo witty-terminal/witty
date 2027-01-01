@@ -3145,4 +3145,10 @@ Changing this configuration requires a full restart of
 Witty to take effect.
 
 This only works on macOS since only macOS has an auto-update feature.
+smooth-scrollback
+Show partial rows during precision scrolling. Disable this option to move
+through scrollback in whole rows. Defaults to true.
+scroll-momentum
+Follow native momentum events after a precision scroll gesture ends.
+Defaults to true on platforms that report momentum phases.
 __end

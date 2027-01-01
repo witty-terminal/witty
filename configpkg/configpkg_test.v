@@ -4295,3 +4295,12 @@ fn test_harden_graphics_protocol_option() {
 	assert !cfg.harden_graphics_protocol
 	assert !def.changed(&cfg, 'harden-graphics-protocol')
 }
+
+fn test_precision_scrollback_options() {
+	mut cfg := Config.default_config()
+	assert cfg.smooth_scrollback && cfg.scroll_momentum
+	cfg.load_string('smooth-scrollback = false\nscroll-momentum = false\n')
+	assert cfg.diagnostics.len == 0
+	assert !cfg.smooth_scrollback && !cfg.scroll_momentum
+	assert cfg.format_config(true).contains('smooth-scrollback = false')
+}

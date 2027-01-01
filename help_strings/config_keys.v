@@ -191,4 +191,6 @@ pub const config_keys = [
 	'async-backend',
 	'auto-update',
 	'auto-update-channel',
+	'smooth-scrollback',
+	'scroll-momentum',
 ]

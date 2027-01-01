@@ -489,6 +489,11 @@ float4 cell_background_color(float2 position, constant Uniforms& uniforms, Color
   }
 
   // Load the color for the cell.
+  // Match the appended scanline layout in cell_bg.f.glsl.
+  if (uniforms.padding_extend & 16) {
+    int height = int(uniforms.grid_size.y) * int(uniforms.cell_size.y);
+    grid_pos.y = int(uniforms.grid_size.y) + clamp(int(floor(position.y - uniforms.grid_padding.x)), 0, height - 1);
+  }
   uchar4 cell_color = cells[grid_pos.y * uniforms.grid_size.x + grid_pos.x];
 
   // Convert the color and return it.

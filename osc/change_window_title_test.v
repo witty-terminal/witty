@@ -6,7 +6,7 @@ fn test_osc_parser_state_source_layout_and_ordinals() {
 		.s_7, .s_8, .s_9, .s_10, .s_11, .s_12, .s_13, .s_14, .s_15, .s_16, .s_17,
 		.s_18, .s_19, .s_21, .s_22, .s_52, .s_66, .s_77, .s_104, .s_110, .s_111,
 		.s_112, .s_113, .s_114, .s_115, .s_116, .s_117, .s_118, .s_119, .s_133,
-		.s_777, .s_1337, .s_72]
+		.s_777, .s_1337, .s_72, .s_225, .s_2254]
 	for idx, state in states {
 		assert u8(state) == u8(idx)
 	}

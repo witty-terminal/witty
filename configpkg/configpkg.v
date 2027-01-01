@@ -3999,6 +3999,9 @@ pub mut:
 	custom_shader_animation CustomShaderAnimation = .true_
 	// The multiplier applied to the scroll distance with the mouse wheel.
 	mouse_scroll_multiplier MouseScrollMultiplier
+	// Precision input can reveal partial rows and follow native momentum.
+	smooth_scrollback bool = true
+	scroll_momentum   bool = true
 	// Theme color fields used by list-themes preview
 	foreground  ColorRGB = ColorRGB{ r: 0xea, g: 0xee, b: 0xf7 }
 	background  ColorRGB = ColorRGB{ r: 0x11, g: 0x13, b: 0x1a }
@@ -7545,6 +7548,7 @@ fn is_boolean_config_key(key string) bool {
 	return key in ['font-thicken', 'background-opacity-cells', 'background-image-repeat', 'window-vsync',
 		'clipboard-trim-trailing-spaces', 'clipboard-paste-protection', 'clipboard-paste-bracketed-safe',
 		'cursor-click-to-move', 'desktop-notifications', 'mouse-hide-while-typing', 'mouse-reporting',
+		'smooth-scrollback', 'scroll-momentum',
 		'selection-clear-on-copy', 'selection-clear-on-typing', 'vt-kam-allowed',
 		'harden-graphics-protocol', 'wait-after-command',
 		'window-padding-balance', 'title-report', 'link-url', 'maximize', 'fullscreen',
@@ -8388,7 +8392,8 @@ fn (mut c Config) apply_kv(key string, value string) {
 		'font-thicken', 'background-opacity-cells', 'background-image-repeat', 'window-vsync',
 		'clipboard-trim-trailing-spaces', 'clipboard-paste-protection',
 		'clipboard-paste-bracketed-safe', 'cursor-click-to-move', 'desktop-notifications',
-		'mouse-hide-while-typing', 'mouse-reporting', 'selection-clear-on-copy',
+		'mouse-hide-while-typing', 'mouse-reporting',
+		'smooth-scrollback', 'scroll-momentum', 'selection-clear-on-copy',
 		'selection-clear-on-typing', 'vt-kam-allowed', 'harden-graphics-protocol',
 		'wait-after-command', 'title-report',
 		'link-url', 'maximize', 'fullscreen', 'focus-follows-mouse',
@@ -8427,6 +8432,12 @@ fn (mut c Config) apply_kv(key string, value string) {
 				}
 				'mouse-hide-while-typing' {
 					c.mouse_hide_while_typing = parsed
+				}
+				'smooth-scrollback' {
+					c.smooth_scrollback = parsed
+				}
+				'scroll-momentum' {
+					c.scroll_momentum = parsed
 				}
 				'mouse-reporting' {
 					c.mouse_reporting = parsed
