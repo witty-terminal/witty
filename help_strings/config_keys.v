@@ -90,6 +90,7 @@ pub const config_keys = [
 	'scrollbar',
 	'link',
 	'link-url',
+	'hint-pattern',
 	'link-previews',
 	'maximize',
 	'fullscreen',

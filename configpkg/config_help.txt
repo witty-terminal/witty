@@ -1163,6 +1163,10 @@ the linked URL.
 
 The URL matcher is always lowest priority of any configured links (see
 `link`). If you want to customize URL matching, use `link` and disable this.
+hint-pattern
+Regular expression for `activate_hints:custom`. Repeat this option to
+add more Oniguruma patterns. An empty value clears the list. For example,
+`hint-pattern = ISSUE-[0-9]+` labels issue numbers in the viewport.
 link-previews
 Show link previews for a matched URL.
 
