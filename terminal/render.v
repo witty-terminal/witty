@@ -80,6 +80,10 @@ pub mut:
 	has_dirty_rows  bool
 	structure_epoch u64
 
+	// Fractional viewport Y pixel offset from smooth scrollback scrolling.
+	smooth_scroll_offset_y f32
+	scroll_slices          []ScrollSlice
+	scroll_generation      u64
 	// Bidirectional layout state mirrored from Terminal.modes (.bidi) and
 	// Terminal.bidi (ECMA-48 SCP / SPD / SDS).
 	bidi_implicit   bool = true
@@ -267,6 +271,7 @@ pub fn RenderState.empty() RenderState {
 // Clean up render state resources.
 pub fn (mut self RenderState) deinit() {
 	self.row_data = []
+	self.scroll_slices.clear()
 	self.dirty_row_min = 0
 	self.dirty_row_max = 0
 	self.has_dirty_rows = false
@@ -310,7 +315,10 @@ fn (mut self RenderState) mark_dirty_row_bound(y u16) {
 pub fn (mut self RenderState) update(mut t Terminal) {
 	mut s := t.screens.active
 	viewport_pin := s.pages.get_top_left(.viewport)
-	redraw := self.update_redraw(t, viewport_pin)
+	needs_redraw := self.update_redraw(t, viewport_pin)
+	prev_offset := self.smooth_scroll_offset_y
+	prev_generation := self.scroll_generation
+	self.scroll_generation = t.smooth_scroll.generation
 
 	// Always set our cheap fields, its more expensive to compare
 	prev_rows := self.rows
@@ -329,6 +337,16 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	self.cursor.blinking = t.modes.get(.cursor_blinking)
 	self.bidi_implicit = !t.modes.get(.bidi)
 	self.bidi_base_level = t.bidi.base_level()
+	// The incoming row is outside row_data, so the clean-frame scan below
+	// cannot see edits to it. Keep its previous resolved cells for comparison.
+	mut previous_slices := []ScrollSlice{}
+	if self.scroll_slices.len > 0 {
+		previous_slices = self.scroll_slices.clone()
+	}
+	self.snapshot_scroll(t.smooth_scroll, mut s)
+	redraw := needs_redraw || prev_offset != self.smooth_scroll_offset_y
+		|| prev_generation != self.scroll_generation
+		|| scroll_slices_changed(previous_slices, self.scroll_slices)
 
 	// Always reset the cursor viewport position.
 	self.cursor.viewport = none
@@ -500,110 +518,7 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 		}
 		rendered.dirty = true
 
-		// Get all our cells in the page.
-		page_cells := p.get_cells(row)
-		assert page_cells.len == int(self.cols)
-
-		// Reuse existing PageRowHeader storage instead of heap-allocating per dirty row.
-		if isnil(rendered.raw.header) || voidptr(rendered.raw.header) == voidptr(row.header) {
-			rendered.raw.header = &PageRowHeader{ ...*row.header }
-		} else {
-			unsafe { *rendered.raw.header = *row.header }
-		}
-		rendered.raw.cells = page_cells
-
-		// Keep the row's storage across updates at the same width. Clearing
-		// each cell preserves per-cell grapheme slice capacity.
-		if rendered.cells.len != page_cells.len {
-			if rendered.cells.len > page_cells.len {
-				rendered.cells = rendered.cells[..page_cells.len]
-			} else {
-				for _ in rendered.cells.len .. page_cells.len {
-					rendered.cells << RenderCell{}
-				}
-			}
-		}
-		if row.header.blank && !row.managed_memory() {
-			for x in 0 .. page_cells.len {
-				mut rcell := &rendered.cells[x]
-				rcell.raw = CellData{}
-				rcell.style = CellStyle{}
-				if rcell.grapheme.len > 0 {
-					rcell.grapheme.clear()
-				}
-			}
-			rendered.bidi.clear()
-			continue
-		}
-		// The two slices now have identical lengths. Plain rows need no
-		// style lookups or per-cell content tag checks.
-		if !row.managed_memory() {
-			for x, mut rcell in rendered.cells {
-				rcell.raw = unsafe { page_cells[x] }
-				rcell.style = CellStyle{}
-				if rcell.grapheme.len > 0 {
-					rcell.grapheme.clear()
-				}
-			}
-			if self.bidi_implicit {
-				resolve_bidi_cells(rendered.cells, self.bidi_base_level, mut rendered.bidi)
-			} else {
-				rendered.bidi.clear()
-			}
-			continue
-		}
-
-		// Resolve a page-local style once per span. A style ID can refer to
-		// different colors on the next page, so never reuse it across rows.
-		mut last_id := default_style_id
-		mut last_style := CellStyle{}
-		for x, mut rcell in rendered.cells {
-			page_cell := unsafe { &page_cells[x] }
-			rcell.raw = *page_cell
-			if rcell.grapheme.len > 0 {
-				rcell.grapheme.clear()
-			}
-			if page_cell.style_id != last_id {
-				last_id = page_cell.style_id
-				last_style = if last_id == default_style_id { CellStyle{} } else { p.styles.get(last_id) }
-			}
-			rcell.style = last_style
-
-			// Switch on our content tag to handle less likely cases.
-			match page_cell.content_tag {
-				.codepoint {
-					// Primary codepoint goes into `raw` field.
-				}
-				// If we have a multi-codepoint grapheme, copy into the
-				// preallocated cell slice without cloning on every update.
-				.codepoint_grapheme {
-					if cps := p.lookup_grapheme(page_cell) {
-						rcell.grapheme << cps
-					}
-				}
-				.bg_color_rgb {
-					rcell.style = CellStyle{
-						bg_color: StyleColorRgb{
-							rgb: RGB{
-								r: page_cell.color_rgb_r()
-								g: page_cell.color_rgb_g()
-								b: page_cell.color_rgb_b()
-							}
-						}
-					}
-				}
-				.bg_color_palette {
-					rcell.style = CellStyle{
-						bg_color: StyleColorPalette{ index: page_cell.color_palette() }
-					}
-				}
-			}
-		}
-		if self.bidi_implicit {
-			resolve_bidi_cells(rendered.cells, self.bidi_base_level, mut rendered.bidi)
-		} else {
-			rendered.bidi.clear()
-		}
+		self.copy_render_cells(mut rendered, p, row)
 	}
 	assert next_y == int(self.rows)
 	self.structure_epoch = s.pages.structure_epoch
@@ -1000,5 +915,197 @@ pub fn (self &RenderState) string(mut writer strings.Builder, options ?RenderStr
 				}
 			}
 		}
+	}
+}
+
+// ScrollSlice is a clipped rectangle in viewport coordinates. The optional
+// incoming row is resolved under the terminal lock, just like visible rows.
+pub struct ScrollSlice {
+pub:
+	x      int
+	y      int
+	width  int
+	height int
+	offset f32
+	edge   ?RenderRow
+}
+
+fn (self &RenderState) copy_render_cells(mut rendered RenderRow, p &Page, row &RowData) {
+	// Get all our cells in the page.
+	page_cells := p.get_cells(row)
+	assert page_cells.len == int(self.cols)
+
+	// Reuse existing PageRowHeader storage instead of heap-allocating per dirty row.
+	if isnil(rendered.raw.header) || voidptr(rendered.raw.header) == voidptr(row.header) {
+		rendered.raw.header = &PageRowHeader{ ...*row.header }
+	} else {
+		unsafe { *rendered.raw.header = *row.header }
+	}
+	rendered.raw.cells = page_cells
+
+	// Keep the row's storage across updates at the same width. Clearing
+	// each cell preserves per-cell grapheme slice capacity.
+	if rendered.cells.len != page_cells.len {
+		if rendered.cells.len > page_cells.len {
+			rendered.cells = rendered.cells[..page_cells.len]
+		} else {
+			for _ in rendered.cells.len .. page_cells.len {
+				rendered.cells << RenderCell{}
+			}
+		}
+	}
+	if row.header.blank && !row.managed_memory() {
+		for x in 0 .. page_cells.len {
+			mut rcell := &rendered.cells[x]
+			rcell.raw = CellData{}
+			rcell.style = CellStyle{}
+			if rcell.grapheme.len > 0 {
+				rcell.grapheme.clear()
+			}
+		}
+		rendered.bidi.clear()
+		return
+	}
+	// The two slices now have identical lengths. Plain rows need no
+	// style lookups or per-cell content tag checks.
+	if !row.managed_memory() {
+		for x, mut rcell in rendered.cells {
+			rcell.raw = unsafe { page_cells[x] }
+			rcell.style = CellStyle{}
+			if rcell.grapheme.len > 0 {
+				rcell.grapheme.clear()
+			}
+		}
+		if self.bidi_implicit {
+			resolve_bidi_cells(rendered.cells, self.bidi_base_level, mut rendered.bidi)
+		} else {
+			rendered.bidi.clear()
+		}
+		return
+	}
+
+	// Resolve a page-local style once per span. A style ID can refer to
+	// different colors on the next page, so never reuse it across rows.
+	mut last_id := default_style_id
+	mut last_style := CellStyle{}
+	for x, mut rcell in rendered.cells {
+		page_cell := unsafe { &page_cells[x] }
+		rcell.raw = *page_cell
+		if rcell.grapheme.len > 0 {
+			rcell.grapheme.clear()
+		}
+		if page_cell.style_id != last_id {
+			last_id = page_cell.style_id
+			last_style = if last_id == default_style_id {
+				CellStyle{}
+			} else {
+				p.styles.get(last_id)
+			}
+		}
+		rcell.style = last_style
+
+		// Switch on our content tag to handle less likely cases.
+		match page_cell.content_tag {
+			.codepoint {
+				// Primary codepoint goes into `raw` field.
+			}
+			// If we have a multi-codepoint grapheme, copy into the
+			// preallocated cell slice without cloning on every update.
+			.codepoint_grapheme {
+				if cps := p.lookup_grapheme(page_cell) {
+					rcell.grapheme << cps
+				}
+			}
+			.bg_color_rgb {
+				rcell.style = CellStyle{
+					bg_color: StyleColorRgb{
+						rgb: RGB{
+							r: page_cell.color_rgb_r()
+							g: page_cell.color_rgb_g()
+							b: page_cell.color_rgb_b()
+						}
+					}
+				}
+			}
+			.bg_color_palette {
+				rcell.style = CellStyle{
+					bg_color: StyleColorPalette{ index: page_cell.color_palette() }
+				}
+			}
+		}
+	}
+	if self.bidi_implicit {
+		resolve_bidi_cells(rendered.cells, self.bidi_base_level, mut rendered.bidi)
+	} else {
+		rendered.bidi.clear()
+	}
+}
+
+fn (self &RenderState) scroll_edge(p &Page, y int) RenderRow {
+	mut row := RenderRow{}
+	self.copy_render_cells(mut row, p, &p.rows[y])
+	// Edge pages can be evicted before the renderer consumes this snapshot.
+	row.raw.cells = row.raw.cells.clone()
+	return row
+}
+
+fn scroll_slices_changed(previous []ScrollSlice, current []ScrollSlice) bool {
+	if previous.len != current.len {
+		return true
+	}
+	for i, slice in current {
+		old := previous[i]
+		if old.x != slice.x || old.y != slice.y || old.width != slice.width
+			|| old.height != slice.height || old.offset != slice.offset {
+			return true
+		}
+		if edge := slice.edge {
+			prior := old.edge or { return true }
+			if prior.cells != edge.cells {
+				return true
+			}
+		} else if old.edge != none {
+			return true
+		}
+	}
+	return false
+}
+
+fn (mut self RenderState) snapshot_scroll(scroll &SmoothScrollState, mut screen Screen) {
+	self.scroll_slices.clear()
+	self.smooth_scroll_offset_y = scroll.render_offset_px()
+	if !scroll.enabled || self.rows == 0 || self.cols == 0 { return }
+	if scroll.regions.len > 0 {
+		sb := screen.pages.scrollbar()
+		active_top := int(sb.total - sb.len - sb.offset)
+		for r in scroll.regions {
+			top := active_top + r.y
+			if r.offset_px == 0 || top >= self.rows { continue }
+			mut edge := ?RenderRow(none)
+			if r.offset_px < 0 && r.retained_above.len > 0 {
+				edge = self.scroll_edge(&r.retained_above[r.retained_above.len - 1].page, 0)
+			} else if r.offset_px > 0 {
+				if top + r.height > self.rows {
+					pin := screen.smooth_pin(int(self.rows) - active_top)
+					edge = self.scroll_edge(&pin.node.data, pin.y)
+				} else if r.retained_below.len > 0 {
+					edge = self.scroll_edge(&r.retained_below[r.retained_below.len - 1].page, 0)
+				}
+			}
+			self.scroll_slices << ScrollSlice{ x: r.x, y: top, width: r.width, height: if top + r.height > self.rows {
+				int(self.rows) - top
+			} else {
+				int(r.height)
+			}, offset: f32(r.offset_px), edge: edge }
+		}
+	}
+	if self.smooth_scroll_offset_y == 0 { return }
+	origin := self.viewport_pin or { return }
+	neighbor := if self.smooth_scroll_offset_y < 0 { origin.up(1) } else { origin.down(self.rows) }
+	if pin := neighbor {
+		_ = pin.row_and_cell()
+		self.scroll_slices << ScrollSlice{ width: self.cols, height: self.rows, offset: self.smooth_scroll_offset_y, edge: self.scroll_edge(&pin.node.data, pin.y) }
+	} else {
+		self.smooth_scroll_offset_y = 0
 	}
 }

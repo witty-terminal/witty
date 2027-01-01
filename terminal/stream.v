@@ -423,6 +423,7 @@ pub enum ActionKey as i32 {
 	semantic_prompt
 	query_modify_key_format
 	kitty_dnd
+	smooth_scroll
 }
 
 // The value of an action whose union field is `void`.
@@ -557,6 +558,7 @@ pub type ActionValue = ActionClipboardContents
 	| osc.KittyDnd
 	| osc.ProgressReport
 	| osc.SemanticPrompt
+	| osc.SmoothScrollCommand
 	| u16
 	| u8
 	| uint
@@ -3943,6 +3945,9 @@ fn (mut self Stream[H]) osc_dispatch(cmd osc.Command) ! {
 		}
 		osc.KittyDnd {
 			self.handler.vt(.kitty_dnd, cmd)!
+		}
+		osc.SmoothScrollCommand {
+			self.handler.vt(.smooth_scroll, cmd)!
 		}
 		osc.ConEmuSleep, osc.ConEmuShowMessageBox, osc.ConEmuChangeTabTitle, osc.ConEmuWaitInput,
 		osc.ConEmuGuiMacro, osc.ConEmuComment, osc.ConEmuXtermEmulation,

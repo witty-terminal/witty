@@ -1299,6 +1299,7 @@ $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ?
 	@[inline; noalloc]
 	pub fn gl_uniforms(value Uniforms) GLUniforms {
 		mut padding_extend := u32(0)
+		if value.scroll_backgrounds { padding_extend |= 16 }
 		if value.padding_extend.left {
 			padding_extend |= 1
 		}

@@ -811,6 +811,7 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 	// into the exact byte layout declared by the Metal shader.
 	pub fn metal_uniforms(value Uniforms) MetalUniforms {
 		mut padding_extend := u8(0)
+		if value.scroll_backgrounds { padding_extend |= 16 }
 		if value.padding_extend.left {
 			padding_extend |= 1
 		}

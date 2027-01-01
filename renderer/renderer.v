@@ -861,6 +861,11 @@ pub mut:
 	// Whether the scrollbar state has changed since last frame.
 	scrollbar_dirty bool
 
+	// Fractional vertical pixel offset for smooth scrollback rendering.
+	// compose_scroll applies it to glyph bounds and background scanlines
+	// before submission to the graphics or software backend.
+	smooth_scroll_offset_y f32
+
 	// The most recent viewport matches so that we can render search
 	// matches in the visible frame. This is provided asynchronously
 	// from the search thread so we have the dirty flag to also note
@@ -1358,11 +1363,12 @@ fn (mut self Renderer) update_font_grid_uniforms() {
 // Data we extract out of the critical area.
 struct UpdateFrameCritical {
 mut:
-	mouse            RenderMouse
-	preedit          ?RenderPreedit
-	scrollbar        terminal.Scrollbar
-	overlay_features []OverlayFeature
-	key_hints ?input.KeyHintSnapshot
+	mouse                  RenderMouse
+	preedit                ?RenderPreedit
+	scrollbar              terminal.Scrollbar
+	overlay_features       []OverlayFeature
+	key_hints              ?input.KeyHintSnapshot
+	smooth_scroll_offset_y f32
 }
 
 // Update the frame data.
@@ -1521,7 +1527,15 @@ fn (mut self Renderer) end_update(mut critical UpdateFrameCritical, cursor_blink
 		self.scrollbar_dirty = true
 	}
 
-	if !can_skip_rebuild || self.kitty_animation_deadline != none {
+	scroll_offset_changed := critical.smooth_scroll_offset_y != self.smooth_scroll_offset_y
+	if scroll_offset_changed {
+		self.smooth_scroll_offset_y = critical.smooth_scroll_offset_y
+		self.update_screen_size_uniforms()
+		self.software_full_dirty = true
+		self.cells_rebuilt = true
+	}
+
+	if !can_skip_rebuild || scroll_offset_changed || self.kitty_animation_deadline != none {
 		self.update_display_link_idle(true)
 	}
 
@@ -1647,11 +1661,12 @@ fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
 	}
 
 	return UpdateFrameCritical{
-		mouse:            state.mouse
-		preedit:          preedit
-		scrollbar:        scrollbar
-		overlay_features: overlay_features
-		key_hints:        state.key_hints
+		mouse:                  state.mouse
+		preedit:                preedit
+		scrollbar:              scrollbar
+		overlay_features:       overlay_features
+		key_hints:              state.key_hints
+		smooth_scroll_offset_y: self.terminal_state.smooth_scroll_offset_y
 	}
 }
 
@@ -1944,6 +1959,11 @@ pub fn (mut self Renderer) set_screen_size(size Size) {
 	self.update_screen_size_uniforms()
 	self.software_full_dirty = true
 	self.cells_rebuilt = true
+}
+
+// smooth_scroll_y_offset returns the active fractional vertical pixel offset.
+pub fn (self &Renderer) smooth_scroll_y_offset() f32 {
+	return self.smooth_scroll_offset_y
 }
 
 // Update uniforms that are based on the screen size.
@@ -2331,7 +2351,10 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 		self.update_screen_size_uniforms()
 	}
 
-	rebuild := state.dirty == .full || grid_size_diff
+	rebuild := state.dirty == .full || grid_size_diff || self.uniforms.scroll_backgrounds
+		|| state.scroll_slices.len > 0
+	self.uniforms.scroll_backgrounds = false
+	self.cells.bg_cells.trim(int(state.cols) * int(state.rows))
 	if rebuild {
 		// If we are doing a full rebuild, then we clear the entire cell buffer
 		self.cells.reset()
@@ -2466,6 +2489,9 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 		}
 	}
 
+	if state.scroll_slices.len > 0 {
+		self.compose_scroll()!
+	}
 	// Update that our cells rebuilt
 	self.cells_rebuilt = true
 }

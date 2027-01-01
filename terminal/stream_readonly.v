@@ -928,6 +928,11 @@ pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 		// APC can modify terminal state (Kitty graphics) but we don't
 		// currently support it in the readonly stream.
 		.apc_start, .apc_end, .apc_put {}
+		.smooth_scroll {
+			if value is osc.SmoothScrollCommand {
+				_ = self.terminal.handle_smooth_scroll(value)
+			}
+		}
 		// Have no terminal-modifying effect
 		.bell, .enquiry, .request_mode, .request_mode_unknown, .size_report, .xtversion,
 		.device_attributes, .device_status, .query_modify_key_format, .kitty_dnd,

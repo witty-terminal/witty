@@ -1494,10 +1494,11 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 	assert rgba_full == partial_copy
 
 	// Hint-only transitions must invalidate clean frames in both backends.
-	state.key_hints = input.KeyHintSnapshot{
+	hints := input.KeyHintSnapshot{
 		visible: true
 		entries: [input.KeyHintEntry{key: 'n', label: 'A'}]
 	}
+	state.key_hints = hints
 	render.update_frame(&state, true)!
 	assert render.images.overlay_placements.len == 1
 	ov := render.overlay or { panic('missing popup') }
@@ -1515,6 +1516,34 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 	assert render.draw_software_framebuffer(sw, sh, false)
 	cleared, _, _ := render.software_framebuffer_rgba()
 	assert cleared == partial_copy
+
+	// Showing and dismissing hints must preserve a fractionally scrolled frame.
+	term.scroll_up(1)!
+	term.smooth_scroll.viewport_offset_px = -3
+	render.update_frame(&state, true)!
+	assert render.uniforms.scroll_backgrounds
+	assert render.draw_software_framebuffer(sw, sh, false)
+	bare, _, _ := render.software_framebuffer_rgba()
+	baseline := bare.clone()
+
+	state.key_hints = hints
+	render.update_frame(&state, true)!
+	assert render.uniforms.scroll_backgrounds
+	assert render.images.overlay_placements.len == 1
+	assert render.draw_software_framebuffer(sw, sh, false)
+	blended, _, _ := render.software_framebuffer_rgba()
+	assert blended != baseline
+	snapshot := blended.clone()
+	assert render.draw_software_framebuffer(sw, sh, true)
+	full, _, _ := render.software_framebuffer_rgba()
+	assert full == snapshot
+
+	state.key_hints = none
+	render.update_frame(&state, true)!
+	assert render.uniforms.scroll_backgrounds
+	assert render.draw_software_framebuffer(sw, sh, false)
+	restored, _, _ := render.software_framebuffer_rgba()
+	assert restored == baseline
 }
 
 fn test_software_non_block_cursor_blink_and_visibility_dirty_rows() ! {
