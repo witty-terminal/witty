@@ -55,12 +55,19 @@ pub mut:
 	parser tmux.ControlParser
 }
 
+// DcsStateSixel holds the streaming Sixel decoder state.
+pub struct DcsStateSixel {
+pub mut:
+	decoder SixelDecoder
+}
+
 // DcsState is a sumtype representing the current state of DCS parsing.
 pub type DcsState = DcsStateInactive
 	| DcsStateIgnore
 	| DcsStateXtgettcap
 	| DcsStateDecrqss
 	| DcsStateTmux
+	| DcsStateSixel
 
 // deinit cleans up state-specific resources.
 fn dcs_state_deinit(mut state DcsState) {
@@ -71,6 +78,10 @@ fn dcs_state_deinit(mut state DcsState) {
 		}
 		DcsStateTmux {
 			state.parser.deinit()
+		}
+		DcsStateSixel {
+			state.decoder.pixels = []
+			state.decoder.written = []
 		}
 	}
 }
@@ -139,10 +150,17 @@ pub:
 	notification tmux.Notification
 }
 
+// DcsCommandSixel carries a decoded Sixel RGBA image ready for placement.
+pub struct DcsCommandSixel {
+pub mut:
+	image SixelImage
+}
+
 // DcsCommand is a sumtype representing possible DCS commands.
 pub type DcsCommand = DcsCommandXtgettcap
 	| DcsCommandDecrqss
 	| DcsCommandTmux
+	| DcsCommandSixel
 
 // deinit cleans up command-specific resources.
 pub fn (mut self DcsCommand) deinit() {
@@ -152,6 +170,9 @@ pub fn (mut self DcsCommand) deinit() {
 		}
 		DcsCommandDecrqss {}
 		DcsCommandTmux {}
+		DcsCommandSixel {
+			self.image = SixelImage{}
+		}
 	}
 }
 
@@ -216,6 +237,18 @@ mut:
 fn (self DcsHandler) try_hook(dcs DcsParams) !DcsHook {
 	if dcs.intermediates.len == 0 {
 		match dcs.final_byte {
+			// Sixel graphics (DCS P1;P2;P3 q ... ST)
+			`q` {
+				p1 := if dcs.params.len > 0 { dcs.params[0] } else { u16(0) }
+				p2 := if dcs.params.len > 1 { dcs.params[1] } else { u16(0) }
+				p3 := if dcs.params.len > 2 { dcs.params[2] } else { u16(0) }
+				decoder := SixelDecoder.init(p1, p2, p3)!
+				return DcsHook{
+					state: DcsStateSixel{
+						decoder: decoder
+					}
+				}
+			}
 			// Tmux control mode
 			`p` {
 				if !tmux_control_mode {
@@ -344,6 +377,9 @@ fn (mut self DcsHandler) try_put(byte u8) ! {
 			self.state.data[self.state.len] = byte
 			self.state.len += 1
 		}
+		DcsStateSixel {
+			self.state.decoder.put(byte)!
+		}
 	}
 }
 
@@ -417,6 +453,16 @@ pub fn (mut self DcsHandler) unhook() ?DcsCommand {
 			}
 			return DcsCommand(DcsCommandDecrqss{
 				decrqss: decrqss_val
+			})
+		}
+		DcsStateSixel {
+			img := self.state.decoder.finish() or {
+				dcs_state_deinit(mut self.state)
+				return none
+			}
+			dcs_state_deinit(mut self.state)
+			return DcsCommand(DcsCommandSixel{
+				image: img
 			})
 		}
 	}

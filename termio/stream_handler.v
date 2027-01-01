@@ -9,6 +9,7 @@ import log
 import lib_allocator
 import osc
 import renderer
+import security
 import terminal
 import terminfo
 import tmux
@@ -57,6 +58,12 @@ pub mut:
 
 	// The clipboard write access configuration.
 	clipboard_write configpkg.ClipboardAccess = .allow
+
+	// Enable bounded Sixel (DCS q) graphics decoding and DA1 advertisement.
+	sixel_enabled bool = true
+
+	// Monotonic image ID counter for Sixel images (high range avoids Kitty ID collisions).
+	sixel_seq u32
 
 	// ---------------------------------------------------------------
 	// Internal state
@@ -1055,13 +1062,76 @@ pub fn (mut self StreamHandler) dcs_unhook() ! {
 	self.dcs_command(mut cmd)!
 }
 
-fn (mut self StreamHandler) dcs_command(mut cmd terminal.DcsCommand) ! {
+fn (mut self StreamHandler) dcs_sixel(img terminal.SixelImage) {
+	if self.terminal == unsafe { nil } {
+		return
+	}
+	security.validate_sixel_dimensions(img.width, img.height, uint(img.data.len)) or {
+		log.warn('rejected Sixel image: ${err}')
+		return
+	}
+	mut screen := self.terminal.screens.active
+	decsdm := self.terminal.modes.get(.sixel_scrolling)
+	anchor_x := if decsdm { u16(0) } else { screen.cursor.x }
+	anchor_y := if decsdm { u16(0) } else { screen.cursor.y }
+	raw_pin := screen.pages.pin(terminal.Point.new(.active, terminal.Coordinate{
+		x: anchor_x
+		y: anchor_y
+	})) or { return }
+	pin := screen.pages.track_pin(raw_pin) or { return }
+
+	self.sixel_seq++
+	id := u32(0xF000_0000) + self.sixel_seq
+	mut storage := &screen.kitty_images
+	storage.add_image(mut screen, terminal.Image{
+		id:            id
+		width:         img.width
+		height:        img.height
+		format:        .rgba
+		data:          img.data.clone()
+		transmit_time: u64(self.sixel_seq)
+	}) or {
+		screen.pages.untrack_pin(pin)
+		log.warn('failed storing Sixel image: ${err}')
+		return
+	}
+	storage.add_placement(mut screen, id, 0, terminal.Placement{
+		location: terminal.PlacementLocation(terminal.PlacementPin{
+			pin: pin
+		})
+		z:        -1
+	})
+	storage.dirty = true
+
+	// Per VT340/xterm behavior, advance cursor to the row following the image
+	// when Sixel scrolling is active (DECSDM reset).
+	if !decsdm {
+		raw_h := if self.terminal.height_px > 0 && self.terminal.rows > 0 {
+			u32(self.terminal.height_px / self.terminal.rows)
+		} else {
+			u32(0)
+		}
+		cell_h := if raw_h > 0 { raw_h } else { u32(16) }
+		rows_used := (img.height + cell_h - 1) / cell_h
+		self.terminal.carriage_return()
+		for _ in u32(0) .. rows_used {
+			self.terminal.linefeed() or { break }
+		}
+	}
+}
+
+pub fn (mut self StreamHandler) dcs_command(mut cmd terminal.DcsCommand) ! {
 	match mut cmd {
 		terminal.DcsCommandXtgettcap {
 			self.dcs_xtgettcap(mut cmd.xtgettcap)
 		}
 		terminal.DcsCommandDecrqss {
 			self.dcs_decrqss(cmd.decrqss)
+		}
+		terminal.DcsCommandSixel {
+			if self.sixel_enabled {
+				self.dcs_sixel(cmd.image)
+			}
 		}
 		terminal.DcsCommandTmux {
 			if !terminal.tmux_control_mode {
@@ -1536,17 +1606,14 @@ pub fn (mut self StreamHandler) end_hyperlink() ! {
 // ============================================================
 
 pub fn (mut self StreamHandler) device_attributes(req terminal.DeviceAttributeReq) ! {
-	// For the below, we quack as a VT220. We don't quack as
-	// a 420 because we don't support DCS sequences.
+	// For the below, we quack as a VT220 (with optional Sixel ;4 capability).
 	match req {
 		.primary {
-			resp := if self.clipboard_write != .deny {
-				// 62 = Level 2 conformance
-				// 22 = Color text
-				// 52 = Clipboard access
-				'\x1b[?62;22;52c'
-			} else {
-				'\x1b[?62;22c'
+			resp := match true {
+				self.sixel_enabled && self.clipboard_write != .deny { '\x1b[?62;4;22;52c' }
+				self.sixel_enabled { '\x1b[?62;4;22c' }
+				self.clipboard_write != .deny { '\x1b[?62;22;52c' }
+				else { '\x1b[?62;22c' }
 			}
 			self.message_writer(MessageWriteStable{ data: resp })
 		}
