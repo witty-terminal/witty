@@ -113,6 +113,9 @@ fn run_with_server_mode(mut terminal core.App, path string, delay f64, server_mo
 		internal_os.process_args()
 	}
 	mut config := configpkg.Config.load_argv(raw_args) or { config_load_failure(err) }
+	$if windows {
+		prepare_quick_terminal(mut config)
+	}
 	if class_override.len > 0 {
 		config.class = class_override
 	}
@@ -231,7 +234,10 @@ fn config_diagnostics(config &configpkg.Config) ?string {
 fn window_cleanup() {
 	stop_reload_signal()
 	mut app := g_app
-	if app.screenshot == ''
+	$if windows {
+		cleanup_quick_terminal()
+	}
+	if app.screenshot == '' && !is_quick_terminal()
 		&& apprt.should_save_window_state(app.runtime.config.window_save_state, false) {
 		if saved := get_window_geometry() {
 			apprt.save_window_state(saved) or {
@@ -302,6 +308,10 @@ fn build_screen() ui.Element {
 fn (mut app App) drain_ipc_actions() {
 	actions := app.ipc_server.drain_actions()
 	for action in actions {
+		if action.tag == .toggle_quick_terminal {
+			_ = toggle_quick_terminal_platform(&app.runtime.config)
+			continue
+		}
 		if app.server_mode {
 			app.open_ipc_tab(action.new_window.arguments) or {
 				log.warn('failed to open shared-process IPC tab: ${err}')

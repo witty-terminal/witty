@@ -18,6 +18,7 @@ enum PaletteSpecialAction {
 	save_session
 	restore_session
 	toggle_agent_panel
+	toggle_broadcast_input
 }
 
 struct PaletteEntry {
@@ -71,6 +72,12 @@ fn (app &App) filtered_palette_entries() []PaletteEntry {
 			title:       'Toggle Command Blocks'
 			description: 'Inspect redacted OSC 133 command blocks for the active pane'
 			special:     .toggle_agent_panel
+		},
+		PaletteEntry{
+			id:          'palette-builtin-broadcast'
+			title:       'Toggle Broadcast Input'
+			description: 'Mirror keyboard and paste input to all panes in the active tab'
+			special:     .toggle_broadcast_input
 		},
 	]
 	for b in builtins {
@@ -201,6 +208,12 @@ fn (mut app App) execute_palette_entry(entry PaletteEntry) {
 			app.palette = false
 			ui.focus('')
 			app.toggle_agent_panel()
+			return
+		}
+		.toggle_broadcast_input {
+			app.palette = false
+			ui.focus('')
+			_ = app.toggle_broadcast_input()
 			return
 		}
 		.none {}

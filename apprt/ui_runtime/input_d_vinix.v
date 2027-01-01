@@ -33,7 +33,10 @@ fn vinix_key(text string, normalized string) bool {
 		app.dispatch_key(event)
 	} else if mut pane := app.active_pane() {
 		// Vinix sends function and navigation keys as encoded terminal input.
-		pane.surface.text_callback(text) or { log.warn(err.msg()) }
+		for target in app.input_targets(pane) {
+			mut other := unsafe { target }
+			other.surface.text_callback(text) or { log.warn(err.msg()) }
+		}
 	}
 	return true
 }

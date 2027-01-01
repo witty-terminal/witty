@@ -46,6 +46,7 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 		mut args := if os.args.len > 1 { os.args[1..] } else { []string{} }
 		is_terminal_exec := internal_os.parse_terminal_exec(os.args) != none
 		mut server_mode := false
+		mut quick_class := ''
 		// xdg-terminal-exec supplies a command in argv, including its own flags.
 		if !is_terminal_exec {
 			screenshot, args = parse_screenshot_launch(args) or {
@@ -69,6 +70,33 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 			if socket_path.len > 0 {
 				apprt.set_ipc_socket_override(socket_path) or {
 					desktop_startup_error('Witty: ${err.msg()}')
+				}
+			}
+			// A compositor shortcut can start a persistent native layer-shell
+			// terminal or toggle it via the same owner-private IPC channel.
+			$if linux && !vinix ? && (sw_wayland ? || sokol_wayland ? || sw_wayland_fallback ?) {
+				if args.len > 0 && args[0] == '+toggle-quick-terminal' {
+					quick_class = apprt.default_ipc_class() + '.quick'
+					mut options := []string{}
+					for arg in args[1..] {
+						if arg.starts_with('--class=') {
+							quick_class = arg.all_after('--class=')
+						} else if arg.all_before('=') in ['--quick-terminal-position',
+							'--quick-terminal-autohide', '--quick-terminal-keyboard-interactivity',
+							'--quick-terminal-size'] && arg.contains('=') {
+							options << arg
+						} else {
+							desktop_startup_error('Unexpected Quick Terminal argument: ${arg}')
+						}
+					}
+					attached := apprt.try_client_toggle_quick_terminal(quick_class) or {
+						desktop_startup_error('Witty: ${err}')
+					}
+					if attached { exit(0) }
+					args = options.clone()
+					mut argv := [os.args[0]]
+					argv << options
+					internal_os.set_process_args(argv)
 				}
 			}
 			server_mode = cli.has_server_flag(args)
@@ -119,6 +147,14 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 			app.destroy()
 		}
 
+		$if linux && !vinix ? && (sw_wayland ? || sokol_wayland ? || sw_wayland_fallback ?) {
+			if quick_class != '' {
+				sw_wayland.run_quick_terminal(mut app, quick_class) or {
+					desktop_startup_error('Witty: ${err}')
+				}
+				return
+			}
+		}
 		$if linux && !vinix ?&& sw_wayland ?&& !sokol_wayland ? {
 			if server_mode {
 				sw_wayland.run_server(mut app, '') or {

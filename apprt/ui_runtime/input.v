@@ -10,9 +10,20 @@ import ui
 
 fn (mut app App) dispatch_key(event input.KeyEvent) {
 	if app.core.key_event(mut app.runtime, event) { return }
-	if current := app.active_pane() {
-		mut pane := unsafe { current }
-		pane.surface.key_callback(event) or { log.warn(err.msg()) }
+	mut current := app.active_pane() or { return }
+	id := current.id
+	_, mirror := current.surface.route_key(event, true) or {
+		log.warn(err.msg())
+		return
+	}
+	if !mirror || !app.is_broadcast_active() { return }
+	// Bindings can close panes or switch tabs. Resolve peers after dispatch.
+	active := app.active_pane() or { return }
+	if active.id != id { return }
+	for mut peer in broadcast_target_panes(&app.tabs[app.active_tab]) {
+		if peer.id != id {
+			peer.surface.route_key(event, false) or { log.warn(err.msg()) }
+		}
 	}
 }
 
@@ -54,7 +65,9 @@ fn (app &App) sync_ime_cursor_rect() {
 
 fn on_ime_event(ev ui.ImeEvent) {
 	mut app := g_app
-	if app == unsafe { nil } || !app.ready {
+	if app == unsafe { nil } || !app.ready || app.dialog != none || app.palette
+		|| app.context_menu != none || ui.focused_id() == 'find-query'
+		|| ui.focused_id().starts_with('insp-') {
 		return
 	}
 	match ev.kind {

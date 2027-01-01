@@ -3579,6 +3579,13 @@ fn binding_flags(entry &input.SetEntry) input.Flags {
 
 // key_callback handles key events including keybindings, encoding, and sending to terminal.
 pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
+	effect, _ := self.route_key(event_orig, true)!
+	return effect
+}
+
+// Only the focused surface resolves bindings. The second result says whether
+// the event reached ordinary terminal handling and may be encoded by peers.
+pub fn (mut self Surface) route_key(event_orig KeyEvent, bindings bool) !(apprt.InputEffect, bool) {
 	// Modifier remaps affect both keybinding matching and terminal encoding.
 	mut event := event_orig
 	if self.config.key_remaps.is_remapped(event_orig.mods) {
@@ -3610,8 +3617,10 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 	}
 
 	// Handle keybindings first (press, repeat, release all checked)
-	if v := self.maybe_handle_binding(event, inspecting, mut inspector_event)!.value {
-		return v
+	if bindings {
+		if v := self.maybe_handle_binding(event, inspecting, mut inspector_event)!.value {
+			return v, false
+		}
 	}
 
 	// Check if KAM (keyboard action mode) is enabled
@@ -3620,7 +3629,7 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 		disabled := self.renderer_state.terminal_.modes.get(.disable_keyboard)
 		self.renderer_state.mutex.unlock()
 		if disabled {
-			return .consumed
+			return apprt.InputEffect.consumed, true
 		}
 	}
 
@@ -3709,13 +3718,13 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 		// If process exited and we got an encoded key, close surface
 		if self.child_exited {
 			self.close()
-			return .closed
+			return apprt.InputEffect.closed, false
 		}
 
 		// Queue the encoded key for IO
 		self.queue_io(write_req.message(), .unlocked)
 	} else {
-		return .ignored
+		return apprt.InputEffect.ignored, true
 	}
 
 	// For non-modifier keys: clear selection and scroll to bottom only when
@@ -3733,7 +3742,7 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 			}
 		}
 		if self.config.scroll_to_bottom_keystroke {
-			if !self.renderer_state.terminal_.screens.active.viewport_is_bottom() {
+			if !self.viewport_at_bottom() {
 				self.renderer_state.terminal_.scroll_viewport(terminal.scroll_viewport_bottom) or {
 					self.renderer_state.mutex.unlock()
 					return err
@@ -3750,7 +3759,7 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 		self.renderer_state.mutex.unlock()
 	}
 
-	return .consumed
+	return apprt.InputEffect.consumed, true
 }
 
 // text_callback sends text as-is to the terminal (like a paste).
@@ -5162,6 +5171,13 @@ pub fn (mut self Surface) perform_binding_action(action input.Action) !bool {
 				apprt.ActionVoid{},
 			)!
 		}
+		input.ActionToggleBroadcastInput {
+			return self.rt_app.perform_action(
+				apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
+				.toggle_broadcast_input,
+				apprt.ActionVoid{},
+			)!
+		}
 		input.ActionToggleBackgroundOpacity {
 			return self.rt_app.perform_action(
 				apprt.Target(apprt.SurfaceTarget{ surface: voidptr(&self) }),
@@ -5989,9 +6005,14 @@ fn (mut self Surface) report_initial_window_size(size apprt.InitialSize) ! {
 	)!
 }
 
+// A partial row can be visible while the last full row is still active.
+fn (self &Surface) viewport_at_bottom() bool {
+	return self.renderer_state.terminal_.screens.active.viewport_is_bottom()
+		&& self.renderer_state.terminal_.smooth_scroll.viewport_offset_px == 0
+}
+
 fn (mut self Surface) scroll_to_bottom() ! {
-	if self.renderer_state.terminal_.screens.active.viewport_is_bottom()
-		&& self.renderer_state.terminal_.smooth_scroll.viewport_offset_px == 0 {
+	if self.viewport_at_bottom() {
 		return
 	}
 	self.renderer_state.terminal_.scroll_viewport(terminal.scroll_viewport_bottom)!

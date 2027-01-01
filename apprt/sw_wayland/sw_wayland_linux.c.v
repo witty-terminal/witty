@@ -110,6 +110,10 @@ $if linux && !vinix ? {
 	fn C.witty_wl_poll_step(win voidptr, timeout_ms i32) i32
 	fn C.witty_wl_has_fractional_scale(win voidptr) bool
 	fn C.witty_wl_has_text_input(win voidptr) bool
+	fn C.witty_wl_display_has_layer_shell(disp voidptr) bool
+	fn C.witty_wl_layer_create(disp voidptr, keyboard_mode u32, opaque bool, cbs &C.WittyWlCallbacks, err_buf &char, err_buf_len i32) voidptr
+	fn C.witty_wl_layer_refocus(win voidptr) bool
+	fn C.witty_wl_layer_set_geometry(win voidptr, anchor u32, width i32, height i32)
 	fn C.witty_wl_frame_pending(win voidptr) bool
 
 	@[heap]
@@ -169,6 +173,9 @@ $if linux && !vinix ? {
 		fullscreen      bool
 		maximized       bool
 		closed          bool
+		quick           bool
+		layer_sized     bool
+		hide_pending    bool
 		needs_render    bool = true
 		force_present   bool = true
 		present_pending bool
@@ -199,6 +206,7 @@ $if linux && !vinix ? {
 		capture_complete   bool
 		failure            ?IError
 		server_mode        bool
+		quick_only         bool
 		ipc_fd             int = -1
 		ipc_socket_path    string
 		ipc_socket_managed bool
@@ -454,25 +462,55 @@ $if linux && !vinix ? {
 		}
 	}
 
+	// A nonzero secondary size is centered on the opposite axis. Anchoring
+	// only the requested edge avoids stretching it over the entire output.
+	fn sw_layer_geometry(pos configpkg.QuickTerminalPosition, size configpkg.QuickTerminalSize, output_w i32, output_h i32) (u32, i32, i32) {
+		anchor := match pos {
+			.top { u32(1) }
+			.bottom { u32(2) }
+			.left { u32(4) }
+			.right { u32(8) }
+			.center { u32(0) }
+		}
+		sw := u32(math.max(1, output_w))
+		sh := u32(math.max(1, output_h))
+		dims := size.calculate(pos, configpkg.QuickTerminalDimensions{ width: sw, height: sh })
+		return anchor, i32(math.min(sw, math.max(u32(1), dims.width))),
+			i32(math.min(sh, math.max(u32(1), dims.height)))
+	}
+
 	fn sw_on_configure(ud voidptr, width i32, height i32, activated bool, fullscreen bool, maximized bool) {
 		if ud == unsafe { nil } {
 			return
 		}
 		mut w := unsafe { &SwWindow(ud) }
-		size_changed := (width > 0 && width != w.logical_w) || (height > 0 && height != w.logical_h)
-		if width > 0 {
-			w.logical_w = width
+		old_w, old_h := w.logical_w, w.logical_h
+		if w.quick && !w.layer_sized {
+			cfg := &w.app.runtime.config
+			anchor, dw, dh := sw_layer_geometry(cfg.quick_terminal_position, cfg.quick_terminal_size,
+				width, height)
+			C.witty_wl_layer_set_geometry(w.wl_win, anchor, dw, dh)
+			w.logical_w = dw
+			w.logical_h = dh
+			w.layer_sized = true
+		} else {
+			if width > 0 {
+				w.logical_w = width
+			}
+			if height > 0 {
+				w.logical_h = height
+			}
 		}
-		if height > 0 {
-			w.logical_h = height
-		}
-		if !fullscreen && !maximized && width > 0 && height > 0 {
+		if !w.quick && !fullscreen && !maximized && width > 0 && height > 0 {
 			w.saved_w = width
 			w.saved_h = height
 		}
 		w.fullscreen = fullscreen
 		w.maximized = maximized
 		if w.focused != activated {
+			if w.quick && !activated && w.app.runtime.config.quick_terminal_autohide {
+				w.hide_pending = true
+			}
 			w.focused = activated
 			if !isnil(w.app) {
 				mut any_focused := false
@@ -491,7 +529,7 @@ $if linux && !vinix ? {
 		}
 		w.sync_active_pane_size()
 		w.needs_render = true
-		if size_changed {
+		if old_w != w.logical_w || old_h != w.logical_h {
 			w.force_present = true
 		}
 	}
@@ -501,7 +539,12 @@ $if linux && !vinix ? {
 			return
 		}
 		mut w := unsafe { &SwWindow(ud) }
-		w.closed = true
+		if w.quick {
+			// An output can disappear while the child process is running.
+			w.hide_pending = true
+		} else {
+			w.closed = true
+		}
 	}
 
 	fn sw_on_scale(ud voidptr, scale f64) {
@@ -928,6 +971,9 @@ $if linux && !vinix ? {
 		}
 		mut app := unsafe { &SwWaylandApp(data) }
 		match action.action {
+			.toggle_quick_terminal {
+				return app.toggle_quick_terminal()!
+			}
 			.quit, .close_all_windows {
 				app.quit_ordered = true
 				return true
@@ -1149,6 +1195,100 @@ $if linux && !vinix ? {
 		w.active_tab = w.tabs.len - 1
 	}
 
+	fn (w &SwWindow) callbacks() C.WittyWlCallbacks {
+		return C.WittyWlCallbacks{
+			user_data:         w
+			on_configure:      voidptr(sw_on_configure)
+			on_close:          voidptr(sw_on_close)
+			on_scale:          voidptr(sw_on_scale)
+			on_output_refresh: voidptr(sw_on_output_refresh)
+			on_key:            voidptr(sw_on_key)
+			on_pointer_motion: voidptr(sw_on_pointer_motion)
+			on_pointer_button: voidptr(sw_on_pointer_button)
+			on_pointer_axis:   voidptr(sw_on_pointer_axis)
+			on_pointer_leave:  voidptr(sw_on_pointer_leave)
+			on_ime_preedit:    voidptr(sw_on_ime_preedit)
+			on_ime_commit:     voidptr(sw_on_ime_commit)
+			on_frame_done:     voidptr(sw_on_frame_done)
+			on_drop_text:      voidptr(sw_on_drop_text)
+		}
+	}
+
+	fn (mut w SwWindow) hide_quick_terminal() {
+		C.witty_wl_window_destroy(w.wl_win)
+		w.wl_win = unsafe { nil }
+		w.focused = false
+		w.hide_pending = false
+		w.layer_sized = false
+		w.present_pending = false
+		if pane := w.active_pane() {
+			mut p := unsafe { pane }
+			p.surface.focus_callback(false) or { log.warn(err.msg()) }
+			p.surface.occlusion_callback(false) or { log.warn(err.msg()) }
+		}
+		w.app.core.focus_event(w.app.windows.any(it.focused))
+	}
+
+	fn (mut app SwWaylandApp) toggle_quick_terminal() !bool {
+		if !app.quick_only {
+			return apprt.launch_quick_terminal(&app.runtime.config)
+		}
+		if !C.witty_wl_display_has_layer_shell(app.disp) {
+			return false
+		}
+		mut w := &SwWindow{
+			app:     app
+			id:      app.next_win_id + 1
+			quick:   true
+			focused: false
+		}
+		for win in app.windows {
+			if win.quick && !win.closed {
+				w = unsafe { win }
+				break
+			}
+		}
+		if w.wl_win != unsafe { nil } {
+			if !w.hide_pending && C.witty_wl_layer_refocus(w.wl_win) {
+				return true
+			}
+			// Defer destruction until after input dispatch returns.
+			w.hide_pending = true
+			return true
+		}
+		cfg := &app.runtime.config
+		kbd := match cfg.quick_terminal_keyboard_interactivity {
+			.none_ { u32(0) }
+			.exclusive { u32(1) }
+			.on_demand { u32(2) }
+		}
+		w.opaque = effective_window_opaque(cfg)
+		w.scale = f64(C.witty_wl_display_int_scale(app.disp))
+		cbs := w.callbacks()
+		mut err_buf := [256]char{}
+		w.wl_win = C.witty_wl_layer_create(app.disp, kbd, w.opaque, &cbs, &err_buf[0], 256)
+		if w.wl_win == unsafe { nil } {
+			return error(unsafe { cstring_to_vstring(&err_buf[0]) })
+		}
+		if effective_window_blur(cfg) {
+			C.witty_wl_set_blur(w.wl_win, true)
+		}
+		if w.tabs.len == 0 {
+			app.next_win_id++
+			app.create_tab_in_window(mut w, cfg) or {
+				C.witty_wl_window_destroy(w.wl_win)
+				return err
+			}
+			app.windows << w
+		} else if pane := w.active_pane() {
+			mut p := unsafe { pane }
+			p.surface.occlusion_callback(true) or { log.warn(err.msg()) }
+		}
+		w.force_present = true
+		w.needs_render = true
+		return true
+	}
+
 	fn (mut app SwWaylandApp) open_window(cfg_in &configpkg.Config, app_id_override string, title_override string, fullscreen bool) !&SwWindow {
 		mut init_w := i32(800)
 		mut init_h := i32(600)
@@ -1190,22 +1330,7 @@ $if linux && !vinix ? {
 			opaque:    opaque
 		}
 
-		cbs := C.WittyWlCallbacks{
-			user_data:         w
-			on_configure:      voidptr(sw_on_configure)
-			on_close:          voidptr(sw_on_close)
-			on_scale:          voidptr(sw_on_scale)
-			on_output_refresh: voidptr(sw_on_output_refresh)
-			on_key:            voidptr(sw_on_key)
-			on_pointer_motion: voidptr(sw_on_pointer_motion)
-			on_pointer_button: voidptr(sw_on_pointer_button)
-			on_pointer_axis:   voidptr(sw_on_pointer_axis)
-			on_pointer_leave:  voidptr(sw_on_pointer_leave)
-			on_ime_preedit:    voidptr(sw_on_ime_preedit)
-			on_ime_commit:     voidptr(sw_on_ime_commit)
-			on_frame_done:     voidptr(sw_on_frame_done)
-			on_drop_text:      voidptr(sw_on_drop_text)
-		}
+		cbs := w.callbacks()
 
 		mut err_buf := [256]char{}
 		w.wl_win = C.witty_wl_window_create(app.disp, &char(app_id.str), &char(title.str),
@@ -1239,7 +1364,7 @@ $if linux && !vinix ? {
 			return
 		}
 		mut w := app.windows[idx]
-		if app.screenshot == '' && !isnil(app.runtime)
+		if !w.quick && app.screenshot == '' && !isnil(app.runtime)
 			&& apprt.should_save_window_state(app.runtime.config.window_save_state, false)
 			&& w.saved_w > 0 && w.saved_h > 0 {
 			apprt.save_window_state(apprt.SavedWindowState{
@@ -1279,6 +1404,8 @@ $if linux && !vinix ? {
 		for i := app.windows.len - 1; i >= 0; i-- {
 			if app.windows[i].closed {
 				app.destroy_window(i)
+			} else if app.windows[i].hide_pending {
+				app.windows[i].hide_quick_terminal()
 			}
 		}
 	}
@@ -1371,6 +1498,12 @@ $if linux && !vinix ? {
 			log.warn('rejected invalid IPC action: ${err}')
 			return
 		}
+		if action.tag == .toggle_quick_terminal {
+			app.toggle_quick_terminal() or { log.warn('Quick Terminal: ${err}') }
+			return
+		}
+		// A dedicated dropdown must never spawn a normal window from IPC.
+		if app.quick_only { return }
 		app.open_window_from_ipc(action.new_window.arguments) or {
 			log.warn('failed to open server window from IPC: ${err}')
 		}
@@ -1476,7 +1609,7 @@ $if linux && !vinix ? {
 		}
 	}
 
-	fn run_wayland_software(mut terminal_app core.App, path string, delay f64, server_mode bool, class_override string) ! {
+	fn run_wayland_software(mut terminal_app core.App, path string, delay f64, server_mode bool, class_override string, quick_only bool) ! {
 		if os.getenv('WAYLAND_DISPLAY').trim_space().len == 0 {
 			return error('WAYLAND_DISPLAY is not set')
 		}
@@ -1508,6 +1641,7 @@ $if linux && !vinix ? {
 			screenshot:       path
 			screenshot_delay: delay
 			server_mode:      server_mode
+			quick_only:       quick_only
 		}
 		app.runtime.user_data = app
 		app.a11y_engine = a11y.AccessibilityEngine.init(a11y.default_emit_interval_ns)
@@ -1534,6 +1668,9 @@ $if linux && !vinix ? {
 		if server_mode {
 			cls := effective_window_app_id(&config)
 			app.start_ipc_listener(cls)!
+			if quick_only && !app.toggle_quick_terminal()! {
+				return error('quick terminal requires layer-shell v4')
+			}
 		} else {
 			fullscreen := path == '' && config.fullscreen
 			_ = app.open_window(&config, '', '', fullscreen)!
@@ -1571,7 +1708,7 @@ $if linux && !vinix ? {
 				}
 			}
 			app.reap_closed_windows()
-			if !app.server_mode && app.windows.len == 0 {
+			if (!app.server_mode || app.quick_only) && app.windows.len == 0 {
 				break
 			}
 
@@ -1585,7 +1722,7 @@ $if linux && !vinix ? {
 			if any_dirty {
 				app.core.tick(mut app.runtime) or { log.error('terminal update failed: ${err}') }
 				app.reap_closed_windows()
-				if !app.server_mode && app.windows.len == 0 {
+				if (!app.server_mode || app.quick_only) && app.windows.len == 0 {
 					break
 				}
 				for mut w in app.windows {

@@ -383,29 +383,25 @@ anywhere within the system by pressing `` Cmd+` ``:
 keybind = global:cmd+backquote=toggle_quick_terminal
 ```
 
+On Wayland, bind the compositor shortcut to `witty +toggle-quick-terminal`.
+On Windows, use a global binding such as
+`keybind = global:ctrl+alt+backquote=toggle_quick_terminal`.
+
 The quick terminal has some limitations:
 
-  - Only one quick terminal instance can exist at a time.
+  - The shortcut reuses the same session between appearances.
 
   - Unlike normal terminal windows, the quick terminal will not be
     restored when the application is restarted on systems that support
     window restoration like macOS.
 
-  - On Linux, the quick terminal is only supported on Wayland and not
-    X11, and only on Wayland compositors that support the `wlr-layer-shell-v1`
-    protocol. In practice, this means that only GNOME users would not be
-    able to use this feature.
+  - Linux requires a Wayland build and a compositor supporting
+    `wlr-layer-shell-v1`. The default on-demand focus mode requires v4.
+    For a custom window class, use
+    `witty +toggle-quick-terminal --class=NAME.quick`.
 
-  - On Linux, slide-in animations are only supported on KDE, and when
-    the "Sliding Popups" KWin plugin is enabled.
-
-    If you do not have this plugin enabled, open System Settings > Apps
-    & Windows > Window Management > Desktop Effects, and enable the
-    plugin in the plugin list. Witty would then need to be restarted
-    fully for this to take effect.
-
-  - Quick terminal tabs are only supported on Linux and not on macOS.
-    This is because tabs on macOS require a title bar.
+  - With only a local Windows shortcut, hiding the dropdown minimizes
+    it so you can restore it from the taskbar.
 
   - On macOS, a fullscreened quick terminal will always be in non-native
     fullscreen mode. This is a requirement due to how the quick terminal
@@ -525,5 +521,10 @@ The value determines the crash location:
   - `render`
 
     Crash on the render thread for the focused surface.
+
+@@toggle_broadcast_input
+Toggle keyboard and paste broadcasting across all panes in the active
+tab in the split-pane desktop UI. The broadcast badge shows the number
+of recipients. Toggle again to return to the focused pane.
 
 @@__end

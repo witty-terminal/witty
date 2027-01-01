@@ -5,6 +5,7 @@ import buildcfg
 import configpkg
 import core
 import datastruct
+import encoding.base64
 import gg
 import input
 import math
@@ -543,4 +544,131 @@ fn test_ui_runtime_font_size_shortcuts_resolve_default_bindings() {
 	ev_zero := key_event(&gg.Event{ typ: .key_down, key_code: ._0, modifiers: primary })
 	e_zero := cfg.keybind.set.get_event(ev_zero) or { panic('font reset (0) binding missing') }
 	assert (e_zero.value as input.Leaf).action.tag() == .reset_font_size
+}
+
+fn broadcast_test_clipboard(data voidptr, _ apprt.Clipboard, request apprt.ClipboardRequest) !bool {
+	mut pane := unsafe { &Pane(data) }
+	mut app := g_app
+	app.deliver_clipboard(pane, request, 'once')!
+	return true
+}
+
+fn (mut h InputLatencyHarness) scroll_partial_row() ! {
+	h.term.scroll_up(3)!
+	h.surf.config.scroll_to_bottom_keystroke = true
+	h.surf.config.mouse_scroll_multiplier.precision = 1
+	h.surf.scroll_callback(0, 4, input.ScrollMods.init(true, .none_))!
+	assert h.term.screens.active.viewport_is_bottom()
+	assert h.term.smooth_scroll.viewport_offset_px == -4
+}
+
+fn test_broadcast_dispatch_paste_confirmation_and_close() ! {
+	mut peer := new_input_latency_harness()!
+	defer { peer.close() }
+	mut h := new_input_latency_harness()!
+	defer { h.close() }
+	mut second := &Pane{
+		id: 2
+		surface: &peer.surf
+		host: peer.pane.host
+	}
+	mut insert := datastruct.SplitTree.new[Pane](second)
+	defer { insert.free() }
+	mut tab := &h.app.tabs[0]
+	split := tab.tree.split_(tab.active, .right, 0.5, &insert)
+	tab.tree.free()
+	tab.tree = split
+	mut iter := tab.tree.iterator()
+	for {
+		entry := iter.next() or { panic('missing source pane') }
+		if entry.view.id == h.pane.id {
+			tab.active = entry.handle
+			break
+		}
+	}
+	active := h.app.active_pane() or { panic('no active pane') }
+	assert active.id == h.pane.id
+	assert h.app.toggle_broadcast_input()
+	h.scroll_partial_row()!
+	peer.scroll_partial_row()!
+	h.app.dispatch_key(input.KeyEvent{ utf8: 'x' })
+	assert h.term.smooth_scroll.viewport_offset_px == 0
+	assert peer.term.smooth_scroll.viewport_offset_px == 0
+	assert (h.pop_written_bytes() or { '' }) == 'x'
+	assert (peer.pop_written_bytes() or { '' }) == 'x'
+
+	mut panes := [h.pane, second]
+	for mut pane in panes {
+		pane.surface.rt_surface.user_data = pane
+		pane.surface.rt_surface.clipboard_request_fn = broadcast_test_clipboard
+	}
+	h.app.dispatch_key(input.KeyEvent{ key: .paste })
+	assert (h.pop_written_bytes() or { '' }) == 'once'
+	assert (peer.pop_written_bytes() or { '' }) == 'once'
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+
+	request := apprt.ClipboardRequest(apprt.ClipboardRequestPaste{})
+	text := 'a'.repeat(520) + '\nb'
+	h.app.deliver_clipboard(h.pane, request, text)!
+	assert h.app.dialog != none
+	handle_control('dialog-cancel')
+	assert h.app.dialog == none
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+	h.app.deliver_clipboard(h.pane, request, text)!
+	handle_control('dialog-confirm')
+	assert (h.pop_written_bytes() or { '' }) == text.replace('\n', '\r')
+	assert (peer.pop_written_bytes() or { '' }) == text.replace('\n', '\r')
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+
+	// Confirmation for a terminal clipboard query must use the original
+	// payload and reply only to the requesting pane, even in broadcast mode.
+	h.surf.config.clipboard_read = .ask
+	h.app.deliver_clipboard(h.pane, apprt.ClipboardRequestOsc52Read{ clipboard: .standard }, text)!
+	handle_control('dialog-confirm')
+	assert (h.pop_written_bytes() or { '' }) == '\x1b]52;c;' + base64.encode_str(text) + '\x1b\\'
+	assert peer.pop_written_bytes() == none
+
+	// A switch to another broadcasting tab cannot redirect the pending paste.
+	h.app.deliver_clipboard(h.pane, request, text)!
+	mut third := &Pane{
+		id:      3
+		surface: &peer.surf
+		host:    peer.pane.host
+	}
+	h.app.tabs << Tab{
+		id:              third.id
+		tree:            datastruct.SplitTree.new[Pane](third)
+		broadcast_input: true
+	}
+	h.app.active_tab = 1
+	handle_control('dialog-confirm')
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+	h.app.active_tab = 0
+
+	h.app.deliver_clipboard(h.pane, request, text)!
+	assert !h.app.toggle_broadcast_input()
+	handle_control('dialog-confirm')
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+	h.scroll_partial_row()!
+	peer.scroll_partial_row()!
+	h.app.dispatch_key(input.KeyEvent{ utf8: 'y' })
+	assert h.term.smooth_scroll.viewport_offset_px == 0
+	assert peer.term.smooth_scroll.viewport_offset_px == -4
+	assert (h.pop_written_bytes() or { '' }) == 'y'
+	assert peer.pop_written_bytes() == none
+	assert h.app.toggle_broadcast_input()
+	h.app.deliver_clipboard(h.pane, request, text)!
+	h.app.close_pane(second.id)
+	handle_control('dialog-confirm')
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+	assert h.app.broadcast_pane_count() == 1
+	h.app.dispatch_key(input.KeyEvent{ utf8: 'z' })
+	assert (h.pop_written_bytes() or { '' }) == 'z'
+	assert peer.pop_written_bytes() == none
 }

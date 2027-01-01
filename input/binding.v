@@ -1738,6 +1738,9 @@ pub struct ActionToggleMouseReporting {}
 // Toggle the command palette.
 pub struct ActionToggleCommandPalette {}
 
+// Mirror terminal input across the active tab.
+pub struct ActionToggleBroadcastInput {}
+
 // Toggle the quick terminal.
 pub struct ActionToggleQuickTerminal {}
 
@@ -1855,6 +1858,7 @@ pub type Action = ActionActivateKeyTable
 	| ActionToggleFullscreen
 	| ActionToggleMaximize
 	| ActionToggleMouseReporting
+	| ActionToggleBroadcastInput
 	| ActionToggleQuickTerminal
 	| ActionToggleReadonly
 	| ActionToggleSecureInput
@@ -1953,6 +1957,7 @@ pub enum ActionTag as u8 {
 	deactivate_all_key_tables
 	quit
 	crash
+	toggle_broadcast_input
 }
 
 // The tag of the active action variant.
@@ -2027,6 +2032,7 @@ pub fn (a Action) tag() ActionTag {
 		ActionToggleSecureInput { .toggle_secure_input }
 		ActionToggleMouseReporting { .toggle_mouse_reporting }
 		ActionToggleCommandPalette { .toggle_command_palette }
+		ActionToggleBroadcastInput { .toggle_broadcast_input }
 		ActionToggleQuickTerminal { .toggle_quick_terminal }
 		ActionToggleVisibility { .toggle_visibility }
 		ActionToggleBackgroundOpacity { .toggle_background_opacity }
@@ -2779,6 +2785,9 @@ fn void_action(tag ActionTag) ?Action {
 		}
 		.toggle_command_palette {
 			return ActionToggleCommandPalette{}
+		}
+		.toggle_broadcast_input {
+			return ActionToggleBroadcastInput{}
 		}
 		.toggle_quick_terminal {
 			return ActionToggleQuickTerminal{}

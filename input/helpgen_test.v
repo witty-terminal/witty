@@ -11,7 +11,7 @@ fn test_generate_action_names() {
 	help := generate(.plaintext, false)
 	assert help.starts_with('ignore\nunbind\ncsi\n')
 	assert help.contains('toggle_command_palette\n')
-	assert help.ends_with('crash\n')
+	assert help.ends_with('crash\ntoggle_broadcast_input\n')
 }
 
 fn test_generate_plaintext_docs() {
@@ -19,7 +19,8 @@ fn test_generate_plaintext_docs() {
 	assert help.starts_with('\nignore:\n  Ignore this key combination.\n  \n  Witty will not process')
 	assert help.contains('new_window:\n  Open a new window.\n  \n')
 	assert help.contains('toggle_readonly:\n  Toggle read-only mode for the current surface.\n  \n')
-	assert help.ends_with('    Crash on the render thread for the focused surface.\n')
+	assert help.contains('    Crash on the render thread for the focused surface.\n')
+	assert help.ends_with('  of recipients. Toggle again to return to the focused pane.\n')
 }
 
 fn test_generate_markdown() {
@@ -35,6 +36,6 @@ fn test_embedded_action_help_matches_every_translated_tag() {
 		tags << enum_value.name
 	}
 	assert entries.map(it.name) == tags
-	assert entries.len == 82
+	assert entries.len == 83
 	assert entries.all(it.text.len > 0)
 }

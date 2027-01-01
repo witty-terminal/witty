@@ -171,6 +171,11 @@ bool witty_wl_has_tearing_control(void *win);
 bool witty_wl_has_presentation(void *win);
 bool witty_wl_has_color_management(void *win);
 bool witty_wl_has_xdg_activation(void *win);
+bool witty_wl_layer_version_supported(uint32_t version);
+bool witty_wl_display_has_layer_shell(void *disp);
+void *witty_wl_layer_create(void *disp_ptr, uint32_t keyboard_mode, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len);
+bool witty_wl_layer_refocus(void *win);
+void witty_wl_layer_set_geometry(void *win, uint32_t anchor, int32_t width, int32_t height);
 bool witty_wl_frame_pending(void *win);
 
 #ifdef __cplusplus

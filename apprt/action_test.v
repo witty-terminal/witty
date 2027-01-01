@@ -7,11 +7,12 @@ fn test_action_c_enum_layouts_and_ordinals() {
 		assert i32(enum_value.value) == i32(action_count)
 		action_count++
 	}
-	assert action_count == 63
+	assert action_count == 64
 	assert i32(ActionKey.quit) == 0
 	assert i32(ActionKey.reserved_29) == 29
 	assert i32(ActionKey.render_inspector) == 30
 	assert i32(ActionKey.readonly) == 62
+	assert i32(ActionKey.toggle_broadcast_input) == 63
 
 	assert sizeof(SplitDirection) == 4
 	assert [SplitDirection.right, .down, .left, .up].map(i32(it)) == [i32(0), 1, 2, 3]

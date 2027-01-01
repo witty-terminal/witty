@@ -3,6 +3,7 @@
 
 module apprt
 
+import configpkg
 import os
 
 pub struct ClientLaunchArgs {
@@ -72,12 +73,48 @@ pub fn (c ClientLaunchArgs) to_ipc_arguments() ?[]string {
 // Returns `true` if a live server accepted the request, `false` if no active
 // server socket was reachable, or an error for invalid IPC arguments.
 pub fn try_client_new_window(class_name string, args ?[]string) !bool {
-	valid_class := validate_ipc_class(class_name)!
-	action := IpcAction{
-		new_window: IpcNewWindow{
-			arguments: args
-		}
+	return try_client_action(class_name, IpcAction{
+		new_window: IpcNewWindow{ arguments: args }
+	})
+}
+
+// A separate native process owns the layer surface and persistent PTY.
+// Share its class with the compositor shortcut, independently of the regular
+// window's IPC listener. Only forward dropdown settings, never -e or a command.
+pub fn launch_quick_terminal(config &configpkg.Config) bool {
+	if os.getenv('WAYLAND_DISPLAY') == '' { return false }
+	class := config.class or { default_ipc_class() }
+	kbd := match config.quick_terminal_keyboard_interactivity {
+		.none_ { 'none' }
+		.on_demand { 'on-demand' }
+		.exclusive { 'exclusive' }
 	}
+	mut args := ['+toggle-quick-terminal', '--class=${class}.quick',
+		'--quick-terminal-position=${config.quick_terminal_position}',
+		'--quick-terminal-autohide=${config.quick_terminal_autohide}',
+		'--quick-terminal-keyboard-interactivity=${kbd}']
+	if size := config.quick_terminal_size.format_entry() {
+		args << '--quick-terminal-size=${size}'
+	}
+	mut child := os.new_process(os.executable())
+	child.set_args(args)
+	child.run()
+	if child.pid <= 0 { return false }
+	spawn wait_for_quick_terminal(mut child)
+	return true
+}
+
+fn wait_for_quick_terminal(mut child os.Process) {
+	child.wait()
+	child.close()
+}
+
+pub fn try_client_toggle_quick_terminal(class_name string) !bool {
+	return try_client_action(class_name, IpcAction{ tag: .toggle_quick_terminal })
+}
+
+fn try_client_action(class_name string, action IpcAction) !bool {
+	valid_class := validate_ipc_class(class_name)!
 	validate_ipc_action(action)!
 	$if windows {
 		return false

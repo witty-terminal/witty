@@ -1,9 +1,12 @@
 module sw_wayland
 
+import apprt
 import buildcfg
 import configpkg
 import core
 import os
+import os.filelock
+import time
 
 // is_supported reports whether the native Wayland wl_shm software backend
 // can run in the current OS/environment without OpenGL or EGL.
@@ -45,7 +48,7 @@ pub fn effective_window_blur(config &configpkg.Config) bool {
 // It uses the same entrypoint contract as apprt/ui_runtime.run.
 pub fn run(mut terminal_app core.App, path string, delay f64) ! {
 	$if linux && !vinix ? {
-		run_wayland_software(mut terminal_app, path, delay, false, '')!
+		run_wayland_software(mut terminal_app, path, delay, false, '', false)!
 	} $else {
 		_ = terminal_app
 		_ = path
@@ -57,10 +60,36 @@ pub fn run(mut terminal_app core.App, path string, delay f64) ! {
 // run_server starts Witty's native Wayland wl_shm runtime in shared-process mode.
 pub fn run_server(mut terminal_app core.App, class_override string) ! {
 	$if linux && !vinix ? {
-		run_wayland_software(mut terminal_app, '', 0, true, class_override)!
+		run_wayland_software(mut terminal_app, '', 0, true, class_override, false)!
 	} $else {
 		_ = terminal_app
 		_ = class_override
 		return error('apprt/sw_wayland is only supported on Linux')
+	}
+}
+
+// A UI runtime using a different display connection can own a dedicated
+// Wayland Quick Terminal process. Keep the session alive between IPC toggles.
+pub fn run_quick_terminal(mut terminal_app core.App, class_name string) ! {
+	$if linux && !vinix ? {
+		// Repeated shortcuts can start two clients before either has bound
+		// its socket. Only one may create the listener and own the PTY.
+		path := apprt.ipc_socket_path(class_name)!
+		apprt.ensure_secure_ipc_dir(os.dir(path))!
+		mut owner := filelock.new(path + '.lock')
+		if !owner.try_acquire() {
+			for _ in 0 .. 100 {
+				if apprt.try_client_toggle_quick_terminal(class_name)! { return }
+				time.sleep(20 * time.millisecond)
+			}
+			return error('Quick Terminal did not start listening')
+		}
+		defer { owner.release() }
+		if apprt.try_client_toggle_quick_terminal(class_name)! { return }
+		run_wayland_software(mut terminal_app, '', 0, true, class_name, true)!
+	} $else {
+		_ = terminal_app
+		_ = class_name
+		return error('Quick Terminal layer-shell requires Linux Wayland')
 	}
 }

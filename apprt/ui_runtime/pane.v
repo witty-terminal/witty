@@ -35,8 +35,9 @@ mut:
 struct Tab {
 	id int
 mut:
-	tree   datastruct.SplitTree[Pane]
-	active datastruct.Handle
+	tree            datastruct.SplitTree[Pane]
+	active          datastruct.Handle
+	broadcast_input bool
 }
 
 fn (mut pane Pane) ref() &Pane { return pane }
