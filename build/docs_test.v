@@ -13,21 +13,30 @@ fn pinned_version(page string) string {
 fn test_web_document_generators_match_witty_output() {
 	cases := {
 		'web-commands':         [gen_web_actions(), 'e8032fa34692f3f4dc51916d96b21fab9636709efdd9d65cf7859d1b1fc0f54d']
-		'web-config':           [gen_web_config(), '8bb6bbab296419a892a6bb2c9ac8e66203474fcf54ee386bfa2cb8d2b024dd91']
+		'web-config':           [gen_web_config(), '2b85e5e9e0002fe978d4a534ad1a52f14dc56d8ae2c250df8c8f9aee04eb1f26']
 		'web-actions':          [gen_web_keybind_actions(), '3afb740ba6f9ce4b91b26a7202c5b7b28268a3b2cd38843617bb215177effa36']
 		'man-actions':          [gen_actions(), 'b78dbfafbdf609b4ee4212c634dee81343928e2d1ff34f1843dc0f6e958aa025']
-		'man-config-cli':       [gen_config(true), '265c9adb574e7d7ec4527f3a7ae4fc6dce43fb55f417144ee5dd3bd0925a0f82']
-		'man-config':           [gen_config(false), '9dfc77ca26aa8ff6fd75e20d864a2fd6e664c509f8d662e167d61d9df77a0b4e']
+		'man-config-cli':       [gen_config(true), '801a4ee69ca859fa73ef55024a40a905fe2ccfe755411d325b61668e53f42deb']
+		'man-config':           [gen_config(false), '897ff7781016cee1dddd1009966c09012eb0ca08955b5b18958081662caf0091']
 		'man-keybinds':         [gen_keybind_actions(), '0e038dfb0e449902bf7b0494984d09fd2e1a3e28da297ed38009385f77f132f5']
-		'witty-1':              [pinned_version(witty_1()), '47bcbb07d6379e715fcef6993b3b0796fe6d4dfb4fa8b386c16b4818cb9b2ea9']
-		'witty-5':              [pinned_version(witty_5()), '6fcb4dd69145ed9053c6a6b3a4d492f5e55049cf69af906c2fde6e05f60aa33c']
-		'config-help-data':     [$embed_file('../configpkg/config_help.txt').to_string(), '220c66e786972d7c6ab82cee2e0da367f887ed39b9e605ebde69b1e9aba7112e']
+		'witty-1':              [pinned_version(witty_1()), '446d4704e9ecca278ba645769d6d1d688497ec26a6be197fc47b257a52d9a2b6']
+		'witty-5':              [pinned_version(witty_5()), 'b1b4f20c6a9fc3ab2bf3054477194acec7686178fb71beedea0022d783312ef9']
+		'config-help-data':     [$embed_file('../configpkg/config_help.txt').to_string(), '2f79b1267e9de68738067a6c476c9f38bbe4f5c2fcf448fb580f33a7b20edc1f']
 		'cli-action-help-data': [$embed_file('../cli/cli_action_help.txt').to_string(), 'f44819bc44da3cfb5ace5639a76c4cbae95f42df650d81e677a9f559131bb6fe']
 	}
 	for name, values in cases {
 		actual := sha256.sum(values[0].bytes()).hex()
 		assert actual == values[1], '${name} documentation differs: ${actual}'
 	}
+}
+
+fn test_multi_key_hint_delay_has_its_own_help_record() {
+	docs := help_strings.gen_config().entries
+	hints := find_doc(docs, 'multi-key-hint-delay') or { panic('missing shortcut hint help') }
+	assert hints.contains('`500ms`')
+	assert hints.contains('`0` disables')
+	undo := find_doc(docs, 'undo-timeout') or { panic('missing undo help') }
+	assert !undo.contains('multi-key-hint-delay')
 }
 
 fn test_manpage_generators_cover_all_translated_records() {

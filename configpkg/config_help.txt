@@ -2205,6 +2205,15 @@ support undo operations at all so this configuration has no
 effect.
 
 Available since: 1.2.0
+multi-key-hint-delay
+The delay before displaying a continuation hint overlay after pressing a
+leader key prefix or entering a named key table.
+
+The default value is `500ms`. A value of `0` disables the overlay with zero
+timer wakeups or rendering overhead.
+
+The duration is specified using the same syntax as `undo-timeout` (for
+example, `250ms`, `1s`, or `0`).
 quick-terminal-position
 The position of the "quick" terminal window. To learn more about the
 quick terminal, see the documentation for the `toggle_quick_terminal`
