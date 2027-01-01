@@ -2675,3 +2675,166 @@ fn test_derived_config_defers_link_regex_compilation_until_first_lookup() ! {
 	assert reloaded_url == 'issue-42'
 	assert surf.config.has_compiled_links()
 }
+
+fn test_key_hint_wakeup_ignored_completion_and_cancellation() ! {
+	mut surf := make_test_surface()
+	mut runtime := apprt.RuntimeApp{}
+	surf.rt_app = &runtime
+	surf.config.keybind.set.parse_and_put('f1>f2=ignore')!
+	leader := input.KeyEvent{ action: .press, key: .f1 }
+	assert surf.key_callback(leader)! == .consumed
+	deadline := surf.key_hint_deadline_ns() or { return error('missing hint deadline') }
+	assert surf.queue_render_count > 0
+	assert !surf.tick_key_hints(deadline - 1)
+	assert surf.tick_key_hints(deadline)
+	assert surf.key_hint_snapshot() != none
+	before := surf.queue_render_count
+	assert surf.key_callback(input.KeyEvent{ action: .press, key: .f2 })! == .ignored
+	assert surf.queue_render_count > before
+	assert surf.renderer_state.key_hints == none
+	assert surf.key_hint_snapshot() == none
+	assert surf.key_callback(leader)! == .consumed
+	pending := surf.key_hint_deadline_ns() or { return error('missing second deadline') }
+	surf.clear_key_hints()
+	assert !surf.tick_key_hints(pending)
+	assert surf.key_hint_deadline_ns() == none
+}
+
+fn test_table_hint_focus_loss_and_disabled_delay() ! {
+	mut surf := make_test_surface()
+	mut runtime := apprt.RuntimeApp{}
+	surf.rt_app = &runtime
+	surf.focused = true
+	mut keys := input.Set{}
+	keys.parse_and_put('n=new_window')!
+	surf.config.keybind.tables['menu'] = keys
+	assert surf.activate_key_table('menu', false)!
+	deadline := surf.key_hint_deadline_ns() or { return error('missing table deadline') }
+	assert surf.tick_key_hints(deadline)
+	snapshot := surf.key_hint_snapshot() or { return error('missing table hint') }
+	assert snapshot.table_name == 'menu'
+	surf.focus_callback(false)!
+	assert surf.key_hint_snapshot() == none
+	assert surf.renderer_state.key_hints == none
+	assert surf.deactivate_all_key_tables()!
+	surf.config.multi_key_hint_delay_ns = 0
+	before := surf.queue_render_count
+	assert surf.activate_key_table('menu', false)!
+	assert surf.queue_render_count == before
+	assert surf.key_hint_deadline_ns() == none
+}
+
+fn test_hint_deadlines_follow_leader_completion_table_changes_and_escape() ! {
+	mut runtime := apprt.RuntimeApp{ actions_handled: true }
+	mut surf := make_test_surface()
+	surf.rt_app = &runtime
+	defer {
+		surf.config.deinit()
+		surf.renderer_state.terminal_.deinit()
+		surf.renderer_state.mutex.destroy()
+		surf.renderer_thread.wakeup.deinit()
+		surf.renderer_thread.mailbox.destroy()
+	}
+	surf.config.keybind.set.parse_and_put('a>b=activate_key_table:nav')!
+	mut nav := input.Set{}
+	nav.parse_and_put('x=ignore')!
+	surf.config.keybind.tables['nav'] = nav
+	a := KeyEvent{action: .press, key: .key_a, utf8: 'a'}
+	b := KeyEvent{action: .press, key: .key_b, utf8: 'b'}
+	_ = surf.key_callback(a)!
+	assert pop_renderer_message(mut surf) is rendererpkg.KeyHintsChanged
+	first := surf.key_hint_deadline_ns() or { panic('missing leader deadline') }
+	assert !surf.tick_key_hints(first - 1)
+	assert surf.tick_key_hints(first)
+	leader := surf.key_hint_snapshot() or { panic('missing leader') }
+	assert leader.entries[0].label == 'activate_key_table:nav'
+	_ = surf.key_callback(b)!
+	assert surf.key_hint_snapshot() == none
+	second := surf.key_hint_deadline_ns() or { panic('missing table deadline') }
+	assert surf.tick_key_hints(second)
+	table := surf.key_hint_snapshot() or { panic('missing table') }
+	assert table.table_name == 'nav'
+	assert table.entries[0].key == 'x'
+	_ = surf.key_callback(KeyEvent{action: .press, key: .escape})!
+	assert surf.key_hint_snapshot() == none
+	assert surf.key_hint_deadline_ns() == none
+	surf.refresh_key_table_hints()
+	pending := surf.key_hint_deadline_ns() or { panic('missing renewed deadline') }
+	surf.mouse_button_callback(.press, .ten, input.Mods{})!
+	assert !surf.tick_key_hints(pending)
+	assert surf.key_hint_deadline_ns() == none
+	assert surf.deactivate_all_key_tables()!
+	surf.config.multi_key_hint_delay_ns = 0
+	before := surf.queue_render_count
+	_ = surf.key_callback(a)!
+	assert surf.key_hint_deadline_ns() == none
+	assert surf.queue_render_count == before
+}
+
+fn test_one_shot_leaf_preserves_restored_outer_table_hint_deadline() ! {
+	mut runtime := apprt.RuntimeApp{ actions_handled: true }
+	mut surf := make_test_surface()
+	surf.rt_app = &runtime
+	defer {
+		surf.config.deinit()
+		surf.renderer_state.terminal_.deinit()
+		surf.renderer_state.mutex.destroy()
+		surf.renderer_thread.wakeup.deinit()
+		surf.renderer_thread.mailbox.destroy()
+	}
+	mut outer := input.Set{}
+	outer.parse_and_put('x=text:outer')!
+	mut inner := input.Set{}
+	inner.parse_and_put('x=text:inner')!
+	surf.config.keybind.tables['outer'] = outer
+	surf.config.keybind.tables['inner'] = inner
+	assert surf.activate_key_table('outer', false)!
+	assert surf.activate_key_table('inner', true)!
+	inner_deadline := surf.key_hint_deadline_ns() or { return error('missing inner deadline') }
+	assert surf.tick_key_hints(inner_deadline)
+	assert surf.key_callback(KeyEvent{ action: .press, key: .key_x, utf8: 'x' })! == .consumed
+	assert surf.io.messages.len == 1
+	assert surf.io.messages[0].write_slice().bytestr() == 'inner'
+	assert surf.keyboard.table_stack.len == 1
+	assert surf.keyboard.table_stack[0].name == 'outer'
+	assert surf.key_hint_snapshot() == none
+	deadline := surf.key_hint_deadline_ns() or { return error('lost restored outer deadline') }
+	assert !surf.tick_key_hints(deadline - 1)
+	assert surf.tick_key_hints(deadline)
+	snapshot := surf.key_hint_snapshot() or { return error('missing restored hints') }
+	assert snapshot.table_name == 'outer'
+	assert snapshot.entries.len == 1
+	assert snapshot.entries[0].key == 'x'
+	assert snapshot.entries[0].label == 'text:outer'
+}
+
+fn test_one_shot_leader_keeps_its_source_table_after_pop() ! {
+	mut runtime := apprt.RuntimeApp{ actions_handled: true }
+	mut surf := make_test_surface()
+	surf.rt_app = &runtime
+	defer {
+		surf.config.deinit()
+		surf.renderer_state.terminal_.deinit()
+		surf.renderer_state.mutex.destroy()
+		surf.renderer_thread.wakeup.deinit()
+		surf.renderer_thread.mailbox.destroy()
+	}
+	mut outer := input.Set{}
+	outer.parse_and_put('x>y=text:outer')!
+	mut inner := input.Set{}
+	inner.parse_and_put('x>y=text:inner')!
+	surf.config.keybind.tables['outer'] = outer
+	surf.config.keybind.tables['inner'] = inner
+	assert surf.activate_key_table('outer', false)!
+	assert surf.activate_key_table('inner', true)!
+	assert surf.key_callback(KeyEvent{ action: .press, key: .key_x, utf8: 'x' })! == .consumed
+	assert surf.keyboard.table_stack.len == 1
+	assert surf.keyboard.table_stack[0].name == 'outer'
+	deadline := surf.key_hint_deadline_ns() or { return error('missing leader deadline') }
+	assert surf.tick_key_hints(deadline)
+	snapshot := surf.key_hint_snapshot() or { return error('missing leader hints') }
+	assert snapshot.format_overlay_lines(10) == ['[inner] x>', 'y  text:inner']
+	assert surf.key_callback(KeyEvent{ action: .press, key: .key_y, utf8: 'y' })! == .consumed
+	assert surf.io.messages[0].write_slice().bytestr() == 'inner'
+	assert surf.key_hint_snapshot() == none
+}
