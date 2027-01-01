@@ -965,6 +965,11 @@ pub fn (mut self StreamHandler) vt(action terminal.ActionKey, value terminal.Act
 				self.progress_report(value)
 			}
 		}
+		.kitty_text_sizing {
+			if value is osc.KittyTextSizing {
+				self.terminal.print_text_sizing(value) or {}
+			}
+		}
 		.start_hyperlink {
 			if value is terminal.ActionStartHyperlink {
 				self.start_hyperlink(value.uri, value.id)!

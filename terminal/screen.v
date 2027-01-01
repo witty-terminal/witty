@@ -2125,6 +2125,8 @@ pub mut:
 	kitty_images ImageStorage
 	// Semantic prompt (OSC133) state.
 	semantic_prompt SemanticPrompt
+	// Kitty text sizing (OSC 66) metadata keyed by packed (y << 16 | x).
+	text_sizing map[u64]TextSizingSpan
 	// Dirty flags for the renderer.
 	dirty ScreenDirty
 }
@@ -2253,6 +2255,7 @@ pub fn (mut self Screen) reset() {
 	self.kitty_keyboard = KeyFlagStack{}
 	self.protected_mode = .off
 	self.semantic_prompt = semantic_prompt_disabled
+	self.text_sizing = map[u64]TextSizingSpan{}
 	self.clear_selection()
 }
 
@@ -3227,6 +3230,100 @@ pub fn (mut self Screen) clear_rows(tl Point, bl ?Point, protected bool) {
 
 			row.header.dirty = true
 		}
+	}
+}
+
+// TextSizingSpan stores Kitty Text Sizing Protocol (OSC 66) metadata for a
+// scaled cell run without bloating CellData for unscaled terminal output.
+pub struct TextSizingSpan {
+pub:
+	scale       u8 = 1
+	width       u8
+	numerator   u8
+	denominator u8
+	valign      osc.KittyTextSizingVAlign = .top
+	halign      osc.KittyTextSizingHAlign = .left
+	text        string
+	start_x     u16
+	start_y     u32
+	cols_used   u16
+	rows_used   u16
+}
+
+@[inline]
+fn text_sizing_key(x u16, y u32) u64 {
+	return (u64(y) << 16) | u64(x)
+}
+
+// text_sizing_at returns any OSC 66 scaling metadata anchored at active cell (x, y).
+pub fn (self &Screen) text_sizing_at(x u16, y u32) ?TextSizingSpan {
+	if self.text_sizing.len == 0 {
+		return none
+	}
+	return self.text_sizing[text_sizing_key(x, y)] or { return none }
+}
+
+// text_sizing_span_covering returns any OSC 66 span anchored at or spanning (x, y).
+pub fn (self &Screen) text_sizing_span_covering(x u16, y u32) ?TextSizingSpan {
+	if self.text_sizing.len == 0 {
+		return none
+	}
+	if direct := self.text_sizing[text_sizing_key(x, y)] {
+		return direct
+	}
+	for _, span in self.text_sizing {
+		if span.start_y == y && x >= span.start_x && u32(x) < u32(span.start_x) + u32(span.cols_used) {
+			return span
+		}
+	}
+	return none
+}
+
+// print_text_sizing records OSC 66 scaled text metadata and writes the text
+// into the active grid, advancing the cursor by scale * glyph_width columns.
+pub fn (mut self Terminal) print_text_sizing(cmd osc.KittyTextSizing) ! {
+	if cmd.text.len == 0 {
+		return
+	}
+	mut screen := self.screens.active
+	scale := if cmd.scale == 0 {
+		u8(1)
+	} else if cmd.scale > 7 {
+		u8(7)
+	} else {
+		cmd.scale
+	}
+	step := if cmd.width > 0 { u16(cmd.width) } else { u16(scale) }
+	start_x := u16(screen.cursor.x)
+	start_y := u32(screen.cursor.y)
+	mut cols_used := u16(0)
+	runes := cmd.text.runes()
+	for r in runes {
+		if screen.cursor.x >= screen.pages.cols {
+			break
+		}
+		self.print(u32(r))!
+		extra := if step > 1 { step - 1 } else { u16(0) }
+		for _ in u16(0) .. extra {
+			if screen.cursor.x >= screen.pages.cols {
+				break
+			}
+			self.print(u32(` `))!
+		}
+		cols_used += step
+	}
+	screen.text_sizing[text_sizing_key(start_x, start_y)] = TextSizingSpan{
+		scale:       scale
+		width:       cmd.width
+		numerator:   cmd.numerator
+		denominator: cmd.denominator
+		valign:      cmd.valign
+		halign:      cmd.halign
+		text:        cmd.text
+		start_x:     start_x
+		start_y:     start_y
+		cols_used:   cols_used
+		rows_used:   u16(scale)
 	}
 }
 
