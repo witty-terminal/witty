@@ -3997,6 +3997,9 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 			return
 		}
 		if use_smooth_scrollback && self.config.smooth_scrollback && t.smooth_scroll.enabled {
+			// Smooth scrolling owns its remainder in viewport_offset_px. Do not
+			// carry the same input (including clamped pixels) into wheel ticks.
+			self.mouse.pending_scroll_y = 0
 			prev_offset := t.smooth_scroll.viewport_offset_px
 			before := t.screens.active.pages.scrollbar()
 			rows := t.smooth_scroll.accumulate_scrollback_pixels(-yoff_adjusted, cell_height,

@@ -1719,6 +1719,7 @@ fn test_encode_key_honors_ignore_keypad_with_numlock_mode() {
 
 fn test_scroll_callback_uses_precision_multiplier_and_accumulates_pixels() {
 	mut surf := make_test_surface()
+	surf.config.smooth_scrollback = false
 	surf.size.cell = rendererpkg.CellSize{ width: 10, height: 10 }
 	surf.config.mouse_scroll_multiplier = configpkg.MouseScrollMultiplier{
 		precision: 2
@@ -1727,6 +1728,32 @@ fn test_scroll_callback_uses_precision_multiplier_and_accumulates_pixels() {
 	surf.scroll_callback(0, 2, input.ScrollMods.init(true, .none_))!
 	assert surf.mouse.pending_scroll_y == 4
 	surf.scroll_callback(0, 3, input.ScrollMods.init(true, .none_))!
+	assert surf.mouse.pending_scroll_y == 0
+}
+
+fn test_scroll_callback_blocked_precision_does_not_consume_discrete_tick() ! {
+	mut surf := make_test_surface()
+	surf.size.cell = rendererpkg.CellSize{ width: 10, height: 10 }
+	surf.config.mouse_scroll_multiplier = configpkg.MouseScrollMultiplier{ precision: 1, discrete: 1 }
+	mut t := surf.renderer_state.terminal_
+	t.scroll_up(3)!
+	precise := input.ScrollMods.init(true, .none_)
+	discrete := input.ScrollMods.init(false, .none_)
+	bottom := t.screens.active.pages.scrollbar().offset
+	assert bottom == 3
+
+	// Blocked at the bottom, then reverse with one wheel tick.
+	surf.scroll_callback(0, -6, precise)!
+	surf.scroll_callback(0, 1, discrete)!
+	assert t.screens.active.pages.scrollbar().offset == bottom - 1
+	assert surf.mouse.pending_scroll_y == 0
+
+	// Reach the top with a whole-row movement and six excess pixels.
+	surf.scroll_callback(0, 26, precise)!
+	assert t.screens.active.pages.scrollbar().offset == 0
+	assert t.smooth_scroll.viewport_offset_px == 0
+	surf.scroll_callback(0, -1, discrete)!
+	assert t.screens.active.pages.scrollbar().offset == 1
 	assert surf.mouse.pending_scroll_y == 0
 }
 
