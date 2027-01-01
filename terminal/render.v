@@ -82,6 +82,10 @@ pub mut:
 
 	// Fractional viewport Y pixel offset from smooth scrollback scrolling.
 	smooth_scroll_offset_y f32
+	// Bidirectional layout state mirrored from Terminal.modes (.bidi) and
+	// Terminal.bidi (ECMA-48 SCP / SPD / SDS).
+	bidi_implicit   bool = true
+	bidi_base_level ?u8
 }
 
 // The color state for the terminal.
@@ -164,6 +168,9 @@ pub mut:
 
 	// The highlights within this row.
 	highlights []RenderHighlight
+
+	// Resolved UAX #9 BiDi layout for this row (inactive on pure LTR rows).
+	bidi BidiRow
 }
 
 // A highlight within a row.
@@ -323,6 +330,8 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	self.cursor.password_input = t.flags.password_input()
 	self.cursor.visible = t.modes.get(.cursor_visible)
 	self.cursor.blinking = t.modes.get(.cursor_blinking)
+	self.bidi_implicit = !t.modes.get(.bidi)
+	self.bidi_base_level = t.bidi.base_level()
 
 	// Always reset the cursor viewport position.
 	self.cursor.viewport = none
@@ -526,6 +535,7 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 					rcell.grapheme.clear()
 				}
 			}
+			rendered.bidi.clear()
 			continue
 		}
 		// The two slices now have identical lengths. Plain rows need no
@@ -537,6 +547,11 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 				if rcell.grapheme.len > 0 {
 					rcell.grapheme.clear()
 				}
+			}
+			if self.bidi_implicit {
+				resolve_bidi_cells(rendered.cells, self.bidi_base_level, mut rendered.bidi)
+			} else {
+				rendered.bidi.clear()
 			}
 			continue
 		}
@@ -586,6 +601,11 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 					}
 				}
 			}
+		}
+		if self.bidi_implicit {
+			resolve_bidi_cells(rendered.cells, self.bidi_base_level, mut rendered.bidi)
+		} else {
+			rendered.bidi.clear()
 		}
 	}
 	assert next_y == int(self.rows)
@@ -642,6 +662,11 @@ fn (self &RenderState) update_redraw(t &Terminal, viewport_pin Pin) bool {
 	// If our screen key changed, we need to do a full rebuild
 	// because our render state is viewport-specific.
 	if t.screens.active_key != self.screen {
+		return true
+	}
+
+	// If BiDi mode or explicit paragraph direction changed, rebuild all rows.
+	if (!t.modes.get(.bidi)) != self.bidi_implicit || t.bidi.base_level() != self.bidi_base_level {
 		return true
 	}
 
@@ -904,6 +929,35 @@ pub mut:
 pub struct RenderStringOptions {
 pub:
 	map &RenderStringMap = unsafe { nil }
+}
+
+// visual_to_logical maps a visual column on `row` to its logical column.
+@[inline]
+pub fn (self &RenderState) visual_to_logical(row u16, visual_col u16) u16 {
+	if int(row) >= self.row_data.len {
+		return visual_col
+	}
+	return self.row_data[int(row)].bidi.logical_col(visual_col)
+}
+
+// logical_to_visual maps a logical column on `row` to its visual column.
+@[inline]
+pub fn (self &RenderState) logical_to_visual(row u16, logical_col u16) u16 {
+	if int(row) >= self.row_data.len {
+		return logical_col
+	}
+	return self.row_data[int(row)].bidi.visual_col(logical_col)
+}
+
+// cursor_visual_col returns the cursor's visual X column in the viewport,
+// accounting for UAX #9 BiDi reordering on the cursor row.
+@[inline]
+pub fn (self &RenderState) cursor_visual_col() u16 {
+	cursor_vp := self.cursor.viewport or { return 0 }
+	if int(cursor_vp.y) >= self.row_data.len {
+		return cursor_vp.x
+	}
+	return self.row_data[int(cursor_vp.y)].bidi.visual_col(cursor_vp.x)
 }
 
 // Convert the current render state contents to a UTF-8 encoded string written

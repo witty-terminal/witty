@@ -1579,6 +1579,8 @@ pub mut:
 
 	// OSC 2254 smooth-scrolling regions and fractional viewport scrollback state.
 	smooth_scroll SmoothScrollState
+	// ECMA-48 BiDi direction state (SCP / SPD / SDS).
+	bidi BidiState
 }
 
 // ============================================================
@@ -5355,6 +5357,7 @@ pub fn (mut self Terminal) full_reset() {
 	// Reset our basic state
 	self.modes.reset()
 	self.flags = TerminalFlags{}
+	self.bidi.reset()
 	self.tabstops.reset(terminal.tabstop_interval)
 	self.previous_char = none
 	self.pwd = ''
@@ -5369,6 +5372,30 @@ pub fn (mut self Terminal) full_reset() {
 
 	// Always mark dirty so we redraw everything
 	self.flags.set_dirty_clear(true)
+}
+
+// set_bidi_presentation_direction applies ECMA-48 SPD (CSI P1 ; P2 SP S).
+pub fn (mut self Terminal) set_bidi_presentation_direction(dir BidiDirection) {
+	if self.bidi.presentation_direction != dir {
+		self.bidi.presentation_direction = dir
+		self.flags.set_dirty_clear(true)
+	}
+}
+
+// set_bidi_character_path applies ECMA-48 SCP (CSI P1 ; P2 SP k).
+pub fn (mut self Terminal) set_bidi_character_path(dir BidiDirection) {
+	if self.bidi.character_path != dir {
+		self.bidi.character_path = dir
+		self.flags.set_dirty_clear(true)
+	}
+}
+
+// set_bidi_directed_string applies ECMA-48 SDS (CSI Ps ]).
+pub fn (mut self Terminal) set_bidi_directed_string(dir BidiDirection) {
+	if self.bidi.directed_string != dir {
+		self.bidi.directed_string = dir
+		self.flags.set_dirty_clear(true)
+	}
 }
 
 // Perform a semantic prompt command (OSC 133).

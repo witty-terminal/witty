@@ -1327,6 +1327,16 @@ fn (mut self StreamHandler) request_mode_unknown(mode_raw u16, ansi bool) ! {
 // Set mode (with side effects)
 // ============================================================
 
+// vt_bidi_direction handles ECMA-48 SCP (0), SPD (1), and SDS (2).
+pub fn (mut self StreamHandler) vt_bidi_direction(kind u8, dir terminal.BidiDirection) {
+	match kind {
+		0 { self.terminal.set_bidi_character_path(dir) }
+		1 { self.terminal.set_bidi_presentation_direction(dir) }
+		2 { self.terminal.set_bidi_directed_string(dir) }
+		else {}
+	}
+}
+
 pub fn (mut self StreamHandler) set_mode(mode terminal.Mode, enabled bool) ! {
 	// Note: this function doesn't need to grab the render state or
 	// terminal locks because it is only called from process() which
@@ -1375,6 +1385,10 @@ pub fn (mut self StreamHandler) set_mode(mode terminal.Mode, enabled bool) ! {
 		// We know about just so that we don't log that it is
 		// an unknown mode.
 		.autorepeat {}
+		// ECMA-48 BDSM (SM/RM 8): mark dirty so RenderState re-evaluates BiDi layout.
+		.bidi {
+			self.terminal.flags.set_dirty_clear(true)
+		}
 		// Schedule a render since we changed colors
 		.reverse_colors {
 			self.terminal.flags.set_dirty_reverse_colors(true)

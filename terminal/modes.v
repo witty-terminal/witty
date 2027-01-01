@@ -27,6 +27,7 @@ pub enum Mode as u16 {
 	insert                             = 32772
 	send_receive_mode                  = 32780
 	linefeed                           = 32788
+	bidi                               = 32776
 	cursor_keys                        = 1
 	column_132                         = 3
 	slow_scroll                        = 4
@@ -174,6 +175,7 @@ const mode_entries = [
 	ModeEntry{ mode: .in_band_size_reports, value: 2048, ansi: false, default_val: false },
 	ModeEntry{ mode: .win32_input_mode, value: 9001, ansi: false, default_val: false },
 	ModeEntry{ mode: .report_visibility, value: 2033, ansi: false, default_val: false },
+	ModeEntry{ mode: .bidi, value: 8, ansi: true, default_val: false },
 ]
 
 // Build the default ModePacked from the mode table's default flags. This
@@ -236,6 +238,7 @@ fn mode_mask(mode Mode) u64 {
 		.in_band_size_reports { u64(1) << 39 }
 		.win32_input_mode { u64(1) << 40 }
 		.report_visibility { u64(1) << 41 }
+		.bidi { u64(1) << 42 }
 	}
 }
 

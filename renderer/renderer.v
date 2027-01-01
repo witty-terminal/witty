@@ -748,6 +748,7 @@ module renderer
 import terminal
 import font
 import font.shaper as fontshaper
+import harfbuzz
 import input
 import time
 import configpkg
@@ -2391,7 +2392,7 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 	if p := preedit {
 		if cursor_vp := state.cursor.viewport {
 			if int(cursor_vp.y) < row_len && (rebuild || state.row_data[cursor_vp.y].dirty) {
-				start, end, cp_offset := p.range(cursor_vp.x, state.cols - 1)
+				start, end, cp_offset := p.range(state.cursor_visual_col(), state.cols - 1)
 				preedit_range = PreeditRange{
 					y:         cursor_vp.y
 					x:         [start, end]!
@@ -2433,7 +2434,7 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 	cur_cursor_row, cur_cursor_col, cur_cursor_style := if preedit == none {
 		if cursor_vp := state.cursor.viewport {
 			if cs := cursor_style_ {
-				cursor_vp.y, cursor_vp.x, ?Style(cs)
+				cursor_vp.y, state.cursor_visual_col(), ?Style(cs)
 			} else {
 				u16(0xffff), u16(0xffff), ?Style(none)
 			}
@@ -2525,15 +2526,16 @@ fn (mut self Renderer) rebuild_cursor(preedit ?RenderPreedit, cursor_style_ ?Sty
 	// If the cursor is visible then we set our uniforms.
 	if cursor_visual_style == .block {
 		wide := state.cursor.cell.wide
+		vis_x := state.cursor_visual_col()
 
 		// If we are a spacer tail of a wide cell, our cursor needs
 		// to move back one cell. Saturating subtraction avoids overflow.
 		cur_x := match wide {
 			.narrow, .spacer_head, .wide {
-				cursor_vp.x
+				vis_x
 			}
 			.spacer_tail {
-				if cursor_vp.x > 0 { cursor_vp.x - 1 } else { u16(0) }
+				if vis_x > 0 { vis_x - 1 } else { u16(0) }
 			}
 		}
 
@@ -2670,6 +2672,13 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 					state.colors.palette, state.colors.background)
 			}
 		}
+	}
+
+	// BiDi path: only entered for rows that resolved non-identity UAX #9 order.
+	// Pure LTR rows fall through untouched to the zero-overhead fast path below.
+	if row.bidi.active {
+		self.rebuild_row_bidi(y, row, cells_len, preedit_range, links, cursor_x)!
+		return
 	}
 
 	mut cache_slot := -1
@@ -2856,6 +2865,203 @@ fn (mut self Renderer) rebuild_row(y u16, row &terminal.RenderRow, preedit_range
 	}
 	if cache_slot >= 0 {
 		self.narrow_rows.store(cache_slot, self.cells.fg_rows.lists[int(y) + 1])
+	}
+}
+
+// rebuild_row_bidi renders a row whose UAX #9 BiDi layout is active.
+// Backgrounds/decorations/selection/highlights are emitted at visual columns
+// while reading logical cell state. Text shaping runs are grouped by maximal
+// contiguous same-direction, contiguous-logical-index slices so HarfBuzz shapes
+// RTL runs (Arabic joining, Hebrew, ligatures, diacritics) in logical order
+// with true direction, and glyphs are placed at their mapped visual columns.
+fn (mut self Renderer) rebuild_row_bidi(y u16, row &terminal.RenderRow, cells_len int, preedit_range ?PreeditRange, links &terminal.CellSet, logical_cursor_x ?u16) ! {
+	state := &self.terminal_state
+	has_links := links.len > 0
+	preedit_on_row := if range := preedit_range { range.y == y } else { false }
+	preedit_start := if range := preedit_range { range.x[0] } else { u16(0) }
+	preedit_end := if range := preedit_range { range.x[1] } else { u16(0) }
+	has_selection := row.selection != none
+	sel_range := row.selection or { [u16(0), 0]! }
+	has_highlights := row.highlights.len > 0
+	fg_opts := terminal.FgOpts{
+		default_color: state.colors.foreground
+		palette:       state.colors.palette
+		bold_color:    self.config.bold_color
+	}
+
+	for vx in 0 .. cells_len {
+		if preedit_on_row && u16(vx) >= preedit_start && u16(vx) <= preedit_end {
+			continue
+		}
+		lx := int(row.bidi.logical_col(u16(vx)))
+		cell := &row.cells[lx].raw
+		wide := cell.wide
+		cell_style := if cell.has_styling() { row.cells[lx].style } else { default_cell_style }
+
+		lx_compare := if wide == .spacer_tail && lx > 0 { u16(lx) - 1 } else { u16(lx) }
+		mut selected := CellSelected.false_
+		if has_selection && lx_compare >= sel_range[0] && lx_compare <= sel_range[1] {
+			selected = .selection
+		}
+		if selected == .false_ && has_highlights {
+			for hl in row.highlights {
+				if lx_compare >= hl.range[0] && lx_compare <= hl.range[1] {
+					selected = match unsafe { HighlightTag(hl.tag) } {
+						.search_match { CellSelected.search }
+						.search_match_selected { CellSelected.search_selected }
+					}
+					break
+				}
+			}
+		}
+
+		bg_style_opt := cell_style.bg(cell, state.colors.palette)
+		fg_style := cell_style.fg(&fg_opts)
+		bg := self.compute_cell_bg(selected, cell_style, cell, bg_style_opt, fg_style)
+		fg := self.compute_cell_fg(selected, cell_style, bg_style_opt, fg_style)
+		alpha := if cell_style.flags.faint() { self.config.faint_opacity } else { u8(255) }
+
+		rgb := bg or { state.colors.background }
+		bg_alpha := self.compute_bg_alpha(selected, cell_style, bg_style_opt)
+		mut bg_cell := unsafe { &CellBg(self.cells.bg_cell(uint(y), uint(vx))) }
+		unsafe {
+			*bg_cell = CellBg([rgb.r, rgb.g, rgb.b, bg_alpha]!)
+		}
+
+		if cell_style.flags.invisible() {
+			continue
+		}
+		mut underline := cell_style.flags.underline()
+		if has_links && u64(cell_set_key(u32(lx), u32(y))) in links {
+			underline = if cell_style.flags.underline() == .single {
+				terminal.UnderlineStyle.double
+			} else {
+				terminal.UnderlineStyle.single
+			}
+		}
+		if underline != .none {
+			ul_color := cell_style.underline_color(state.colors.palette) or { fg }
+			self.add_underline(u16(vx), y, underline, ul_color, alpha) or {
+				log.warn('error adding underline to bidi cell x=${vx} y=${y}, err=${err}')
+			}
+		}
+		if cell_style.flags.overline() {
+			self.add_overline(u16(vx), y, fg, alpha) or {
+				log.warn('error adding overline to bidi cell x=${vx} y=${y}, err=${err}')
+			}
+		}
+		if cell_style.flags.strikethrough() {
+			self.add_strikethrough(u16(vx), y, fg, alpha) or {
+				log.warn('error adding strikethrough to bidi cell x=${vx} y=${y}, err=${err}')
+			}
+		}
+	}
+
+	mut vx_start := 0
+	for vx_start < cells_len {
+		lx_start := int(row.bidi.logical_col(u16(vx_start)))
+		is_rtl := row.bidi.is_rtl_at(u16(lx_start))
+		mut vx_end := vx_start + 1
+		for vx_end < cells_len {
+			lx_prev := int(row.bidi.logical_col(u16(vx_end - 1)))
+			lx_cur := int(row.bidi.logical_col(u16(vx_end)))
+			if row.bidi.is_rtl_at(u16(lx_cur)) != is_rtl {
+				break
+			}
+			if is_rtl {
+				if lx_cur + 1 != lx_prev {
+					break
+				}
+			} else {
+				if lx_cur != lx_prev + 1 {
+					break
+				}
+			}
+			vx_end++
+		}
+		lx_a := int(row.bidi.logical_col(u16(vx_start)))
+		lx_b := int(row.bidi.logical_col(u16(vx_end - 1)))
+		lx_min := if lx_a < lx_b { lx_a } else { lx_b }
+		lx_max := if lx_a > lx_b { lx_a } else { lx_b }
+		slice_len := lx_max - lx_min + 1
+		run_sel := if has_selection {
+			if int(sel_range[1]) < lx_min || int(sel_range[0]) > lx_max {
+				?[2]u16(none)
+			} else {
+				lo := if int(sel_range[0]) > lx_min { sel_range[0] - u16(lx_min) } else { u16(0) }
+				hi := if int(sel_range[1]) < lx_max { sel_range[1] - u16(lx_min) } else { u16(slice_len - 1) }
+				?[2]u16([lo, hi]!)
+			}
+		} else {
+			?[2]u16(none)
+		}
+		run_cursor := if cx := logical_cursor_x {
+			if int(cx) >= lx_min && int(cx) <= lx_max {
+				?u16(cx - u16(lx_min))
+			} else {
+				?u16(none)
+			}
+		} else {
+			?u16(none)
+		}
+		run_opts := font.RunOptions{
+			grid:         self.font_grid
+			render_cells: unsafe { row.cells[lx_min..lx_max + 1] }
+			selection:    run_sel
+			cursor_x:     run_cursor
+			direction:    if is_rtl { harfbuzz.Direction.rtl } else { harfbuzz.Direction.ltr }
+		}
+		mut run_iter := self.font_shaper.run_iterator(run_opts)
+		run_iter.use_cache(mut self.font_shaper_cache)
+		for {
+			next := run_iter.next()!
+			run := next.get() or { break }
+			shaper_cells := unsafe { self.shape_text_run(run)! }
+			for shape_cell in shaper_cells {
+				lx := lx_min + int(run.offset) + int(shape_cell.x)
+				if lx < 0 || lx >= row.cells.len {
+					continue
+				}
+				vx := int(row.bidi.visual_col(u16(lx)))
+				if vx < 0 || vx >= cells_len {
+					continue
+				}
+				if preedit_on_row && u16(vx) >= preedit_start && u16(vx) <= preedit_end {
+					continue
+				}
+				cell := &row.cells[lx].raw
+				cell_style := if cell.has_styling() { row.cells[lx].style } else { default_cell_style }
+				if cell_style.flags.invisible() {
+					continue
+				}
+				lx_compare := if cell.wide == .spacer_tail && lx > 0 { u16(lx) - 1 } else { u16(lx) }
+				mut selected := CellSelected.false_
+				if has_selection && lx_compare >= sel_range[0] && lx_compare <= sel_range[1] {
+					selected = .selection
+				}
+				if selected == .false_ && has_highlights {
+					for hl in row.highlights {
+						if lx_compare >= hl.range[0] && lx_compare <= hl.range[1] {
+							selected = match unsafe { HighlightTag(hl.tag) } {
+								.search_match { CellSelected.search }
+								.search_match_selected { CellSelected.search_selected }
+							}
+							break
+						}
+					}
+				}
+				bg_style_opt := cell_style.bg(cell, state.colors.palette)
+				fg_style := cell_style.fg(&fg_opts)
+				fg := self.compute_cell_fg(selected, cell_style, bg_style_opt, fg_style)
+				alpha := if cell_style.flags.faint() { self.config.faint_opacity } else { u8(255) }
+				self.add_glyph(u16(vx), y, fg, alpha, shape_cell.glyph_index,
+					run.font_index, shape_cell.x_offset, shape_cell.y_offset,
+					row.cells, cells_len) or {
+					log.warn('error adding bidi glyph x=${vx} y=${y}, err=${err}')
+				}
+			}
+		}
+		vx_start = vx_end
 	}
 }
 
@@ -3086,12 +3292,13 @@ fn (mut self Renderer) add_cursor(cursor_state &terminal.RenderCursor, cursor_st
 
 	// Add the cursor. We render the cursor over the wide character if
 	// we're on the wide character tail.
+	vis_x := self.terminal_state.cursor_visual_col()
 	wide, x := if !cursor_vp.wide_tail {
-		cursor_state.cell.wide == .wide, cursor_vp.x
+		cursor_state.cell.wide == .wide, vis_x
 	} else {
 		// If we're part of a wide character, we move the cursor back
 		// to the actual character.
-		true, cursor_vp.x - 1
+		true, if vis_x > 0 { vis_x - 1 } else { u16(0) }
 	}
 
 	alpha := if !self.focused {
