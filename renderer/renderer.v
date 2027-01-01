@@ -862,8 +862,8 @@ pub mut:
 	scrollbar_dirty bool
 
 	// Fractional vertical pixel offset for smooth scrollback rendering.
-	// Applied in projection_matrix (OpenGL/Metal) and glyph_y/background_y
-	// (software rasterizers) without changing uniform buffer layouts.
+	// compose_scroll applies it to glyph bounds and background scanlines
+	// before submission to the graphics or software backend.
 	smooth_scroll_offset_y f32
 
 	// The most recent viewport matches so that we can render search

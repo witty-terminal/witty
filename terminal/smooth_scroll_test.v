@@ -239,3 +239,69 @@ fn test_smooth_scroll_snapshots_both_history_neighbors() ! {
 	assert state.scroll_slices.len == 0
 	assert state.dirty == .full
 }
+
+fn test_malformed_scroll_recovers_before_following_text() ! {
+	mut t := Terminal.init(cols: 8, rows: 2)!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	stream.next_slice('A\x1b]2254;a=d:i=1:x=bad\x07B\x1b]2254;a=s:i=1:d=hi\x1b\\C'.bytes())!
+	assert t.smooth_scroll.regions.len == 0
+	cells := t.screens.active.smooth_pin(0).cells(.all)
+	assert cells[0].codepoint() == `A`
+	assert cells[1].codepoint() == `B`
+	assert cells[2].codepoint() == `C`
+}
+
+fn test_region_cross_page_style_remap_and_edge_restore() ! {
+	mut t := Terminal.init(cols: 215, rows: 300)!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	screen := t.screens.active
+	first := screen.smooth_pin(0)
+	mut boundary := 1
+	for boundary < int(t.rows) && voidptr(screen.smooth_pin(boundary).node) == voidptr(first.node) {
+		boundary++
+	}
+	assert boundary < int(t.rows)
+	// Occupy the same local style slot with different attributes in each page.
+	t.set_cursor_pos(u16(boundary), 1)
+	stream.next_slice('\x1b[3mX\x1b[0m'.bytes())!
+	t.set_cursor_pos(u16(boundary + 1), 1)
+	stream.next_slice('\x1b[1m\x1b]8;;https://example.org\x07A\u0301\x1b]8;;\x07\x1b[0m'.bytes())!
+	assert t.smooth_scroll.define_region(3, 0, u16(boundary - 1), 2, 2, t.cols, t.rows)
+	t.shift_smooth_scroll_region(3, 1)
+	mut state := RenderState.empty()
+	defer { state.deinit() }
+	state.update(mut t)
+	shifted := state.row_data[boundary - 1].cells[0]
+	assert shifted.style.flags.bold()
+	assert shifted.grapheme == [u32(0x301)]
+	t.shift_smooth_scroll_region(3, -1)
+	state.update(mut t)
+	assert state.row_data[boundary - 1].cells[0].style.flags.italic()
+	assert state.row_data[boundary].cells[0].style.flags.bold()
+	pin := screen.smooth_pin(boundary)
+	page := &pin.node.data
+	id := page.lookup_hyperlink_at(pin.y, 0)?
+	assert page.hyperlink_set.get(id).uri == 'https://example.org'
+	page.assert_integrity()
+	first.node.data.assert_integrity()
+}
+
+fn test_full_width_scroll_moves_wrap_flags_and_clears_new_line() ! {
+	mut t := Terminal.init(cols: 4, rows: 3)!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	stream.next_slice('ABCDE'.bytes())!
+	assert t.smooth_scroll.define_region(8, 0, 0, 4, 3, 4, 3)
+	t.shift_smooth_scroll_region(8, -1)
+	assert !t.screens.active.smooth_pin(0).row_and_cell().row.header.wrap
+	assert t.screens.active.smooth_pin(1).row_and_cell().row.header.wrap
+	assert t.screens.active.smooth_pin(2).row_and_cell().row.header.wrap_continuation
+	t.shift_smooth_scroll_region(8, 1)
+	assert t.screens.active.smooth_pin(0).row_and_cell().row.header.wrap
+	assert !t.screens.active.smooth_pin(2).row_and_cell().row.header.wrap_continuation
+}

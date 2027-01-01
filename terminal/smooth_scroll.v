@@ -410,23 +410,31 @@ fn (mut s Screen) move_smooth_row(y int, from_y int, edge &Page, left uint, end 
 		dst.mark_dirty()
 		if from_y < 0 && isnil(edge) {
 			page.clear_cells(dst.y, left, end)
+			if left == 0 && end == page.size.cols {
+				mut header := page.rows[dst.y].header
+				header.wrap = false
+				header.wrap_continuation = false
+				header.semantic_prompt = .unknown
+			}
 			return
 		}
 		src := if from_y >= 0 { s.smooth_pin(from_y) } else { Pin{} }
 		source := if from_y >= 0 { &src.node.data } else { edge }
-		if failure := page.try_clone_partial_row_from(source, dst.y, src.y, left, end) {
-			adjustment := match failure {
-				.style_set_out_of_memory { ?IncreaseCapacity(.styles) }
-				.grapheme_alloc_out_of_memory, .grapheme_map_out_of_memory {
-					?IncreaseCapacity(.grapheme_bytes)
-				}
-				.string_alloc_out_of_memory { ?IncreaseCapacity(.string_bytes) }
-				.hyperlink_set_needs_rehash { ?IncreaseCapacity(none) }
-				.hyperlink_map_out_of_memory, .hyperlink_set_out_of_memory {
-					?IncreaseCapacity(.hyperlink_bytes)
-				}
+		// Moving within a page transfers ownership directly. Cloning here
+		// would temporarily duplicate graphemes and hyperlink mappings.
+		if voidptr(page) == voidptr(source) {
+			page.move_cells(src.y, left, dst.y, left, end - left)
+			// move_cells transfers cell-owned resources. Line attributes only
+			// travel with a complete row, preserving the cursor's cell address.
+			if left == 0 && end == page.size.cols {
+				from := page.rows[src.y].header
+				mut header := page.rows[dst.y].header
+				header.wrap = from.wrap
+				header.wrap_continuation = from.wrap_continuation
+				header.semantic_prompt = from.semantic_prompt
 			}
-			s.increase_capacity(dst.node, adjustment)!
+		} else if failure := page.try_clone_partial_row_from(source, dst.y, src.y, left, end) {
+			s.increase_capacity(dst.node, clone_error_capacity(failure))!
 			continue
 		}
 		dst.mark_dirty()
@@ -441,6 +449,17 @@ fn (mut self Terminal) shift_smooth_scroll_region(id u32, whole_rows int) {
 	left := uint(region.x)
 	end := left + region.width
 	height := int(region.height)
+	// Use the same wide-cell boundary handling as insert/delete lines.
+	previous := self.scrolling_region
+	self.scrolling_region.left = region.x
+	self.scrolling_region.right = u16(end - 1)
+	for dy in 0 .. int(region.height) {
+		mut pin := screen.smooth_pin(int(region.y) + dy)
+		mut page := &pin.node.data
+		mut row := &page.rows[pin.y]
+		self.row_will_be_shifted(mut page, mut row)
+	}
+	self.scrolling_region = previous
 	up := whole_rows > 0
 	step := if up { 1 } else { -1 }
 	first := if up { int(region.y) } else { int(region.y) + height - 1 }

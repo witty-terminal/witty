@@ -1814,6 +1814,8 @@ pub mut:
 	mouse_hide_while_typing          bool
 	mouse_reporting                  bool
 	mouse_scroll_multiplier          configpkg.MouseScrollMultiplier
+	smooth_scrollback                bool = true
+	scroll_momentum                  bool = true
 	mouse_shift_capture              configpkg.MouseShiftCapture
 	macos_non_native_fullscreen      configpkg.NonNativeFullscreen
 	macos_option_as_alt              ?input.OptionAsAlt
@@ -1963,6 +1965,8 @@ pub fn DerivedConfig.from_config(config &Config) !DerivedConfig {
 		mouse_hide_while_typing:          config.mouse_hide_while_typing
 		mouse_reporting:                  config.mouse_reporting
 		mouse_scroll_multiplier:          config.mouse_scroll_multiplier
+		smooth_scrollback:                config.smooth_scrollback
+		scroll_momentum:                  config.scroll_momentum
 		mouse_shift_capture:              config.mouse_shift_capture
 		macos_non_native_fullscreen:      config.macos_non_native_fullscreen
 		macos_option_as_alt:              config.macos_option_as_alt
@@ -3159,6 +3163,12 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 	self.config.deinit()
 	self.config = derived
 
+	if !self.config.smooth_scrollback {
+		self.renderer_state.mutex.lock()
+		self.renderer_state.terminal_.smooth_scroll.reset_viewport_offset()
+		self.renderer_state.mutex.unlock()
+	}
+
 	// If mouse hiding was disabled but mouse is hidden, show it
 	if !self.config.mouse_hide_while_typing && self.mouse.hidden {
 		self.show_mouse()
@@ -3873,26 +3883,18 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 	}
 
 	mut y := ScrollAmount{}
+	previous_pending_y := self.mouse.pending_scroll_y
 	mut yoff_adjusted := f64(0)
 	cell_height := f64(self.size.cell.height)
 	mut use_smooth_scrollback := false
-	if yoff != 0 {
+	if yoff != 0 && cell_height > 0 {
 		yoff_adjusted = if scroll_mods.precision() {
 			yoff * self.config.mouse_scroll_multiplier.precision
 		} else {
 			yoff_max := if yoff > 0 { math.max(yoff, 1) } else { math.min(yoff, -1) }
 			yoff_max * cell_height * self.config.mouse_scroll_multiplier.discrete
 		}
-		if scroll_mods.precision() && !self.is_mouse_reporting() && cell_height > 0 {
-			self.renderer_state.mutex.lock()
-			t := self.renderer_state.terminal_
-			alt_scroll := t.screens.active_key == .alternate && t.flags.mouse_event() == .none
-				&& t.modes.get(.mouse_alternate_scroll)
-			if !alt_scroll && t.smooth_scroll.enabled {
-				use_smooth_scrollback = true
-			}
-			self.renderer_state.mutex.unlock()
-		}
+		use_smooth_scrollback = scroll_mods.precision() && !self.is_mouse_reporting()
 		poff := self.mouse.pending_scroll_y + yoff_adjusted
 		if math.abs(poff) < cell_height {
 			self.mouse.pending_scroll_y = poff
@@ -3987,26 +3989,29 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 			return
 		}
 
-		if use_smooth_scrollback {
+		// Native momentum events already contain decelerated pixel deltas.
+		// Keep mouse reporting and alternate-screen input independent.
+		if use_smooth_scrollback && (!self.config.scroll_momentum || !t.smooth_scroll.momentum_enabled)
+			&& scroll_mods.momentum() != .none_ {
+			self.mouse.pending_scroll_y = previous_pending_y
+			return
+		}
+		if use_smooth_scrollback && self.config.smooth_scrollback && t.smooth_scroll.enabled {
 			prev_offset := t.smooth_scroll.viewport_offset_px
-			if y.delta != 0 {
-				t.scroll_viewport(terminal.ScrollViewport.from_delta(-y.delta))!
-				should_render = true
+			before := t.screens.active.pages.scrollbar()
+			rows := t.smooth_scroll.accumulate_scrollback_pixels(-yoff_adjusted, cell_height,
+				before.offset == 0, before.offset + before.len >= before.total)
+			if rows != 0 {
+				t.scroll_viewport(terminal.ScrollViewport.from_delta(rows))!
+				after := t.screens.active.pages.scrollbar()
+				if (after.offset == 0 && t.smooth_scroll.viewport_offset_px < 0)
+					|| (after.offset + after.len >= after.total && t.smooth_scroll.viewport_offset_px > 0) {
+					t.smooth_scroll.reset_viewport_offset()
+				}
 			}
-			sb := t.screens.active.pages.scrollbar()
-			at_top := sb.offset == 0
-			at_bottom := sb.offset + sb.len >= sb.total
-			next_offset := -self.mouse.pending_scroll_y
-			if (at_top && next_offset < 0.0) || (at_bottom && next_offset > 0.0) {
-				t.smooth_scroll.viewport_offset_px = 0.0
-			} else {
-				t.smooth_scroll.viewport_offset_px = next_offset
-			}
-			if t.smooth_scroll.viewport_offset_px != prev_offset {
-				t.smooth_scroll.generation++
-				should_render = true
-			}
+			should_render = rows != 0 || t.smooth_scroll.viewport_offset_px != prev_offset
 		} else if y.delta != 0 {
+			t.smooth_scroll.reset_viewport_offset()
 			t.scroll_viewport(terminal.ScrollViewport.from_delta(-y.delta))!
 			should_render = true
 		}
@@ -5900,7 +5905,8 @@ fn (mut self Surface) report_initial_window_size(size apprt.InitialSize) ! {
 }
 
 fn (mut self Surface) scroll_to_bottom() ! {
-	if self.renderer_state.terminal_.screens.active.viewport_is_bottom() {
+	if self.renderer_state.terminal_.screens.active.viewport_is_bottom()
+		&& self.renderer_state.terminal_.smooth_scroll.viewport_offset_px == 0 {
 		return
 	}
 	self.renderer_state.terminal_.scroll_viewport(terminal.scroll_viewport_bottom)!

@@ -1730,6 +1730,30 @@ fn test_scroll_callback_uses_precision_multiplier_and_accumulates_pixels() {
 	assert surf.mouse.pending_scroll_y == 0
 }
 
+fn test_scroll_callback_clamps_reversal_and_honors_native_momentum() ! {
+	mut surf := make_test_surface()
+	surf.size.cell = rendererpkg.CellSize{ width: 10, height: 10 }
+	surf.config.mouse_scroll_multiplier = configpkg.MouseScrollMultiplier{ precision: 1, discrete: 1 }
+	mut t := surf.renderer_state.terminal_
+	t.scroll_up(3)!
+	precise := input.ScrollMods.init(true, .none_)
+	surf.scroll_callback(0, -6, precise)!
+	assert t.smooth_scroll.viewport_offset_px == 0
+	surf.scroll_callback(0, 4, precise)!
+	assert t.smooth_scroll.viewport_offset_px == -4
+	surf.config.scroll_momentum = false
+	surf.scroll_callback(0, 3, input.ScrollMods.init(true, .changed))!
+	assert t.smooth_scroll.viewport_offset_px == -4
+	surf.config.scroll_momentum = true
+	surf.scroll_callback(0, 7, input.ScrollMods.init(true, .changed))!
+	assert t.smooth_scroll.viewport_offset_px == -1
+	surf.scroll_callback(0, 1, input.ScrollMods.init(false, .none_))!
+	assert t.smooth_scroll.viewport_offset_px == 0
+	surf.config.smooth_scrollback = false
+	surf.scroll_callback(0, 2, precise)!
+	assert t.smooth_scroll.viewport_offset_px == 0
+}
+
 fn test_scroll_callback_preserves_partial_cells_across_sgr_wheel_reports() {
 	mut runtime := apprt.RuntimeSurface{ cursor_pos: apprt.CursorPos{ x: 15, y: 25 } }
 	mut surf := make_test_surface()

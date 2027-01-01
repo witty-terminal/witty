@@ -148,27 +148,28 @@ pub fn parse_smooth_scroll_payload(payload string, terminator Terminator) ?Smoot
 	mut cmd := SmoothScrollCommand{
 		terminator: terminator
 	}
+	mut has_delta := false
 	mut rem := payload
 	for {
 		colon := rem.index_u8(`:`)
 		kv := if colon >= 0 { rem[..colon] } else { rem }
-		if kv.len > 0 {
-			eq := kv.index_u8(`=`)
-			if eq <= 0 {
-				return none
-			}
-			key := kv[..eq]
-			value := kv[eq + 1..]
-			if !cmd.apply_kv(key, value) {
-				return none
-			}
+		if kv.len == 0 { return none }
+		eq := kv.index_u8(`=`)
+		if eq <= 0 {
+			return none
+		}
+		key := kv[..eq]
+		value := kv[eq + 1..]
+		has_delta = has_delta || key == 'd'
+		if !cmd.apply_kv(key, value) {
+			return none
 		}
 		if colon < 0 {
 			break
 		}
 		rem = rem[colon + 1..]
 	}
-	if cmd.action == .invalid {
+	if cmd.action == .invalid || (cmd.action == .scroll && !has_delta) {
 		return none
 	}
 	if cmd.action in [.define, .scroll] && cmd.id == 0 {

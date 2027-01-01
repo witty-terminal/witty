@@ -83,6 +83,7 @@ pub mut:
 	// Fractional viewport Y pixel offset from smooth scrollback scrolling.
 	smooth_scroll_offset_y f32
 	scroll_slices          []ScrollSlice
+	scroll_generation      u64
 	// Bidirectional layout state mirrored from Terminal.modes (.bidi) and
 	// Terminal.bidi (ECMA-48 SCP / SPD / SDS).
 	bidi_implicit   bool = true
@@ -314,7 +315,10 @@ fn (mut self RenderState) mark_dirty_row_bound(y u16) {
 pub fn (mut self RenderState) update(mut t Terminal) {
 	mut s := t.screens.active
 	viewport_pin := s.pages.get_top_left(.viewport)
-	needs_redraw := self.update_redraw(t, viewport_pin) || self.scroll_slices.len > 0
+	needs_redraw := self.update_redraw(t, viewport_pin)
+	prev_offset := self.smooth_scroll_offset_y
+	prev_generation := self.scroll_generation
+	self.scroll_generation = t.smooth_scroll.generation
 
 	// Always set our cheap fields, its more expensive to compare
 	prev_rows := self.rows
@@ -334,7 +338,8 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	self.bidi_implicit = !t.modes.get(.bidi)
 	self.bidi_base_level = t.bidi.base_level()
 	self.snapshot_scroll(t.smooth_scroll, mut s)
-	redraw := needs_redraw || self.scroll_slices.len > 0
+	redraw := needs_redraw || prev_offset != self.smooth_scroll_offset_y
+		|| prev_generation != self.scroll_generation
 
 	// Always reset the cursor viewport position.
 	self.cursor.viewport = none

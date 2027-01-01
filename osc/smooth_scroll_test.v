@@ -92,6 +92,8 @@ fn test_osc2254_ignores_unknown_keys_and_rejects_malformed() {
 		'2254;a=d',
 		'2254;a=d:i=0',
 		'2254;a=s',
+		'2254;a=s:i=1',
+		'2254;a=s::i=1:d=4',
 		'2254;a=s:i=0:d=5',
 		'2254;a=s:i=1:d=abc',
 		'2254;a=s:i=1:d=99999999',
