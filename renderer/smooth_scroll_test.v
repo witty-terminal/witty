@@ -157,4 +157,23 @@ fn test_scroll_software_framebuffer_exposes_history_and_clips_region() ! {
 	assert restored[cw * 4] == 40
 	assert restored[cw * 4 + sw * 16] == 10
 	assert restored[bottom] == 40
+
+	// A positive offset exposes the live bottom row below a pinned viewport.
+	// A background-only edit there must repaint exactly the incoming strip.
+	stream.next_slice('\x1b]2254;a=r:i=1\x07\x1b[4;1H'.bytes())!
+	term.scroll_viewport(terminal.ScrollViewport.from_delta(-1))!
+	term.smooth_scroll.viewport_offset_px = 4
+	render.update_frame(&state, true)!
+	assert render.draw_software_framebuffer(sw, sh, false)
+	before, _, _ := render.software_framebuffer_rgba()
+	strip := (sh - 4) * sw * 4
+	assert before[strip] == 10
+	stream.next_slice('\x1b[48;2;150;60;30m \x1b[0m'.bytes())!
+	render.update_frame(&state, true)!
+	assert render.draw_software_framebuffer(sw, sh, false)
+	edited, _, _ := render.software_framebuffer_rgba()
+	assert edited[strip] == 150
+	assert edited[strip - sw * 4] == 10
+	render.update_frame(&state, true)!
+	assert !render.draw_software_framebuffer(sw, sh, false)
 }

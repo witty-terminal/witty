@@ -305,3 +305,29 @@ fn test_full_width_scroll_moves_wrap_flags_and_clears_new_line() ! {
 	assert t.screens.active.smooth_pin(0).row_and_cell().row.header.wrap
 	assert !t.screens.active.smooth_pin(2).row_and_cell().row.header.wrap_continuation
 }
+
+fn test_fractional_neighbor_edit_invalidates_clean_viewport() ! {
+	mut t := Terminal.init(cols: 6, rows: 2, max_scrollback: 10000)!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	stream.next_slice('A\r\nB\r\nC'.bytes())!
+	t.scroll_viewport(ScrollViewport.from_delta(-1))!
+	t.smooth_scroll.viewport_offset_px = 4
+	mut state := RenderState.empty()
+	defer { state.deinit() }
+	state.update(mut t)
+	state.dirty = .false_
+	state.update(mut t)
+	assert state.dirty == .false_
+
+	// Only the incoming strip changes. Neither visible row was edited.
+	stream.next_slice('\rZ'.bytes())!
+	state.update(mut t)
+	edge := state.scroll_slices[0].edge?
+	assert edge.cells[0].raw.codepoint() == `Z`
+	assert state.dirty == .full
+	state.dirty = .false_
+	state.update(mut t)
+	assert state.dirty == .false_
+}

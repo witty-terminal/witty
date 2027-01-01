@@ -337,9 +337,16 @@ pub fn (mut self RenderState) update(mut t Terminal) {
 	self.cursor.blinking = t.modes.get(.cursor_blinking)
 	self.bidi_implicit = !t.modes.get(.bidi)
 	self.bidi_base_level = t.bidi.base_level()
+	// The incoming row is outside row_data, so the clean-frame scan below
+	// cannot see edits to it. Keep its previous resolved cells for comparison.
+	mut previous_slices := []ScrollSlice{}
+	if self.scroll_slices.len > 0 {
+		previous_slices = self.scroll_slices.clone()
+	}
 	self.snapshot_scroll(t.smooth_scroll, mut s)
 	redraw := needs_redraw || prev_offset != self.smooth_scroll_offset_y
 		|| prev_generation != self.scroll_generation
+		|| scroll_slices_changed(previous_slices, self.scroll_slices)
 
 	// Always reset the cursor viewport position.
 	self.cursor.viewport = none
@@ -1040,6 +1047,28 @@ fn (self &RenderState) scroll_edge(p &Page, y int) RenderRow {
 	// Edge pages can be evicted before the renderer consumes this snapshot.
 	row.raw.cells = row.raw.cells.clone()
 	return row
+}
+
+fn scroll_slices_changed(previous []ScrollSlice, current []ScrollSlice) bool {
+	if previous.len != current.len {
+		return true
+	}
+	for i, slice in current {
+		old := previous[i]
+		if old.x != slice.x || old.y != slice.y || old.width != slice.width
+			|| old.height != slice.height || old.offset != slice.offset {
+			return true
+		}
+		if edge := slice.edge {
+			prior := old.edge or { return true }
+			if prior.cells != edge.cells {
+				return true
+			}
+		} else if old.edge != none {
+			return true
+		}
+	}
+	return false
 }
 
 fn (mut self RenderState) snapshot_scroll(scroll &SmoothScrollState, mut screen Screen) {
