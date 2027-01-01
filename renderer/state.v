@@ -98,7 +98,9 @@ pub mut:
 	// over the cursor.
 	preedit ?RenderPreedit
 
-	// Multi-key shortcut continuation hint overlay snapshot (none when hidden).
+	// Input arms or cancels under mutex. The renderer advances the same
+	// controller and publishes an immutable snapshot on expiry.
+	hint_controller input.KeyHintController
 	key_hints ?input.KeyHintSnapshot
 
 	// Mouse state. This only contains state relevant to what renderers
@@ -114,6 +116,15 @@ mut:
 	// `handoff_gen_raw` advances on unlock_demand() to wake yielding IO batches.
 	demand_raw      u32
 	handoff_gen_raw u32
+}
+
+// Caller holds the render-state mutex.
+pub fn (mut self RenderState) tick_key_hints(now_ns i64) bool {
+	if !self.hint_controller.tick(now_ns) {
+		return false
+	}
+	self.key_hints = self.hint_controller.snapshot()
+	return true
 }
 
 pub fn (self &RenderState) has_demand() bool {

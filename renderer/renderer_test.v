@@ -1,6 +1,7 @@
 module renderer
 
 import font
+import input
 import font.shaper as fontshaper
 import terminal
 import configpkg
@@ -1131,12 +1132,13 @@ fn test_clean_frame_skip_and_cursor_blink_invalidation() ! {
 
 	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
 	defer { term.deinit() }
-	state := RenderState{
+	mut state := RenderState{
 		mutex:     sync.new_mutex()
 		terminal_: &term
 	}
 	defer { state.mutex.destroy() }
 	mut render := Renderer{
+		grid_metrics:      grid.metrics
 		font_grid:         &grid
 		font_shaper:       font_shaper
 		font_shaper_cache: font_shaper_cache
@@ -1173,6 +1175,27 @@ fn test_clean_frame_skip_and_cursor_blink_invalidation() ! {
 	stream.next_slice('A'.bytes())!
 	render.update_frame(&state, false)!
 	assert render.cells_rebuilt
+
+	// A hint must draw real glyphs over a clean frame and restore its text.
+	original := render.cells.fg_rows.lists[1].clone()
+	state.key_hints = input.KeyHintSnapshot{
+		visible: true
+		prefix_label: 'f1>'
+		entries: [input.KeyHintEntry{key: 'a', label: 'new_window'}]
+	}
+	render.cells_rebuilt = false
+	render.update_frame(&state, false)!
+	assert render.cells_rebuilt
+	assert render.cells.fg_rows.lists[1].len == 3
+	assert render.cells.fg_rows.lists[2].len == 2
+	render.cells_rebuilt = false
+	render.update_frame(&state, false)!
+	assert !render.cells_rebuilt
+	state.key_hints = none
+	render.update_frame(&state, false)!
+	assert render.cells_rebuilt
+	assert render.cells.fg_rows.lists[1] == original
+	assert render.cells.fg_rows.lists[2].len == 0
 }
 
 fn test_software_fallback_framebuffer_lifecycle() ! {

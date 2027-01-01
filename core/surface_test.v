@@ -2675,3 +2675,51 @@ fn test_derived_config_defers_link_regex_compilation_until_first_lookup() ! {
 	assert reloaded_url == 'issue-42'
 	assert surf.config.has_compiled_links()
 }
+
+fn test_key_hint_wakeup_ignored_completion_and_cancellation() ! {
+	mut surf := make_test_surface()
+	mut runtime := apprt.RuntimeApp{}
+	surf.rt_app = &runtime
+	surf.config.keybind.set.parse_and_put('f1>f2=ignore')!
+	leader := input.KeyEvent{ action: .press, key: .f1 }
+	assert surf.key_callback(leader)! == .consumed
+	deadline := surf.key_hint_deadline_ns() or { return error('missing hint deadline') }
+	assert surf.queue_render_count > 0
+	assert !surf.tick_key_hints(deadline - 1)
+	assert surf.tick_key_hints(deadline)
+	assert surf.key_hint_snapshot() != none
+	before := surf.queue_render_count
+	assert surf.key_callback(input.KeyEvent{ action: .press, key: .f2 })! == .ignored
+	assert surf.queue_render_count > before
+	assert surf.renderer_state.key_hints == none
+	assert surf.key_hint_snapshot() == none
+	assert surf.key_callback(leader)! == .consumed
+	pending := surf.key_hint_deadline_ns() or { return error('missing second deadline') }
+	surf.clear_key_hints()
+	assert !surf.tick_key_hints(pending)
+	assert surf.key_hint_deadline_ns() == none
+}
+
+fn test_table_hint_focus_loss_and_disabled_delay() ! {
+	mut surf := make_test_surface()
+	mut runtime := apprt.RuntimeApp{}
+	surf.rt_app = &runtime
+	surf.focused = true
+	mut keys := input.Set{}
+	keys.parse_and_put('n=new_window')!
+	surf.config.keybind.tables['menu'] = keys
+	assert surf.activate_key_table('menu', false)!
+	deadline := surf.key_hint_deadline_ns() or { return error('missing table deadline') }
+	assert surf.tick_key_hints(deadline)
+	snapshot := surf.key_hint_snapshot() or { return error('missing table hint') }
+	assert snapshot.table_name == 'menu'
+	surf.focus_callback(false)!
+	assert surf.key_hint_snapshot() == none
+	assert surf.renderer_state.key_hints == none
+	assert surf.deactivate_all_key_tables()!
+	surf.config.multi_key_hint_delay_ns = 0
+	before := surf.queue_render_count
+	assert surf.activate_key_table('menu', false)!
+	assert surf.queue_render_count == before
+	assert surf.key_hint_deadline_ns() == none
+}

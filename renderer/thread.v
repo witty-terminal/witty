@@ -876,7 +876,7 @@ fn renderer_thread_wakeup_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 			t.render_deadline = 0
 			t.render_h.run(mut t.loop, &t.render_c, delay, t, renderer_thread_coalesced_render_callback)
 		} else if t.render_deadline != 0 && t.render_c_cancel.state() == .dead {
-			// A future Kitty animation timer is armed; reset it to fire at the
+			// A future render timer is armed; reset it to fire at the
 			// coalesced frame deadline so terminal updates are not delayed.
 			t.render_deadline = 0
 			t.render_h.reset(mut t.loop, &t.render_c, &t.render_c_cancel, delay, t,
@@ -967,7 +967,7 @@ fn renderer_thread_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 	t.flags.set_cursor_visible(cursor.visible && cursor.viewport != none && !cursor.password_input)
 	t.flags.set_cursor_blink_enabled(cursor.blinking)
 	t.sync_cursor_timer()
-	t.schedule_kitty_animation()
+	t.schedule_render_deadline()
 
 	// Draw immediately when waking from an idle-parked display link so the
 	// first frame after PTY output or input incurs zero added latency.
@@ -980,11 +980,17 @@ fn renderer_thread_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 	return .disarm
 }
 
-fn (mut t RendererThread) schedule_kitty_animation() {
+fn (mut t RendererThread) schedule_render_deadline() {
 	if !t.flags.visible() {
 		return
 	}
-	deadline := t.renderer.kitty_animation_deadline or { return }
+	// Share one timer, always servicing the earlier deadline first.
+	mut deadline := t.renderer.kitty_animation_deadline or { t.renderer.key_hint_deadline_ms or { return } }
+	if hint := t.renderer.key_hint_deadline_ms {
+		if hint < deadline {
+			deadline = hint
+		}
+	}
 	now := time.sys_mono_now() / u64(time.millisecond)
 	delay := if deadline > now { deadline - now } else { u64(1) }
 	if t.render_c.state() == .active {
@@ -1008,7 +1014,7 @@ fn renderer_thread_animation_callback(self_ voidptr, _ &xev.Loop, _ &xev.Complet
 	}
 	mut t := unsafe { &RendererThread(self_) }
 	t.render_deadline = 0
-	if t.flags.visible() && t.renderer.kitty_animation_deadline != none {
+	if t.flags.visible() && (t.renderer.kitty_animation_deadline != none || t.renderer.key_hint_deadline_ms != none) {
 		_ = renderer_thread_render_callback(t, unsafe { nil }, unsafe { nil }, none)
 	}
 	return .disarm

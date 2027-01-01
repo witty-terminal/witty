@@ -815,6 +815,8 @@ pub mut:
 	// GPU-side image state (Kitty graphics and debug overlays).
 	images ImageRenderState
 	kitty_animation_deadline ?u64
+	key_hint_deadline_ms ?u64
+	last_hint_lines []string
 	// CPU-side inspector overlay surface, when at least one feature is enabled.
 	overlay ?Overlay
 
@@ -1361,6 +1363,7 @@ mut:
 	preedit          ?RenderPreedit
 	scrollbar        terminal.Scrollbar
 	overlay_features []OverlayFeature
+	key_hints ?input.KeyHintSnapshot
 }
 
 // Update the frame data.
@@ -1479,7 +1482,9 @@ fn (mut self Renderer) end_update(mut critical UpdateFrameCritical, cursor_blink
 		|| self.cells.size.columns != self.terminal_state.cols
 	bg_color_changed := new_bg_color != self.uniforms.bg_color
 
-	can_skip_rebuild := self.has_rendered_frame && self.terminal_state.dirty == .false_
+	hint_lines := key_hint_lines(critical.key_hints, int(self.terminal_state.rows))
+	hints_changed := hint_lines != self.last_hint_lines
+	can_skip_rebuild := !hints_changed && self.has_rendered_frame && self.terminal_state.dirty == .false_
 		&& !grid_size_diff && !had_search_matches_dirty
 		&& cursor_blink_visible == self.last_cursor_blink_visible
 		&& self.focused == self.last_focused_for_frame
@@ -1489,6 +1494,13 @@ fn (mut self Renderer) end_update(mut critical UpdateFrameCritical, cursor_blink
 	if !can_skip_rebuild {
 		if bg_color_changed {
 			self.software_full_dirty = true
+		}
+		// Rebuild rows exposed by a shorter or dismissed popup even when
+		// the terminal itself has not changed.
+		if hints_changed && !grid_size_diff {
+			for y in int(self.terminal_state.rows) - self.last_hint_lines.len .. int(self.terminal_state.rows) {
+				self.terminal_state.row_data[y].dirty = true
+			}
 		}
 		// Build our GPU cells.
 		cs := style(&self.terminal_state, StyleOptions{
@@ -1501,6 +1513,10 @@ fn (mut self Renderer) end_update(mut critical UpdateFrameCritical, cursor_blink
 			// cells. In this case, we continue with our old buffer.
 			log.warn('error rebuilding GPU cells err=${err}')
 		}
+		if hint_lines.len > 0 {
+			self.draw_key_hints(hint_lines)
+		}
+		self.last_hint_lines = hint_lines
 		if overlay_hash != self.last_overlay_hash {
 			self.images.overlay_update(self.overlay)
 		}
@@ -1565,6 +1581,14 @@ fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
 	mutable_state.lock_demand()
 	defer {
 		mutable_state.unlock_demand()
+	}
+
+	self.key_hint_deadline_ms = none
+	if deadline := state.hint_controller.next_deadline_ns() {
+		if !mutable_state.tick_key_hints(time.sys_mono_now()) {
+			// Round up so the millisecond timer cannot truncate a short delay.
+			self.key_hint_deadline_ms = (u64(deadline) + 999_999) / 1_000_000
+		}
 	}
 
 	mut t := state.terminal_
@@ -1649,6 +1673,7 @@ fn (mut self Renderer) begin_update(state &RenderState) ?UpdateFrameCritical {
 		preedit:          preedit
 		scrollbar:        scrollbar
 		overlay_features: overlay_features
+		key_hints: state.key_hints
 	}
 }
 
@@ -3119,19 +3144,66 @@ fn (mut self Renderer) add_cursor(cursor_state &terminal.RenderCursor, cursor_st
 	}, cursor_style)
 }
 
-// Add a preedit (IME composition) cell.
-fn (mut self Renderer) add_preedit_cell(cp PreeditCodepoint, coord terminal.ViewportPoint, screen_fg terminal.RGB) ! {
-	value := self.font_grid.render_codepoint(cp.codepoint, .regular, .text, font.RenderOptions{
+fn key_hint_lines(snapshot ?input.KeyHintSnapshot, rows int) []string {
+	hints := snapshot or { return [] }
+	if rows == 0 {
+		return []
+	}
+	limit := if rows > 2 { math.min(10, rows - 2) } else { 1 }
+	lines := hints.format_overlay_lines(limit)
+	if rows == 1 && lines.len > 1 {
+		return [lines[1]]
+	}
+	return lines[..math.min(rows, lines.len)]
+}
+
+// Compose after terminal text and preedit, in the common GPU/software cell buffer.
+fn (mut self Renderer) draw_key_hints(lines []string) {
+	first := int(self.cells.size.rows) - lines.len
+	cols := int(self.cells.size.columns)
+	if cursor := self.terminal_state.cursor.viewport {
+		if int(cursor.y) >= first {
+			self.cells.set_cursor(none, none)
+			self.uniforms.cursor_pos = [u16(0xffff), u16(0xffff)]!
+		}
+	}
+	bg := self.terminal_state.colors.foreground
+	fg := self.terminal_state.colors.background
+	for i, line in lines {
+		y := u16(first + i)
+		self.cells.clear(y)
+		self.mark_software_row_dirty_full(int(y))
+		for x in 0 .. cols {
+			self.cells.bg_cells[int(y) * cols + x] = [bg.r, bg.g, bg.b, u8(255)]!
+		}
+		if isnil(self.font_grid) {
+			continue
+		}
+		for x, cp in line.runes() {
+			if x >= cols {
+				break
+			}
+			if cp > 32 {
+				self.add_overlay_glyph(u32(cp), terminal.ViewportPoint{x: u16(x), y: y}, fg) or {
+					log.warn('error building key hint glyph: ${err}')
+				}
+			}
+		}
+	}
+}
+
+fn (mut self Renderer) add_overlay_glyph(codepoint u32, coord terminal.ViewportPoint, screen_fg terminal.RGB) !bool {
+	value := self.font_grid.render_codepoint(codepoint, .regular, .text, font.RenderOptions{
 		grid_metrics:     self.grid_metrics
 		thicken:          self.config.font_thicken
 		thicken_strength: self.config.font_thicken_strength
 	}) or {
-		log.warn('error rendering preedit glyph err=${err}')
-		return
+		log.warn('error rendering overlay glyph err=${err}')
+		return false
 	}
 	if !value.has_value {
-		log.warn('failed to find font for preedit codepoint=${cp.codepoint:X}')
-		return
+		log.warn('failed to find font for overlay codepoint=${codepoint:X}')
+		return false
 	}
 	render := value.render
 
@@ -3143,6 +3215,15 @@ fn (mut self Renderer) add_preedit_cell(cp PreeditCodepoint, coord terminal.View
 		glyph_size: [render.glyph.width, render.glyph.height]!
 		bearings:   [i16(render.glyph.offset_x), i16(render.glyph.offset_y)]!
 	})!
+
+	return true
+}
+
+// Add a preedit (IME composition) cell.
+fn (mut self Renderer) add_preedit_cell(cp PreeditCodepoint, coord terminal.ViewportPoint, screen_fg terminal.RGB) ! {
+	if !self.add_overlay_glyph(cp.codepoint, coord, screen_fg)! {
+		return
+	}
 
 	// Add underline for preedit text
 	self.add_underline(coord.x, coord.y, .single, screen_fg, 255)!

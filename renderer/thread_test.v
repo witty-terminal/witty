@@ -1,6 +1,7 @@
 module renderer
 
 import configpkg
+import input
 import datastruct
 import internal_os
 import sync
@@ -275,11 +276,11 @@ fn test_renderer_thread_wakeup_keeps_active_coalesced_timer_and_resets_kitty_tim
 	assert render_thread.mailbox.len() == 0
 	assert render_thread.render_c.state() == .active
 
-	// Calling schedule_kitty_animation while &render_c is still active with
+	// Calling schedule_render_deadline while &render_c is still active with
 	// render_deadline == 0 must reset the active completion rather than run it.
 	deadline := time.sys_mono_now() / u64(time.millisecond) + 20
 	render.kitty_animation_deadline = deadline
-	render_thread.schedule_kitty_animation()
+	render_thread.schedule_render_deadline()
 	assert render_thread.render_c.state() == .active
 	assert render_thread.render_deadline == deadline
 
@@ -404,4 +405,39 @@ fn test_renderer_thread_skips_update_when_hidden_and_rebuilds_on_visible() ! {
 	assert render_thread.flags.visible()
 	assert render.surface_visible
 	assert render.cells_rebuilt
+}
+
+fn test_idle_key_hint_deadline_wakes_renderer_once() ! {
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 20, rows: 4 })!
+	defer { term.deinit() }
+	mut state := RenderState{
+		mutex: sync.new_mutex()
+		terminal_: &term
+	}
+	defer { state.mutex.destroy() }
+	mut render := Renderer{ images: ImageRenderState.empty() }
+	render.enable_software_fallback()
+	mut worker := renderer_test_thread(&render, ThreadDerivedConfig{}, ThreadFlags{})!
+	defer { worker.deinit() }
+	worker.state = &state
+	mut capture := RedrawCapture{}
+	worker.draw_from_app_thread = true
+	worker.app_redraw = Wakeup{
+		user_data: voidptr(&capture)
+		notify_fn: capture_redraw
+	}
+	worker.flags.set_focused(false)
+	mut keys := input.Set{}
+	keys.parse_and_put('n=new_window')!
+	state.hint_controller.delay_ns = 50_000_000
+	assert state.hint_controller.begin_sequence(time.sys_mono_now(), input.Trigger.parse('f1')!, &keys)
+	_ = renderer_thread_render_callback(&worker, unsafe { nil }, unsafe { nil }, none)
+	assert state.key_hints == none
+	assert worker.render_c.state() == .active
+	worker.loop.run(.until_done)!
+	assert worker.render_c.state() == .dead
+	assert render.key_hint_deadline_ms == none
+	assert render.last_hint_lines == ['f1>', 'n  new_window']
+	assert capture.count == 2
+	assert state.key_hints != none
 }
