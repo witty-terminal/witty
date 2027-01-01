@@ -503,3 +503,31 @@ fn test_idle_key_hint_deadline_wakes_renderer_once() ! {
 	assert capture.count == 2
 	assert state.key_hints != none
 }
+
+fn test_hint_cancel_ack_waits_for_queued_timer_callback() ! {
+	mut render := Renderer{}
+	mut state := RenderState{}
+	mut t := renderer_test_thread(&render, ThreadDerivedConfig{}, ThreadFlags{})!
+	defer { t.deinit() }
+	t.state = &state
+	mut keys := input.Set{}
+	keys.parse_and_put('n=new_window')!
+	assert state.hint_controller.begin_sequence(time.sys_mono_now(), input.Trigger.parse('f1')!, &keys)
+	replacement := state.key_hint_deadline_ns() or { return error('missing replacement deadline') }
+
+	// Model IOCP cancelling before submission. Both completions report dead,
+	// but the old timer's cancellation result is still queued behind the ack.
+	t.hint_deadline = replacement - 1
+	_ = hint_cancel_callback(&t, &t.loop, &t.hint_cancel, none)
+	assert t.hint_c.state() == .dead
+	assert t.hint_deadline == replacement - 1
+	_ = hint_timer_callback(&t, &t.loop, &t.hint_c, xev.ErrorKind.canceled)
+	assert t.hint_c.state() == .active
+	assert t.hint_deadline == replacement
+
+	state.hint_controller.cancel()
+	t.sync_hint_timer()
+	t.loop.run(.until_done)!
+	assert t.hint_deadline == 0
+	assert t.hint_c.state() == .dead
+}

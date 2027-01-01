@@ -1116,8 +1116,10 @@ fn (mut t RendererThread) sync_hint_timer() {
 		return
 	}
 	deadline := t.state.key_hint_deadline_ns() or { i64(0) }
-	if t.hint_c.state() == .active {
-		if deadline != t.hint_deadline {
+	// IOCP may acknowledge cancellation and mark the timer dead before
+	// delivering its queued result. Only the timer callback releases hint_c.
+	if t.hint_deadline != 0 {
+		if deadline != t.hint_deadline && t.hint_c.state() == .active {
 			t.hint_h.cancel(mut t.loop, &t.hint_c, &t.hint_cancel, t, hint_cancel_callback)
 		}
 		return
@@ -1137,6 +1139,7 @@ fn hint_cancel_callback(data voidptr, _ &xev.Loop, _ &xev.Completion, _ ?xev.Err
 
 fn hint_timer_callback(data voidptr, _ &xev.Loop, _ &xev.Completion, result ?xev.ErrorKind) xev.CallbackAction {
 	mut t := unsafe { &RendererThread(data) }
+	t.hint_deadline = 0
 	if err := result {
 		if err != .canceled { log.warn('hint timer failed err=${err}') }
 	} else if t.state.tick_key_hints(i64(time.sys_mono_now())) {
