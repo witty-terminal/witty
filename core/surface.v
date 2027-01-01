@@ -4174,7 +4174,7 @@ pub fn (mut self Surface) mouse_button_callback(button_action input.MouseButtonS
 		}
 		mut screen := self.renderer_state.terminal_.screens.active
 		pos := self.rt_surface.get_cursor_pos()!
-		vp := self.pos_to_viewport(f64(pos.x), f64(pos.y))
+		vp := self.bidi_logical_vp(self.pos_to_viewport(f64(pos.x), f64(pos.y)))
 		if pin := screen.pages.pin(terminal.Point.new(.viewport, terminal.Coordinate{
 			x: u16(vp.x)
 			y: u32(vp.y)
@@ -4273,7 +4273,7 @@ pub fn (mut self Surface) mouse_button_callback(button_action input.MouseButtonS
 			self.renderer_state.mutex.unlock()
 			return err
 		}
-		vp := self.pos_to_viewport(f64(pos.x), f64(pos.y))
+		vp := self.bidi_logical_vp(self.pos_to_viewport(f64(pos.x), f64(pos.y)))
 		pin := screen.pages.pin(terminal.Point.new(.viewport, terminal.Coordinate{
 			x: u16(vp.x)
 			y: u32(vp.y)
@@ -4473,10 +4473,11 @@ pub fn (mut self Surface) cursor_pos_callback(pos apprt.CursorPos, mods ?input.M
 		if (pos.y <= 1 || pos.y > max_y - 1) && !self.selection_scroll_active {
 			self.queue_io(termiopkg.MessageSelectionScroll{ value: true }, .locked)
 		}
+		drag_vp := self.bidi_logical_vp(pos_vp)
 		if pin := self.renderer_state.terminal_.screens.active.pages.pin(terminal.Point.new(.viewport,
 			terminal.Coordinate{
-				x: u16(pos_vp.x)
-				y: u32(pos_vp.y)
+				x: u16(drag_vp.x)
+				y: u32(drag_vp.y)
 			})) {
 			match self.mouse.left_click_count {
 				1 { self.drag_left_click_single(pin, f64(pos.x))! }
@@ -4533,6 +4534,32 @@ pub fn (mut self Surface) color_scheme_callback(scheme apprt.ColorScheme) ! {
 
 	// Notify IO thread for mode 2031 DSR report
 	self.queue_io(termiopkg.MessageColorSchemeReport{ force: false }, .unlocked)
+}
+
+// bidi_logical_vp converts a visual viewport cell coordinate to its logical
+// column when the target row has active UAX #9 BiDi reordering enabled.
+// Caller must hold `self.renderer_state.mutex`. Pure LTR rows bypass analysis
+// with zero allocations.
+fn (self &Surface) bidi_logical_vp(vp Coordinate) Coordinate {
+	t := self.renderer_state.terminal_
+	if t == unsafe { nil } || t.modes.get(.bidi) {
+		return vp
+	}
+	screen := t.screens.active
+	pin := screen.pages.pin(terminal.Point.new(.viewport, terminal.Coordinate{
+		x: 0
+		y: u32(vp.y)
+	})) or { return vp }
+	rac := pin.row_and_cell()
+	page_cells := pin.node.data.get_cells(rac.row)
+	bidi := terminal.resolve_bidi_page_cells(page_cells, t.bidi.base_level())
+	if !bidi.active {
+		return vp
+	}
+	return Coordinate{
+		x: bidi.logical_col(vp.x)
+		y: vp.y
+	}
 }
 
 // pos_to_viewport converts surface pixel coordinates to viewport cell coordinates.
