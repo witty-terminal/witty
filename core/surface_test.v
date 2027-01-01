@@ -2807,3 +2807,34 @@ fn test_one_shot_leaf_preserves_restored_outer_table_hint_deadline() ! {
 	assert snapshot.entries[0].key == 'x'
 	assert snapshot.entries[0].label == 'text:outer'
 }
+
+fn test_one_shot_leader_keeps_its_source_table_after_pop() ! {
+	mut runtime := apprt.RuntimeApp{ actions_handled: true }
+	mut surf := make_test_surface()
+	surf.rt_app = &runtime
+	defer {
+		surf.config.deinit()
+		surf.renderer_state.terminal_.deinit()
+		surf.renderer_state.mutex.destroy()
+		surf.renderer_thread.wakeup.deinit()
+		surf.renderer_thread.mailbox.destroy()
+	}
+	mut outer := input.Set{}
+	outer.parse_and_put('x>y=text:outer')!
+	mut inner := input.Set{}
+	inner.parse_and_put('x>y=text:inner')!
+	surf.config.keybind.tables['outer'] = outer
+	surf.config.keybind.tables['inner'] = inner
+	assert surf.activate_key_table('outer', false)!
+	assert surf.activate_key_table('inner', true)!
+	assert surf.key_callback(KeyEvent{ action: .press, key: .key_x, utf8: 'x' })! == .consumed
+	assert surf.keyboard.table_stack.len == 1
+	assert surf.keyboard.table_stack[0].name == 'outer'
+	deadline := surf.key_hint_deadline_ns() or { return error('missing leader deadline') }
+	assert surf.tick_key_hints(deadline)
+	snapshot := surf.key_hint_snapshot() or { return error('missing leader hints') }
+	assert snapshot.format_overlay_lines(10) == ['[inner] x>', 'y  text:inner']
+	assert surf.key_callback(KeyEvent{ action: .press, key: .key_y, utf8: 'y' })! == .consumed
+	assert surf.io.messages[0].write_slice().bytestr() == 'inner'
+	assert surf.key_hint_snapshot() == none
+}

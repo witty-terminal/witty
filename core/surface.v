@@ -6302,6 +6302,7 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 
 	// Find an entry in the keybind set that matches our event.
 	mut popped_one_shot := false
+	mut binding_table := ''
 	mut entry := &input.SetEntry(unsafe { nil })
 	if set := self.keyboard.sequence_set {
 		// Handle key sequences first. Get our entry from the set for the
@@ -6339,6 +6340,7 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 			rev_i := table_items.len - 1 - i
 			table := table_items[rev_i]
 			if v := table.set.get_event(event) {
+				binding_table = table.name
 				// If this is a one-shot activation AND its the currently
 				// active table, then we deactivate it after this.
 				// Note: we may want to change the semantics here to
@@ -6365,14 +6367,19 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	// Determine if this entry has an action or if its a leader key.
 	leader := entry.value
 	if leader is input.Leader {
-		// Setup the next set we'll look at.
-		self.keyboard.sequence_set = *leader.set
 		if self.config.multi_key_hint_delay_ns > 0 {
 			self.renderer_state.lock_demand()
+			// A one-shot pop or a fallback lookup can leave a different
+			// table on top. Keep the first leader's source for the whole chord.
+			if self.keyboard.sequence_set == none {
+				self.renderer_state.hint_controller.table_name = binding_table
+			}
 			self.renderer_state.hint_controller.delay_ns = self.config.multi_key_hint_delay_ns
 			self.renderer_state.hint_controller.begin_sequence(time.sys_mono_now(), entry.trigger, leader.set)
 			self.publish_key_hints()
 		}
+
+		self.keyboard.sequence_set = *leader.set
 
 		// Store this event so that we can drain and encode on invalid.
 		// We don't need to cap this because it is naturally capped by
