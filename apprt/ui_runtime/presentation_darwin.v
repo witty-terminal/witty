@@ -54,7 +54,7 @@ fn (mut pane Pane) clear_presentation() {
 
 fn render_window_pane(id string, scale f64, swapchain gfx.Swapchain) ui.WindowSurfaceResult {
 	mut app := g_app
-	if app.screenshot != '' || app.runtime.config.background_opacity < 1
+	if app.is_broadcast_active() || app.screenshot != '' || app.runtime.config.background_opacity < 1
 		|| swapchain.color_format != .bgra8 || swapchain.sample_count != 1
 		|| swapchain.metal.current_drawable == unsafe { nil } {
 		return .unhandled

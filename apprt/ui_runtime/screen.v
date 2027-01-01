@@ -35,6 +35,8 @@ struct Dialog {
 	pane_id   int
 	panes     []int
 	clipboard ?apprt.ClipboardRequest
+	payload   string
+	broadcast bool
 	open_url  ?apprt.OpenUrl
 }
 
@@ -45,6 +47,18 @@ fn (mut app App) screen(bounds ui.Rect) ui.Element {
 		if app.show_tabs() {
 			children << app.tab_bar(bounds.width)
 			top = bar_height
+		}
+		// Reserve a full-width warning so neither terminal content nor a
+		// notification can cover the active broadcast indicator.
+		if app.is_broadcast_active() {
+			count := app.broadcast_pane_count()
+			label := if count == 1 { 'BROADCAST · 1 pane' } else { 'BROADCAST · ${count} panes' }
+			children << ui.view('broadcast-badge', ui.rect(0, top, bounds.width, 24),
+				ui.BoxStyle{ bg: 0xd97706 }, [
+					ui.label('', label, ui.rect(8, 0, math.max(1, bounds.width - 16), 24),
+						ui.TextStyle{ color: 0x111111, size: 12 }),
+				])
+			top += 24
 		}
 		mut tab := &app.tabs[app.active_tab]
 		root := tab.tree.zoomed or { datastruct.handle_root }
@@ -296,10 +310,7 @@ fn handle_control(id string) {
 						for pane in dialog.panes { app.close_pane(pane) }
 					}
 					.clipboard {
-						if request := dialog.clipboard {
-							mut pane := app.pane_by_id(dialog.pane_id) or { return }
-							pane.surface.complete_clipboard_request(request, dialog.message, true) or { log.warn(err.msg()) }
-						}
+						app.confirm_clipboard(dialog) or { log.warn(err.msg()) }
 					}
 					.open_file {
 						if open_req := dialog.open_url {

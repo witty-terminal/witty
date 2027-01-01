@@ -140,6 +140,46 @@ fn test_ipc_class_and_action_validation() {
 	assert decoded_args == ['zsh', '-l']
 }
 
+fn test_quick_terminal_ipc_has_no_payload() ! {
+	wire := encode_ipc_frame(IpcAction{ tag: .toggle_quick_terminal })!
+	assert wire[8..] == [u8(0), 0, 0, 1, 0]
+	decoded := decode_ipc_frame(wire[8..])!
+	assert decoded.tag == .toggle_quick_terminal
+	assert decoded.new_window.arguments == none
+	assert decoded.cval()!.key == .toggle_quick_terminal
+	if _ := decode_ipc_frame([u8(0), 0, 0, 1, 0, 0]) {
+		assert false, 'toggle must reject trailing bytes'
+	}
+	if _ := encode_ipc_frame(IpcAction{
+		tag: .toggle_quick_terminal
+		new_window: IpcNewWindow{ arguments: ['-e', 'sh'] }
+	}) {
+		assert false, 'toggle must reject arguments'
+	}
+}
+
+fn test_quick_terminal_ipc_client_targets_selected_socket() ! {
+	$if !windows {
+		root := os.join_path(os.temp_dir(), 'witty-quick-ipc-${os.getpid()}')
+		path := os.join_path(root, 'quick.sock')
+		old := ipc_socket_override()
+		set_ipc_socket_override(path)!
+		defer {
+			set_ipc_socket_override(old) or {}
+			os.rmdir_all(root) or {}
+		}
+		assert !try_client_toggle_quick_terminal(default_ipc_class())!
+		server := listen_secure_ipc_socket(path)!
+		defer { os.fd_close(server) }
+		assert try_client_toggle_quick_terminal(default_ipc_class())!
+		client := accept_secure_ipc_client(server)!
+		defer { os.fd_close(client) }
+		action := recv_ipc_action(client)!
+		assert action.tag == .toggle_quick_terminal
+		assert action.new_window.arguments == none
+	}
+}
+
 fn test_ipc_socket_permissions_and_peer_uid_verification() {
 	$if !windows {
 		root := os.join_path(os.temp_dir(), 'witty-ipc-sec-${os.getpid()}')

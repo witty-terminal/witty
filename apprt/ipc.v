@@ -104,9 +104,9 @@ pub fn (target IpcTarget) cval() IpcTargetC {
 }
 
 // IpcAction represents an IPC action to perform on a running instance.
-// In Zig, this is a tagged union: Action = union(enum) { new_window: NewWindow }
 pub struct IpcAction {
 pub:
+	tag        IpcActionKey
 	new_window IpcNewWindow
 }
 
@@ -162,9 +162,10 @@ pub fn (value &IpcNewWindow) cval() !IpcNewWindowC {
 // IpcActionKey is synchronized with ghostty_ipc_action_tag_e.
 pub enum IpcActionKey as u32 {
 	new_window
+	toggle_quick_terminal
 }
 
-// IpcActionCValue mirrors ghostty_ipc_action_u. There is currently one action.
+// IpcActionCValue mirrors ghostty_ipc_action_u. Only new_window has a payload.
 pub union IpcActionCValue {
 pub:
 	new_window IpcNewWindowC
@@ -179,8 +180,12 @@ pub:
 
 // cval converts an action to its C ABI projection.
 pub fn (action IpcAction) cval() !IpcActionC {
+	if action.tag == .toggle_quick_terminal {
+		validate_ipc_action(action)!
+		return IpcActionC{ key: action.tag }
+	}
 	return IpcActionC{
-		key: .new_window
+		key: action.tag
 		value: IpcActionCValue{ new_window: action.new_window.cval()! }
 	}
 }
@@ -212,6 +217,9 @@ pub fn validate_ipc_message_bytes(data []u8) ! {
 // total payload size bounds.
 pub fn validate_ipc_action(action IpcAction) ! {
 	if args := action.new_window.arguments {
+		if action.tag != .new_window {
+			return error('only new_window accepts IPC arguments')
+		}
 		if args.len == 0 {
 			return error('IPC new_window arguments cannot be empty when present')
 		}
@@ -237,7 +245,7 @@ pub fn encode_ipc_frame(action IpcAction) ![]u8 {
 	mut body := []u8{}
 	// Action key (u32 big-endian).
 	mut tmp4 := [4]u8{}
-	binary.big_endian_put_u32(mut tmp4[..], u32(IpcActionKey.new_window))
+	binary.big_endian_put_u32(mut tmp4[..], u32(action.tag))
 	body << tmp4[..]
 
 	if args := action.new_window.arguments {
@@ -270,6 +278,12 @@ pub fn decode_ipc_frame(body []u8) !IpcAction {
 		return error('truncated IPC frame')
 	}
 	action_tag := binary.big_endian_u32(body[0..4])
+	if action_tag == u32(IpcActionKey.toggle_quick_terminal) {
+		if body.len != 5 || body[4] != 0 {
+			return error('unexpected payload for toggle_quick_terminal')
+		}
+		return IpcAction{ tag: .toggle_quick_terminal }
+	}
 	if action_tag != u32(IpcActionKey.new_window) {
 		return error('disallowed IPC action tag ${action_tag}')
 	}

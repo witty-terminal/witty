@@ -34,6 +34,7 @@ fn configure_window_background(config &configpkg.Config) {
 	settings := resolve_win_dwm_settings(config, system_dark)
 	C.witty_win_apply_dwm(hwnd, if settings.dark_mode { 1 } else { 0 }, int(settings.backdrop),
 		int(settings.corner_preference), if settings.extend_frame_for_transparency { 1 } else { 0 })
+	configure_quick_terminal(hwnd, config)
 }
 
 fn set_initial_window_size(width u32, height u32) bool {

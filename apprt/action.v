@@ -162,6 +162,8 @@ pub enum ActionKey as i32 {
 	search_selected
 	// The readonly state of the surface has changed.
 	readonly
+	// Mirror input to all panes in the selected tab.
+	toggle_broadcast_input
 }
 
 // ActionValue holds the data for an Action. Only the field matching

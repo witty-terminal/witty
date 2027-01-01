@@ -5,6 +5,7 @@
 
 #include "sw_wayland.h"
 #include "proto/witty_proto_remap.h"
+#include "proto/witty_layer_shell_remap.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -36,6 +37,7 @@
 #include "proto/tearing-control-v1-client-protocol.h"
 #include "proto/presentation-time-client-protocol.h"
 #include "proto/color-management-v1-client-protocol.h"
+#include "proto/wlr-layer-shell-unstable-v1-client-protocol.h"
 
 #include "proto/cursor-shape-v1-protocol.c"
 #include "proto/fractional-scale-v1-protocol.c"
@@ -50,6 +52,7 @@
 #include "proto/tearing-control-v1-protocol.c"
 #include "proto/presentation-time-protocol.c"
 #include "proto/color-management-v1-protocol.c"
+#include "proto/wlr-layer-shell-unstable-v1-protocol.c"
 
 /* Minimal opaque xkbcommon declarations loaded via dlopen("libxkbcommon.so.0")
  * so builds never require libxkbcommon-dev headers or -lxkbcommon at link time. */
@@ -217,6 +220,13 @@ typedef struct WittyWlWindow {
 	int32_t ime_rect_w;
 	int32_t ime_rect_h;
 
+	/* A window has exactly one role, xdg_toplevel or layer_surface.
+	 * Both use the same wl_surface for rendering, scaling and input. */
+	struct zwlr_layer_surface_v1 *layer_surf;
+	bool layer_on_demand;
+	bool layer_has_focused;
+	struct wl_callback *layer_focus_sync;
+
 	WittyWlCallbacks cbs;
 } WittyWlWindow;
 
@@ -238,6 +248,7 @@ struct WittyWlDisplay {
 	struct wp_tearing_control_manager_v1 *tearing_mgr;
 	struct wp_presentation *presentation;
 	struct wp_color_manager_v1 *color_mgr;
+	struct zwlr_layer_shell_v1 *layer_shell;
 
 	struct wl_seat *seat;
 	struct wl_keyboard *keyboard;
@@ -1254,11 +1265,51 @@ static void wl_keyboard_handle_keymap(void *data, struct wl_keyboard *kbd, uint3
 	munmap(map_str, size);
 }
 
+static void witty_layer_publish_focus(WittyWlWindow *win, bool focused) {
+	win->activated = focused;
+	if (win->cbs.on_configure) {
+		win->cbs.on_configure(win->cbs.user_data, win->logical_w, win->logical_h, focused, false, false);
+	}
+}
+
+static void witty_layer_focus_done(void *data, struct wl_callback *cb, uint32_t serial) {
+	(void)serial;
+	WittyWlWindow *win = data;
+	wl_callback_destroy(cb);
+	win->layer_focus_sync = NULL;
+	if (win->closed || win->disp->kbd_focus != win) return;
+	win->layer_has_focused = true;
+	witty_layer_publish_focus(win, true);
+}
+
+static const struct wl_callback_listener layer_focus_listener = {
+	.done = witty_layer_focus_done,
+};
+
+static void witty_layer_focus(WittyWlWindow *win, bool focused) {
+	if (!win || !win->layer_surf || win->closed || win->layer_focus_sync) return;
+	if (focused && win->layer_on_demand && !win->layer_has_focused) {
+		/* Sway can immediately return focus to the prior toplevel on this
+		 * commit. Publish only sustained focus, otherwise autohide fires
+		 * at map time and subsequent shortcuts can refocus indefinitely. */
+		zwlr_layer_surface_v1_set_keyboard_interactivity(win->layer_surf,
+			ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+		wl_surface_commit(win->surface);
+		win->layer_focus_sync = wl_display_sync(win->disp->display);
+		if (win->layer_focus_sync) {
+			wl_callback_add_listener(win->layer_focus_sync, &layer_focus_listener, win);
+			return;
+		}
+	}
+	witty_layer_publish_focus(win, focused);
+}
+
 static void wl_keyboard_handle_enter(void *data, struct wl_keyboard *kbd, uint32_t serial, struct wl_surface *surface, struct wl_array *keys) {
 	(void)kbd; (void)keys;
 	WittyWlDisplay *disp = (WittyWlDisplay *)data;
 	disp->seat_serial = serial;
 	disp->kbd_focus = witty_wl_find_window_by_surface(disp, surface);
+	witty_layer_focus(disp->kbd_focus, true);
 }
 
 static void wl_keyboard_handle_leave(void *data, struct wl_keyboard *kbd, uint32_t serial, struct wl_surface *surface) {
@@ -1266,6 +1317,7 @@ static void wl_keyboard_handle_leave(void *data, struct wl_keyboard *kbd, uint32
 	WittyWlDisplay *disp = (WittyWlDisplay *)data;
 	WittyWlWindow *leaving = witty_wl_find_window_by_surface(disp, surface);
 	if (!surface || leaving == disp->kbd_focus) {
+		witty_layer_focus(disp->kbd_focus, false);
 		witty_stop_repeat(disp);
 		disp->kbd_focus = NULL;
 	}
@@ -2158,6 +2210,10 @@ static void wl_registry_handle_global(void *data, struct wl_registry *reg, uint3
 	} else if (strcmp(iface, wp_color_manager_v1_interface.name) == 0) {
 		disp->color_mgr = (struct wp_color_manager_v1 *)wl_registry_bind(reg, name, &wp_color_manager_v1_interface, 1);
 		wp_color_manager_v1_add_listener(disp->color_mgr, &witty_color_mgr_listener, disp);
+	} else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
+		/* Earlier versions cannot release exclusive keyboard focus on demand. */
+		if (!witty_wl_layer_version_supported(version)) return;
+		disp->layer_shell = (struct zwlr_layer_shell_v1 *)wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, 4);
 	}
 }
 
@@ -2272,6 +2328,13 @@ void witty_wl_display_deinit(void *disp_ptr) {
 	if (disp->xdg_activation) xdg_activation_v1_destroy(disp->xdg_activation);
 	if (disp->primary_sel_mgr) zwp_primary_selection_device_manager_v1_destroy(disp->primary_sel_mgr);
 	if (disp->data_device_mgr) wl_data_device_manager_destroy(disp->data_device_mgr);
+	if (disp->layer_shell) {
+		if (zwlr_layer_shell_v1_get_version(disp->layer_shell) >= ZWLR_LAYER_SHELL_V1_DESTROY_SINCE_VERSION) {
+			zwlr_layer_shell_v1_destroy(disp->layer_shell);
+		} else {
+			wl_proxy_destroy((struct wl_proxy *)disp->layer_shell);
+		}
+	}
 	for (size_t i = 0; i < disp->output_count; ++i) {
 		witty_destroy_output_entry(&disp->outputs[i]);
 	}
@@ -2328,7 +2391,62 @@ int32_t witty_wl_display_refresh_mhz(void *disp_ptr) {
 	return (disp && disp->refresh_mhz > 0) ? disp->refresh_mhz : 60000;
 }
 
-void *witty_wl_window_create(void *disp_ptr, const char *app_id, const char *title, int32_t width, int32_t height, bool fullscreen, bool decorated, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len) {
+static void witty_layer_configure(void *data, struct zwlr_layer_surface_v1 *surf, uint32_t serial, uint32_t width, uint32_t height) {
+	WittyWlWindow *win = data;
+	if (win->closed) return;
+	zwlr_layer_surface_v1_ack_configure(surf, serial);
+	if (width) win->logical_w = (int32_t)width;
+	if (height) win->logical_h = (int32_t)height;
+	win->configured = true;
+	if (win->cbs.on_configure) {
+		win->cbs.on_configure(win->cbs.user_data, win->logical_w, win->logical_h, win->activated, false, false);
+	}
+}
+
+static void witty_layer_closed(void *data, struct zwlr_layer_surface_v1 *surf) {
+	(void)surf;
+	WittyWlWindow *win = data;
+	win->closed = true;
+	win->configured = false;
+	if (win->cbs.on_close) win->cbs.on_close(win->cbs.user_data);
+}
+
+static const struct zwlr_layer_surface_v1_listener witty_layer_listener = {
+	.configure = witty_layer_configure,
+	.closed = witty_layer_closed,
+};
+
+bool witty_wl_layer_version_supported(uint32_t version) {
+	return version >= ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND_SINCE_VERSION;
+}
+
+bool witty_wl_display_has_layer_shell(void *disp_ptr) {
+	WittyWlDisplay *disp = disp_ptr;
+	return disp && disp->layer_shell;
+}
+
+bool witty_wl_layer_refocus(void *win_ptr) {
+	WittyWlWindow *win = win_ptr;
+	if (!win || !win->layer_surf || win->closed || !win->layer_has_focused ||
+			win->activated || !win->disp->keyboard) return false;
+	/* A subsequent keyboard enter restores normal on-demand behavior. */
+	win->layer_has_focused = false;
+	zwlr_layer_surface_v1_set_keyboard_interactivity(win->layer_surf,
+		ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+	wl_surface_commit(win->surface);
+	return true;
+}
+
+void witty_wl_layer_set_geometry(void *win_ptr, uint32_t anchor, int32_t width, int32_t height) {
+	WittyWlWindow *win = win_ptr;
+	if (!win || !win->layer_surf || width <= 0 || height <= 0) return;
+	win->logical_w = width;
+	win->logical_h = height;
+	zwlr_layer_surface_v1_set_anchor(win->layer_surf, anchor);
+	zwlr_layer_surface_v1_set_size(win->layer_surf, width, height);
+}
+
+static void *witty_create_window(void *disp_ptr, const char *app_id, const char *title, int32_t width, int32_t height, bool fullscreen, bool decorated, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len, bool layer, uint32_t keyboard_mode) {
 	WittyWlDisplay *disp = (WittyWlDisplay *)disp_ptr;
 	if (!disp || !disp->compositor || !disp->xdg_wm_base) {
 		set_err(err_buf, err_buf_len, "Wayland display not initialized");
@@ -2357,21 +2475,41 @@ void *witty_wl_window_create(void *disp_ptr, const char *app_id, const char *tit
 		return NULL;
 	}
 
-	win->xdg_surface = xdg_wm_base_get_xdg_surface(disp->xdg_wm_base, win->surface);
-	xdg_surface_add_listener(win->xdg_surface, &witty_xdg_surface_listener, win);
-	win->xdg_toplevel = xdg_surface_get_toplevel(win->xdg_surface);
-	xdg_toplevel_add_listener(win->xdg_toplevel, &witty_xdg_toplevel_listener, win);
+	if (layer) {
+		win->layer_surf = zwlr_layer_shell_v1_get_layer_surface(disp->layer_shell, win->surface,
+			NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "witty-quick-terminal");
+		if (!win->layer_surf) {
+			set_err(err_buf, err_buf_len, "failed to create Quick Terminal layer");
+			witty_wl_window_destroy(win);
+			return NULL;
+		}
+		zwlr_layer_surface_v1_add_listener(win->layer_surf, &witty_layer_listener, win);
+		/* Ask for the output's usable logical size before the first buffer.
+		 * The configure callback sets the requested edge and dimensions. */
+		zwlr_layer_surface_v1_set_anchor(win->layer_surf, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+		zwlr_layer_surface_v1_set_size(win->layer_surf, 0, 0);
+		win->layer_on_demand = keyboard_mode == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+		zwlr_layer_surface_v1_set_keyboard_interactivity(win->layer_surf, win->layer_on_demand
+			? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE : keyboard_mode);
+	} else {
+		win->xdg_surface = xdg_wm_base_get_xdg_surface(disp->xdg_wm_base, win->surface);
+		xdg_surface_add_listener(win->xdg_surface, &witty_xdg_surface_listener, win);
+		win->xdg_toplevel = xdg_surface_get_toplevel(win->xdg_surface);
+		xdg_toplevel_add_listener(win->xdg_toplevel, &witty_xdg_toplevel_listener, win);
 
-	if (app_id && app_id[0]) {
-		xdg_toplevel_set_app_id(win->xdg_toplevel, app_id);
-	}
-	xdg_toplevel_set_title(win->xdg_toplevel, (title && title[0]) ? title : "Witty");
+		if (app_id && app_id[0]) {
+			xdg_toplevel_set_app_id(win->xdg_toplevel, app_id);
+		}
+		xdg_toplevel_set_title(win->xdg_toplevel, (title && title[0]) ? title : "Witty");
 
-	if (disp->decoration_mgr) {
-		win->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(disp->decoration_mgr, win->xdg_toplevel);
-		if (win->decoration) {
-			zxdg_toplevel_decoration_v1_set_mode(win->decoration,
-				decorated ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+		if (disp->decoration_mgr) {
+			win->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(disp->decoration_mgr, win->xdg_toplevel);
+			if (win->decoration) {
+				zxdg_toplevel_decoration_v1_set_mode(win->decoration,
+					decorated ? ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE);
+			}
 		}
 	}
 
@@ -2397,8 +2535,25 @@ void *witty_wl_window_create(void *disp_ptr, const char *app_id, const char *tit
 
 	witty_wl_set_opaque(win, opaque);
 	wl_surface_commit(win->surface);
-	wl_display_roundtrip(disp->display);
+	/* Layer configuration is asynchronous. Its owner must be installed
+	 * before the first callback, and no buffer may precede configure. */
+	if (!layer) wl_display_roundtrip(disp->display);
 	return win;
+}
+
+void *witty_wl_window_create(void *disp_ptr, const char *app_id, const char *title, int32_t width, int32_t height, bool fullscreen, bool decorated, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len) {
+	return witty_create_window(disp_ptr, app_id, title, width, height, fullscreen, decorated, opaque,
+		cbs, err_buf, err_buf_len, false, 0);
+}
+
+void *witty_wl_layer_create(void *disp_ptr, uint32_t keyboard_mode, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len) {
+	WittyWlDisplay *disp = disp_ptr;
+	if (!witty_wl_display_has_layer_shell(disp)) {
+		set_err(err_buf, err_buf_len, "quick terminal requires layer-shell v4");
+		return NULL;
+	}
+	return witty_create_window(disp, NULL, NULL, 800, 600, false, false, opaque,
+		cbs, err_buf, err_buf_len, true, keyboard_mode);
 }
 
 void witty_wl_window_destroy(void *win_ptr) {
@@ -2435,6 +2590,8 @@ void witty_wl_window_destroy(void *win_ptr) {
 	}
 	if (win->tearing_ctrl) wp_tearing_control_v1_destroy(win->tearing_ctrl);
 	if (win->bg_effect_surface) ext_background_effect_surface_v1_destroy(win->bg_effect_surface);
+	if (win->layer_focus_sync) wl_callback_destroy(win->layer_focus_sync);
+	if (win->layer_surf) zwlr_layer_surface_v1_destroy(win->layer_surf);
 	if (win->fractional_scale) wp_fractional_scale_v1_destroy(win->fractional_scale);
 	if (win->viewport) wp_viewport_destroy(win->viewport);
 	if (win->decoration) zxdg_toplevel_decoration_v1_destroy(win->decoration);

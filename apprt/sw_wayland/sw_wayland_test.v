@@ -1,6 +1,8 @@
 module sw_wayland
 
+import apprt
 import configpkg
+import core
 import font
 import input
 import os
@@ -12,6 +14,7 @@ $if linux && !vinix ? {
 	#include <signal.h>
 
 	fn C.raise(sig int) int
+	fn C.witty_wl_layer_version_supported(version u32) bool
 }
 
 fn test_sw_wayland_startup_gating() {
@@ -452,5 +455,143 @@ int main(void) {
 		exit_code := rproc.code
 		rproc.close()
 		assert exit_code == 0
+	}
+}
+
+fn test_quick_terminal_geometry_uses_logical_output_size() ! {
+	$if linux && !vinix ? {
+		mut size := configpkg.QuickTerminalSize{}
+		size.parse_cli('50%,75%')!
+		for pos in [configpkg.QuickTerminalPosition.top, .bottom, .left, .right, .center] {
+			anchor, width, height := sw_layer_geometry(pos, size, 1600, 900)
+			match pos {
+				.top, .bottom {
+					assert anchor == if pos == .top { 1 } else { 2 }
+					assert width == 1200 && height == 450
+				}
+				.left, .right {
+					assert anchor == if pos == .left { 4 } else { 8 }
+					assert width == 800 && height == 675
+				}
+				.center {
+					assert anchor == 0
+					assert width == 800 && height == 675
+				}
+			}
+		}
+		size.parse_cli('400px')!
+		_, w, h := sw_layer_geometry(.top, size, 480, 300)
+		assert w == 480 && h == 300
+	}
+}
+
+fn test_quick_terminal_rejects_exclusive_only_compositors() {
+	$if linux && !vinix ? {
+		for version in 1 .. 4 {
+			assert !C.witty_wl_layer_version_supported(u32(version))
+		}
+		assert C.witty_wl_layer_version_supported(4)
+		assert C.witty_wl_layer_version_supported(5)
+	}
+}
+
+fn test_quick_terminal_autohide_requires_a_focus_transition() {
+	$if linux && !vinix ? {
+		mut app := &SwWaylandApp{
+			core:    &core.App{}
+			runtime: &apprt.RuntimeApp{}
+		}
+		app.runtime.config.quick_terminal_autohide = true
+		mut w := &SwWindow{ app: app, quick: true, focused: false }
+		app.windows << w
+		sw_on_configure(w, 1280, 720, false, false, false)
+		assert !w.hide_pending
+		sw_on_configure(w, 1280, 400, true, false, false)
+		assert w.focused
+		sw_on_configure(w, 1280, 400, false, false, false)
+		assert w.hide_pending
+		app.reap_closed_windows()
+		assert app.windows.len == 1 && !w.hide_pending && !w.layer_sized
+		app.runtime.config.quick_terminal_autohide = false
+		sw_on_configure(w, 1280, 720, true, false, false)
+		sw_on_configure(w, 1280, 400, false, false, false)
+		assert !w.hide_pending
+		sw_on_close(w)
+		assert w.hide_pending && !w.closed
+		mut regular := &SwWindow{ app: app }
+		sw_on_close(regular)
+		assert regular.closed
+	}
+}
+
+// Set WITTY_TEST_LAYER_SHELL=1 only on a test compositor with layer-shell v4.
+fn test_optional_live_layer_shell_maps_and_remaps() ! {
+	$if linux && !vinix ? {
+		if os.getenv('WITTY_TEST_LAYER_SHELL') != '1' && os.getenv('WITTY_TEST_WAYLAND_LAYER') != '1' {
+			return
+		}
+		mut err_buf := [256]char{}
+		disp := C.witty_wl_display_init(&err_buf[0], 256)
+		assert disp != unsafe { nil }
+		defer {
+			C.witty_wl_display_deinit(disp)
+		}
+		assert C.witty_wl_display_has_layer_shell(disp)
+		mut app := &SwWaylandApp{
+			core:    &core.App{}
+			runtime: &apprt.RuntimeApp{}
+			disp:    disp
+		}
+		app.quick_only = true
+		app.server_mode = true
+		class_name := 'witty.quick-test-${os.getpid()}'
+		app.start_ipc_listener(class_name)!
+		defer { app.stop_ipc_listener() }
+		app.runtime.config.quick_terminal_size.parse_cli('50%')!
+		mut w := &SwWindow{ app: app, quick: true, focused: false }
+		app.windows << w
+		cbs := w.callbacks()
+		for keyboard_mode in [u32(0), 2] {
+			w.wl_win = C.witty_wl_layer_create(disp, keyboard_mode, true, &cbs, &err_buf[0], 256)
+			assert w.wl_win != unsafe { nil }
+			mut pixels := &u32(unsafe { nil })
+			mut full := true
+			assert C.witty_wl_shm_acquire(w.wl_win, 1, 1, true, &pixels, &full) < 0
+			for _ in 0 .. 30 {
+				if w.layer_sized { break }
+				assert C.witty_wl_display_poll_step(disp, 50) >= 0
+			}
+			assert w.layer_sized
+			pw, ph := w.pixel_size()
+			slot := C.witty_wl_shm_acquire(w.wl_win, pw, ph, true, &pixels, &full)
+			assert slot >= 0
+			unsafe { C.memset(pixels, 0, uint(pw) * ph * 4) }
+			assert C.witty_wl_shm_commit(w.wl_win, slot, w.logical_w, w.logical_h, true,
+				unsafe { nil }, 0) == 0
+			for _ in 0 .. 30 {
+				if !C.witty_wl_frame_pending(w.wl_win) { break }
+				assert C.witty_wl_display_poll_step(disp, 50) >= 0
+			}
+			assert !C.witty_wl_frame_pending(w.wl_win)
+			if keyboard_mode == 0 {
+				// No local key event or focused window is needed to dismiss via IPC.
+				assert !w.focused
+				assert apprt.try_client_toggle_quick_terminal(class_name)!
+				for _ in 0 .. 50 {
+					rc := C.witty_wl_display_poll_step(disp, 50)
+					assert rc >= 0
+					if (rc & C.WITTY_WL_POLL_IPC) != 0 {
+						app.accept_pending_ipc()
+						break
+					}
+				}
+			} else {
+				sw_on_close(w)
+			}
+			assert w.hide_pending
+			app.reap_closed_windows()
+			assert C.witty_wl_display_window_count(disp) == 0
+			assert !w.closed && isnil(w.wl_win)
+		}
 	}
 }

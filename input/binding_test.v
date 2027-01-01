@@ -5,16 +5,19 @@ fn test_binding_source_tag_layouts_and_ordinals() {
 	assert sizeof(TriggerKeyTag) == 4
 	assert [TriggerKeyTag.physical, .unicode, .catch_all].map(i32(it)) == [i32(0), 1, 2]
 
-	// Action is a source-inferred 84-case tagged union (u7 in Zig).
+	// Append new actions without renumbering existing tags.
 	assert sizeof(ActionTag) == 1
 	mut action_count := 0
 	$for enum_value in ActionTag.values {
 		assert u8(enum_value.value) == u8(action_count)
 		action_count++
 	}
-	assert action_count == 84
+	assert action_count == 85
 	assert u8(ActionTag.ignore) == 0
 	assert u8(ActionTag.crash) == 81
+	assert u8(ActionTag.toggle_broadcast_input) == 82
+	assert u8(ActionTag.activate_hints) == 83
+	assert u8(ActionTag.toggle_vi_mode) == 84
 
 	assert sizeof(SplitDirection) == 1
 	assert [SplitDirection.right, .down, .left, .up, .auto_].map(u8(it)) == [u8(0), 1, 2, 3, 4]
@@ -393,6 +396,12 @@ fn test_parse_action_invalid() {
 		return
 	}
 	assert false
+}
+
+fn test_toggle_broadcast_input_binding() ! {
+	b := parse_single('ctrl+shift+b=toggle_broadcast_input')!
+	assert b.action.tag() == .toggle_broadcast_input
+	assert b.action.scope() == .surface
 }
 
 fn test_parse_action_no_parameters() {

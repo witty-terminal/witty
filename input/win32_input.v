@@ -107,7 +107,7 @@ fn win32_fallback_unicode(event KeyEvent) u32 {
 	return 0
 }
 
-fn win32_virtual_key(key Key) (u16, bool) {
+pub fn win32_virtual_key(key Key) (u16, bool) {
 	return match key {
 		.key_a { u16(0x41), false }
 		.key_b { u16(0x42), false }

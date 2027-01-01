@@ -11,7 +11,7 @@ fn test_generate_action_names() {
 	help := generate(.plaintext, false)
 	assert help.starts_with('ignore\nunbind\ncsi\n')
 	assert help.contains('toggle_command_palette\n')
-	assert help.ends_with('toggle_vi_mode\n')
+	assert help.ends_with('toggle_broadcast_input\nactivate_hints\ntoggle_vi_mode\n')
 }
 
 fn test_generate_plaintext_docs() {
@@ -35,6 +35,6 @@ fn test_embedded_action_help_matches_every_translated_tag() {
 		tags << enum_value.name
 	}
 	assert entries.map(it.name) == tags
-	assert entries.len == 84
+	assert entries.len == 85
 	assert entries.all(it.text.len > 0)
 }
