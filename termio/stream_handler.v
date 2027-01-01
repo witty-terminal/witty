@@ -977,6 +977,43 @@ pub fn (mut self StreamHandler) vt(action terminal.ActionKey, value terminal.Act
 				self.terminal.print_text_sizing(value) or {}
 			}
 		}
+		.program_status {
+			if value is osc.Osc7501ProgramStatus {
+				if value.clear {
+					self.terminal.screens.active.program_status = osc.Osc7501ProgramStatus{}
+				} else {
+					self.terminal.screens.active.program_status = value
+				}
+			}
+		}
+		.xtchecksum {
+			if value is u16 {
+				self.terminal.screens.active.checksum_ext = value
+			}
+		}
+		.decrqcra {
+			if value is terminal.ActionDecrqcra {
+				ext := self.terminal.screens.active.checksum_ext
+				sum := self.terminal.screens.active.rect_checksum(value.top, value.left,
+					value.bottom, value.right, ext)
+				resp := terminal.format_decrqcra_response(value.pid, sum)
+				self.message_writer(MessageWriteStable{ data: resp })
+			}
+		}
+		.kitty_notification {
+			if value is osc.Osc99Notification {
+				if value.done && value.payload_type in [.title, .body] && value.payload.len > 0 {
+					self.show_desktop_notification(value.id, value.payload) or {}
+				}
+			}
+		}
+		.kitty_clipboard {
+			if value is osc.Osc5522Clipboard {
+				if self.clipboard_write == .deny && value.op in [.write, .wdata] {
+					// Blocked by clipboard security policy.
+				}
+			}
+		}
 		.start_hyperlink {
 			if value is terminal.ActionStartHyperlink {
 				self.start_hyperlink(value.uri, value.id)!

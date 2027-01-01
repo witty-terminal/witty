@@ -926,6 +926,20 @@ pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 				self.terminal.print_text_sizing(value) or {}
 			}
 		}
+		.program_status {
+			if value is osc.Osc7501ProgramStatus {
+				if value.clear {
+					self.terminal.screens.active.program_status = osc.Osc7501ProgramStatus{}
+				} else {
+					self.terminal.screens.active.program_status = value
+				}
+			}
+		}
+		.xtchecksum {
+			if value is u16 {
+				self.terminal.screens.active.checksum_ext = value
+			}
+		}
 
 		// No supported DCS commands have any terminal-modifying effects,
 		// but they may in the future. For now we just ignore them.
@@ -942,7 +956,8 @@ pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 		.bell, .enquiry, .request_mode, .request_mode_unknown, .size_report, .xtversion,
 		.device_attributes, .device_status, .query_modify_key_format, .kitty_dnd,
 		.kitty_keyboard_query, .window_title, .report_pwd,
-		.show_desktop_notification, .progress_report, .clipboard_contents, .title_push, .title_pop {
+		.show_desktop_notification, .progress_report, .clipboard_contents, .title_push, .title_pop,
+		.decrqcra, .kitty_notification, .kitty_clipboard {
 		}
 	}
 }

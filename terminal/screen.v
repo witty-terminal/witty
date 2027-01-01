@@ -2127,6 +2127,12 @@ pub mut:
 	semantic_prompt SemanticPrompt
 	// Kitty text sizing (OSC 66) metadata keyed by packed (y << 16 | x).
 	text_sizing map[u64]TextSizingSpan
+	// Structured program status (OSC 7501).
+	program_status osc.Osc7501ProgramStatus
+	// XTCHECKSUM extension flags used by DECRQCRA.
+	checksum_ext u16
+	// Optional line-based scrollback limit (0 means byte-limit only).
+	max_scrollback_lines u32
 	// Dirty flags for the renderer.
 	dirty ScreenDirty
 }
@@ -2256,6 +2262,8 @@ pub fn (mut self Screen) reset() {
 	self.protected_mode = .off
 	self.semantic_prompt = semantic_prompt_disabled
 	self.text_sizing = map[u64]TextSizingSpan{}
+	self.program_status = osc.Osc7501ProgramStatus{}
+	self.checksum_ext = 0
 	self.clear_selection()
 }
 
@@ -3164,6 +3172,35 @@ pub fn (mut self Screen) erase_rows(tl Point, bl ?Point) {
 	// on the points that our active area shifted so our pointers are
 	// invalid.
 	self.cursor_reload()
+}
+
+// set_scrollback_limit_lines sets a line-based history cap (0 = disabled) and
+// prunes any existing overflow rows immediately.
+pub fn (mut self Screen) set_scrollback_limit_lines(limit u32) {
+	self.max_scrollback_lines = limit
+	if limit > 0 {
+		self.enforce_scrollback_lines()
+	}
+}
+
+// enforce_scrollback_lines trims oldest history rows so retained scrollback
+// never exceeds max_scrollback_lines (when > 0).
+pub fn (mut self Screen) enforce_scrollback_lines() {
+	if self.max_scrollback_lines == 0 {
+		return
+	}
+	if self.pages.total_rows <= u32(self.pages.rows) {
+		return
+	}
+	history_rows := self.pages.total_rows - u32(self.pages.rows)
+	if history_rows <= self.max_scrollback_lines {
+		return
+	}
+	excess := history_rows - self.max_scrollback_lines
+	bl := Point.new(.history, Coordinate{
+		y: excess - 1
+	})
+	self.erase_rows(Point.new(.history, Coordinate{}), bl)
 }
 
 fn (mut self Screen) erase_history() {
