@@ -544,3 +544,77 @@ fn test_ui_runtime_font_size_shortcuts_resolve_default_bindings() {
 	e_zero := cfg.keybind.set.get_event(ev_zero) or { panic('font reset (0) binding missing') }
 	assert (e_zero.value as input.Leaf).action.tag() == .reset_font_size
 }
+
+fn broadcast_test_clipboard(data voidptr, _ apprt.Clipboard, request apprt.ClipboardRequest) !bool {
+	mut pane := unsafe { &Pane(data) }
+	return deliver_clipboard(mut pane, request, 'once')
+}
+
+fn test_broadcast_dispatch_paste_confirmation_and_close() ! {
+	mut peer := new_input_latency_harness()!
+	defer { peer.close() }
+	mut h := new_input_latency_harness()!
+	defer { h.close() }
+	mut second := &Pane{
+		id: 2
+		surface: &peer.surf
+		host: peer.pane.host
+	}
+	mut insert := datastruct.SplitTree.new[Pane](second)
+	defer { insert.free() }
+	mut tab := &h.app.tabs[0]
+	split := tab.tree.split_(tab.active, .right, 0.5, &insert)
+	tab.tree.free()
+	tab.tree = split
+	mut iter := tab.tree.iterator()
+	for {
+		entry := iter.next() or { panic('missing source pane') }
+		if entry.view.id == h.pane.id {
+			tab.active = entry.handle
+			break
+		}
+	}
+	active := h.app.active_pane() or { panic('no active pane') }
+	assert active.id == h.pane.id
+	assert h.app.toggle_broadcast_input()
+	h.app.dispatch_key(input.KeyEvent{ utf8: 'x' })
+	assert (h.pop_written_bytes() or { '' }) == 'x'
+	assert (peer.pop_written_bytes() or { '' }) == 'x'
+
+	mut panes := [h.pane, second]
+	for mut pane in panes {
+		pane.surface.rt_surface.user_data = pane
+		pane.surface.rt_surface.clipboard_request_fn = broadcast_test_clipboard
+	}
+	h.app.dispatch_key(input.KeyEvent{ key: .paste })
+	assert (h.pop_written_bytes() or { '' }) == 'once'
+	assert (peer.pop_written_bytes() or { '' }) == 'once'
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+
+	request := apprt.ClipboardRequest(apprt.ClipboardRequestPaste{})
+	text := 'a'.repeat(520) + '\nb'
+	assert deliver_clipboard(mut h.pane, request, text)!
+	assert h.app.dialog != none
+	handle_control('dialog-cancel')
+	assert h.app.dialog == none
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+	assert deliver_clipboard(mut h.pane, request, text)!
+	handle_control('dialog-confirm')
+	assert (h.pop_written_bytes() or { '' }) == text.replace('\n', '\r')
+	assert (peer.pop_written_bytes() or { '' }) == text.replace('\n', '\r')
+	assert h.pop_written_bytes() == none
+	assert peer.pop_written_bytes() == none
+
+	assert !h.app.toggle_broadcast_input()
+	h.app.dispatch_key(input.KeyEvent{ utf8: 'y' })
+	assert (h.pop_written_bytes() or { '' }) == 'y'
+	assert peer.pop_written_bytes() == none
+	assert h.app.toggle_broadcast_input()
+	h.app.close_pane(second.id)
+	assert h.app.broadcast_pane_count() == 1
+	h.app.dispatch_key(input.KeyEvent{ utf8: 'z' })
+	assert (h.pop_written_bytes() or { '' }) == 'z'
+	assert peer.pop_written_bytes() == none
+}

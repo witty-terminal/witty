@@ -172,10 +172,8 @@ bool witty_wl_has_presentation(void *win);
 bool witty_wl_has_color_management(void *win);
 bool witty_wl_has_xdg_activation(void *win);
 bool witty_wl_display_has_layer_shell(void *disp);
-bool witty_wl_has_layer_shell(void *win);
-bool witty_wl_layer_shell_is_visible(void *win);
-bool witty_wl_layer_shell_set_visible(void *win, bool visible, uint32_t anchor, uint32_t width, uint32_t height, int32_t exclusive_zone, uint32_t keyboard_interactivity, const char *namespace_name);
-bool witty_wl_layer_shell_toggle(void *win, uint32_t anchor, uint32_t width, uint32_t height, int32_t exclusive_zone, uint32_t keyboard_interactivity, const char *namespace_name);
+void *witty_wl_quick_create(void *disp, uint32_t anchor, int32_t width, int32_t height, bool opaque, const WittyWlCallbacks *cbs, char *err_buf, int err_buf_len);
+void witty_wl_output_size(void *disp, int32_t *width, int32_t *height);
 bool witty_wl_frame_pending(void *win);
 
 #ifdef __cplusplus

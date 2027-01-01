@@ -1,7 +1,7 @@
 module ui_runtime
 
 import apprt
-import log
+import input
 import os
 import security
 import sync
@@ -645,37 +645,43 @@ fn clipboard_request(data voidptr, clipboard apprt.Clipboard, request apprt.Clip
 		reject_nul:           true
 	})!
 
-	mut mirror_safe_paste := true
-	pane.surface.complete_clipboard_request(request, text, false) or {
-		mirror_safe_paste = false
-		if err.msg() !in ['UnauthorizedPaste', 'UnsafePaste', 'BracketedPaste'] { return err }
+	return deliver_clipboard(mut pane, request, text)
+}
+
+fn deliver_clipboard(mut pane Pane, request apprt.ClipboardRequest, text string) !bool {
+	mut targets := [&pane]
+	if request.tag() == .paste && !isnil(g_app) && g_app.is_broadcast_active() {
+		tab := &g_app.tabs[g_app.active_tab]
+		if _ := tab.pane_by_id(pane.id) {
+			targets = broadcast_target_panes(tab)
+		}
+	}
+	// A bracketed source may have unbracketed peers. Ask once before any write.
+	mut confirm := targets.len > 1 && !input.is_safe(text)
+	if !confirm {
+		for mut target in targets {
+			target.surface.complete_clipboard_request(request, text, false) or {
+				if err.msg() !in ['UnauthorizedPaste', 'UnsafePaste', 'BracketedPaste'] { return err }
+				confirm = true
+				break
+			}
+		}
+	}
+	if confirm {
 		mut app := g_app
 		app.dialog = Dialog{
-			title:     if request.tag() == .paste {
+			title: if targets.len > 1 { 'Paste into ${targets.len} panes?' } else if request.tag() == .paste {
 				'Paste into terminal?'
-			} else {
-				'Allow reading the clipboard?'
-			}
-			message:   security.sanitize_clipboard_for_display(text, 512)
-			button:    if request.tag() == .paste { 'Paste' } else { 'Allow' }
-			action:    .clipboard
-			pane_id:   pane.id
+			} else { 'Allow reading the clipboard?' }
+			message: security.sanitize_clipboard_for_display(text, 512)
+			payload: text
+			button: if request.tag() == .paste { 'Paste' } else { 'Allow' }
+			action: .clipboard
+			pane_id: pane.id
+			panes: targets.map(it.id)
 			clipboard: request
 		}
 		ui.request_refresh()
-	}
-	if mirror_safe_paste && !isnil(g_app) && g_app.is_broadcast_active()
-		&& request.tag() == .paste {
-		targets := broadcast_target_panes(&g_app.tabs[g_app.active_tab])
-		for target in targets {
-			if target.id == pane.id {
-				continue
-			}
-			mut other := unsafe { target }
-			other.surface.complete_clipboard_request(request, text, false) or {
-				log.warn(err.msg())
-			}
-		}
 	}
 	return true
 }
@@ -693,6 +699,7 @@ fn set_clipboard(data voidptr, clipboard apprt.Clipboard, contents []apprt.Clipb
 			app.dialog = Dialog{
 				title:     'Allow writing to the clipboard?'
 				message:   security.sanitize_clipboard_for_display(validated, 512)
+				payload:   validated
 				button:    'Allow'
 				action:    .clipboard
 				pane_id:   pane.id

@@ -10,17 +10,20 @@ import ui
 
 fn (mut app App) dispatch_key(event input.KeyEvent) {
 	if app.core.key_event(mut app.runtime, event) { return }
-	if app.is_broadcast_active() {
-		targets := broadcast_target_panes(&app.tabs[app.active_tab])
-		for target in targets {
-			mut pane := unsafe { target }
-			pane.surface.key_callback(event) or { log.warn(err.msg()) }
-		}
+	mut current := app.active_pane() or { return }
+	id := current.id
+	_, mirror := current.surface.route_key(event, true) or {
+		log.warn(err.msg())
 		return
 	}
-	if current := app.active_pane() {
-		mut pane := unsafe { current }
-		pane.surface.key_callback(event) or { log.warn(err.msg()) }
+	if !mirror || !app.is_broadcast_active() { return }
+	// Bindings can close panes or switch tabs. Resolve peers after dispatch.
+	active := app.active_pane() or { return }
+	if active.id != id { return }
+	for mut peer in broadcast_target_panes(&app.tabs[app.active_tab]) {
+		if peer.id != id {
+			peer.surface.route_key(event, false) or { log.warn(err.msg()) }
+		}
 	}
 }
 

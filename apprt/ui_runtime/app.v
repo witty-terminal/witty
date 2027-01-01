@@ -176,6 +176,7 @@ fn window_ready(_ voidptr) {
 		start_window_presentation(app.screenshot == '')
 	}
 	app.ready = true
+	$if windows { ensure_quick_hotkey() }
 	app.started = true
 	app.a11y.init()
 	detect_runtime_renderer_fallback(mut app)
@@ -229,6 +230,7 @@ fn config_diagnostics(config &configpkg.Config) ?string {
 }
 
 fn window_cleanup() {
+	$if windows { unregister_quick_terminal_hotkey() }
 	stop_reload_signal()
 	mut app := g_app
 	if app.screenshot == ''

@@ -3569,6 +3569,13 @@ fn binding_flags(entry &input.SetEntry) input.Flags {
 
 // key_callback handles key events including keybindings, encoding, and sending to terminal.
 pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
+	effect, _ := self.route_key(event_orig, true)!
+	return effect
+}
+
+// Only the focused surface resolves bindings. The second result says whether
+// the event reached ordinary terminal handling and may be encoded by peers.
+pub fn (mut self Surface) route_key(event_orig KeyEvent, bindings bool) !(apprt.InputEffect, bool) {
 	// Modifier remaps affect both keybinding matching and terminal encoding.
 	mut event := event_orig
 	if self.config.key_remaps.is_remapped(event_orig.mods) {
@@ -3600,8 +3607,10 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 	}
 
 	// Handle keybindings first (press, repeat, release all checked)
-	if v := self.maybe_handle_binding(event, inspecting, mut inspector_event)!.value {
-		return v
+	if bindings {
+		if v := self.maybe_handle_binding(event, inspecting, mut inspector_event)!.value {
+			return v, false
+		}
 	}
 
 	// Check if KAM (keyboard action mode) is enabled
@@ -3610,7 +3619,7 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 		disabled := self.renderer_state.terminal_.modes.get(.disable_keyboard)
 		self.renderer_state.mutex.unlock()
 		if disabled {
-			return .consumed
+			return apprt.InputEffect.consumed, true
 		}
 	}
 
@@ -3699,13 +3708,13 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 		// If process exited and we got an encoded key, close surface
 		if self.child_exited {
 			self.close()
-			return .closed
+			return apprt.InputEffect.closed, false
 		}
 
 		// Queue the encoded key for IO
 		self.queue_io(write_req.message(), .unlocked)
 	} else {
-		return .ignored
+		return apprt.InputEffect.ignored, true
 	}
 
 	// For non-modifier keys: clear selection and scroll to bottom only when
@@ -3740,7 +3749,7 @@ pub fn (mut self Surface) key_callback(event_orig KeyEvent) !apprt.InputEffect {
 		self.renderer_state.mutex.unlock()
 	}
 
-	return .consumed
+	return apprt.InputEffect.consumed, true
 }
 
 // text_callback sends text as-is to the terminal (like a paste).

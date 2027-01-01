@@ -111,10 +111,8 @@ $if linux && !vinix ? {
 	fn C.witty_wl_has_fractional_scale(win voidptr) bool
 	fn C.witty_wl_has_text_input(win voidptr) bool
 	fn C.witty_wl_display_has_layer_shell(disp voidptr) bool
-	fn C.witty_wl_has_layer_shell(win voidptr) bool
-	fn C.witty_wl_layer_shell_is_visible(win voidptr) bool
-	fn C.witty_wl_layer_shell_set_visible(win voidptr, visible bool, anchor u32, width u32, height u32, exclusive_zone i32, keyboard_interactivity u32, namespace_name &char) bool
-	fn C.witty_wl_layer_shell_toggle(win voidptr, anchor u32, width u32, height u32, exclusive_zone i32, keyboard_interactivity u32, namespace_name &char) bool
+	fn C.witty_wl_quick_create(disp voidptr, anchor u32, width i32, height i32, opaque bool, cbs &C.WittyWlCallbacks, err_buf &char, err_buf_len i32) voidptr
+	fn C.witty_wl_output_size(disp voidptr, width &i32, height &i32)
 	fn C.witty_wl_frame_pending(win voidptr) bool
 
 	@[heap]
@@ -158,6 +156,7 @@ $if linux && !vinix ? {
 
 	@[heap]
 	struct SwWindow {
+		quick bool
 		id int
 	mut:
 		app             &SwWaylandApp = unsafe { nil }
@@ -174,6 +173,7 @@ $if linux && !vinix ? {
 		fullscreen      bool
 		maximized       bool
 		closed          bool
+		dismiss_pending bool
 		needs_render    bool = true
 		force_present   bool = true
 		present_pending bool
@@ -196,6 +196,7 @@ $if linux && !vinix ? {
 		next_win_id        int
 		refresh_hz         u16 = 60
 		quit_ordered       bool
+		quick_pending      bool
 		last_drawn_win_id  int
 		screenshot         string
 		screenshot_delay   f64
@@ -478,6 +479,9 @@ $if linux && !vinix ? {
 		w.fullscreen = fullscreen
 		w.maximized = maximized
 		if w.focused != activated {
+			if w.quick && !activated && w.app.runtime.config.quick_terminal_autohide {
+				w.dismiss_pending = true
+			}
 			w.focused = activated
 			if !isnil(w.app) {
 				mut any_focused := false
@@ -506,7 +510,11 @@ $if linux && !vinix ? {
 			return
 		}
 		mut w := unsafe { &SwWindow(ud) }
-		w.closed = true
+		if w.quick {
+			w.dismiss_pending = true
+		} else {
+			w.closed = true
+		}
 	}
 
 	fn sw_on_scale(ud voidptr, scale f64) {
@@ -788,6 +796,11 @@ $if linux && !vinix ? {
 
 	fn sw_startup_size(data voidptr, size apprt.InitialSize, minimum apprt.SizeLimit) ?apprt.SurfaceSize {
 		mut w := unsafe { &SwWindow(data) }
+		if w.quick {
+			// Layer geometry already came from the compositor and quick-terminal-size.
+			width, height := w.pixel_size()
+			return apprt.SurfaceSize{ width: width, height: height }
+		}
 		s := sw_sanitize_scale(w.scale)
 		req_w := u32(math.min(65535, math.max(math.round(f64(size.width) * s), minimum.min_width)))
 		req_h := u32(math.min(65535, math.max(math.round(f64(size.height) * s), minimum.min_height)))
@@ -937,6 +950,12 @@ $if linux && !vinix ? {
 				app.quit_ordered = true
 				return true
 			}
+			.toggle_quick_terminal {
+				if !C.witty_wl_display_has_layer_shell(app.disp) { return false }
+				// Defer display roundtrips and teardown until outside seat callbacks.
+				app.quick_pending = true
+				return true
+			}
 			.new_window {
 				mut opts := app.runtime.config.clone()
 				_ = app.open_window(&opts, '', '', app.runtime.config.fullscreen && app.windows.len == 0)!
@@ -991,26 +1010,6 @@ $if linux && !vinix ? {
 					C.witty_wl_set_maximized(w.wl_win, w.maximized)
 				}
 				return true
-			}
-			.toggle_quick_terminal {
-				if w.wl_win == unsafe { nil } || !C.witty_wl_has_layer_shell(w.wl_win) {
-					return false
-				}
-				pos := app.runtime.config.quick_terminal_position
-				anchor := match pos {
-					.top { u32(1 | 4 | 8) }
-					.bottom { u32(2 | 4 | 8) }
-					.left { u32(4 | 1 | 2) }
-					.right { u32(8 | 1 | 2) }
-					.center { u32(0) }
-				}
-				dims := app.runtime.config.quick_terminal_size.calculate(pos,
-					configpkg.QuickTerminalDimensions{
-						width:  if w.logical_w > 0 { u32(w.logical_w) } else { u32(1280) }
-						height: if w.logical_h > 0 { u32(w.logical_h) } else { u32(720) }
-					})
-				return C.witty_wl_layer_shell_toggle(w.wl_win, anchor, dims.width, dims.height, 0, 2,
-					&char('witty-quick-terminal'.str))
 			}
 			.config_change {
 				opaque := effective_window_opaque(&app.runtime.config)
@@ -1174,6 +1173,92 @@ $if linux && !vinix ? {
 		w.active_tab = w.tabs.len - 1
 	}
 
+	fn (w &SwWindow) callbacks() C.WittyWlCallbacks {
+		return C.WittyWlCallbacks{
+			user_data:         w
+			on_configure:      voidptr(sw_on_configure)
+			on_close:          voidptr(sw_on_close)
+			on_scale:          voidptr(sw_on_scale)
+			on_output_refresh: voidptr(sw_on_output_refresh)
+			on_key:            voidptr(sw_on_key)
+			on_pointer_motion: voidptr(sw_on_pointer_motion)
+			on_pointer_button: voidptr(sw_on_pointer_button)
+			on_pointer_axis:   voidptr(sw_on_pointer_axis)
+			on_pointer_leave:  voidptr(sw_on_pointer_leave)
+			on_ime_preedit:    voidptr(sw_on_ime_preedit)
+			on_ime_commit:     voidptr(sw_on_ime_commit)
+			on_frame_done:     voidptr(sw_on_frame_done)
+			on_drop_text:      voidptr(sw_on_drop_text)
+		}
+	}
+
+	fn (mut app SwWaylandApp) show_quick(mut w SwWindow) ! {
+		cfg := &app.runtime.config
+		pos := cfg.quick_terminal_position
+		anchor := match pos {
+			.top { u32(1 | 4 | 8) }
+			.bottom { u32(2 | 4 | 8) }
+			.left { u32(4 | 1 | 2) }
+			.right { u32(8 | 1 | 2) }
+			.center { u32(0) }
+		}
+		mut width := i32(1280)
+		mut height := i32(720)
+		C.witty_wl_output_size(app.disp, &width, &height)
+		dims := cfg.quick_terminal_size.calculate(pos, configpkg.QuickTerminalDimensions{
+			width: u32(width)
+			height: u32(height)
+		})
+		w.logical_w = i32(math.max(1, math.min(u32(width), dims.width)))
+		w.logical_h = i32(math.max(1, math.min(u32(height), dims.height)))
+		w.scale = f64(C.witty_wl_display_int_scale(app.disp))
+		cbs := w.callbacks()
+		mut err_buf := [256]char{}
+		w.wl_win = C.witty_wl_quick_create(app.disp, anchor, w.logical_w, w.logical_h,
+			w.opaque, &cbs, &err_buf[0], 256)
+		if isnil(w.wl_win) { return error(unsafe { cstring_to_vstring(&err_buf[0]) }) }
+		w.force_present = true
+		w.needs_render = true
+	}
+
+	fn (mut app SwWaylandApp) update_quick() ! {
+		toggle := app.quick_pending
+		app.quick_pending = false
+		for mut w in app.windows {
+			if !w.quick { continue }
+			if !toggle && !w.dismiss_pending { return }
+			w.dismiss_pending = false
+			if !isnil(w.wl_win) {
+				// Keep the PTY and split tree alive across native layer lifetimes.
+				C.witty_wl_window_destroy(w.wl_win)
+				w.wl_win = unsafe { nil }
+				w.present_pending = false
+				if w.focused {
+					sw_on_configure(w, w.logical_w, w.logical_h, false, false, false)
+					w.dismiss_pending = false
+				}
+			} else if toggle {
+				app.show_quick(mut w)!
+			}
+			return
+		}
+		if !toggle { return }
+		app.next_win_id++
+		mut quick := &SwWindow{
+			quick: true
+			id: app.next_win_id
+			app: app
+			focused: false
+			opaque: effective_window_opaque(&app.runtime.config)
+		}
+		app.show_quick(mut quick)!
+		app.create_tab_in_window(mut quick, &app.runtime.config) or {
+			C.witty_wl_window_destroy(quick.wl_win)
+			return err
+		}
+		app.windows << quick
+	}
+
 	fn (mut app SwWaylandApp) open_window(cfg_in &configpkg.Config, app_id_override string, title_override string, fullscreen bool) !&SwWindow {
 		mut init_w := i32(800)
 		mut init_h := i32(600)
@@ -1215,22 +1300,7 @@ $if linux && !vinix ? {
 			opaque:    opaque
 		}
 
-		cbs := C.WittyWlCallbacks{
-			user_data:         w
-			on_configure:      voidptr(sw_on_configure)
-			on_close:          voidptr(sw_on_close)
-			on_scale:          voidptr(sw_on_scale)
-			on_output_refresh: voidptr(sw_on_output_refresh)
-			on_key:            voidptr(sw_on_key)
-			on_pointer_motion: voidptr(sw_on_pointer_motion)
-			on_pointer_button: voidptr(sw_on_pointer_button)
-			on_pointer_axis:   voidptr(sw_on_pointer_axis)
-			on_pointer_leave:  voidptr(sw_on_pointer_leave)
-			on_ime_preedit:    voidptr(sw_on_ime_preedit)
-			on_ime_commit:     voidptr(sw_on_ime_commit)
-			on_frame_done:     voidptr(sw_on_frame_done)
-			on_drop_text:      voidptr(sw_on_drop_text)
-		}
+		cbs := w.callbacks()
 
 		mut err_buf := [256]char{}
 		w.wl_win = C.witty_wl_window_create(app.disp, &char(app_id.str), &char(title.str),
@@ -1264,7 +1334,7 @@ $if linux && !vinix ? {
 			return
 		}
 		mut w := app.windows[idx]
-		if app.screenshot == '' && !isnil(app.runtime)
+		if !w.quick && app.screenshot == '' && !isnil(app.runtime)
 			&& apprt.should_save_window_state(app.runtime.config.window_save_state, false)
 			&& w.saved_w > 0 && w.saved_h > 0 {
 			apprt.save_window_state(apprt.SavedWindowState{
@@ -1596,7 +1666,8 @@ $if linux && !vinix ? {
 				}
 			}
 			app.reap_closed_windows()
-			if !app.server_mode && app.windows.len == 0 {
+			app.update_quick() or { log.warn('quick terminal: ${err}') }
+			if !app.server_mode && !app.windows.any(!isnil(it.wl_win)) {
 				break
 			}
 

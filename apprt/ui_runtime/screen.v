@@ -30,6 +30,7 @@ enum DialogAction {
 struct Dialog {
 	title     string
 	message   string
+	payload   string
 	button    string
 	action    DialogAction
 	pane_id   int
@@ -308,15 +309,17 @@ fn handle_control(id string) {
 					}
 					.clipboard {
 						if request := dialog.clipboard {
-							if app.is_broadcast_active() && request.tag() == .paste {
-								targets := broadcast_target_panes(&app.tabs[app.active_tab])
-								for target in targets {
-									mut pane := unsafe { target }
-									pane.surface.complete_clipboard_request(request, dialog.message, true) or { log.warn(err.msg()) }
+							mut source := app.pane_by_id(dialog.pane_id) or { return }
+							if request.tag() == .paste && dialog.panes.len > 1 {
+								if !app.is_broadcast_active() { return }
+								tab := &app.tabs[app.active_tab]
+								_ = tab.pane_by_id(source.id) or { return }
+								for target_id in dialog.panes {
+									mut target := tab.pane_by_id(target_id) or { continue }
+									target.surface.complete_clipboard_request(request, dialog.payload, true) or { log.warn(err.msg()) }
 								}
 							} else {
-								mut pane := app.pane_by_id(dialog.pane_id) or { return }
-								pane.surface.complete_clipboard_request(request, dialog.message, true) or { log.warn(err.msg()) }
+								source.surface.complete_clipboard_request(request, dialog.payload, true) or { log.warn(err.msg()) }
 							}
 						}
 					}

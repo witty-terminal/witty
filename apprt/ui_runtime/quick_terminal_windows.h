@@ -4,14 +4,33 @@
 #ifdef _WIN32
 #if !defined(V3CACHE_NATIVE_INTERFACE) || defined(V3CACHE_NATIVE_OWNER)
 #include <windows.h>
+#include <commctrl.h>
+
+typedef void (*WittyQuickToggle)(void);
+
+static LRESULT CALLBACK witty_quick_proc(HWND hwnd, UINT msg, WPARAM wp,
+	LPARAM lp, UINT_PTR id, DWORD_PTR toggle) {
+	if (msg == WM_HOTKEY && wp == id) {
+		((WittyQuickToggle)toggle)();
+		return 0;
+	}
+	if (msg == WM_NCDESTROY) {
+		UnregisterHotKey(hwnd, (int)id);
+		RemoveWindowSubclass(hwnd, witty_quick_proc, id);
+	}
+	return DefSubclassProc(hwnd, msg, wp, lp);
+}
 
 static inline int witty_win_register_hotkey(void *hwnd_ptr, int id,
-	unsigned int mods, unsigned int vk) {
+	unsigned int mods, unsigned int vk, WittyQuickToggle toggle) {
 	HWND hwnd = (HWND)hwnd_ptr;
 	if (!hwnd || id <= 0 || vk == 0) {
 		return 0;
 	}
-	return RegisterHotKey(hwnd, id, mods, vk) ? 1 : 0;
+	if (!RegisterHotKey(hwnd, id, mods, vk)) return 0;
+	if (SetWindowSubclass(hwnd, witty_quick_proc, id, (DWORD_PTR)toggle)) return 1;
+	UnregisterHotKey(hwnd, id);
+	return 0;
 }
 
 static inline int witty_win_unregister_hotkey(void *hwnd_ptr, int id) {
@@ -19,6 +38,7 @@ static inline int witty_win_unregister_hotkey(void *hwnd_ptr, int id) {
 	if (!hwnd || id <= 0) {
 		return 0;
 	}
+	RemoveWindowSubclass(hwnd, witty_quick_proc, id);
 	return UnregisterHotKey(hwnd, id) ? 1 : 0;
 }
 
@@ -63,7 +83,11 @@ static inline int witty_win_apply_quick_terminal(void *hwnd_ptr, int visible,
 	if (w <= 0 || h <= 0) {
 		return 0;
 	}
-	BOOL ok = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
+	LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+	SetWindowLongPtrW(hwnd, GWL_STYLE, (style & ~WS_OVERLAPPEDWINDOW) | WS_POPUP);
+	if (IsZoomed(hwnd) || IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+	BOOL ok = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW | SWP_FRAMECHANGED);
+	if (!ok) SetWindowLongPtrW(hwnd, GWL_STYLE, style);
 	if (ok) {
 		SetForegroundWindow(hwnd);
 	}

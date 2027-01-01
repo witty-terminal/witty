@@ -1,5 +1,7 @@
 module sw_wayland
 
+import apprt
+import core
 import configpkg
 import font
 import input
@@ -452,5 +454,70 @@ int main(void) {
 		exit_code := rproc.code
 		rproc.close()
 		assert exit_code == 0
+	}
+}
+
+fn test_quick_terminal_focus_loss_and_compositor_dismissal() ! {
+	$if linux && !vinix ? {
+		mut app := &SwWaylandApp{
+			core: &core.App{}
+			runtime: &apprt.RuntimeApp{ config: configpkg.Config.default_config() }
+		}
+		mut w := &SwWindow{ quick: true, app: app }
+		app.windows << w
+		app.runtime.config.quick_terminal_autohide = false
+		sw_on_configure(w, 640, 320, false, false, false)
+		assert !w.dismiss_pending
+		sw_on_configure(w, 640, 320, true, false, false)
+		app.runtime.config.quick_terminal_autohide = true
+		sw_on_configure(w, 640, 320, false, false, false)
+		assert w.dismiss_pending
+		app.update_quick()!
+		assert !w.dismiss_pending && !w.closed
+		sw_on_close(w)
+		assert w.dismiss_pending && !w.closed
+		mut regular := &SwWindow{ app: app }
+		sw_on_close(regular)
+		assert regular.closed
+	}
+}
+
+// Run with WITTY_TEST_WAYLAND_LAYER=1 under a headless layer-shell compositor.
+fn test_quick_terminal_layer_maps_and_remaps_shm() ! {
+	$if linux && !vinix ? {
+		if os.getenv('WITTY_TEST_WAYLAND_LAYER') != '1' { return }
+		mut err_buf := [256]char{}
+		disp := C.witty_wl_display_init(&err_buf[0], 256)
+		assert !isnil(disp)
+		defer { C.witty_wl_display_deinit(disp) }
+		assert C.witty_wl_display_has_layer_shell(disp)
+		mut app := &SwWaylandApp{
+			disp: disp
+			core: &core.App{}
+			runtime: &apprt.RuntimeApp{ config: configpkg.Config.default_config() }
+		}
+		mut w := &SwWindow{ quick: true, app: app, focused: false }
+		app.windows << w
+		for _ in 0 .. 2 {
+			app.quick_pending = true
+			app.update_quick()!
+			assert C.witty_wl_display_window_count(disp) == 1
+			width, height := w.pixel_size()
+			mut pixels := &u32(unsafe { nil })
+			mut sync_full := false
+			slot := C.witty_wl_shm_acquire(w.wl_win, width, height, true, &pixels, &sync_full)
+			assert slot >= 0 && !isnil(pixels)
+			assert C.witty_wl_shm_commit(w.wl_win, slot, w.logical_w, w.logical_h, true,
+				unsafe { nil }, 0) == 0
+			for _ in 0 .. 50 {
+				if !C.witty_wl_frame_pending(w.wl_win) { break }
+				assert C.witty_wl_display_poll_step(disp, 50) >= 0
+			}
+			assert !C.witty_wl_frame_pending(w.wl_win)
+			sw_on_close(w)
+			app.update_quick()!
+			assert C.witty_wl_display_window_count(disp) == 0
+			assert !w.closed && isnil(w.wl_win)
+		}
 	}
 }
