@@ -12,8 +12,8 @@ pub const smooth_scroll_stop_velocity_px_per_sec = f64(8.0)
 // SmoothScrollRowSnapshot holds a retained off-edge row for fractional clipping
 // and restoration when scrolling back in the opposite direction.
 pub struct SmoothScrollRowSnapshot {
-pub:
-	cells []CellData
+mut:
+	page Page
 }
 
 // SmoothScrollRegion tracks one OSC 2254 rectangular smooth-scroll region.
@@ -35,14 +35,14 @@ pub mut:
 // scrollback state (plus optional kinetic momentum physics).
 pub struct SmoothScrollState {
 pub mut:
-	enabled              bool = true
-	momentum_enabled     bool = true
-	friction             f64  = smooth_scroll_default_friction
-	viewport_offset_px   f64
-	velocity_px_per_sec  f64
-	cell_height_px       u32
-	regions              []SmoothScrollRegion
-	generation           u64
+	enabled             bool = true
+	momentum_enabled    bool = true
+	friction            f64  = smooth_scroll_default_friction
+	viewport_offset_px  f64
+	velocity_px_per_sec f64
+	cell_height_px      u32
+	regions             []SmoothScrollRegion
+	generation          u64
 }
 
 // clamp_smooth_scroll_region clamps an OSC 2254 region definition to screen bounds.
@@ -65,6 +65,7 @@ pub fn clamp_smooth_scroll_region(x u16, y u16, width u16, height u16, cols u16,
 
 // clear removes all regions and resets fractional viewport scrollback and momentum.
 pub fn (mut self SmoothScrollState) clear() {
+	for mut region in self.regions { region.release_edges() }
 	self.regions.clear()
 	self.viewport_offset_px = 0.0
 	self.velocity_px_per_sec = 0.0
@@ -82,6 +83,7 @@ pub fn (mut self SmoothScrollState) reset_viewport_offset() {
 
 // reset_for_screen_switch clears screen-local regions and fractional viewport offset.
 pub fn (mut self SmoothScrollState) reset_for_screen_switch() {
+	for mut region in self.regions { region.release_edges() }
 	self.regions.clear()
 	self.viewport_offset_px = 0.0
 	self.velocity_px_per_sec = 0.0
@@ -94,6 +96,7 @@ pub fn (mut self SmoothScrollState) on_resize(cols u16, rows u16) {
 	self.viewport_offset_px = 0.0
 	self.velocity_px_per_sec = 0.0
 	if cols == 0 || rows == 0 {
+		for mut region in self.regions { region.release_edges() }
 		self.regions.clear()
 		self.generation++
 		return
@@ -103,9 +106,8 @@ pub fn (mut self SmoothScrollState) on_resize(cols u16, rows u16) {
 		cx, cy, cw, ch := clamp_smooth_scroll_region(r.x, r.y, r.width, r.height, cols, rows) or {
 			continue
 		}
-		if cw != r.width || ch != r.height {
-			r.retained_above.clear()
-			r.retained_below.clear()
+		if cw != r.width || ch != r.height || cx != r.x || cy != r.y || (r.retained_above.len > 0 && r.retained_above.last().page.size.cols != cols) || (r.retained_below.len > 0 && r.retained_below.last().page.size.cols != cols) {
+			r.release_edges()
 			r.offset_px = 0.0
 		}
 		r.x = cx
@@ -167,8 +169,7 @@ pub fn (mut self SmoothScrollState) define_region(id u32, x u16, y u16, width u1
 	if idx := self.region_index(id) {
 		mut r := &self.regions[idx]
 		if r.x != cx || r.y != cy || r.width != cw || r.height != ch {
-			r.retained_above.clear()
-			r.retained_below.clear()
+			r.release_edges()
 			r.offset_px = 0.0
 			r.total_scroll_px = 0
 		}
@@ -199,54 +200,31 @@ pub fn (mut self SmoothScrollState) remove_region(id u32) bool {
 		if self.regions.len == 0 {
 			return false
 		}
+		for mut region in self.regions { region.release_edges() }
 		self.regions.clear()
 		self.generation++
 		return true
 	}
 	idx := self.region_index(id) or { return false }
+	self.regions[idx].release_edges()
 	self.regions.delete(idx)
 	self.generation++
 	return true
 }
 
-// push_retained_above records a row scrolled off the top edge of a region.
-pub fn (mut r SmoothScrollRegion) push_retained_above(row []CellData) {
-	if r.retained_above.len >= max_smooth_scroll_edge_rows {
-		r.retained_above.delete(0)
-	}
-	r.retained_above << SmoothScrollRowSnapshot{
-		cells: row.clone()
-	}
+fn (mut r SmoothScrollRegion) release_edges() {
+	for mut row in r.retained_above { row.page.deinit() }
+	for mut row in r.retained_below { row.page.deinit() }
+	r.retained_above.clear()
+	r.retained_below.clear()
 }
 
-// pop_retained_above restores the most recently retained row from the top edge.
-pub fn (mut r SmoothScrollRegion) pop_retained_above() ?[]CellData {
-	if r.retained_above.len == 0 {
-		return none
+fn retain_edge(mut stack []SmoothScrollRowSnapshot, row SmoothScrollRowSnapshot) {
+	if stack.len >= max_smooth_scroll_edge_rows {
+		stack[0].page.deinit()
+		stack.delete(0)
 	}
-	last := r.retained_above[r.retained_above.len - 1]
-	r.retained_above.delete(r.retained_above.len - 1)
-	return last.cells
-}
-
-// push_retained_below records a row scrolled off the bottom edge of a region.
-pub fn (mut r SmoothScrollRegion) push_retained_below(row []CellData) {
-	if r.retained_below.len >= max_smooth_scroll_edge_rows {
-		r.retained_below.delete(0)
-	}
-	r.retained_below << SmoothScrollRowSnapshot{
-		cells: row.clone()
-	}
-}
-
-// pop_retained_below restores the most recently retained row from the bottom edge.
-pub fn (mut r SmoothScrollRegion) pop_retained_below() ?[]CellData {
-	if r.retained_below.len == 0 {
-		return none
-	}
-	last := r.retained_below[r.retained_below.len - 1]
-	r.retained_below.delete(r.retained_below.len - 1)
-	return last.cells
+	stack << row
 }
 
 // apply_region_delta accumulates a signed pixel delta on region `id`, returning
@@ -374,6 +352,7 @@ pub fn (mut self Terminal) handle_smooth_scroll(cmd osc.SmoothScrollCommand) ?st
 			return cmd.format_query_reply(true)
 		}
 		.define {
+			self.flags.set_dirty_clear(true)
 			_ = self.smooth_scroll.define_region(cmd.id, cmd.x, cmd.y, cmd.width, cmd.height,
 				self.cols, self.rows)
 			return none
@@ -406,76 +385,92 @@ pub fn (mut self Terminal) handle_smooth_scroll(cmd osc.SmoothScrollCommand) ?st
 	}
 }
 
-fn (mut self Terminal) snapshot_region_row(x u16, row_y u16, width u16) []CellData {
-	mut out := []CellData{cap: int(width)}
-	screen := self.screens.active
-	pin := screen.pages.pin(Point.new(.active, Coordinate{
-		x: 0
-		y: u32(row_y)
-	})) or { return []CellData{len: int(width)} }
-	src := pin.cells(.all)
-	for dx := u16(0); dx < width; dx++ {
-		col := int(x + dx)
-		if col < src.len {
-			out << src[col]
-		} else {
-			out << CellData{}
-		}
-	}
-	return out
+fn (s &Screen) smooth_pin(y int) Pin {
+	return s.pages.pin(Point.new(.active, Coordinate{ y: u32(y) })) or { panic('invalid smooth scroll row') }
 }
 
-fn (mut self Terminal) write_region_row(x u16, row_y u16, width u16, cells []CellData) {
-	mut screen := self.screens.active
-	mut pin := screen.pages.pin(Point.new(.active, Coordinate{
-		x: 0
-		y: u32(row_y)
-	})) or { return }
-	mut dst := pin.cells(.all)
-	for dx := u16(0); dx < width && int(dx) < cells.len; dx++ {
-		col := int(x + dx)
-		if col < dst.len {
-			dst[col] = cells[dx]
-		}
+// The retained page owns all resources independently of the screen page.
+// Keep the original x coordinates for partial-row cloning on restoration.
+fn (s &Screen) retain_smooth_row(y int, left uint, end uint) !SmoothScrollRowSnapshot {
+	pin := s.smooth_pin(y)
+	src := &pin.node.data
+	mut page := Page.init(src.exact_row_capacity(pin.y, uint(pin.y) + 1))!
+	page.clone_partial_row_from(src, 0, pin.y, left, end) or {
+		page.deinit()
+		return err
 	}
-	pin.mark_dirty()
+	return SmoothScrollRowSnapshot{ page: page }
+}
+
+// Reacquire both pins after growth, which may replace even the source node.
+fn (mut s Screen) move_smooth_row(y int, from_y int, edge &Page, left uint, end uint) ! {
+	for {
+		mut dst := s.smooth_pin(y)
+		mut page := &dst.node.data
+		dst.mark_dirty()
+		if from_y < 0 && isnil(edge) {
+			page.clear_cells(dst.y, left, end)
+			return
+		}
+		src := if from_y >= 0 { s.smooth_pin(from_y) } else { Pin{} }
+		source := if from_y >= 0 { &src.node.data } else { edge }
+		if failure := page.try_clone_partial_row_from(source, dst.y, src.y, left, end) {
+			adjustment := match failure {
+				.style_set_out_of_memory { ?IncreaseCapacity(.styles) }
+				.grapheme_alloc_out_of_memory, .grapheme_map_out_of_memory {
+					?IncreaseCapacity(.grapheme_bytes)
+				}
+				.string_alloc_out_of_memory { ?IncreaseCapacity(.string_bytes) }
+				.hyperlink_set_needs_rehash { ?IncreaseCapacity(none) }
+				.hyperlink_map_out_of_memory, .hyperlink_set_out_of_memory {
+					?IncreaseCapacity(.hyperlink_bytes)
+				}
+			}
+			s.increase_capacity(dst.node, adjustment)!
+			continue
+		}
+		dst.mark_dirty()
+		return
+	}
 }
 
 fn (mut self Terminal) shift_smooth_scroll_region(id u32, whole_rows int) {
 	idx := self.smooth_scroll.region_index(id) or { return }
-	x := self.smooth_scroll.regions[idx].x
-	y := self.smooth_scroll.regions[idx].y
-	width := self.smooth_scroll.regions[idx].width
-	height := self.smooth_scroll.regions[idx].height
-	if width == 0 || height == 0 || whole_rows == 0 {
-		return
-	}
-	blank := []CellData{len: int(width)}
-	if whole_rows > 0 {
-		// Positive delta scrolls content UP by `steps` rows.
-		steps := if whole_rows > int(height) { int(height) } else { whole_rows }
-		for _ in 0 .. steps {
-			top_row := self.snapshot_region_row(x, y, width)
-			self.smooth_scroll.regions[idx].push_retained_above(top_row)
-			for r := u16(0); r + 1 < height; r++ {
-				next_row := self.snapshot_region_row(x, y + r + 1, width)
-				self.write_region_row(x, y + r, width, next_row)
+	mut region := &self.smooth_scroll.regions[idx]
+	mut screen := self.screens.active
+	left := uint(region.x)
+	end := left + region.width
+	height := int(region.height)
+	up := whole_rows > 0
+	step := if up { 1 } else { -1 }
+	first := if up { int(region.y) } else { int(region.y) + height - 1 }
+	for _ in 0 .. int(math.min(math.abs(i64(whole_rows)), i64(height))) {
+		saved := screen.retain_smooth_row(first, left, end) or { return }
+		mut incoming := &Page(unsafe { nil })
+		if up {
+			retain_edge(mut region.retained_above, saved)
+			if region.retained_below.len > 0 {
+				incoming = &region.retained_below[region.retained_below.len - 1].page
 			}
-			restored := self.smooth_scroll.regions[idx].pop_retained_below() or { blank }
-			self.write_region_row(x, y + height - 1, width, restored)
+		} else {
+			retain_edge(mut region.retained_below, saved)
+			if region.retained_above.len > 0 {
+				incoming = &region.retained_above[region.retained_above.len - 1].page
+			}
 		}
-	} else {
-		// Negative delta scrolls content DOWN by `steps` rows.
-		steps := if -whole_rows > int(height) { int(height) } else { -whole_rows }
-		for _ in 0 .. steps {
-			bottom_row := self.snapshot_region_row(x, y + height - 1, width)
-			self.smooth_scroll.regions[idx].push_retained_below(bottom_row)
-			for r := int(height) - 1; r > 0; r-- {
-				prev_row := self.snapshot_region_row(x, y + u16(r - 1), width)
-				self.write_region_row(x, y + u16(r), width, prev_row)
+		mut y := first
+		for _ in 1 .. height {
+			screen.move_smooth_row(y, y + step, unsafe { nil }, left, end) or { return }
+			y += step
+		}
+		screen.move_smooth_row(y, -1, incoming, left, end) or { return }
+		if !isnil(incoming) {
+			incoming.deinit()
+			if up {
+				region.retained_below.delete_last()
+			} else {
+				region.retained_above.delete_last()
 			}
-			restored := self.smooth_scroll.regions[idx].pop_retained_above() or { blank }
-			self.write_region_row(x, y, width, restored)
 		}
 	}
 }

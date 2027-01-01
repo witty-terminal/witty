@@ -4,7 +4,6 @@ import configpkg
 import font
 import font.shaper as fontshaper
 import log
-import math
 import sync
 
 // SoftwareFramebuffer holds a reusable CPU pixel surface for Vinix and
@@ -117,8 +116,7 @@ $if !wasm32 && !renderer_webgl ? {
 		}
 		row_count := int(u.grid_size[1])
 		cols := int(u.grid_size[0])
-		scroll_y := int(math.round(r.smooth_scroll_offset_y))
-		can_partial := !force && !r.software_full_dirty && scroll_y == 0
+		can_partial := !force && !r.software_full_dirty && !u.scroll_backgrounds
 			&& pixels == r.software_last_pixels
 			&& row_count > 0 && r.size.cell.height > 0
 			&& r.software_dirty_rows.len == row_count
@@ -178,10 +176,10 @@ $if !wasm32 && !renderer_webgl ? {
 			columns:          i32(u.grid_size[0])
 			rows:             i32(u.grid_size[1])
 			glyph_x:          i32(r.size.padding.left)
-			glyph_y:          i32(r.size.padding.top) - i32(scroll_y)
+			glyph_y:          i32(r.size.padding.top)
 			background_x:     i32(u.grid_padding[3])
-			background_y:     i32(u.grid_padding[0]) - i32(scroll_y)
-			padding_extend:   padding
+			background_y:     i32(u.grid_padding[0])
+			padding_extend:   padding | (u32(u.scroll_backgrounds) << 4)
 			minimum_contrast: u.min_contrast
 			cursor_col:       u.cursor_pos[0]
 			cursor_row:       u.cursor_pos[1]
@@ -297,8 +295,7 @@ $if !wasm32 && !renderer_webgl ? {
 		row_count := int(u.grid_size[1])
 		cell_height := int(r.size.cell.height)
 		bg_y := int(u.grid_padding[0])
-		scroll_y := int(math.round(r.smooth_scroll_offset_y))
-		can_partial_swizzle := !force && !resized && scroll_y == 0 && r.software_fb.has_frame
+		can_partial_swizzle := !force && !resized && !u.scroll_backgrounds && r.software_fb.has_frame
 			&& !r.software_full_dirty && r.software_fb.pixels.data == r.software_last_pixels
 			&& row_count > 0 && cell_height > 0 && r.software_dirty_rows.len == row_count
 		mut min_px_y := int(height)

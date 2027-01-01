@@ -401,6 +401,8 @@ pub mut:
 	screen_size [2]f32
 	// Which padding edges are extended.
 	padding_extend PaddingExtend
+	// Bit 4 in packed padding_extend selects appended scanline backgrounds.
+	scroll_backgrounds bool
 	// Minimum contrast ratio.
 	min_contrast f32
 	// Cursor position in the grid [col, row].

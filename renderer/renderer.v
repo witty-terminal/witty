@@ -1970,12 +1970,10 @@ fn (mut self Renderer) update_screen_size_uniforms() {
 		self.size.screen.blank_padding(self.size.padding, self.cells.size, self.size.cell).add(self.size.padding)
 
 	// The viewport is expressed in terminal coordinates with a top-left origin.
-	// Shifting vp_top/vp_bottom by smooth_scroll_offset_y translates the rendered
-	// grid smoothly on both OpenGL and Metal without altering uniform layouts.
 	vp_left := -f32(self.size.padding.left)
-	vp_top := -f32(self.size.padding.top) + self.smooth_scroll_offset_y
+	vp_top := -f32(self.size.padding.top)
 	vp_right := f32(terminal_size.width + self.size.padding.right)
-	vp_bottom := f32(terminal_size.height + self.size.padding.bottom) + self.smooth_scroll_offset_y
+	vp_bottom := f32(terminal_size.height + self.size.padding.bottom)
 	self.uniforms.projection_matrix = mathutil.ortho2d(vp_left, vp_right, vp_bottom, vp_top)
 	self.uniforms.grid_padding = [
 		f32(blank.top),
@@ -2348,7 +2346,10 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 		self.update_screen_size_uniforms()
 	}
 
-	rebuild := state.dirty == .full || grid_size_diff
+	rebuild := state.dirty == .full || grid_size_diff || self.uniforms.scroll_backgrounds
+		|| state.scroll_slices.len > 0
+	self.uniforms.scroll_backgrounds = false
+	self.cells.bg_cells.trim(int(state.cols) * int(state.rows))
 	if rebuild {
 		// If we are doing a full rebuild, then we clear the entire cell buffer
 		self.cells.reset()
@@ -2483,6 +2484,9 @@ fn (mut self Renderer) rebuild_cells(preedit ?RenderPreedit, cursor_style_ ?Styl
 		}
 	}
 
+	if state.scroll_slices.len > 0 {
+		self.compose_scroll()!
+	}
 	// Update that our cells rebuilt
 	self.cells_rebuilt = true
 }

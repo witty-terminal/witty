@@ -1980,6 +1980,7 @@ pub fn Terminal.init(opts Options) !Terminal {
 }
 
 pub fn (mut self Terminal) deinit() {
+	self.smooth_scroll.clear()
 	self.tabstops.deinit()
 	self.screens.deinit()
 }

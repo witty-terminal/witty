@@ -51,6 +51,13 @@ vec4 cell_bg() {
         }
     }
 
+    // Scrolled frames append a color per column and pixel row after the
+    // logical cells used for text contrast.
+    if ((padding_extend & 16u) != 0u) {
+        int height = int(grid_size.y) * int(cell_size.y);
+        grid_pos.y = int(grid_size.y) + clamp(int(floor(gl_FragCoord.y - grid_padding.x)), 0, height - 1);
+    }
+
     // Load the color for the cell.
 #ifdef WITTY_GL_430
     uint packed_bg = cells[uint(grid_pos.y) * grid_size.x + uint(grid_pos.x)];

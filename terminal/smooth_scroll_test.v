@@ -94,8 +94,8 @@ fn test_smooth_scroll_edge_row_retention_and_restoration() ! {
 	})
 	assert math.abs(t.smooth_scroll.get_region(3)?.offset_px - 5.0) < 0.001
 	assert t.smooth_scroll.get_region(3)?.retained_above.len == 1
-	assert t.snapshot_region_row(0, 0, 1)[0].codepoint() == u32(`B`)
-	assert t.snapshot_region_row(0, 2, 1)[0].codepoint() == u32(`D`)
+	assert t.screens.active.smooth_pin(0).cells(.all)[0].codepoint() == u32(`B`)
+	assert t.screens.active.smooth_pin(2).cells(.all)[0].codepoint() == u32(`D`)
 
 	// Scroll back down by -21px: row 'A' must be restored from retained_above.
 	_ = t.handle_smooth_scroll(osc.SmoothScrollCommand{
@@ -104,10 +104,10 @@ fn test_smooth_scroll_edge_row_retention_and_restoration() ! {
 		delta_px: -21
 	})
 	assert math.abs(t.smooth_scroll.get_region(3)?.offset_px) < 0.001
-	assert t.snapshot_region_row(0, 0, 1)[0].codepoint() == u32(`A`)
-	assert t.snapshot_region_row(0, 1, 1)[0].codepoint() == u32(`B`)
-	assert t.snapshot_region_row(0, 2, 1)[0].codepoint() == u32(`C`)
-	assert t.snapshot_region_row(0, 3, 1)[0].codepoint() == u32(`D`)
+	assert t.screens.active.smooth_pin(0).cells(.all)[0].codepoint() == u32(`A`)
+	assert t.screens.active.smooth_pin(1).cells(.all)[0].codepoint() == u32(`B`)
+	assert t.screens.active.smooth_pin(2).cells(.all)[0].codepoint() == u32(`C`)
+	assert t.screens.active.smooth_pin(3).cells(.all)[0].codepoint() == u32(`D`)
 }
 
 fn test_smooth_scroll_scrollback_clamping_momentum_and_fallback() {
@@ -177,4 +177,65 @@ fn test_smooth_scroll_resets_on_resize_switch_and_full_reset() ! {
 	t.full_reset()
 	assert t.smooth_scroll.regions.len == 0
 	assert t.smooth_scroll.render_offset_px() == 0.0
+}
+
+fn test_smooth_scroll_managed_edge_and_fractional_snapshot() ! {
+	mut t := Terminal.init(cols: 8, rows: 3)!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	stream.next_slice('X\x1b[1m\x1b]8;;https://example.org\x1b\\e\u0301\x1b]8;;\x1b\\\x1b[0m'.bytes())!
+	assert t.smooth_scroll.define_region(1, 1, 0, 4, 3, 8, 3)
+	mut state := RenderState.empty()
+	defer { state.deinit() }
+	state.update(mut t)
+	original := state.row_data[0].cells[1].style
+	assert original.flags.bold()
+	t.shift_smooth_scroll_region(1, 1)
+	assert t.smooth_scroll.apply_region_delta(1, -3, 16, false)? == 0
+	state.update(mut t)
+	assert state.scroll_slices.len == 1
+	slice := state.scroll_slices[0]
+	assert slice.x == 1 && slice.width == 4 && slice.offset == -3
+	edge := slice.edge?
+	assert edge.cells[1].style == original
+	assert edge.cells[1].grapheme == [u32(0x301)]
+	t.shift_smooth_scroll_region(1, -1)
+	t.shift_smooth_scroll_region(1, -1)
+	state.update(mut t)
+	assert state.row_data[0].cells[0].raw.codepoint() == u32(88)
+	restored := state.row_data[1].cells[1]
+	assert restored.raw.codepoint() == u32(101)
+	assert restored.style == original
+	assert restored.grapheme == [u32(0x301)]
+	pin := t.screens.active.smooth_pin(1)
+	page := &pin.node.data
+	id := page.lookup_hyperlink(&page.rows[pin.y].cells[1])?
+	assert page.hyperlink_set.get(id).uri == 'https://example.org'
+	page.assert_integrity()
+}
+
+fn test_smooth_scroll_snapshots_both_history_neighbors() ! {
+	mut t := Terminal.init(cols: 6, rows: 2, max_scrollback: 10000)!
+	defer { t.deinit() }
+	mut stream := t.vt_stream()
+	defer { stream.deinit() }
+	stream.next_slice('A\r\nB\r\nC\r\nD'.bytes())!
+	t.scroll_viewport(ScrollViewport.from_delta(-1))!
+	mut state := RenderState.empty()
+	defer { state.deinit() }
+	for delta in [-4, 4] {
+		t.smooth_scroll.viewport_offset_px = delta
+		state.update(mut t)
+		assert state.row_data[0].cells[0].raw.codepoint() == u32(66)
+		assert state.scroll_slices.len == 1
+		edge := state.scroll_slices[0].edge?
+		expected := if delta < 0 { u32(65) } else { u32(68) }
+		assert edge.cells[0].raw.codepoint() == expected
+		state.dirty = .false_
+	}
+	t.smooth_scroll.reset_viewport_offset()
+	state.update(mut t)
+	assert state.scroll_slices.len == 0
+	assert state.dirty == .full
 }
