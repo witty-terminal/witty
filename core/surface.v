@@ -6301,6 +6301,7 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	}
 
 	// Find an entry in the keybind set that matches our event.
+	mut popped_one_shot := false
 	mut entry := &input.SetEntry(unsafe { nil })
 	if set := self.keyboard.sequence_set {
 		// Handle key sequences first. Get our entry from the set for the
@@ -6345,6 +6346,7 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 				// maybe.
 				if table.once && i == 0 {
 					_ = self.perform_binding_action(input.ActionDeactivateKeyTable{})!
+					popped_one_shot = true
 				}
 
 				entry = v
@@ -6404,8 +6406,11 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	// perform an action (below)
 	self.keyboard.last_trigger = none
 
-	// Clear before dispatch so a newly activated table keeps its own deadline.
-	self.clear_key_hints()
+	// Popping a one-shot already dismissed its hints and may have armed
+	// the outer table. Clear only the hints owned by this binding.
+	if !popped_one_shot {
+		self.clear_key_hints()
+	}
 	// An action also always resets the sequence set.
 	was_sequence := self.keyboard.sequence_set != none
 	self.keyboard.sequence_set = none
