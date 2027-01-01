@@ -91,7 +91,7 @@ clangStdenv.mkDerivation (finalAttrs: {
 
     # --system uses pkg-config for freetype, harfbuzz, fontconfig, libpng,
     # zlib, libxml2, and oniguruma instead of curling source archives.
-    "$VEXE" -b c -path "$PWD|${vlang}/lib/vlib|@vmodules" run tools/build install \
+    "$VEXE" -b c -path "$PWD/modules|${vlang}/lib/vlib|@vmodules" run tools/build install \
       --system \
       -Dwayland=true \
       -Dcc=clang \

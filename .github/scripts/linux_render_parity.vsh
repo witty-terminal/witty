@@ -149,7 +149,7 @@ fn main() {
 		'dbus-run-session',
 		'--',
 		'python3',
-		join_path(root, 'build_support', 'reference_probes', 'render_parity', 'run.py'),
+		join_path(root, 'modules', 'build_support', 'reference_probes', 'render_parity', 'run.py'),
 		witty,
 		reference,
 		'--output',
