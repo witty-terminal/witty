@@ -1814,6 +1814,8 @@ pub mut:
 	mouse_hide_while_typing          bool
 	mouse_reporting                  bool
 	mouse_scroll_multiplier          configpkg.MouseScrollMultiplier
+	smooth_scrollback                bool = true
+	scroll_momentum                  bool = true
 	mouse_shift_capture              configpkg.MouseShiftCapture
 	macos_non_native_fullscreen      configpkg.NonNativeFullscreen
 	macos_option_as_alt              ?input.OptionAsAlt
@@ -1836,6 +1838,7 @@ pub mut:
 	links_lazy                       &LazyLinksState = unsafe { nil }
 	link_previews                    configpkg.LinkPreviews
 	scroll_to_bottom_keystroke       bool
+	multi_key_hint_delay_ns          u64 = input.default_multi_key_hint_delay_ns
 	font                             DerivedFontConfig
 }
 
@@ -1963,6 +1966,8 @@ pub fn DerivedConfig.from_config(config &Config) !DerivedConfig {
 		mouse_hide_while_typing:          config.mouse_hide_while_typing
 		mouse_reporting:                  config.mouse_reporting
 		mouse_scroll_multiplier:          config.mouse_scroll_multiplier
+		smooth_scrollback:                config.smooth_scrollback
+		scroll_momentum:                  config.scroll_momentum
 		mouse_shift_capture:              config.mouse_shift_capture
 		macos_non_native_fullscreen:      config.macos_non_native_fullscreen
 		macos_option_as_alt:              config.macos_option_as_alt
@@ -1989,6 +1994,7 @@ pub fn DerivedConfig.from_config(config &Config) !DerivedConfig {
 		links_lazy:                       links_lazy
 		link_previews:                    config.link_previews
 		scroll_to_bottom_keystroke:       config.scroll_to_bottom.keystroke()
+		multi_key_hint_delay_ns:          config.multi_key_hint_delay.duration
 		font:                             font.DerivedConfig.init(config)!
 	}
 }
@@ -2099,11 +2105,12 @@ pub mut:
 	rt_app     &apprt.RuntimeApp     = unsafe { nil }
 	rt_surface &apprt.RuntimeSurface = unsafe { nil }
 
-	font_grid_key      FontGridKey
-	font_grid          &font.SharedGrid = unsafe { nil }
-	font_size          DesiredSize
-	font_size_adjusted bool
-	font_metrics       FontMetrics
+	font_grid_key       FontGridKey
+	font_grid           &font.SharedGrid = unsafe { nil }
+	font_size           DesiredSize
+	font_size_adjusted  bool
+	font_metrics        FontMetrics
+	text_scaling_factor f32 = 1.0
 
 	renderer           Renderer
 	renderer_state     RendererState
@@ -2260,15 +2267,19 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 
 	// Determine our DPI configurations so we can properly configure
 	// font points to pixels and handle other high-DPI scaling factors.
+	// content_scale tracks physical/logical display scale (window geometry,
+	// padding, mouse, IME); text_scaling_factor scales font DPI only.
 	content_scale := rt_surface.get_content_scale()!
 	x_dpi := content_scale.x * default_dpi
 	y_dpi := content_scale.y * default_dpi
+	self.text_scaling_factor = font.linux_text_scaling_factor()
+	font_xdpi, font_ydpi := compute_font_dpi(content_scale, self.text_scaling_factor)
 
 	// The font size we desire along with the DPI determined for the surface
 	self.font_size = DesiredSize{
 		points: derived_config.original_font_size
-		xdpi:   u16(x_dpi)
-		ydpi:   u16(y_dpi)
+		xdpi:   font_xdpi
+		ydpi:   font_ydpi
 	}
 	if self.font_size.points <= 0 || self.font_size.points != self.font_size.points {
 		return error('invalid font size: ${self.font_size.points}')
@@ -2495,10 +2506,11 @@ pub fn (mut self Surface) finish_renderer_init() ! {
 		pre.content_scale = content_scale
 		x_dpi := content_scale.x * default_dpi
 		y_dpi := content_scale.y * default_dpi
+		font_xdpi, font_ydpi := compute_font_dpi(content_scale, self.text_scaling_factor)
 		new_font_size := DesiredSize{
 			points: self.config.original_font_size
-			xdpi:   u16(x_dpi)
-			ydpi:   u16(y_dpi)
+			xdpi:   font_xdpi
+			ydpi:   font_ydpi
 		}
 		if !desired_font_size_equal(new_font_size, self.font_size) {
 			new_key, new_grid := self.app.font_grid_set.ref(&self.config.font, new_font_size)!
@@ -3126,14 +3138,25 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 	derived := DerivedConfig.from_config(&resolved)!
 	termio_config := termiopkg.DerivedConfig.init(&resolved)!
 	prev_original_font_size := self.config.original_font_size
-	font_size := if self.font_size_adjusted && derived.original_font_size == prev_original_font_size {
+	refreshed_text_scale := font.refresh_linux_text_scaling_factor()
+	text_scale_changed := refreshed_text_scale != self.text_scaling_factor
+	self.text_scaling_factor = refreshed_text_scale
+	font_size := if self.font_size_adjusted && derived.original_font_size == prev_original_font_size
+		&& !text_scale_changed {
 		self.font_size
 	} else {
 		if derived.original_font_size != prev_original_font_size {
 			self.font_size_adjusted = false
 		}
 		mut s := self.font_size
-		s.points = derived.original_font_size
+		if !self.font_size_adjusted || derived.original_font_size != prev_original_font_size {
+			s.points = derived.original_font_size
+		}
+		if text_scale_changed {
+			if cs := self.rt_surface.get_content_scale() {
+				s.xdpi, s.ydpi = compute_font_dpi(cs, self.text_scaling_factor)
+			}
+		}
 		s
 	}
 	font_changed := self.font_grid == unsafe { nil }
@@ -3141,19 +3164,25 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 		|| !desired_font_size_equal(self.font_size, font_size)
 	self.config.deinit()
 	self.config = derived
+	self.clear_key_hints()
+
+	if !self.config.smooth_scrollback {
+		self.renderer_state.mutex.lock()
+		self.renderer_state.terminal_.smooth_scroll.reset_viewport_offset()
+		self.renderer_state.mutex.unlock()
+	}
 
 	// If mouse hiding was disabled but mouse is hidden, show it
 	if !self.config.mouse_hide_while_typing && self.mouse.hidden {
 		self.show_mouse()
 	}
 
-	// Clear any active key sequence
-	self.end_key_sequence(.drop, .free)
-
-	// Deactivate all key tables (pointers may be stale after config change)
+	// Drop tables before ending the sequence so we never refresh stale hints.
 	self.deactivate_all_key_tables() or {
 		log.warn('failed to deactivate key tables err=${err}')
 	}
+
+	self.end_key_sequence(.drop, .free)
 
 	// Update font grid only when font configuration or effective font size changed.
 	if font_changed {
@@ -3804,17 +3833,20 @@ pub fn (mut self Surface) focus_callback(focused bool) ! {
 		}
 	}
 
-	// Schedule render which also drains our mailbox.
-	self.queue_render()!
-
 	// Focus changes always reveal the mouse. This also repairs cases where a
 	// platform loses the matching mouse-motion event while switching apps.
 	self.show_mouse()
 
+	if !focused {
+		self.clear_key_hints()
+	}
 	// Update terminal focus flag
 	self.renderer_state.mutex.lock()
 	self.renderer_state.terminal_.flags.set_focused(focused)
 	self.renderer_state.mutex.unlock()
+
+	// Publish focus and dismissal before waking the renderer.
+	self.queue_render()!
 
 	// Notify IO thread
 	self.queue_io(termiopkg.MessageFocused{ value: focused }, .unlocked)
@@ -3856,20 +3888,24 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 	}
 
 	mut y := ScrollAmount{}
-	if yoff != 0 {
-		cell_size := f64(self.size.cell.height)
-		yoff_adjusted := if scroll_mods.precision() {
+	previous_pending_y := self.mouse.pending_scroll_y
+	mut yoff_adjusted := f64(0)
+	cell_height := f64(self.size.cell.height)
+	mut use_smooth_scrollback := false
+	if yoff != 0 && cell_height > 0 {
+		yoff_adjusted = if scroll_mods.precision() {
 			yoff * self.config.mouse_scroll_multiplier.precision
 		} else {
 			yoff_max := if yoff > 0 { math.max(yoff, 1) } else { math.min(yoff, -1) }
-			yoff_max * cell_size * self.config.mouse_scroll_multiplier.discrete
+			yoff_max * cell_height * self.config.mouse_scroll_multiplier.discrete
 		}
+		use_smooth_scrollback = scroll_mods.precision() && !self.is_mouse_reporting()
 		poff := self.mouse.pending_scroll_y + yoff_adjusted
-		if math.abs(poff) < cell_size {
+		if math.abs(poff) < cell_height {
 			self.mouse.pending_scroll_y = poff
 		} else {
-			amount := int(poff / cell_size)
-			self.mouse.pending_scroll_y = poff - (amount * cell_size)
+			amount := int(poff / cell_height)
+			self.mouse.pending_scroll_y = poff - (amount * cell_height)
 			y.delta = amount
 		}
 	}
@@ -3891,8 +3927,8 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 		}
 	}
 
-	// Sub-cell motion only changes the accumulators.
-	if x.delta == 0 && y.delta == 0 {
+	// Sub-cell motion only changes the accumulators when smooth scrollback is off.
+	if !use_smooth_scrollback && x.delta == 0 && y.delta == 0 {
 		return
 	}
 
@@ -3958,7 +3994,32 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 			return
 		}
 
-		if y.delta != 0 {
+		// Native momentum events already contain decelerated pixel deltas.
+		// Keep mouse reporting and alternate-screen input independent.
+		if use_smooth_scrollback && (!self.config.scroll_momentum || !t.smooth_scroll.momentum_enabled)
+			&& scroll_mods.momentum() != .none_ {
+			self.mouse.pending_scroll_y = previous_pending_y
+			return
+		}
+		if use_smooth_scrollback && self.config.smooth_scrollback && t.smooth_scroll.enabled {
+			// Smooth scrolling owns its remainder in viewport_offset_px. Do not
+			// carry the same input (including clamped pixels) into wheel ticks.
+			self.mouse.pending_scroll_y = 0
+			prev_offset := t.smooth_scroll.viewport_offset_px
+			before := t.screens.active.pages.scrollbar()
+			rows := t.smooth_scroll.accumulate_scrollback_pixels(-yoff_adjusted, cell_height,
+				before.offset == 0, before.offset + before.len >= before.total)
+			if rows != 0 {
+				t.scroll_viewport(terminal.ScrollViewport.from_delta(rows))!
+				after := t.screens.active.pages.scrollbar()
+				if (after.offset == 0 && t.smooth_scroll.viewport_offset_px < 0)
+					|| (after.offset + after.len >= after.total && t.smooth_scroll.viewport_offset_px > 0) {
+					t.smooth_scroll.reset_viewport_offset()
+				}
+			}
+			should_render = rows != 0 || t.smooth_scroll.viewport_offset_px != prev_offset
+		} else if y.delta != 0 {
+			t.smooth_scroll.reset_viewport_offset()
 			t.scroll_viewport(terminal.ScrollViewport.from_delta(-y.delta))!
 			should_render = true
 		}
@@ -3966,6 +4027,19 @@ pub fn (mut self Surface) scroll_callback(xoff f64, yoff f64, scroll_mods input.
 	if should_render {
 		self.queue_render()!
 	}
+}
+
+fn compute_font_dpi(content_scale apprt.ContentScale, text_scaling_factor f32) (u16, u16) {
+	ts := if text_scaling_factor > 0 && text_scaling_factor == text_scaling_factor {
+		text_scaling_factor
+	} else {
+		f32(1.0)
+	}
+	rx := math.round(f64(content_scale.x) * f64(default_dpi) * f64(ts))
+	ry := math.round(f64(content_scale.y) * f64(default_dpi) * f64(ts))
+	xdpi := u16(math.max(1.0, math.min(65535.0, rx)))
+	ydpi := u16(math.max(1.0, math.min(65535.0, ry)))
+	return xdpi, ydpi
 }
 
 // content_scale_callback is called when the DPI content scale changes.
@@ -3977,11 +4051,12 @@ pub fn (mut self Surface) content_scale_callback(content_scale apprt.ContentScal
 
 	x_dpi := content_scale.x * default_dpi
 	y_dpi := content_scale.y * default_dpi
+	font_xdpi, font_ydpi := compute_font_dpi(content_scale, self.text_scaling_factor)
 
-	// Update font size with new DPI
+	// Update font size with new DPI (display scale * desktop text-scaling-factor).
 	mut new_size := self.font_size
-	new_size.xdpi = u16(x_dpi)
-	new_size.ydpi = u16(y_dpi)
+	new_size.xdpi = font_xdpi
+	new_size.ydpi = font_ydpi
 	if new_size.xdpi == self.font_size.xdpi && new_size.ydpi == self.font_size.ydpi {
 		return
 	}
@@ -4017,6 +4092,10 @@ pub fn (mut self Surface) mouse_button_callback(button_action input.MouseButtonS
 	// Show mouse on click.
 	if self.mouse.hidden {
 		self.show_mouse()
+	}
+
+	if button_action == .press {
+		self.clear_key_hints()
 	}
 
 	// Update our modifiers if they changed.
@@ -4143,7 +4222,7 @@ pub fn (mut self Surface) mouse_button_callback(button_action input.MouseButtonS
 		}
 		mut screen := self.renderer_state.terminal_.screens.active
 		pos := self.rt_surface.get_cursor_pos()!
-		vp := self.pos_to_viewport(f64(pos.x), f64(pos.y))
+		vp := self.bidi_logical_vp(self.pos_to_viewport(f64(pos.x), f64(pos.y)))
 		if pin := screen.pages.pin(terminal.Point.new(.viewport, terminal.Coordinate{
 			x: u16(vp.x)
 			y: u32(vp.y)
@@ -4242,7 +4321,7 @@ pub fn (mut self Surface) mouse_button_callback(button_action input.MouseButtonS
 			self.renderer_state.mutex.unlock()
 			return err
 		}
-		vp := self.pos_to_viewport(f64(pos.x), f64(pos.y))
+		vp := self.bidi_logical_vp(self.pos_to_viewport(f64(pos.x), f64(pos.y)))
 		pin := screen.pages.pin(terminal.Point.new(.viewport, terminal.Coordinate{
 			x: u16(vp.x)
 			y: u32(vp.y)
@@ -4442,10 +4521,11 @@ pub fn (mut self Surface) cursor_pos_callback(pos apprt.CursorPos, mods ?input.M
 		if (pos.y <= 1 || pos.y > max_y - 1) && !self.selection_scroll_active {
 			self.queue_io(termiopkg.MessageSelectionScroll{ value: true }, .locked)
 		}
+		drag_vp := self.bidi_logical_vp(pos_vp)
 		if pin := self.renderer_state.terminal_.screens.active.pages.pin(terminal.Point.new(.viewport,
 			terminal.Coordinate{
-				x: u16(pos_vp.x)
-				y: u32(pos_vp.y)
+				x: u16(drag_vp.x)
+				y: u32(drag_vp.y)
 			})) {
 			match self.mouse.left_click_count {
 				1 { self.drag_left_click_single(pin, f64(pos.x))! }
@@ -4502,6 +4582,32 @@ pub fn (mut self Surface) color_scheme_callback(scheme apprt.ColorScheme) ! {
 
 	// Notify IO thread for mode 2031 DSR report
 	self.queue_io(termiopkg.MessageColorSchemeReport{ force: false }, .unlocked)
+}
+
+// bidi_logical_vp converts a visual viewport cell coordinate to its logical
+// column when the target row has active UAX #9 BiDi reordering enabled.
+// Caller must hold `self.renderer_state.mutex`. Pure LTR rows bypass analysis
+// with zero allocations.
+fn (self &Surface) bidi_logical_vp(vp Coordinate) Coordinate {
+	t := self.renderer_state.terminal_
+	if t == unsafe { nil } || t.modes.get(.bidi) {
+		return vp
+	}
+	screen := t.screens.active
+	pin := screen.pages.pin(terminal.Point.new(.viewport, terminal.Coordinate{
+		x: 0
+		y: u32(vp.y)
+	})) or { return vp }
+	rac := pin.row_and_cell()
+	page_cells := pin.node.data.get_cells(rac.row)
+	bidi := terminal.resolve_bidi_page_cells(page_cells, t.bidi.base_level())
+	if !bidi.active {
+		return vp
+	}
+	return Coordinate{
+		x: bidi.logical_col(vp.x)
+		y: vp.y
+	}
 }
 
 // pos_to_viewport converts surface pixel coordinates to viewport cell coordinates.
@@ -5109,10 +5215,12 @@ pub fn (mut self Surface) perform_binding_action(action input.Action) !bool {
 				1 {
 					// Final key table active, clear our state.
 					self.keyboard.table_stack.clear()
+					self.clear_key_hints()
 				}
 				else {
 					// Restore the prior key table.
 					self.keyboard.table_stack.delete_last()
+					self.refresh_key_table_hints()
 				}
 			}
 			self.rt_app.perform_action(
@@ -5329,6 +5437,7 @@ fn (mut self Surface) activate_key_table(name string, once bool) !bool {
 		once: once
 		name: name
 	}
+	self.refresh_key_table_hints()
 
 	// Notify the UI.
 	self.rt_app.perform_action(
@@ -5340,6 +5449,76 @@ fn (mut self Surface) activate_key_table(name string, once bool) !bool {
 	}
 
 	return true
+}
+
+// ---- Multi-key shortcut continuation hints ----
+
+// key_hint_deadline_ns returns the monotonic deadline when pending hints
+// should become visible, or none when disabled, idle, or already shown.
+pub fn (self &Surface) key_hint_deadline_ns() ?i64 {
+	return self.renderer_state.key_hint_deadline_ns()
+}
+
+// key_hint_snapshot returns the current visible continuation hint snapshot,
+// or none when hidden or disabled.
+pub fn (self &Surface) key_hint_snapshot() ?input.KeyHintSnapshot {
+	mut state := unsafe { &RendererState(&self.renderer_state) }
+	state.lock_demand()
+	defer { state.unlock_demand() }
+	return state.hint_controller.snapshot()
+}
+
+// tick_key_hints advances the hint timer against now_ns and publishes the
+// overlay snapshot to RenderState when transitioning from hidden to visible.
+pub fn (mut self Surface) tick_key_hints(now_ns i64) bool {
+	changed := self.renderer_state.tick_key_hints(now_ns)
+	if changed {
+		self.notify_key_hint_change()
+	}
+	return changed
+}
+
+fn (mut self Surface) refresh_key_table_hints() {
+	if self.config.multi_key_hint_delay_ns == 0 || self.keyboard.table_stack.len == 0 {
+		self.clear_key_hints()
+		return
+	}
+	mut sets := []&input.Set{cap: self.keyboard.table_stack.len}
+	for i in 0 .. self.keyboard.table_stack.len {
+		sets << &self.keyboard.table_stack[i].set
+	}
+	top_name := self.keyboard.table_stack[self.keyboard.table_stack.len - 1].name
+	self.renderer_state.lock_demand()
+	self.renderer_state.hint_controller.delay_ns = self.config.multi_key_hint_delay_ns
+	self.renderer_state.hint_controller.begin_table(time.sys_mono_now(), top_name, sets,
+		&self.config.keybind.set, false)
+	self.publish_key_hints()
+}
+
+fn (mut self Surface) clear_key_hints() {
+	// Only input changes active. The renderer only changes visibility.
+	if !self.renderer_state.hint_controller.active {
+		return
+	}
+	self.renderer_state.lock_demand()
+	self.renderer_state.hint_controller.cancel()
+	self.publish_key_hints()
+}
+
+// Called locked after arming or cancelling. Both hide the previous popup.
+fn (mut self Surface) publish_key_hints() {
+	self.renderer_state.key_hints = none
+	self.renderer_state.unlock_demand()
+	self.notify_key_hint_change()
+}
+
+fn (mut self Surface) notify_key_hint_change() {
+	if isnil(self.renderer_thread.mailbox) {
+		return
+	}
+	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.KeyHintsChanged{}),
+		datastruct.blocking_queue_forever)
+	self.queue_render() or { log.warn('failed to schedule key hints err=${err}') }
 }
 
 // ---- Private helper methods ----
@@ -5811,7 +5990,8 @@ fn (mut self Surface) report_initial_window_size(size apprt.InitialSize) ! {
 }
 
 fn (mut self Surface) scroll_to_bottom() ! {
-	if self.renderer_state.terminal_.screens.active.viewport_is_bottom() {
+	if self.renderer_state.terminal_.screens.active.viewport_is_bottom()
+		&& self.renderer_state.terminal_.smooth_scroll.viewport_offset_px == 0 {
 		return
 	}
 	self.renderer_state.terminal_.scroll_viewport(terminal.scroll_viewport_bottom)!
@@ -6080,6 +6260,9 @@ fn (mut self Surface) end_key_sequence(action KeySequenceQueued, mem KeySequence
 
 	// No matter what we clear our current sequence set. This restores
 	// the set we look at to the root set.
+	if self.keyboard.sequence_set != none {
+		self.clear_key_hints()
+	}
 	self.keyboard.sequence_set = none
 
 	if self.keyboard.sequence_queued.len == 0 {
@@ -6114,6 +6297,7 @@ fn (mut self Surface) deactivate_all_key_tables() !bool {
 		return false
 	}
 	self.keyboard.table_stack.clear()
+	self.clear_key_hints()
 
 	// Notify the UI.
 	self.rt_app.perform_action(
@@ -6179,7 +6363,13 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 		.press, .repeat {}
 	}
 
+	if event.key == .escape {
+		self.clear_key_hints()
+	}
+
 	// Find an entry in the keybind set that matches our event.
+	mut popped_one_shot := false
+	mut binding_table := ''
 	mut entry := &input.SetEntry(unsafe { nil })
 	if set := self.keyboard.sequence_set {
 		// Handle key sequences first. Get our entry from the set for the
@@ -6217,6 +6407,7 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 			rev_i := table_items.len - 1 - i
 			table := table_items[rev_i]
 			if v := table.set.get_event(event) {
+				binding_table = table.name
 				// If this is a one-shot activation AND its the currently
 				// active table, then we deactivate it after this.
 				// Note: we may want to change the semantics here to
@@ -6224,6 +6415,7 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 				// maybe.
 				if table.once && i == 0 {
 					_ = self.perform_binding_action(input.ActionDeactivateKeyTable{})!
+					popped_one_shot = true
 				}
 
 				entry = v
@@ -6242,7 +6434,18 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	// Determine if this entry has an action or if its a leader key.
 	leader := entry.value
 	if leader is input.Leader {
-		// Setup the next set we'll look at.
+		if self.config.multi_key_hint_delay_ns > 0 {
+			self.renderer_state.lock_demand()
+			// A one-shot pop or a fallback lookup can leave a different
+			// table on top. Keep the first leader's source for the whole chord.
+			if self.keyboard.sequence_set == none {
+				self.renderer_state.hint_controller.table_name = binding_table
+			}
+			self.renderer_state.hint_controller.delay_ns = self.config.multi_key_hint_delay_ns
+			self.renderer_state.hint_controller.begin_sequence(time.sys_mono_now(), entry.trigger, leader.set)
+			self.publish_key_hints()
+		}
+
 		self.keyboard.sequence_set = *leader.set
 
 		// Store this event so that we can drain and encode on invalid.
@@ -6277,7 +6480,13 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 	// perform an action (below)
 	self.keyboard.last_trigger = none
 
+	// Popping a one-shot already dismissed its hints and may have armed
+	// the outer table. Clear only the hints owned by this binding.
+	if !popped_one_shot {
+		self.clear_key_hints()
+	}
 	// An action also always resets the sequence set.
+	was_sequence := self.keyboard.sequence_set != none
 	self.keyboard.sequence_set = none
 
 	// Setup our actions
@@ -6321,6 +6530,9 @@ fn (mut self Surface) maybe_handle_binding(event KeyEvent, inspecting bool, mut 
 		// effect of "ignored".
 		for action in actions {
 			if action is input.ActionIgnore {
+				if was_sequence {
+					self.end_key_sequence(.drop, .retain)
+				}
 				return MaybeHandleBindingResult{
 					value: .ignored
 				}

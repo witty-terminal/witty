@@ -532,7 +532,22 @@ jobs:
           "$RUNNER_TEMP/$name/bin/clang" -dumpmachine
       - name: Install V
         run: bash .github/scripts/install-v.sh
+      # Anonymous git fetch has returned HTTP 403 on Windows runners.
+      - name: Read pinned UI revision
+        id: ui
+        run: |
+          revision=$(sed -n "s/^const ui_revision = '\([0-9a-f]\{40\}\)'.*/\1/p" .github/scripts/install_ui.vsh)
+          test -n "$revision"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: vlang/ui
+          ref: ${{ steps.ui.outputs.revision }}
+          path: .witty-build/ui-source
+          persist-credentials: false
       - name: Install UI
+        env:
+          WITTY_UI_SOURCE: ${{ github.workspace }}/.witty-build/ui-source
         run: v run .github/scripts/install_ui.vsh
       - name: Verify version sync and xfail hygiene
         run: |

@@ -3780,6 +3780,7 @@ pub mut:
 	selection_clear_on_typing      bool = true
 	selection_word_chars           SelectionWordChars
 	vt_kam_allowed                 bool
+	harden_graphics_protocol       bool
 	wait_after_command             bool
 	window_padding_x               WindowPadding        = WindowPadding{12, 12}
 	window_padding_y               WindowPadding        = WindowPadding{10, 10}
@@ -3975,6 +3976,9 @@ pub mut:
 	quick_terminal_keyboard_interactivity QuickTerminalKeyboardInteractivity = .on_demand
 	// How long recently closed terminal operations remain undoable (macOS only).
 	undo_timeout Duration = Duration{ duration: 5_000_000_000 }
+	// Delay before displaying multi-key shortcut continuation hints.
+	// A value of 0 disables the hint overlay with zero timer wakeups.
+	multi_key_hint_delay Duration = Duration{ duration: 500_000_000 }
 	// Whether to enable OSC 133 based right-click actions.
 	right_click_action RightClickAction = .context_menu
 	// Interval in ms for detecting repeated clicks. 0 uses the system default.
@@ -3995,6 +3999,9 @@ pub mut:
 	custom_shader_animation CustomShaderAnimation = .true_
 	// The multiplier applied to the scroll distance with the mouse wheel.
 	mouse_scroll_multiplier MouseScrollMultiplier
+	// Precision input can reveal partial rows and follow native momentum.
+	smooth_scrollback bool = true
+	scroll_momentum   bool = true
 	// Theme color fields used by list-themes preview
 	foreground  ColorRGB = ColorRGB{ r: 0xea, g: 0xee, b: 0xf7 }
 	background  ColorRGB = ColorRGB{ r: 0x11, g: 0x13, b: 0x1a }
@@ -7541,7 +7548,9 @@ fn is_boolean_config_key(key string) bool {
 	return key in ['font-thicken', 'background-opacity-cells', 'background-image-repeat', 'window-vsync',
 		'clipboard-trim-trailing-spaces', 'clipboard-paste-protection', 'clipboard-paste-bracketed-safe',
 		'cursor-click-to-move', 'desktop-notifications', 'mouse-hide-while-typing', 'mouse-reporting',
-		'selection-clear-on-copy', 'selection-clear-on-typing', 'vt-kam-allowed', 'wait-after-command',
+		'smooth-scrollback', 'scroll-momentum',
+		'selection-clear-on-copy', 'selection-clear-on-typing', 'vt-kam-allowed',
+		'harden-graphics-protocol', 'wait-after-command',
 		'window-padding-balance', 'title-report', 'link-url', 'maximize', 'fullscreen',
 		'focus-follows-mouse', 'window-inherit-working-directory', 'tab-inherit-working-directory',
 		'split-inherit-working-directory', 'window-inherit-font-size', 'window-step-resize',
@@ -8304,6 +8313,12 @@ fn (mut c Config) apply_kv(key string, value string) {
 				return
 			}
 		}
+		'multi-key-hint-delay' {
+			c.multi_key_hint_delay = Duration.parse_cli(value) or {
+				c.invalid_config_value(key, value)
+				return
+			}
+		}
 		'async-backend' {
 			c.async_backend = match value {
 				'auto' { .auto }
@@ -8377,8 +8392,10 @@ fn (mut c Config) apply_kv(key string, value string) {
 		'font-thicken', 'background-opacity-cells', 'background-image-repeat', 'window-vsync',
 		'clipboard-trim-trailing-spaces', 'clipboard-paste-protection',
 		'clipboard-paste-bracketed-safe', 'cursor-click-to-move', 'desktop-notifications',
-		'mouse-hide-while-typing', 'mouse-reporting', 'selection-clear-on-copy',
-		'selection-clear-on-typing', 'vt-kam-allowed', 'wait-after-command', 'title-report',
+		'mouse-hide-while-typing', 'mouse-reporting',
+		'smooth-scrollback', 'scroll-momentum', 'selection-clear-on-copy',
+		'selection-clear-on-typing', 'vt-kam-allowed', 'harden-graphics-protocol',
+		'wait-after-command', 'title-report',
 		'link-url', 'maximize', 'fullscreen', 'focus-follows-mouse',
 		'window-inherit-working-directory', 'tab-inherit-working-directory',
 		'split-inherit-working-directory', 'window-inherit-font-size', 'window-step-resize',
@@ -8416,6 +8433,12 @@ fn (mut c Config) apply_kv(key string, value string) {
 				'mouse-hide-while-typing' {
 					c.mouse_hide_while_typing = parsed
 				}
+				'smooth-scrollback' {
+					c.smooth_scrollback = parsed
+				}
+				'scroll-momentum' {
+					c.scroll_momentum = parsed
+				}
 				'mouse-reporting' {
 					c.mouse_reporting = parsed
 				}
@@ -8427,6 +8450,9 @@ fn (mut c Config) apply_kv(key string, value string) {
 				}
 				'vt-kam-allowed' {
 					c.vt_kam_allowed = parsed
+				}
+				'harden-graphics-protocol' {
+					c.harden_graphics_protocol = parsed
 				}
 				'wait-after-command' {
 					c.wait_after_command = parsed

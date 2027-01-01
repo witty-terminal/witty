@@ -1,5 +1,6 @@
 module ui_runtime
 
+import apprt
 import configpkg
 import gg
 import log
@@ -46,15 +47,35 @@ fn run_window(mut app App) {
 	}
 	mut width, mut height := 800, 600
 	$if windows || linux {
-		if path == '' && !config.fullscreen && config.window_width > 0 && config.window_height > 0 {
-			if !isnil(app.preinit_pane) {
-				if size := app.preinit_pane.surface.preinit_window_size() {
+		if path == '' && !config.fullscreen {
+			if config.window_width > 0 && config.window_height > 0 {
+				if !isnil(app.preinit_pane) {
+					if size := app.preinit_pane.surface.preinit_window_size() {
+						width, height = int(size.width), int(size.height)
+					}
+				} else if size := app.core.initial_window_size(&config) {
 					width, height = int(size.width), int(size.height)
+				} else {
+					log.warn('Unable to calculate initial window size: ${err}')
 				}
-			} else if size := app.core.initial_window_size(&config) {
-				width, height = int(size.width), int(size.height)
+			}
+			saved := if apprt.should_restore_window_state(config.window_save_state, false) {
+				apprt.load_window_state()
 			} else {
-				log.warn('Unable to calculate initial window size: ${err}')
+				apprt.SavedWindowState{}
+			}
+			geom := apprt.resolve_startup_geometry(&config, saved, u32(width), u32(height), true,
+				false)
+			if geom.from_saved {
+				width, height = int(geom.width), int(geom.height)
+			}
+			if geom.has_position {
+				app.pending_window_x = geom.x
+				app.pending_window_y = geom.y
+				app.pending_window_pos = true
+			}
+			if geom.maximized {
+				app.pending_maximize = true
 			}
 		}
 	}
@@ -167,11 +188,24 @@ fn render_pane(id string, _ ui.Rect, scale f64, _ f64) {
 	if app.tabs.len == 0 { return }
 	// Backends using the previous layout may still report the old tab's panes.
 	mut pane := app.tabs[app.active_tab].pane_by_id(id.all_after('terminal-').int()) or { return }
-	effective_scale := sanitize_render_scale(scale)
+	effective_scale := effective_render_scale(scale)
 	app.draw(mut pane, effective_scale) or {
 		app.failure = err
 		quit_window()
 	}
+}
+
+fn effective_render_scale(scale f64) f64 {
+	s := sanitize_render_scale(scale)
+	$if linux {
+		if !ui.is_wayland() && s == 1.0 {
+			x11_scale := linux_x11_scale()
+			if x11_scale > 0 && x11_scale == x11_scale && x11_scale != 1.0 {
+				return sanitize_render_scale(x11_scale)
+			}
+		}
+	}
+	return s
 }
 
 pub fn sanitize_render_scale(scale f64) f64 {

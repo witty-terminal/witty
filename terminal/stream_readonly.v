@@ -928,12 +928,27 @@ pub fn (mut self ReadonlyHandler) vt(action ActionKey, value ActionValue) ! {
 		// APC can modify terminal state (Kitty graphics) but we don't
 		// currently support it in the readonly stream.
 		.apc_start, .apc_end, .apc_put {}
+		.smooth_scroll {
+			if value is osc.SmoothScrollCommand {
+				_ = self.terminal.handle_smooth_scroll(value)
+			}
+		}
 		// Have no terminal-modifying effect
 		.bell, .enquiry, .request_mode, .request_mode_unknown, .size_report, .xtversion,
-		.device_attributes, .device_status, .query_modify_key_format, .kitty_keyboard_query,
-		.window_title, .report_pwd,
+		.device_attributes, .device_status, .query_modify_key_format, .kitty_dnd,
+		.kitty_keyboard_query, .window_title, .report_pwd,
 		.show_desktop_notification, .progress_report, .clipboard_contents, .title_push, .title_pop {
 		}
+	}
+}
+
+// vt_bidi_direction handles ECMA-48 SCP (0), SPD (1), and SDS (2).
+pub fn (mut self ReadonlyHandler) vt_bidi_direction(kind u8, dir BidiDirection) {
+	match kind {
+		0 { self.terminal.set_bidi_character_path(dir) }
+		1 { self.terminal.set_bidi_presentation_direction(dir) }
+		2 { self.terminal.set_bidi_directed_string(dir) }
+		else {}
 	}
 }
 
@@ -1076,6 +1091,9 @@ fn (mut self ReadonlyHandler) set_mode(mode Mode, enabled bool) ! {
 	// Some modes require additional processing
 	match mode {
 		.autorepeat, .reverse_colors {}
+		.bidi {
+			self.terminal.flags.set_dirty_clear(true)
+		}
 		.origin {
 			self.terminal.set_cursor_pos(1, 1)
 		}

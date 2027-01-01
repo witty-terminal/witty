@@ -4151,6 +4151,27 @@ fn test_format_config_changes_only_round_trips_supported_values() {
 	assert parsed.keybind.set.get_trigger(input.ActionNewWindow{}) != none
 }
 
+fn test_multi_key_hint_delay_config_and_round_trip() {
+	def := Config.default_config()
+	assert def.multi_key_hint_delay.duration == u64(500_000_000)
+
+	mut cfg := Config.default_config()
+	cfg.load_string('multi-key-hint-delay = 250ms\n')
+	assert cfg.diagnostics.len == 0
+	assert cfg.multi_key_hint_delay.duration == u64(250_000_000)
+	formatted := cfg.format_config(true)
+	assert formatted.contains('multi-key-hint-delay = 250ms\n')
+
+	mut disabled := Config.default_config()
+	disabled.load_string('multi-key-hint-delay = 0\n')
+	assert disabled.diagnostics.len == 0
+	assert disabled.multi_key_hint_delay.duration == u64(0)
+
+	mut bad := Config.default_config()
+	bad.load_string('multi-key-hint-delay = nope\n')
+	assert bad.diagnostics.len == 1
+}
+
 fn test_default_aesthetic_wcag_aaa_contrast_and_padding() {
 	cfg := Config.default_config()
 	bg := cfg.background.to_terminal_rgb()
@@ -4259,4 +4280,27 @@ fn test_default_copy_paste_keybinds_match_platform() {
 			value: .mixed
 		})
 	}
+}
+
+fn test_harden_graphics_protocol_option() {
+	def := Config.default_config()
+	assert !def.harden_graphics_protocol
+
+	mut cfg := Config.default_config()
+	cfg.load_string('harden-graphics-protocol = true\n')
+	assert cfg.harden_graphics_protocol
+	assert def.changed(&cfg, 'harden-graphics-protocol')
+
+	cfg.load_string('harden-graphics-protocol = false\n')
+	assert !cfg.harden_graphics_protocol
+	assert !def.changed(&cfg, 'harden-graphics-protocol')
+}
+
+fn test_precision_scrollback_options() {
+	mut cfg := Config.default_config()
+	assert cfg.smooth_scrollback && cfg.scroll_momentum
+	cfg.load_string('smooth-scrollback = false\nscroll-momentum = false\n')
+	assert cfg.diagnostics.len == 0
+	assert !cfg.smooth_scrollback && !cfg.scroll_momentum
+	assert cfg.format_config(true).contains('smooth-scrollback = false')
 }

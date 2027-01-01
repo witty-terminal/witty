@@ -44,6 +44,7 @@ $if linux && !vinix ? {
 		on_ime_preedit    voidptr
 		on_ime_commit     voidptr
 		on_frame_done     voidptr
+		on_drop_text      voidptr
 	}
 
 	fn C.witty_wl_sync_shm_dirty(src &u32, dst &u32, width u32, height u32, full_sync bool, out_rects &C.WittyWlRect, max_rects i32) i32
@@ -91,6 +92,20 @@ $if linux && !vinix ? {
 	fn C.witty_wl_shm_commit(win voidptr, slot_idx i32, logical_width i32, logical_height i32, opaque bool, damage_rects &C.WittyWlRect, n_rects i32) i32
 	fn C.witty_wl_clipboard_write(win voidptr, data &char, len i32) bool
 	fn C.witty_wl_clipboard_read(win voidptr, buf &char, max_len i32) i32
+	fn C.witty_wl_primary_selection_write(win voidptr, data &char, len i32) bool
+	fn C.witty_wl_primary_selection_read(win voidptr, buf &char, max_len i32) i32
+	fn C.witty_wl_format_uri_list_for_shell(uri_list &char, len i32, out &char, out_cap i32) i32
+	fn C.witty_wl_set_blur(win voidptr, enabled bool)
+	fn C.witty_wl_set_tearing(win voidptr, enabled bool)
+	fn C.witty_wl_request_activation_token(win voidptr, app_id &char, out_token &char, max_len i32) bool
+	fn C.witty_wl_activate_with_token(win voidptr, token &char)
+	fn C.witty_wl_last_presentation_ns(win voidptr) u64
+	fn C.witty_wl_has_primary_selection(win voidptr) bool
+	fn C.witty_wl_has_background_blur(win voidptr) bool
+	fn C.witty_wl_has_tearing_control(win voidptr) bool
+	fn C.witty_wl_has_presentation(win voidptr) bool
+	fn C.witty_wl_has_color_management(win voidptr) bool
+	fn C.witty_wl_has_xdg_activation(win voidptr) bool
 	fn C.witty_wl_wakeup(win voidptr)
 	fn C.witty_wl_poll_step(win voidptr, timeout_ms i32) i32
 	fn C.witty_wl_has_fractional_scale(win voidptr) bool
@@ -147,6 +162,8 @@ $if linux && !vinix ? {
 		initializing    &SwPane = unsafe { nil }
 		logical_w       i32     = 800
 		logical_h       i32     = 600
+		saved_w         i32     = 800
+		saved_h         i32     = 600
 		scale           f64     = 1.0
 		focused         bool    = true
 		fullscreen      bool
@@ -262,6 +279,7 @@ $if linux && !vinix ? {
 		match keysym {
 			0x0020 { return .space }
 			0x0027 { return .quote }
+			0x002b { return .equal }
 			0x002c { return .comma }
 			0x002d { return .minus }
 			0x002e { return .period }
@@ -448,6 +466,10 @@ $if linux && !vinix ? {
 		if height > 0 {
 			w.logical_h = height
 		}
+		if !fullscreen && !maximized && width > 0 && height > 0 {
+			w.saved_w = width
+			w.saved_h = height
+		}
 		w.fullscreen = fullscreen
 		w.maximized = maximized
 		if w.focused != activated {
@@ -490,6 +512,7 @@ $if linux && !vinix ? {
 		clamped := sw_sanitize_scale(scale)
 		if math.abs(w.scale - clamped) > 0.001 {
 			w.scale = clamped
+			w.sync_all_panes_scale()
 			w.sync_active_pane_size()
 			w.needs_render = true
 			w.force_present = true
@@ -680,6 +703,27 @@ $if linux && !vinix ? {
 		}
 	}
 
+	fn sw_on_drop_text(ud voidptr, text &char, len i32) {
+		if ud == unsafe { nil } || text == unsafe { nil } || len <= 0 {
+			return
+		}
+		mut w := unsafe { &SwWindow(ud) }
+		dropped := unsafe { tos(text, len).clone() }
+		cleaned := security.validate_clipboard_payload(dropped, security.ClipboardValidationOptions{
+			allow_escape:         false
+			reject_control_chars: true
+			reject_nul:           true
+		}) or { return }
+		if pane := w.active_pane() {
+			mut p := unsafe { pane }
+			p.surface.key_callback(input.KeyEvent{
+				action: .press
+				utf8:   cleaned
+			}) or { log.warn(err.msg()) }
+			w.needs_render = true
+		}
+	}
+
 	fn sw_wakeup_fn(ud voidptr) {
 		if ud == unsafe { nil } {
 			return
@@ -700,6 +744,25 @@ $if linux && !vinix ? {
 		C.witty_wl_set_ime_rect(w.wl_win, i32(math.round(pos.x / s)), i32(math.round(pos.y / s)),
 			i32(math.max(2.0, math.round(pos.width / s))),
 			i32(math.max(1.0, math.round(pos.height / s))))
+	}
+
+	fn (mut w SwWindow) sync_all_panes_scale() {
+		s := sw_sanitize_scale(w.scale)
+		cs := apprt.ContentScale{ x: f32(s), y: f32(s) }
+		for mut tab in w.tabs {
+			mut iterator := tab.tree.iterator()
+			for {
+				entry := iterator.next() or { break }
+				if isnil(entry.view) {
+					continue
+				}
+				mut p := unsafe { entry.view }
+				if p.host.content_scale.x != cs.x || p.host.content_scale.y != cs.y {
+					p.host.content_scale = cs
+					p.surface.content_scale_callback(cs) or { log.warn(err.msg()) }
+				}
+			}
+		}
 	}
 
 	fn (mut w SwWindow) sync_active_pane_size() {
@@ -764,11 +827,19 @@ $if linux && !vinix ? {
 		}
 
 		mut text := ''
-		if clipboard == .standard && w.wl_win != unsafe { nil } {
-			mut buf := []u8{len: 1048576}
-			n := C.witty_wl_clipboard_read(w.wl_win, &char(buf.data), i32(buf.len))
-			if n > 0 {
-				text = buf[..int(n)].bytestr()
+		if w.wl_win != unsafe { nil } {
+			if clipboard == .standard {
+				mut buf := []u8{len: 1048576}
+				n := C.witty_wl_clipboard_read(w.wl_win, &char(buf.data), i32(buf.len))
+				if n > 0 {
+					text = buf[..int(n)].bytestr()
+				}
+			} else if clipboard == .selection && C.witty_wl_has_primary_selection(w.wl_win) {
+				mut buf := []u8{len: 1048576}
+				n := C.witty_wl_primary_selection_read(w.wl_win, &char(buf.data), i32(buf.len))
+				if n > 0 {
+					text = buf[..int(n)].bytestr()
+				}
 			}
 		}
 		if text == '' && sw_has_executable('wl-paste') {
@@ -819,8 +890,13 @@ $if linux && !vinix ? {
 				reject_control_chars: true
 				reject_nul:           true
 			})!
-			if clipboard == .standard && w.wl_win != unsafe { nil } {
-				if C.witty_wl_clipboard_write(w.wl_win, &char(validated.str), i32(validated.len)) {
+			if w.wl_win != unsafe { nil } {
+				if clipboard == .standard
+					&& C.witty_wl_clipboard_write(w.wl_win, &char(validated.str), i32(validated.len)) {
+					return
+				}
+				if clipboard == .selection && C.witty_wl_has_primary_selection(w.wl_win)
+					&& C.witty_wl_primary_selection_write(w.wl_win, &char(validated.str), i32(validated.len)) {
 					return
 				}
 			}
@@ -913,10 +989,12 @@ $if linux && !vinix ? {
 			}
 			.config_change {
 				opaque := effective_window_opaque(&app.runtime.config)
+				blur := effective_window_blur(&app.runtime.config)
 				for mut win in app.windows {
 					win.opaque = opaque
 					if win.wl_win != unsafe { nil } {
 						C.witty_wl_set_opaque_and_commit(win.wl_win, opaque)
+						C.witty_wl_set_blur(win.wl_win, blur)
 					}
 					win.force_present = true
 					win.needs_render = true
@@ -1074,10 +1152,23 @@ $if linux && !vinix ? {
 	fn (mut app SwWaylandApp) open_window(cfg_in &configpkg.Config, app_id_override string, title_override string, fullscreen bool) !&SwWindow {
 		mut init_w := i32(800)
 		mut init_h := i32(600)
-		if app.screenshot == '' && !fullscreen && cfg_in.window_width > 0 && cfg_in.window_height > 0 {
-			if sz := app.core.initial_window_size(cfg_in) {
-				init_w = i32(math.max(1, sz.width))
-				init_h = i32(math.max(1, sz.height))
+		mut start_maximized := cfg_in.maximize
+		if app.screenshot == '' && !fullscreen {
+			if cfg_in.window_width > 0 && cfg_in.window_height > 0 {
+				if sz := app.core.initial_window_size(cfg_in) {
+					init_w = i32(math.max(1, sz.width))
+					init_h = i32(math.max(1, sz.height))
+				}
+			} else if apprt.should_restore_window_state(cfg_in.window_save_state, false) {
+				saved := apprt.load_window_state()
+				// Wayland compositors own global coordinates; restore size/maximize only.
+				geom := apprt.resolve_startup_geometry(cfg_in, saved, u32(init_w), u32(init_h),
+					false, false)
+				if geom.from_saved {
+					init_w = i32(geom.width)
+					init_h = i32(geom.height)
+				}
+				start_maximized = geom.maximized
 			}
 		}
 		app_id := if app_id_override.len > 0 { app_id_override } else { effective_window_app_id(cfg_in) }
@@ -1091,6 +1182,8 @@ $if linux && !vinix ? {
 			app:       app
 			logical_w: init_w
 			logical_h: init_h
+			saved_w:   init_w
+			saved_h:   init_h
 			scale:     f64(C.witty_wl_display_int_scale(app.disp))
 			title:     title
 			app_id:    app_id
@@ -1111,11 +1204,19 @@ $if linux && !vinix ? {
 			on_ime_preedit:    voidptr(sw_on_ime_preedit)
 			on_ime_commit:     voidptr(sw_on_ime_commit)
 			on_frame_done:     voidptr(sw_on_frame_done)
+			on_drop_text:      voidptr(sw_on_drop_text)
 		}
 
 		mut err_buf := [256]char{}
 		w.wl_win = C.witty_wl_window_create(app.disp, &char(app_id.str), &char(title.str),
 			init_w, init_h, fullscreen, decorated, opaque, &cbs, &err_buf[0], 256)
+		if w.wl_win != unsafe { nil } && effective_window_blur(&app.runtime.config) {
+			C.witty_wl_set_blur(w.wl_win, true)
+		}
+		if w.wl_win != unsafe { nil } && start_maximized && app.screenshot == '' && !fullscreen {
+			w.maximized = true
+			C.witty_wl_set_maximized(w.wl_win, true)
+		}
 		if w.wl_win == unsafe { nil } {
 			msg := unsafe { cstring_to_vstring(&err_buf[0]) }
 			return error(msg)
@@ -1138,6 +1239,17 @@ $if linux && !vinix ? {
 			return
 		}
 		mut w := app.windows[idx]
+		if app.screenshot == '' && !isnil(app.runtime)
+			&& apprt.should_save_window_state(app.runtime.config.window_save_state, false)
+			&& w.saved_w > 0 && w.saved_h > 0 {
+			apprt.save_window_state(apprt.SavedWindowState{
+				width:        u32(w.saved_w)
+				height:       u32(w.saved_h)
+				has_size:     true
+				has_position: false
+				maximized:    w.maximized
+			}) or { log.warn('failed to save Wayland window state: ${err}') }
+		}
 		for mut tab in w.tabs {
 			mut iterator := tab.tree.iterator()
 			for {

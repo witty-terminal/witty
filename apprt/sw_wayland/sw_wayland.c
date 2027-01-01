@@ -30,6 +30,12 @@
 #include "proto/viewporter-client-protocol.h"
 #include "proto/xdg-decoration-unstable-v1-client-protocol.h"
 #include "proto/xdg-shell-client-protocol.h"
+#include "proto/primary-selection-unstable-v1-client-protocol.h"
+#include "proto/xdg-activation-v1-client-protocol.h"
+#include "proto/ext-background-effect-v1-client-protocol.h"
+#include "proto/tearing-control-v1-client-protocol.h"
+#include "proto/presentation-time-client-protocol.h"
+#include "proto/color-management-v1-client-protocol.h"
 
 #include "proto/cursor-shape-v1-protocol.c"
 #include "proto/fractional-scale-v1-protocol.c"
@@ -38,6 +44,12 @@
 #include "proto/viewporter-protocol.c"
 #include "proto/xdg-decoration-unstable-v1-protocol.c"
 #include "proto/xdg-shell-protocol.c"
+#include "proto/primary-selection-unstable-v1-protocol.c"
+#include "proto/xdg-activation-v1-protocol.c"
+#include "proto/ext-background-effect-v1-protocol.c"
+#include "proto/tearing-control-v1-protocol.c"
+#include "proto/presentation-time-protocol.c"
+#include "proto/color-management-v1-protocol.c"
 
 /* Minimal opaque xkbcommon declarations loaded via dlopen("libxkbcommon.so.0")
  * so builds never require libxkbcommon-dev headers or -lxkbcommon at link time. */
@@ -168,6 +180,16 @@ typedef struct WittyWlWindow {
 	bool front_is_sparse;
 	const uint32_t *front_pixels;
 
+	/* Per-window protocol extensions (#109) */
+	struct ext_background_effect_surface_v1 *bg_effect_surface;
+	struct wp_tearing_control_v1 *tearing_ctrl;
+	struct wp_presentation_feedback *pres_feedback;
+	uint64_t last_pres_ns;
+	uint32_t last_pres_refresh_ns;
+	uint32_t last_pres_flags;
+	bool bg_blur_enabled;
+	bool tearing_enabled;
+
 	bool configured;
 	bool activated;
 	bool fullscreen;
@@ -210,6 +232,12 @@ struct WittyWlDisplay {
 	struct wp_cursor_shape_manager_v1 *cursor_shape_mgr;
 	struct zwp_text_input_manager_v3 *text_input_mgr;
 	struct wl_data_device_manager *data_device_mgr;
+	struct zwp_primary_selection_device_manager_v1 *primary_sel_mgr;
+	struct xdg_activation_v1 *xdg_activation;
+	struct ext_background_effect_manager_v1 *bg_effect_mgr;
+	struct wp_tearing_control_manager_v1 *tearing_mgr;
+	struct wp_presentation *presentation;
+	struct wp_color_manager_v1 *color_mgr;
 
 	struct wl_seat *seat;
 	struct wl_keyboard *keyboard;
@@ -219,13 +247,39 @@ struct WittyWlDisplay {
 	struct wl_data_device *data_device;
 	struct wl_data_offer *pending_offer;
 	struct wl_data_offer *selection_offer;
+	struct wl_data_offer *dnd_offer;
 	bool pending_offer_has_utf8;
 	bool pending_offer_has_text;
+	bool pending_offer_has_uri;
 	bool selection_offer_has_utf8;
 	bool selection_offer_has_text;
+	bool dnd_offer_has_uri;
+	bool dnd_offer_has_utf8;
+	bool dnd_offer_has_text;
+	uint32_t dnd_serial;
 	struct wl_data_source *data_source;
 	char *clip_data;
 	int32_t clip_len;
+
+	struct zwp_primary_selection_device_v1 *primary_dev;
+	struct zwp_primary_selection_offer_v1 *pending_primary_offer;
+	struct zwp_primary_selection_offer_v1 *primary_offer;
+	bool pending_primary_has_utf8;
+	bool pending_primary_has_text;
+	bool primary_has_utf8;
+	bool primary_has_text;
+	struct zwp_primary_selection_source_v1 *primary_source;
+	char *primary_data;
+	int32_t primary_len;
+
+	WittyWlWindow *dnd_target;
+
+	uint32_t pres_clock_id;
+	bool bg_effect_blur_cap;
+	bool color_mgr_ready;
+	uint32_t color_mgr_features;
+	char *activation_token_result;
+	bool activation_token_done;
 
 	WittyWlOutputEntry *outputs;
 	size_t output_count;
@@ -1466,6 +1520,8 @@ static void data_offer_handle_offer(void *data, struct wl_data_offer *offer, con
 		disp->pending_offer_has_utf8 = true;
 	} else if (strcmp(mime, "text/plain") == 0) {
 		disp->pending_offer_has_text = true;
+	} else if (strcmp(mime, "text/uri-list") == 0) {
+		disp->pending_offer_has_uri = true;
 	}
 }
 static void data_offer_handle_source_actions(void *data, struct wl_data_offer *offer, uint32_t actions) { (void)data; (void)offer; (void)actions; }
@@ -1477,26 +1533,253 @@ static const struct wl_data_offer_listener witty_data_offer_listener = {
 	.action = data_offer_handle_action,
 };
 
+static int witty_hex_digit(char c) {
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
+}
+
+int32_t witty_wl_format_uri_list_for_shell(const char *uri_list, int32_t len, char *out, int32_t out_cap) {
+	if (!uri_list || len <= 0 || !out || out_cap <= 1) {
+		return 0;
+	}
+	int32_t wpos = 0;
+	int32_t i = 0;
+	while (i < len) {
+		int32_t line_start = i;
+		while (i < len && uri_list[i] != '\n') ++i;
+		int32_t line_end = i;
+		if (i < len && uri_list[i] == '\n') ++i;
+		while (line_end > line_start && (uri_list[line_end - 1] == '\r' || uri_list[line_end - 1] == ' ')) --line_end;
+		while (line_start < line_end && uri_list[line_start] == ' ') ++line_start;
+		if (line_start >= line_end || uri_list[line_start] == '#') continue;
+
+		const char *line = uri_list + line_start;
+		int32_t line_len = line_end - line_start;
+		if (line_len >= 7 && strncmp(line, "file://", 7) == 0) {
+			line += 7;
+			line_len -= 7;
+			if (line_len >= 10 && strncmp(line, "localhost/", 10) == 0) {
+				line += 9;
+				line_len -= 9;
+			} else if (line_len == 0 || line[0] != '/') {
+				/* Reject non-local file://host/path URIs. */
+				continue;
+			}
+		}
+
+		int32_t entry_start = wpos;
+		bool overflowed = false;
+		if (wpos > 0) {
+			if (wpos + 1 >= out_cap) {
+				break;
+			}
+			out[wpos++] = ' ';
+		}
+		if (wpos + 2 >= out_cap) {
+			wpos = entry_start;
+			break;
+		}
+		out[wpos++] = '\'';
+		bool aborted = false;
+		for (int32_t j = 0; j < line_len; ++j) {
+			unsigned char ch = (unsigned char)line[j];
+			if (ch == '%' && j + 2 < line_len) {
+				int hi = witty_hex_digit(line[j + 1]);
+				int lo = witty_hex_digit(line[j + 2]);
+				if (hi >= 0 && lo >= 0) {
+					ch = (unsigned char)((hi << 4) | lo);
+					j += 2;
+				}
+			}
+			if (ch == 0) {
+				aborted = true;
+				break;
+			}
+			if (ch == '\'') {
+				if (wpos + 4 >= out_cap) {
+					overflowed = true;
+					break;
+				}
+				out[wpos++] = '\'';
+				out[wpos++] = '\\';
+				out[wpos++] = '\'';
+				out[wpos++] = '\'';
+			} else {
+				if (wpos + 1 >= out_cap) {
+					overflowed = true;
+					break;
+				}
+				out[wpos++] = (char)ch;
+			}
+		}
+		if (aborted) {
+			out[0] = '\0';
+			return 0;
+		}
+		if (overflowed || wpos + 1 >= out_cap) {
+			wpos = entry_start;
+			break;
+		}
+		out[wpos++] = '\'';
+	}
+	out[wpos] = '\0';
+	return wpos;
+}
+
+static int32_t witty_wl_read_offer_pipe(struct wl_display *display, int read_fd, char *buf, int32_t max_len) {
+	int fl = fcntl(read_fd, F_GETFL, 0);
+	if (fl >= 0) fcntl(read_fd, F_SETFL, fl | O_NONBLOCK);
+	int32_t total = 0;
+	for (int iters = 0; iters < 50 && total < max_len; ++iters) {
+		struct pollfd pfd[2];
+		pfd[0].fd = read_fd;
+		pfd[0].events = POLLIN;
+		pfd[0].revents = 0;
+		pfd[1].fd = wl_display_get_fd(display);
+		pfd[1].events = POLLIN;
+		pfd[1].revents = 0;
+		int rc = poll(pfd, 2, 10);
+		if (rc < 0 && errno == EINTR) continue;
+		if (pfd[1].revents & POLLIN) {
+			wl_display_dispatch(display);
+		}
+		if (pfd[0].revents & (POLLIN | POLLHUP)) {
+			ssize_t n = read(read_fd, buf + total, (size_t)(max_len - total));
+			if (n > 0) {
+				total += (int32_t)n;
+			} else if (n == 0) {
+				break;
+			} else if (errno != EAGAIN && errno != EWOULDBLOCK) {
+				break;
+			}
+		} else if (rc == 0 && iters > 15) {
+			break;
+		}
+	}
+	return total;
+}
+
 static void data_device_handle_data_offer(void *data, struct wl_data_device *dev, struct wl_data_offer *offer) {
 	(void)dev;
 	WittyWlDisplay *disp = (WittyWlDisplay *)data;
-	if (disp->pending_offer && disp->pending_offer != disp->selection_offer) {
+	if (disp->pending_offer && disp->pending_offer != disp->selection_offer && disp->pending_offer != disp->dnd_offer) {
 		wl_data_offer_destroy(disp->pending_offer);
 	}
 	disp->pending_offer = offer;
 	disp->pending_offer_has_utf8 = false;
 	disp->pending_offer_has_text = false;
+	disp->pending_offer_has_uri = false;
 	if (offer) {
 		wl_data_offer_add_listener(offer, &witty_data_offer_listener, disp);
 	}
 }
 
 static void data_device_handle_enter(void *data, struct wl_data_device *dev, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y, struct wl_data_offer *id) {
-	(void)data; (void)dev; (void)serial; (void)s; (void)x; (void)y; (void)id;
+	(void)dev; (void)x; (void)y;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (disp->dnd_offer && disp->dnd_offer != id && disp->dnd_offer != disp->selection_offer) {
+		wl_data_offer_destroy(disp->dnd_offer);
+	}
+	disp->dnd_offer = id;
+	disp->dnd_target = witty_wl_find_window_by_surface(disp, s);
+	disp->dnd_serial = serial;
+	if (id && id == disp->pending_offer) {
+		disp->dnd_offer_has_uri = disp->pending_offer_has_uri;
+		disp->dnd_offer_has_utf8 = disp->pending_offer_has_utf8;
+		disp->dnd_offer_has_text = disp->pending_offer_has_text;
+		disp->pending_offer = NULL;
+	} else {
+		disp->dnd_offer_has_uri = false;
+		disp->dnd_offer_has_utf8 = false;
+		disp->dnd_offer_has_text = false;
+	}
+	if (disp->dnd_offer) {
+		const char *accept_mime = disp->dnd_offer_has_uri
+			? "text/uri-list"
+			: (disp->dnd_offer_has_utf8 ? "text/plain;charset=utf-8" : (disp->dnd_offer_has_text ? "text/plain" : NULL));
+		wl_data_offer_accept(disp->dnd_offer, serial, accept_mime);
+		if (wl_data_offer_get_version(disp->dnd_offer) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION) {
+			wl_data_offer_set_actions(disp->dnd_offer, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+		}
+	}
 }
-static void data_device_handle_leave(void *data, struct wl_data_device *dev) { (void)data; (void)dev; }
-static void data_device_handle_motion(void *data, struct wl_data_device *dev, uint32_t t, wl_fixed_t x, wl_fixed_t y) { (void)data; (void)dev; (void)t; (void)x; (void)y; }
-static void data_device_handle_drop(void *data, struct wl_data_device *dev) { (void)data; (void)dev; }
+
+static void data_device_handle_leave(void *data, struct wl_data_device *dev) {
+	(void)dev;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (disp->dnd_offer && disp->dnd_offer != disp->selection_offer) {
+		wl_data_offer_destroy(disp->dnd_offer);
+	}
+	disp->dnd_offer = NULL;
+	disp->dnd_target = NULL;
+	disp->dnd_offer_has_uri = false;
+	disp->dnd_offer_has_utf8 = false;
+	disp->dnd_offer_has_text = false;
+}
+
+static void data_device_handle_motion(void *data, struct wl_data_device *dev, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
+	(void)data; (void)dev; (void)t; (void)x; (void)y;
+}
+
+static void data_device_handle_drop(void *data, struct wl_data_device *dev) {
+	(void)dev;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (!disp->dnd_offer) return;
+	WittyWlWindow *target = disp->dnd_target ? disp->dnd_target : (disp->window_count > 0 ? disp->windows[0] : NULL);
+	const char *mime = NULL;
+	bool is_uri = false;
+	if (disp->dnd_offer_has_uri) {
+		mime = "text/uri-list";
+		is_uri = true;
+	} else if (disp->dnd_offer_has_utf8) {
+		mime = "text/plain;charset=utf-8";
+	} else if (disp->dnd_offer_has_text) {
+		mime = "text/plain";
+	}
+	if (mime && target && target->cbs.on_drop_text) {
+		int fds[2] = {-1, -1};
+		if (pipe2(fds, O_CLOEXEC) == 0) {
+			wl_data_offer_receive(disp->dnd_offer, mime, fds[1]);
+			close(fds[1]);
+			wl_display_flush(disp->display);
+			const size_t dnd_buf_cap = 65536;
+			char *raw = (char *)malloc(dnd_buf_cap);
+			if (!raw) {
+				close(fds[0]);
+			} else {
+				int32_t n = witty_wl_read_offer_pipe(disp->display, fds[0], raw, (int32_t)(dnd_buf_cap - 1));
+				close(fds[0]);
+				if (n > 0) {
+					raw[n] = '\0';
+					if (is_uri) {
+						char *quoted = (char *)malloc(dnd_buf_cap);
+						if (quoted) {
+							int32_t qlen = witty_wl_format_uri_list_for_shell(raw, n, quoted, (int32_t)dnd_buf_cap);
+							if (qlen > 0) {
+								target->cbs.on_drop_text(target->cbs.user_data, quoted, qlen);
+							}
+							free(quoted);
+						}
+					} else {
+						target->cbs.on_drop_text(target->cbs.user_data, raw, n);
+					}
+				}
+				free(raw);
+			}
+		}
+	}
+	if (wl_data_offer_get_version(disp->dnd_offer) >= WL_DATA_OFFER_FINISH_SINCE_VERSION) {
+		wl_data_offer_finish(disp->dnd_offer);
+	}
+	if (disp->dnd_offer != disp->selection_offer) {
+		wl_data_offer_destroy(disp->dnd_offer);
+	}
+	disp->dnd_offer = NULL;
+	disp->dnd_target = NULL;
+	wl_display_flush(disp->display);
+}
 
 static void data_device_handle_selection(void *data, struct wl_data_device *dev, struct wl_data_offer *offer) {
 	(void)dev;
@@ -1558,6 +1841,173 @@ static const struct wl_data_source_listener witty_data_source_listener = {
 	.dnd_drop_performed = data_source_handle_dnd_drop_performed,
 	.dnd_finished = data_source_handle_dnd_finished,
 	.action = data_source_handle_action,
+};
+
+/* --- zwp_primary_selection_v1 --- */
+static void primary_offer_handle_offer(void *data, struct zwp_primary_selection_offer_v1 *offer, const char *mime) {
+	(void)offer;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (!mime) return;
+	if (strcmp(mime, "text/plain;charset=utf-8") == 0) {
+		disp->pending_primary_has_utf8 = true;
+	} else if (strcmp(mime, "text/plain") == 0) {
+		disp->pending_primary_has_text = true;
+	}
+}
+
+static const struct zwp_primary_selection_offer_v1_listener witty_primary_offer_listener = {
+	.offer = primary_offer_handle_offer,
+};
+
+static void primary_dev_handle_data_offer(void *data, struct zwp_primary_selection_device_v1 *dev, struct zwp_primary_selection_offer_v1 *offer) {
+	(void)dev;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (disp->pending_primary_offer && disp->pending_primary_offer != disp->primary_offer) {
+		zwp_primary_selection_offer_v1_destroy(disp->pending_primary_offer);
+	}
+	disp->pending_primary_offer = offer;
+	disp->pending_primary_has_utf8 = false;
+	disp->pending_primary_has_text = false;
+	if (offer) {
+		zwp_primary_selection_offer_v1_add_listener(offer, &witty_primary_offer_listener, disp);
+	}
+}
+
+static void primary_dev_handle_selection(void *data, struct zwp_primary_selection_device_v1 *dev, struct zwp_primary_selection_offer_v1 *offer) {
+	(void)dev;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (disp->primary_offer && disp->primary_offer != offer) {
+		zwp_primary_selection_offer_v1_destroy(disp->primary_offer);
+	}
+	disp->primary_offer = offer;
+	if (offer && offer == disp->pending_primary_offer) {
+		disp->primary_has_utf8 = disp->pending_primary_has_utf8;
+		disp->primary_has_text = disp->pending_primary_has_text;
+		disp->pending_primary_offer = NULL;
+	} else {
+		disp->primary_has_utf8 = false;
+		disp->primary_has_text = false;
+	}
+}
+
+static const struct zwp_primary_selection_device_v1_listener witty_primary_dev_listener = {
+	.data_offer = primary_dev_handle_data_offer,
+	.selection = primary_dev_handle_selection,
+};
+
+static void primary_source_handle_send(void *data, struct zwp_primary_selection_source_v1 *src, const char *mime, int32_t fd) {
+	(void)src; (void)mime;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (fd >= 0) {
+		if (disp->primary_data && disp->primary_len > 0) {
+			ssize_t off = 0;
+			while (off < disp->primary_len) {
+				ssize_t n = write(fd, disp->primary_data + off, (size_t)(disp->primary_len - off));
+				if (n <= 0) break;
+				off += n;
+			}
+		}
+		close(fd);
+	}
+}
+
+static void primary_source_handle_cancelled(void *data, struct zwp_primary_selection_source_v1 *src) {
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	if (disp->primary_source == src) {
+		disp->primary_source = NULL;
+	}
+	zwp_primary_selection_source_v1_destroy(src);
+}
+
+static const struct zwp_primary_selection_source_v1_listener witty_primary_source_listener = {
+	.send = primary_source_handle_send,
+	.cancelled = primary_source_handle_cancelled,
+};
+
+/* --- xdg_activation_v1 --- */
+static void activation_token_handle_done(void *data, struct xdg_activation_token_v1 *tok, const char *token) {
+	(void)tok;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	free(disp->activation_token_result);
+	disp->activation_token_result = (token && token[0]) ? strdup(token) : NULL;
+	disp->activation_token_done = true;
+}
+
+static const struct xdg_activation_token_v1_listener witty_activation_token_listener = {
+	.done = activation_token_handle_done,
+};
+
+/* --- ext_background_effect_v1 --- */
+static void bg_effect_mgr_handle_capabilities(void *data, struct ext_background_effect_manager_v1 *mgr, uint32_t flags) {
+	(void)mgr;
+	WittyWlDisplay *disp = (WittyWlDisplay *)data;
+	disp->bg_effect_blur_cap = (flags & EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR) != 0;
+}
+
+static const struct ext_background_effect_manager_v1_listener witty_bg_effect_mgr_listener = {
+	.capabilities = bg_effect_mgr_handle_capabilities,
+};
+
+/* --- wp_presentation --- */
+static void presentation_handle_clock_id(void *data, struct wp_presentation *p, uint32_t clk_id) {
+	(void)p;
+	((WittyWlDisplay *)data)->pres_clock_id = clk_id;
+}
+
+static const struct wp_presentation_listener witty_presentation_listener = {
+	.clock_id = presentation_handle_clock_id,
+};
+
+static void pres_feedback_handle_sync_output(void *data, struct wp_presentation_feedback *fb, struct wl_output *out) {
+	(void)data; (void)fb; (void)out;
+}
+
+static void pres_feedback_handle_presented(void *data, struct wp_presentation_feedback *fb, uint32_t tv_sec_hi, uint32_t tv_sec_lo, uint32_t tv_nsec, uint32_t refresh, uint32_t seq_hi, uint32_t seq_lo, uint32_t flags) {
+	(void)seq_hi; (void)seq_lo;
+	WittyWlWindow *win = (WittyWlWindow *)data;
+	uint64_t sec = ((uint64_t)tv_sec_hi << 32) | (uint64_t)tv_sec_lo;
+	win->last_pres_ns = sec * 1000000000ULL + (uint64_t)tv_nsec;
+	win->last_pres_refresh_ns = refresh;
+	win->last_pres_flags = flags;
+	if (win->pres_feedback == fb) {
+		win->pres_feedback = NULL;
+	}
+	wp_presentation_feedback_destroy(fb);
+}
+
+static void pres_feedback_handle_discarded(void *data, struct wp_presentation_feedback *fb) {
+	WittyWlWindow *win = (WittyWlWindow *)data;
+	if (win->pres_feedback == fb) {
+		win->pres_feedback = NULL;
+	}
+	wp_presentation_feedback_destroy(fb);
+}
+
+static const struct wp_presentation_feedback_listener witty_pres_feedback_listener = {
+	.sync_output = pres_feedback_handle_sync_output,
+	.presented = pres_feedback_handle_presented,
+	.discarded = pres_feedback_handle_discarded,
+};
+
+/* --- wp_color_management_v1 --- */
+static void color_mgr_handle_intent(void *data, struct wp_color_manager_v1 *m, uint32_t intent) { (void)data; (void)m; (void)intent; }
+static void color_mgr_handle_feature(void *data, struct wp_color_manager_v1 *m, uint32_t feature) {
+	(void)m;
+	if (feature < 32) ((WittyWlDisplay *)data)->color_mgr_features |= (1u << feature);
+}
+static void color_mgr_handle_tf_named(void *data, struct wp_color_manager_v1 *m, uint32_t tf) { (void)data; (void)m; (void)tf; }
+static void color_mgr_handle_primaries_named(void *data, struct wp_color_manager_v1 *m, uint32_t prim) { (void)data; (void)m; (void)prim; }
+static void color_mgr_handle_done(void *data, struct wp_color_manager_v1 *m) {
+	(void)m;
+	((WittyWlDisplay *)data)->color_mgr_ready = true;
+}
+
+static const struct wp_color_manager_v1_listener witty_color_mgr_listener = {
+	.supported_intent = color_mgr_handle_intent,
+	.supported_feature = color_mgr_handle_feature,
+	.supported_tf_named = color_mgr_handle_tf_named,
+	.supported_primaries_named = color_mgr_handle_primaries_named,
+	.done = color_mgr_handle_done,
 };
 
 /* --- wl_seat --- */
@@ -1693,6 +2143,21 @@ static void wl_registry_handle_global(void *data, struct wl_registry *reg, uint3
 	} else if (strcmp(iface, wl_data_device_manager_interface.name) == 0) {
 		uint32_t v = version < 3 ? version : 3;
 		disp->data_device_mgr = (struct wl_data_device_manager *)wl_registry_bind(reg, name, &wl_data_device_manager_interface, v);
+	} else if (strcmp(iface, zwp_primary_selection_device_manager_v1_interface.name) == 0) {
+		disp->primary_sel_mgr = (struct zwp_primary_selection_device_manager_v1 *)wl_registry_bind(reg, name, &zwp_primary_selection_device_manager_v1_interface, 1);
+	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0) {
+		disp->xdg_activation = (struct xdg_activation_v1 *)wl_registry_bind(reg, name, &xdg_activation_v1_interface, 1);
+	} else if (strcmp(iface, ext_background_effect_manager_v1_interface.name) == 0) {
+		disp->bg_effect_mgr = (struct ext_background_effect_manager_v1 *)wl_registry_bind(reg, name, &ext_background_effect_manager_v1_interface, 1);
+		ext_background_effect_manager_v1_add_listener(disp->bg_effect_mgr, &witty_bg_effect_mgr_listener, disp);
+	} else if (strcmp(iface, wp_tearing_control_manager_v1_interface.name) == 0) {
+		disp->tearing_mgr = (struct wp_tearing_control_manager_v1 *)wl_registry_bind(reg, name, &wp_tearing_control_manager_v1_interface, 1);
+	} else if (strcmp(iface, wp_presentation_interface.name) == 0) {
+		disp->presentation = (struct wp_presentation *)wl_registry_bind(reg, name, &wp_presentation_interface, 1);
+		wp_presentation_add_listener(disp->presentation, &witty_presentation_listener, disp);
+	} else if (strcmp(iface, wp_color_manager_v1_interface.name) == 0) {
+		disp->color_mgr = (struct wp_color_manager_v1 *)wl_registry_bind(reg, name, &wp_color_manager_v1_interface, 1);
+		wp_color_manager_v1_add_listener(disp->color_mgr, &witty_color_mgr_listener, disp);
 	}
 }
 
@@ -1750,6 +2215,12 @@ void *witty_wl_display_init(char *err_buf, int err_buf_len) {
 				wl_data_device_add_listener(disp->data_device, &witty_data_device_listener, disp);
 			}
 		}
+		if (disp->primary_sel_mgr) {
+			disp->primary_dev = zwp_primary_selection_device_manager_v1_get_device(disp->primary_sel_mgr, disp->seat);
+			if (disp->primary_dev) {
+				zwp_primary_selection_device_v1_add_listener(disp->primary_dev, &witty_primary_dev_listener, disp);
+			}
+		}
 		if (disp->text_input_mgr) {
 			disp->text_input = zwp_text_input_manager_v3_get_text_input(disp->text_input_mgr, disp->seat);
 			if (disp->text_input) {
@@ -1779,7 +2250,12 @@ void witty_wl_display_deinit(void *disp_ptr) {
 	if (disp->data_source) wl_data_source_destroy(disp->data_source);
 	if (disp->selection_offer) wl_data_offer_destroy(disp->selection_offer);
 	if (disp->pending_offer && disp->pending_offer != disp->selection_offer) wl_data_offer_destroy(disp->pending_offer);
+	if (disp->dnd_offer && disp->dnd_offer != disp->selection_offer) wl_data_offer_destroy(disp->dnd_offer);
 	if (disp->data_device) wl_data_device_destroy(disp->data_device);
+	if (disp->primary_source) zwp_primary_selection_source_v1_destroy(disp->primary_source);
+	if (disp->primary_offer) zwp_primary_selection_offer_v1_destroy(disp->primary_offer);
+	if (disp->pending_primary_offer && disp->pending_primary_offer != disp->primary_offer) zwp_primary_selection_offer_v1_destroy(disp->pending_primary_offer);
+	if (disp->primary_dev) zwp_primary_selection_device_v1_destroy(disp->primary_dev);
 	if (disp->text_input) zwp_text_input_v3_destroy(disp->text_input);
 	if (disp->cursor_shape_dev) wp_cursor_shape_device_v1_destroy(disp->cursor_shape_dev);
 	if (disp->pointer) wl_pointer_destroy(disp->pointer);
@@ -1789,6 +2265,12 @@ void witty_wl_display_deinit(void *disp_ptr) {
 	if (disp->viewporter) wp_viewporter_destroy(disp->viewporter);
 	if (disp->decoration_mgr) zxdg_decoration_manager_v1_destroy(disp->decoration_mgr);
 	if (disp->text_input_mgr) zwp_text_input_manager_v3_destroy(disp->text_input_mgr);
+	if (disp->color_mgr) wp_color_manager_v1_destroy(disp->color_mgr);
+	if (disp->presentation) wp_presentation_destroy(disp->presentation);
+	if (disp->tearing_mgr) wp_tearing_control_manager_v1_destroy(disp->tearing_mgr);
+	if (disp->bg_effect_mgr) ext_background_effect_manager_v1_destroy(disp->bg_effect_mgr);
+	if (disp->xdg_activation) xdg_activation_v1_destroy(disp->xdg_activation);
+	if (disp->primary_sel_mgr) zwp_primary_selection_device_manager_v1_destroy(disp->primary_sel_mgr);
 	if (disp->data_device_mgr) wl_data_device_manager_destroy(disp->data_device_mgr);
 	for (size_t i = 0; i < disp->output_count; ++i) {
 		witty_destroy_output_entry(&disp->outputs[i]);
@@ -1811,6 +2293,8 @@ void witty_wl_display_deinit(void *disp_ptr) {
 	if (disp->repeat_timer_fd >= 0) close(disp->repeat_timer_fd);
 	if (disp->wakeup_efd >= 0) close(disp->wakeup_efd);
 	free(disp->clip_data);
+	free(disp->primary_data);
+	free(disp->activation_token_result);
 	free(disp);
 }
 
@@ -1934,6 +2418,9 @@ void witty_wl_window_destroy(void *win_ptr) {
 		if (disp->ime_focus == win) {
 			disp->ime_focus = NULL;
 		}
+		if (disp->dnd_target == win) {
+			disp->dnd_target = NULL;
+		}
 		witty_wl_unregister_window(disp, win);
 	}
 
@@ -1942,6 +2429,12 @@ void witty_wl_window_destroy(void *win_ptr) {
 		wl_callback_destroy(win->frame_cb);
 		win->frame_cb = NULL;
 	}
+	if (win->pres_feedback) {
+		wp_presentation_feedback_destroy(win->pres_feedback);
+		win->pres_feedback = NULL;
+	}
+	if (win->tearing_ctrl) wp_tearing_control_v1_destroy(win->tearing_ctrl);
+	if (win->bg_effect_surface) ext_background_effect_surface_v1_destroy(win->bg_effect_surface);
 	if (win->fractional_scale) wp_fractional_scale_v1_destroy(win->fractional_scale);
 	if (win->viewport) wp_viewport_destroy(win->viewport);
 	if (win->decoration) zxdg_toplevel_decoration_v1_destroy(win->decoration);
@@ -2255,6 +2748,12 @@ int witty_wl_shm_commit(void *win_ptr, int slot_idx, int32_t logical_width, int3
 			wl_callback_add_listener(win->frame_cb, &witty_wl_frame_listener, win);
 		}
 	}
+	if (win->disp && win->disp->presentation && !win->pres_feedback) {
+		win->pres_feedback = wp_presentation_feedback(win->disp->presentation, win->surface);
+		if (win->pres_feedback) {
+			wp_presentation_feedback_add_listener(win->pres_feedback, &witty_pres_feedback_listener, win);
+		}
+	}
 	slot->busy = true;
 	win->front_slot = slot_idx;
 	win->front_is_sparse = false;
@@ -2439,38 +2938,178 @@ int32_t witty_wl_clipboard_read(void *win_ptr, char *buf, int32_t max_len) {
 	close(fds[1]);
 	wl_display_flush(disp->display);
 
-	int fl = fcntl(fds[0], F_GETFL, 0);
-	if (fl >= 0) fcntl(fds[0], F_SETFL, fl | O_NONBLOCK);
-
-	int32_t total = 0;
-	for (int iters = 0; iters < 50 && total < max_len; ++iters) {
-		struct pollfd pfd[2];
-		pfd[0].fd = fds[0];
-		pfd[0].events = POLLIN;
-		pfd[0].revents = 0;
-		pfd[1].fd = wl_display_get_fd(disp->display);
-		pfd[1].events = POLLIN;
-		pfd[1].revents = 0;
-		int rc = poll(pfd, 2, 10);
-		if (rc < 0 && errno == EINTR) continue;
-		if (pfd[1].revents & POLLIN) {
-			wl_display_dispatch(disp->display);
-		}
-		if (pfd[0].revents & (POLLIN | POLLHUP)) {
-			ssize_t n = read(fds[0], buf + total, (size_t)(max_len - total));
-			if (n > 0) {
-				total += (int32_t)n;
-			} else if (n == 0) {
-				break;
-			} else if (errno != EAGAIN && errno != EWOULDBLOCK) {
-				break;
-			}
-		} else if (rc == 0 && iters > 15) {
-			break;
-		}
-	}
+	int32_t total = witty_wl_read_offer_pipe(disp->display, fds[0], buf, max_len);
 	close(fds[0]);
 	return total;
+}
+
+bool witty_wl_primary_selection_write(void *win_ptr, const char *data, int32_t len) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->disp) return false;
+	WittyWlDisplay *disp = win->disp;
+	if (!disp->primary_sel_mgr || !disp->primary_dev || disp->seat_serial == 0) {
+		return false;
+	}
+	char *copy = (char *)malloc((size_t)(len > 0 ? len : 0) + 1);
+	if (!copy) return false;
+	if (len > 0 && data) memcpy(copy, data, (size_t)len);
+	copy[len > 0 ? len : 0] = '\0';
+
+	if (disp->primary_source) {
+		zwp_primary_selection_source_v1_destroy(disp->primary_source);
+		disp->primary_source = NULL;
+	}
+	free(disp->primary_data);
+	disp->primary_data = copy;
+	disp->primary_len = len > 0 ? len : 0;
+
+	disp->primary_source = zwp_primary_selection_device_manager_v1_create_source(disp->primary_sel_mgr);
+	if (!disp->primary_source) return false;
+	zwp_primary_selection_source_v1_add_listener(disp->primary_source, &witty_primary_source_listener, disp);
+	zwp_primary_selection_source_v1_offer(disp->primary_source, "text/plain;charset=utf-8");
+	zwp_primary_selection_source_v1_offer(disp->primary_source, "text/plain");
+	zwp_primary_selection_device_v1_set_selection(disp->primary_dev, disp->primary_source, disp->seat_serial);
+	wl_display_flush(disp->display);
+	return true;
+}
+
+int32_t witty_wl_primary_selection_read(void *win_ptr, char *buf, int32_t max_len) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->disp || !buf || max_len <= 0) return -1;
+	WittyWlDisplay *disp = win->disp;
+	if (!disp->primary_offer) return -1;
+	const char *mime = NULL;
+	if (disp->primary_has_utf8) {
+		mime = "text/plain;charset=utf-8";
+	} else if (disp->primary_has_text) {
+		mime = "text/plain";
+	} else {
+		return -1;
+	}
+	int fds[2] = {-1, -1};
+	if (pipe2(fds, O_CLOEXEC) != 0) return -1;
+	zwp_primary_selection_offer_v1_receive(disp->primary_offer, mime, fds[1]);
+	close(fds[1]);
+	wl_display_flush(disp->display);
+	int32_t total = witty_wl_read_offer_pipe(disp->display, fds[0], buf, max_len);
+	close(fds[0]);
+	return total;
+}
+
+void witty_wl_set_blur(void *win_ptr, bool enabled) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->surface || !win->disp || !win->disp->bg_effect_mgr || !win->disp->compositor) return;
+	win->bg_blur_enabled = enabled;
+	if (enabled) {
+		if (!win->bg_effect_surface) {
+			win->bg_effect_surface = ext_background_effect_manager_v1_get_background_effect(win->disp->bg_effect_mgr, win->surface);
+		}
+		if (win->bg_effect_surface) {
+			struct wl_region *reg = wl_compositor_create_region(win->disp->compositor);
+			if (reg) {
+				int32_t w = win->logical_w > 0 ? win->logical_w : INT32_MAX;
+				int32_t h = win->logical_h > 0 ? win->logical_h : INT32_MAX;
+				wl_region_add(reg, 0, 0, w, h);
+				ext_background_effect_surface_v1_set_blur_region(win->bg_effect_surface, reg);
+				wl_region_destroy(reg);
+			}
+		}
+	} else if (win->bg_effect_surface) {
+		ext_background_effect_surface_v1_set_blur_region(win->bg_effect_surface, NULL);
+		ext_background_effect_surface_v1_destroy(win->bg_effect_surface);
+		win->bg_effect_surface = NULL;
+	}
+	if (win->disp && win->disp->display) wl_display_flush(win->disp->display);
+}
+
+void witty_wl_set_tearing(void *win_ptr, bool enabled) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->surface || !win->disp || !win->disp->tearing_mgr) return;
+	win->tearing_enabled = enabled;
+	if (enabled) {
+		if (!win->tearing_ctrl) {
+			win->tearing_ctrl = wp_tearing_control_manager_v1_get_tearing_control(win->disp->tearing_mgr, win->surface);
+		}
+		if (win->tearing_ctrl) {
+			wp_tearing_control_v1_set_presentation_hint(win->tearing_ctrl, WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC);
+		}
+	} else if (win->tearing_ctrl) {
+		wp_tearing_control_v1_set_presentation_hint(win->tearing_ctrl, WP_TEARING_CONTROL_V1_PRESENTATION_HINT_VSYNC);
+	}
+	if (win->disp->display) wl_display_flush(win->disp->display);
+}
+
+bool witty_wl_request_activation_token(void *win_ptr, const char *app_id, char *out_token, int32_t max_len) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->disp || !win->disp->xdg_activation || !out_token || max_len <= 1) return false;
+	WittyWlDisplay *disp = win->disp;
+	struct xdg_activation_token_v1 *tok = xdg_activation_v1_get_activation_token(disp->xdg_activation);
+	if (!tok) return false;
+	free(disp->activation_token_result);
+	disp->activation_token_result = NULL;
+	disp->activation_token_done = false;
+	xdg_activation_token_v1_add_listener(tok, &witty_activation_token_listener, disp);
+	if (app_id && app_id[0]) {
+		xdg_activation_token_v1_set_app_id(tok, app_id);
+	}
+	if (disp->seat && disp->seat_serial != 0) {
+		xdg_activation_token_v1_set_serial(tok, disp->seat_serial, disp->seat);
+	}
+	if (win->surface) {
+		xdg_activation_token_v1_set_surface(tok, win->surface);
+	}
+	xdg_activation_token_v1_commit(tok);
+	wl_display_roundtrip(disp->display);
+	xdg_activation_token_v1_destroy(tok);
+	if (disp->activation_token_done && disp->activation_token_result) {
+		snprintf(out_token, (size_t)max_len, "%s", disp->activation_token_result);
+		free(disp->activation_token_result);
+		disp->activation_token_result = NULL;
+		return true;
+	}
+	return false;
+}
+
+void witty_wl_activate_with_token(void *win_ptr, const char *token) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	if (!win || !win->disp || !win->disp->xdg_activation || !win->surface || !token || !token[0]) return;
+	xdg_activation_v1_activate(win->disp->xdg_activation, token, win->surface);
+	if (win->disp->display) wl_display_flush(win->disp->display);
+}
+
+uint64_t witty_wl_last_presentation_ns(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win ? win->last_pres_ns : 0;
+}
+
+bool witty_wl_has_primary_selection(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win && win->disp && win->disp->primary_dev != NULL;
+}
+
+bool witty_wl_has_background_blur(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win && win->disp && win->disp->bg_effect_mgr != NULL;
+}
+
+bool witty_wl_has_tearing_control(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win && win->disp && win->disp->tearing_mgr != NULL;
+}
+
+bool witty_wl_has_presentation(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win && win->disp && win->disp->presentation != NULL;
+}
+
+bool witty_wl_has_color_management(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win && win->disp && win->disp->color_mgr != NULL;
+}
+
+bool witty_wl_has_xdg_activation(void *win_ptr) {
+	WittyWlWindow *win = (WittyWlWindow *)win_ptr;
+	return win && win->disp && win->disp->xdg_activation != NULL;
 }
 
 void witty_wl_wakeup(void *win_ptr) {

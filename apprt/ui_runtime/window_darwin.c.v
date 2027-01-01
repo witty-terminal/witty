@@ -1,5 +1,6 @@
 module ui_runtime
 
+import apprt
 import configpkg
 import renderer
 import sokol.sapp
@@ -53,6 +54,12 @@ fn set_initial_window_size(width u32, height u32) bool {
 	scale := initial_window_scale()
 	return C.witty_ui_macos_resize(sapp.macos_get_window(), f64(width) / scale, f64(height) / scale)
 }
+
+fn set_initial_window_position(_ i32, _ i32) bool { return false }
+
+fn set_initial_window_maximized(_ bool) {}
+
+fn get_window_geometry() ?apprt.SavedWindowState { return none }
 
 fn start_window_presentation(compute bool) {
 	if !sapp.isvalid() { return }

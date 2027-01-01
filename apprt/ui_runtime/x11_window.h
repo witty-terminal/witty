@@ -61,13 +61,64 @@ static inline bool witty_ui_x11_resize(unsigned int width, unsigned int height) 
     return true;
 }
 
-static inline double witty_ui_x11_scale(void) {
-    double scale = (double)sapp_dpi_scale();
-    if (!isfinite(scale) || scale <= 0.0) {
-        scale = 0.0;
-    }
+static inline bool witty_ui_x11_move(int x, int y) {
     Display *display = (Display *)sapp_x11_get_display();
-    if (display && scale == 0.0) {
+    Window window = (Window)sapp_x11_get_window();
+    if (!display || !window) return false;
+    XMoveWindow(display, window, x, y);
+    XFlush(display);
+    return true;
+}
+
+static inline bool witty_ui_x11_get_geometry(int *x, int *y, unsigned int *width, unsigned int *height) {
+    if (!x || !y || !width || !height) return false;
+    Display *display = (Display *)sapp_x11_get_display();
+    Window window = (Window)sapp_x11_get_window();
+    if (!display || !window) return false;
+    XWindowAttributes attrs;
+    if (!XGetWindowAttributes(display, window, &attrs)) return false;
+    if (attrs.width <= 0 || attrs.height <= 0) return false;
+    int gx = 0;
+    int gy = 0;
+    Window child = 0;
+    if (!XTranslateCoordinates(display, window, DefaultRootWindow(display), 0, 0, &gx, &gy, &child)) {
+        gx = attrs.x;
+        gy = attrs.y;
+    }
+    *x = gx;
+    *y = gy;
+    *width = (unsigned int)attrs.width;
+    *height = (unsigned int)attrs.height;
+    return true;
+}
+
+static inline double witty_ui_x11_scale_resolve(double raw_scale, double xft_dpi, const char *gdk_scale) {
+    double scale = (isfinite(raw_scale) && raw_scale > 0.0) ? raw_scale : 0.0;
+    if ((scale == 0.0 || scale == 1.0) && isfinite(xft_dpi) && xft_dpi > 0.0) {
+        scale = xft_dpi / 96.0;
+    }
+    if ((scale <= 0.0 || scale == 1.0) && gdk_scale && gdk_scale[0]) {
+        double parsed = atof(gdk_scale);
+        if (isfinite(parsed) && parsed > 0.0) {
+            scale = parsed;
+        }
+    }
+    if (!isfinite(scale) || scale <= 0.0) {
+        return 1.0;
+    }
+    if (scale < 0.5) return 0.5;
+    if (scale > 8.0) return 8.0;
+    return scale;
+}
+
+static inline double witty_ui_x11_scale(void) {
+    double raw_scale = (double)sapp_dpi_scale();
+    if (!isfinite(raw_scale) || raw_scale <= 0.0) {
+        raw_scale = 0.0;
+    }
+    double xft_dpi = 0.0;
+    Display *display = (Display *)sapp_x11_get_display();
+    if (display && (raw_scale == 0.0 || raw_scale == 1.0)) {
         XrmInitialize();
         char *rms = XResourceManagerString(display);
         if (rms) {
@@ -79,28 +130,14 @@ static inline double witty_ui_x11_scale(void) {
                     type && strcmp(type, "String") == 0 && value.addr) {
                     double dpi = atof(value.addr);
                     if (isfinite(dpi) && dpi > 0.0) {
-                        scale = dpi / 96.0;
+                        xft_dpi = dpi;
                     }
                 }
                 XrmDestroyDatabase(db);
             }
         }
     }
-    if (scale <= 0.0 || scale == 1.0) {
-        const char *gdk_scale = getenv("GDK_SCALE");
-        if (gdk_scale && gdk_scale[0]) {
-            double parsed = atof(gdk_scale);
-            if (isfinite(parsed) && parsed > 0.0) {
-                scale = parsed;
-            }
-        }
-    }
-    if (!isfinite(scale) || scale <= 0.0) {
-        return 1.0;
-    }
-    if (scale < 0.5) return 0.5;
-    if (scale > 8.0) return 8.0;
-    return scale;
+    return witty_ui_x11_scale_resolve(raw_scale, xft_dpi, getenv("GDK_SCALE"));
 }
 
 #endif

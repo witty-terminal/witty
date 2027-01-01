@@ -75,6 +75,19 @@ $if !wasm32 && !renderer_webgl ? {
 		return r.software_fallback
 	}
 
+	fn (overlay &Overlay) blend_software(pixels voidptr, width u32, padding Padding) {
+		dst := unsafe { &u32(pixels) }
+		for y in 0 .. overlay.surface.height {
+			row := (int(padding.top) + y) * int(width) + int(padding.left)
+			for x in 0 .. overlay.surface.width {
+				src := overlay.surface.pixels[y * overlay.surface.width + x]
+				if src != 0 {
+					unsafe { dst[row + x] = overlay_over(src, dst[row + x]) }
+				}
+			}
+		}
+	}
+
 	// draw_software_frame writes a terminal frame to a caller-owned BGRA buffer.
 	pub fn (mut r Renderer) draw_software_frame(pixels voidptr, width u32, height u32, force bool) bool {
 		if pixels == unsafe { nil } || width == 0 || height == 0 {
@@ -116,7 +129,8 @@ $if !wasm32 && !renderer_webgl ? {
 		}
 		row_count := int(u.grid_size[1])
 		cols := int(u.grid_size[0])
-		can_partial := !force && !r.software_full_dirty && pixels == r.software_last_pixels
+		can_partial := r.overlay == none && !force && !r.software_full_dirty && !u.scroll_backgrounds
+			&& pixels == r.software_last_pixels
 			&& row_count > 0 && r.size.cell.height > 0
 			&& r.software_dirty_rows.len == row_count
 			&& r.software_dirty_spans.len == row_count
@@ -178,7 +192,7 @@ $if !wasm32 && !renderer_webgl ? {
 			glyph_y:          i32(r.size.padding.top)
 			background_x:     i32(u.grid_padding[3])
 			background_y:     i32(u.grid_padding[0])
-			padding_extend:   padding
+			padding_extend:   padding | (u32(u.scroll_backgrounds) << 4)
 			minimum_contrast: u.min_contrast
 			cursor_col:       u.cursor_pos[0]
 			cursor_row:       u.cursor_pos[1]
@@ -251,6 +265,14 @@ $if !wasm32 && !renderer_webgl ? {
 				C.witty_window_raster_glyphs(&frame, glyphs.data, uint(glyphs.len))
 			}
 		}
+		// Resize can precede the next update_frame. Only composite an
+		// overlay that still fits the caller-owned buffer.
+		if overlay := r.overlay {
+			if u64(r.size.padding.left) + overlay.width() <= width
+				&& u64(r.size.padding.top) + overlay.height() <= height {
+				overlay.blend_software(pixels, width, r.size.padding)
+			}
+		}
 		r.software_last_pixels = pixels
 		r.software_full_dirty = false
 		for mut dirty in r.software_dirty_rows {
@@ -294,7 +316,8 @@ $if !wasm32 && !renderer_webgl ? {
 		row_count := int(u.grid_size[1])
 		cell_height := int(r.size.cell.height)
 		bg_y := int(u.grid_padding[0])
-		can_partial_swizzle := !force && !resized && r.software_fb.has_frame
+		can_partial_swizzle := r.overlay == none && !force && !resized && !u.scroll_backgrounds
+			&& r.software_fb.has_frame
 			&& !r.software_full_dirty && r.software_fb.pixels.data == r.software_last_pixels
 			&& row_count > 0 && cell_height > 0 && r.software_dirty_rows.len == row_count
 		mut min_px_y := int(height)

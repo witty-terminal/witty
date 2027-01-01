@@ -1,5 +1,6 @@
 module ui_runtime
 
+import apprt
 import configpkg
 import internal_os
 import terminal
@@ -32,6 +33,12 @@ fn identify_window_with_instance(_ string, _ string) {}
 fn configure_window_background(_ &configpkg.Config) {}
 
 fn set_initial_window_size(_ u32, _ u32) bool { return false }
+
+fn set_initial_window_position(_ i32, _ i32) bool { return false }
+
+fn set_initial_window_maximized(_ bool) {}
+
+fn get_window_geometry() ?apprt.SavedWindowState { return none }
 
 fn set_window_title(_ string) {}
 

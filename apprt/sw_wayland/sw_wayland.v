@@ -37,6 +37,10 @@ pub fn effective_window_opaque(config &configpkg.Config) bool {
 	return config.background_opacity >= 1.0
 }
 
+pub fn effective_window_blur(config &configpkg.Config) bool {
+	return config.background_opacity < 1.0 && config.background_blur !is configpkg.BackgroundBlurFalse
+}
+
 // run starts Witty's native Wayland wl_shm software runtime on Linux.
 // It uses the same entrypoint contract as apprt/ui_runtime.run.
 pub fn run(mut terminal_app core.App, path string, delay f64) ! {

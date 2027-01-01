@@ -715,7 +715,9 @@ static inline void witty_window_raster_background_band(const witty_raster_frame 
         }
     }
 
-    if ((size_t)frame->columns * frame->rows != frame->bg_count) return;
+    const size_t logical = (size_t)frame->columns * frame->rows;
+    const bool scrolled = (frame->padding_extend & 16) != 0;
+    if (logical * (scrolled ? 1 + frame->cell_height : 1) != frame->bg_count) return;
     for (int y = row_start; y < row_end; ++y) {
         if (has_dirty_rows && !frame->dirty_rows[y]) continue;
         int span_left = 0, span_right = frame->width;
@@ -735,6 +737,17 @@ static inline void witty_window_raster_background_band(const witty_raster_frame 
             if (right <= span_left || left >= span_right) continue;
             if (left < span_left) left = span_left;
             if (right > span_right) right = span_right;
+            if (scrolled) {
+                for (int dy = 0; dy < frame->cell_height; ++dy) {
+                    const size_t index = logical + ((size_t)y * frame->cell_height + dy) * frame->columns + x;
+                    const uint8_t *rgba = frame->bg_cells[index];
+                    if (!rgba[3]) continue;
+                    witty_raster_fill(frame, witty_raster_load_bg_cell(rgba, bg, frame),
+                        left, dy == 0 ? top : cell_top + dy, right,
+                        dy + 1 == frame->cell_height ? bottom : cell_top + dy + 1);
+                }
+                continue;
+            }
             const uint8_t *rgba = frame->bg_cells[(size_t)y * frame->columns + x];
             if (rgba[3] == 0) continue;
             const uint32_t color = witty_raster_load_bg_cell(rgba, bg, frame);

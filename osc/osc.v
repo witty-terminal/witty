@@ -276,6 +276,8 @@ pub enum CommandType as i32 {
 	conemu_xterm_emulation
 	conemu_comment
 	kitty_text_sizing
+	kitty_dnd
+	smooth_scroll
 }
 
 // This generally shouldn't ever be set except as an initial zero value.
@@ -435,11 +437,13 @@ pub type Command = ChangeWindowIcon
 	| HyperlinkStart
 	| InvalidCommand
 	| KittyColorOSC
+	| KittyDnd
 	| KittyTextSizing
 	| MouseShape
 	| ProgressReport
 	| ReportPwd
 	| SemanticPrompt
+	| SmoothScrollCommand
 
 // The key of the active variant.
 pub fn (self Command) key() CommandType {
@@ -467,6 +471,8 @@ pub fn (self Command) key() CommandType {
 		ConEmuXtermEmulation { .conemu_xterm_emulation }
 		ConEmuComment { .conemu_comment }
 		KittyTextSizing { .kitty_text_sizing }
+		KittyDnd { .kitty_dnd }
+		SmoothScrollCommand { .smooth_scroll }
 	}
 }
 
@@ -512,6 +518,9 @@ pub enum OscParserState as u8 {
 	s_133
 	s_777
 	s_1337
+	s_72
+	s_225
+	s_2254
 }
 
 // OscWriter tracks the source writer selected for a payload. Normal OSCs use
@@ -820,6 +829,9 @@ pub fn (mut self Parser) next(c u8) {
 		.s_7 {
 			match c {
 				`;` { self.write_to_fixed() }
+				`2` {
+					self.state = .s_72
+				}
 				`7` {
 					self.state = .s_77
 				}
@@ -849,7 +861,7 @@ pub fn (mut self Parser) next(c u8) {
 				}
 			}
 		}
-		.s_0, .s_22, .s_777, .s_8, .s_9 {
+		.s_0, .s_777, .s_8, .s_9 {
 			match c {
 				`;` { self.write_to_fixed() }
 				else {
@@ -857,7 +869,32 @@ pub fn (mut self Parser) next(c u8) {
 				}
 			}
 		}
-		.s_52, .s_66 {
+		.s_22 {
+			match c {
+				`;` { self.write_to_fixed() }
+				`5` { self.state = .s_225 }
+				else {
+					self.state = .invalid
+				}
+			}
+		}
+		.s_225 {
+			match c {
+				`4` { self.state = .s_2254 }
+				else {
+					self.state = .invalid
+				}
+			}
+		}
+		.s_2254 {
+			match c {
+				`;` { self.write_to_fixed() }
+				else {
+					self.state = .invalid
+				}
+			}
+		}
+		.s_52, .s_66, .s_72 {
 			match c {
 				`;` { self.write_to_allocating() }
 				else {
@@ -928,9 +965,16 @@ pub fn (mut self Parser) write_byte(b u8) {
 	}
 	length := self.buf.len
 	is_clipboard := self.writer == .allocating && self.state == .s_52
-	security.validate_osc_payload(uint(length + 1), is_clipboard) or {
-		self.state = .invalid
-		return
+	if self.state == .s_72 {
+		if uint(length + 1) > security.max_osc_dnd_bytes {
+			self.state = .invalid
+			return
+		}
+	} else {
+		security.validate_osc_payload(uint(length + 1), is_clipboard) or {
+			self.state = .invalid
+			return
+		}
 	}
 	if self.writer == .fixed {
 		if length >= max_buf { self.state = .invalid; return }
@@ -970,9 +1014,16 @@ fn (mut self Parser) write_slice(bytes []u8) {
 	length := self.buf.len
 	new_len := length + bytes.len
 	is_clipboard := self.writer == .allocating && self.state == .s_52
-	security.validate_osc_payload(uint(new_len), is_clipboard) or {
-		self.state = .invalid
-		return
+	if self.state == .s_72 {
+		if uint(new_len) > security.max_osc_dnd_bytes {
+			self.state = .invalid
+			return
+		}
+	} else {
+		security.validate_osc_payload(uint(new_len), is_clipboard) or {
+			self.state = .invalid
+			return
+		}
 	}
 	if self.writer == .fixed {
 		if new_len > max_buf {
@@ -1057,6 +1108,13 @@ pub fn (mut self Parser) end(terminator_ch ?u8) ?Command {
 		.s_22 {
 			return parse_mouse_shape(mut self, terminator_ch)
 		}
+		.s_225 {
+			// OSC 225 is not a valid OSC by itself (bridge state to 2254)
+			return none
+		}
+		.s_2254 {
+			return parse_smooth_scroll(mut self, terminator_ch)
+		}
 		.s_52 {
 			return parse_clipboard_operation(mut self, terminator_ch)
 		}
@@ -1066,6 +1124,9 @@ pub fn (mut self Parser) end(terminator_ch ?u8) ?Command {
 		}
 		.s_66 {
 			return parse_kitty_text_sizing(mut self, terminator_ch)
+		}
+		.s_72 {
+			return parse_kitty_dnd(mut self, terminator_ch)
 		}
 		.s_77 {
 			// OSC 77 is not a valid OSC by itself (bridge state to 777)

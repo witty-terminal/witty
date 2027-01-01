@@ -1554,6 +1554,9 @@ pub mut:
 	// The last reported pwd, if any.
 	pwd string
 
+	// Kitty Drag-and-Drop protocol (OSC 72) state machine.
+	dnd KittyDndState
+
 	// The color state for this terminal.
 	colors Colors
 
@@ -1569,6 +1572,15 @@ pub mut:
 
 	// These are just a packed set of flags we may set on the terminal.
 	flags TerminalFlags
+
+	// Reject unverified Kitty graphics transmission mediums (t=f, t=t, t=s)
+	// with EPERM without opening, deleting, or probing target objects.
+	harden_graphics_protocol bool
+
+	// OSC 2254 smooth-scrolling regions and fractional viewport scrollback state.
+	smooth_scroll SmoothScrollState
+	// ECMA-48 BiDi direction state (SCP / SPD / SDS).
+	bidi BidiState
 }
 
 // ============================================================
@@ -1721,6 +1733,10 @@ pub:
 	max_scrollback_lines uint
 	compact_pages        bool
 	colors               Colors = terminal.colors_default
+
+	// Reject unverified Kitty graphics transmission mediums (t=f, t=t, t=s)
+	// with EPERM without opening, deleting, or probing target objects.
+	harden_graphics_protocol bool
 
 	// The default mode state. When the terminal gets a reset, it
 	// will revert back to this state.
@@ -1955,14 +1971,16 @@ pub fn Terminal.init(opts Options) !Terminal {
 			right:  cols - 1
 		}
 		colors:           opts.colors
-		modes:            ModeState{
+		modes:                    ModeState{
 			values:  opts.default_modes
 			default: opts.default_modes
 		}
+		harden_graphics_protocol: opts.harden_graphics_protocol
 	}
 }
 
 pub fn (mut self Terminal) deinit() {
+	self.smooth_scroll.clear()
 	self.tabstops.deinit()
 	self.screens.deinit()
 }
@@ -4112,8 +4130,14 @@ pub fn (mut self Terminal) scroll_up(count uint) ! {
 // Scroll the viewport of the terminal grid.
 pub fn (mut self Terminal) scroll_viewport(behavior ScrollViewport) ! {
 	match behavior {
-		ScrollViewportTop { self.screens.active.scroll(ScrollTop{}) }
-		ScrollViewportBottom { self.screens.active.scroll(ScrollActive{}) }
+		ScrollViewportTop {
+			self.smooth_scroll.reset_viewport_offset()
+			self.screens.active.scroll(ScrollTop{})
+		}
+		ScrollViewportBottom {
+			self.smooth_scroll.reset_viewport_offset()
+			self.screens.active.scroll(ScrollActive{})
+		}
 		ScrollViewportDelta {
 			self.screens.active.scroll(ScrollDeltaRow{
 				delta: behavior.delta
@@ -4920,6 +4944,7 @@ pub fn (mut self Terminal) decaln() ! {
 		left:   0
 		right:  self.cols - 1
 	}
+	self.smooth_scroll.clear()
 
 	// Origin mode is disabled
 	self.modes.set(.origin, false)
@@ -5143,6 +5168,7 @@ pub fn (mut self Terminal) resize(cols u16, rows u16) ! {
 		left:   0
 		right:  cols - 1
 	}
+	self.smooth_scroll.on_resize(cols, rows)
 }
 
 // ============================================================
@@ -5227,6 +5253,7 @@ pub fn (mut self Terminal) switch_screen(key ScreenKey) !SwitchScreenResult {
 
 	// Finalize the switch.
 	self.screens.switch_to(key)
+	self.smooth_scroll.reset_for_screen_switch()
 
 	return SwitchScreenResult{ previous: old }
 }
@@ -5331,6 +5358,7 @@ pub fn (mut self Terminal) full_reset() {
 	// Reset our basic state
 	self.modes.reset()
 	self.flags = TerminalFlags{}
+	self.bidi.reset()
 	self.tabstops.reset(terminal.tabstop_interval)
 	self.previous_char = none
 	self.pwd = ''
@@ -5341,9 +5369,34 @@ pub fn (mut self Terminal) full_reset() {
 		left:   0
 		right:  self.cols - 1
 	}
+	self.smooth_scroll.clear()
 
 	// Always mark dirty so we redraw everything
 	self.flags.set_dirty_clear(true)
+}
+
+// set_bidi_presentation_direction applies ECMA-48 SPD (CSI P1 ; P2 SP S).
+pub fn (mut self Terminal) set_bidi_presentation_direction(dir BidiDirection) {
+	if self.bidi.presentation_direction != dir {
+		self.bidi.presentation_direction = dir
+		self.flags.set_dirty_clear(true)
+	}
+}
+
+// set_bidi_character_path applies ECMA-48 SCP (CSI P1 ; P2 SP k).
+pub fn (mut self Terminal) set_bidi_character_path(dir BidiDirection) {
+	if self.bidi.character_path != dir {
+		self.bidi.character_path = dir
+		self.flags.set_dirty_clear(true)
+	}
+}
+
+// set_bidi_directed_string applies ECMA-48 SDS (CSI Ps ]).
+pub fn (mut self Terminal) set_bidi_directed_string(dir BidiDirection) {
+	if self.bidi.directed_string != dir {
+		self.bidi.directed_string = dir
+		self.flags.set_dirty_clear(true)
+	}
 }
 
 // Perform a semantic prompt command (OSC 133).

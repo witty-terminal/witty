@@ -147,6 +147,24 @@ fn test_cli_session_ipc_roundtrip_and_screenshot() {
 		assert (m['child_pid'] or { json2.Any(0) }).int() > 0
 		assert !raw.contains('[INFO ')
 	} $else {
+		// Isolate IPC sockets in a per-process runtime dir so parallel test binaries
+		// (e.g. cli/session_test.v and agent/session_test.v) never scan each other's sockets.
+		// Keep the path short to stay well under macOS's 104-byte sun_path limit.
+		tmp_xdg := '/tmp/wc-${os.getpid()}'
+		os.rmdir_all(tmp_xdg) or {}
+		os.mkdir_all(tmp_xdg) or { panic(err) }
+		os.chmod(tmp_xdg, 0o700) or { panic(err) }
+		old_xdg := os.getenv_opt('XDG_RUNTIME_DIR')
+		os.setenv('XDG_RUNTIME_DIR', tmp_xdg, true)
+		defer {
+			if val := old_xdg {
+				os.setenv('XDG_RUNTIME_DIR', val, true)
+			} else {
+				os.unsetenv('XDG_RUNTIME_DIR')
+			}
+			os.rmdir_all(tmp_xdg) or {}
+		}
+
 		mut sess := agent.HeadlessSession.start(agent.HeadlessConfig{
 			session_id: sid
 			command:    ['/bin/sh']

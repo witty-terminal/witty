@@ -422,6 +422,8 @@ pub enum ActionKey as i32 {
 	color_operation
 	semantic_prompt
 	query_modify_key_format
+	kitty_dnd
+	smooth_scroll
 }
 
 // The value of an action whose union field is `void`.
@@ -553,8 +555,10 @@ pub type ActionValue = ActionClipboardContents
 	| StatusDisplay
 	| bool
 	| osc.KittyColorOSC
+	| osc.KittyDnd
 	| osc.ProgressReport
 	| osc.SemanticPrompt
+	| osc.SmoothScrollCommand
 	| u16
 	| u8
 	| uint
@@ -1349,6 +1353,19 @@ fn (mut self Stream[H]) emit_next_line() ! {
 		}
 	}
 	self.handler.vt(.next_line, ActionVoid{})!
+}
+
+// emit_bidi_direction dispatches ECMA-48 SCP (kind=0), SPD (kind=1), and
+// SDS (kind=2) via an optional compile-time handler hook so the 94-entry
+// ActionKey C ABI enum remains unchanged.
+@[inline]
+fn (mut self Stream[H]) emit_bidi_direction(kind u8, dir BidiDirection) {
+	$for method in H.methods {
+		$if method.name == 'vt_bidi_direction' {
+			self.handler.vt_bidi_direction(kind, dir)
+			return
+		}
+	}
 }
 
 @[inline]
@@ -2622,7 +2639,7 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 	// ref: https://github.com/qwerasd205/asciinema-stats
 
 	match input.final_byte {
-		// CUU - Cursor Up
+		// CUU - Cursor Up / SCP - Select Character Path (CSI P1 ; P2 SP k)
 		`A`, `k` {
 			match input.intermediates.len {
 				0 {
@@ -2633,8 +2650,20 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 					}
 					self.emit_cursor_up(val)!
 				}
+				1 {
+					if input.final_byte == u8(`k`) && input.intermediates[0] == u8(` `) {
+						p1 := if input.params.len >= 1 { input.params[0] } else { u16(0) }
+						dir := match p1 {
+							0 { BidiDirection.auto }
+							1 { BidiDirection.ltr }
+							2 { BidiDirection.rtl }
+							else { return }
+						}
+						self.emit_bidi_direction(0, dir)
+					}
+				}
 				else {
-					// ignoring unimplemented CSI A with intermediates
+					// ignoring unimplemented CSI A/k with intermediates
 				}
 			}
 		}
@@ -2908,7 +2937,7 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 			}
 		}
 
-		// Scroll Up (SD)
+		// Scroll Up (SU) / Select Presentation Directions (SPD: CSI P1 ; P2 SP S)
 		`S` {
 			match input.intermediates.len {
 				0 {
@@ -2918,6 +2947,17 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 						else { return }
 					}
 					self.emit_scroll_up(val)!
+				}
+				1 {
+					if input.intermediates[0] == u8(` `) {
+						p1 := if input.params.len >= 1 { input.params[0] } else { u16(0) }
+						dir := match p1 {
+							0, 1, 2 { BidiDirection.auto }
+							3, 4, 5 { BidiDirection.rtl }
+							else { return }
+						}
+						self.emit_bidi_direction(1, dir)
+					}
 				}
 				else {
 					// ignoring unimplemented CSI S with intermediates
@@ -3665,6 +3705,20 @@ fn (mut self Stream[H]) csi_dispatch(input CSIAction) ! {
 			}
 		}
 
+		// SDS - Start Directed String (CSI Ps ])
+		`]` {
+			if input.intermediates.len == 0 {
+				p1 := if input.params.len >= 1 { input.params[0] } else { u16(0) }
+				dir := match p1 {
+					0 { BidiDirection.auto }
+					1 { BidiDirection.ltr }
+					2 { BidiDirection.rtl }
+					else { return }
+				}
+				self.emit_bidi_direction(2, dir)
+			}
+		}
+
 		// DECSASD - Select Active Status Display
 		`}` {
 			// Verify we're getting a DECSASD command
@@ -3888,6 +3942,12 @@ fn (mut self Stream[H]) osc_dispatch(cmd osc.Command) ! {
 		}
 		osc.ProgressReport {
 			self.handler.vt(.progress_report, cmd)!
+		}
+		osc.KittyDnd {
+			self.handler.vt(.kitty_dnd, cmd)!
+		}
+		osc.SmoothScrollCommand {
+			self.handler.vt(.smooth_scroll, cmd)!
 		}
 		osc.ConEmuSleep, osc.ConEmuShowMessageBox, osc.ConEmuChangeTabTitle, osc.ConEmuWaitInput,
 		osc.ConEmuGuiMacro, osc.ConEmuComment, osc.ConEmuXtermEmulation,

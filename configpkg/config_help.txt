@@ -1873,7 +1873,8 @@ saves state on exit if this is enabled.
 
 The default value is `default`.
 
-This is currently only supported on macOS. This has no effect on Linux.
+Supported on Linux (X11/XWayland saves size and position; Wayland saves size),
+Windows (size and position), and macOS (native AppKit state restoration).
 window-step-resize
 Resize the window in discrete increments of the focused surface's cell size.
 If this is disabled, surfaces are resized in pixel increments. Currently
@@ -2204,6 +2205,15 @@ support undo operations at all so this configuration has no
 effect.
 
 Available since: 1.2.0
+multi-key-hint-delay
+The delay before displaying a continuation hint overlay after pressing a
+leader key prefix or entering a named key table.
+
+The default value is `500ms`. A value of `0` disables the overlay with zero
+timer wakeups or rendering overhead.
+
+The duration is specified using the same syntax as `undo-timeout` (for
+example, `250ms`, `1s`, or `0`).
 quick-terminal-position
 The position of the "quick" terminal window. To learn more about the
 quick terminal, see the documentation for the `toggle_quick_terminal`
@@ -3135,4 +3145,10 @@ Changing this configuration requires a full restart of
 Witty to take effect.
 
 This only works on macOS since only macOS has an auto-update feature.
+smooth-scrollback
+Show partial rows during precision scrolling. Disable this option to move
+through scrollback in whole rows. Defaults to true.
+scroll-momentum
+Follow native momentum events after a precision scroll gesture ends.
+Defaults to true on platforms that report momentum phases.
 __end

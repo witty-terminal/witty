@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.witty-terminal/witty-mcp",
+  "title": "Witty Terminal MCP",
+  "description": "Local stdio MCP server for headless Witty terminal sessions, screen snapshots, diffs, and waits.",
+  "version": "__VERSION__",
+  "websiteUrl": "https://witty-terminal.github.io/",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/witty-terminal/witty/master/build_assets/dist/linux/48.png",
+      "mimeType": "image/png",
+      "sizes": [
+        "48x48"
+      ]
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/__REPO__",
+    "source": "github",
+    "id": "__REPO_ID__"
+  },
+  "packages": __PACKAGES_JSON__
+}

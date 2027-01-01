@@ -4,6 +4,7 @@ import crash
 import internal_os
 import log
 import pty
+import time
 
 #insert "@VMODROOT/termio/exec_reader_windows.h"
 
@@ -64,7 +65,8 @@ fn thread_main_windows_with_done(fd pty.Fd, quit internal_os.PipeFd, io &Termio,
 	}
 	defer { if io != unsafe { nil } { crash.clear_thread_state() } }
 	mut tio := unsafe { io }
-	mut buf := []u8{len: 65536}
+	mut buf := []u8{len: pty_batch_coalesce_max_bytes}
+	mut coalescer := PtyWakeupCoalescer{}
 	for {
 		mut quit_bytes := u32(0)
 		if !C.witty_pty_peek(quit, &quit_bytes) {
@@ -73,19 +75,94 @@ fn thread_main_windows_with_done(fd pty.Fd, quit internal_os.PipeFd, io &Termio,
 		}
 		if quit_bytes > 0 {
 			log.info('read thread got quit signal')
-			return
+			break
 		}
 		mut n := u32(0)
 		if !C.ReadFile(fd, unsafe { &buf[0] }, u32(buf.len), &n, unsafe { nil }) {
 			code := C.GetLastError()
 			if code == 995 { continue } // ERROR_OPERATION_ABORTED
-			if code in [38, 109, 232] { return } // EOF or closed pipe
+			if code in [38, 109, 232] { break } // EOF or closed pipe
 			log.error('io reader error err=${code}')
 			panic('unexpected pty read error')
 		}
-		if n == 0 { return }
-		if tio != unsafe { nil } {
-			tio.process_output_batch(unsafe { (&buf[0]).vbytes(int(n)) })
+		if n == 0 { break }
+
+		// Drain immediately-available bytes up to 512 KiB via PeekNamedPipe so
+		// sustained ConPTY floods coalesce under a single renderer lock and
+		// wakeup window while idle reads return immediately.
+		mut batch_len := int(n)
+		mut has_more := false
+		mut saw_eof := false
+		mut saw_abort := false
+		for batch_len < pty_batch_coalesce_max_bytes {
+			mut avail := u32(0)
+			if !C.witty_pty_peek(fd, &avail) || avail == 0 {
+				break
+			}
+			to_read := next_pipe_drain_read_len(batch_len, pty_batch_coalesce_max_bytes, avail)
+			if to_read <= 0 {
+				has_more = true
+				break
+			}
+			mut extra_n := u32(0)
+			if !C.ReadFile(fd, unsafe { &buf[batch_len] }, u32(to_read), &extra_n, unsafe { nil }) {
+				code := C.GetLastError()
+				if code == 995 { // ERROR_OPERATION_ABORTED
+					saw_abort = true
+					break
+				}
+				if code in [38, 109, 232] { // EOF or closed pipe
+					saw_eof = true
+					break
+				}
+				log.error('io reader error err=${code}')
+				panic('unexpected pty read error')
+			}
+			if extra_n == 0 {
+				saw_eof = true
+				break
+			}
+			batch_len += int(extra_n)
+		}
+		if !saw_eof && !saw_abort && batch_len >= pty_batch_coalesce_max_bytes {
+			mut trailing := u32(0)
+			if C.witty_pty_peek(fd, &trailing) && trailing > 0 {
+				has_more = true
+			}
+		}
+
+		if tio != unsafe { nil } && batch_len > 0 {
+			slice := unsafe { (&buf[0]).vbytes(batch_len) }
+			tio.renderer_state.mutex.lock()
+			if !isnil(tio.renderer_state.inspector) {
+				tio.process_output_locked(slice, false)
+			} else {
+				tio.reset_cursor_blink_throttled()
+				tio.process_output_locked_no_cursor(slice)
+			}
+			tio.renderer_state.mutex.unlock()
+
+			now := i64(time.sys_mono_now())
+			if tio.mark_pty_output_activity(now) && !isnil(tio.mailbox.spsc.queue) {
+				tio.mailbox.notify()
+			}
+			if coalescer.should_wake(has_more, now, pty_batch_wakeup_coalesce_ns) {
+				tio.terminal_stream.handler.queue_render() or {
+					panic('unreachable: renderer wakeup failed while consuming pty batch: ${err}')
+				}
+				if has_more {
+					// Yield to the renderer thread without risking a coarse Windows timer sleep.
+					C.Sleep(u32(0))
+				}
+			}
+		}
+		if saw_eof {
+			break
+		}
+	}
+	if tio != unsafe { nil } && coalescer.take_pending_flush() {
+		tio.terminal_stream.handler.queue_render() or {
+			panic('unreachable: renderer wakeup failed while flushing pty batch: ${err}')
 		}
 	}
 }

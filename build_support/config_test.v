@@ -356,3 +356,24 @@ fn test_write_pgo_training_corpus() ! {
 		assert os.file_size(file) > 100_000
 	}
 }
+
+fn test_bundled_gc_options() ! {
+	root := @VMODROOT
+	linux_gnu := Driver{ cfg: init_config(root, ['-Dtarget=x86_64-linux-gnu'])! }
+	assert linux_gnu.bundled_gc_options('c') == ['-d', 'use_bundled_libgc']
+	assert linux_gnu.bundled_gc_options('fastc') == []
+
+	linux_arm64 := Driver{ cfg: init_config(root, ['-Dtarget=aarch64-linux-gnu'])! }
+	assert linux_arm64.bundled_gc_options('c') == ['-d', 'use_bundled_libgc']
+	assert linux_arm64.bundled_gc_options('fastc') == ['-d', 'use_bundled_libgc']
+
+	linux_musl := Driver{ cfg: init_config(root, ['-Dtarget=x86_64-linux-musl'])! }
+	assert linux_musl.bundled_gc_options('c') == []
+	assert linux_musl.bundled_gc_options('fastc') == []
+
+	macos := Driver{ cfg: init_config(root, ['-Dtarget=aarch64-macos'])! }
+	assert macos.bundled_gc_options('c') == macos_bundled_gc_options
+
+	windows := Driver{ cfg: init_config(root, ['-Dtarget=x86_64-windows-gnu'])! }
+	assert windows.bundled_gc_options('c') == []
+}

@@ -36,6 +36,7 @@ typedef struct WittyWlCallbacks {
 	void (*on_ime_preedit)(void *ud, const char *text, int32_t len);
 	void (*on_ime_commit)(void *ud, const char *text, int32_t len);
 	void (*on_frame_done)(void *ud);
+	void (*on_drop_text)(void *ud, const char *text, int32_t len);
 } WittyWlCallbacks;
 
 /* Cursor shape enum values matching wp_cursor_shape_device_v1_shape */
@@ -152,10 +153,24 @@ int witty_wl_shm_commit(void *win, int slot_idx, int32_t logical_width, int32_t 
 bool witty_wl_sparse_stats(void *win, uint64_t *zero_copy, uint64_t *hole_punches, uint64_t *wraps);
 bool witty_wl_clipboard_write(void *win, const char *data, int32_t len);
 int32_t witty_wl_clipboard_read(void *win, char *buf, int32_t max_len);
+bool witty_wl_primary_selection_write(void *win, const char *data, int32_t len);
+int32_t witty_wl_primary_selection_read(void *win, char *buf, int32_t max_len);
+int32_t witty_wl_format_uri_list_for_shell(const char *uri_list, int32_t len, char *out, int32_t out_cap);
+void witty_wl_set_blur(void *win, bool enabled);
+void witty_wl_set_tearing(void *win, bool enabled);
+bool witty_wl_request_activation_token(void *win, const char *app_id, char *out_token, int32_t max_len);
+void witty_wl_activate_with_token(void *win, const char *token);
+uint64_t witty_wl_last_presentation_ns(void *win);
 void witty_wl_wakeup(void *win);
 int witty_wl_poll_step(void *win, int32_t timeout_ms);
 bool witty_wl_has_fractional_scale(void *win);
 bool witty_wl_has_text_input(void *win);
+bool witty_wl_has_primary_selection(void *win);
+bool witty_wl_has_background_blur(void *win);
+bool witty_wl_has_tearing_control(void *win);
+bool witty_wl_has_presentation(void *win);
+bool witty_wl_has_color_management(void *win);
+bool witty_wl_has_xdg_activation(void *win);
 bool witty_wl_frame_pending(void *win);
 
 #ifdef __cplusplus

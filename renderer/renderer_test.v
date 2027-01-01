@@ -1,6 +1,7 @@
 module renderer
 
 import font
+import input
 import font.shaper as fontshaper
 import terminal
 import configpkg
@@ -343,20 +344,20 @@ fn test_renderer_rebuilds_reuses_and_removes_inspector_overlay() ! {
 		}
 	}
 
-	render.rebuild_overlay([.highlight_hyperlinks])!
+	render.rebuild_overlay([.highlight_hyperlinks], none)!
 	mut overlay := render.overlay or { return error('overlay was not created') }
 	assert overlay.width() == 40
 	assert overlay.height() == 10
 	assert overlay.surface.pixels[5 * 40 + 15] >> 24 == 96
 	pixels := overlay.surface.pixels.data
 
-	render.rebuild_overlay([.highlight_hyperlinks])!
+	render.rebuild_overlay([.highlight_hyperlinks], none)!
 	overlay = render.overlay or { return error('overlay was not retained') }
 	assert overlay.surface.pixels.data == pixels
 	render.images.overlay_update(render.overlay)
 	assert render.images.overlay_placements.len == 1
 
-	render.rebuild_overlay([])!
+	render.rebuild_overlay([], none)!
 	assert render.overlay == none
 	render.images.overlay_update(render.overlay)
 	assert render.images.overlay_placements.len == 0
@@ -1131,12 +1132,17 @@ fn test_clean_frame_skip_and_cursor_blink_invalidation() ! {
 
 	mut term := terminal.Terminal.init(terminal.Options{ cols: 4, rows: 2 })!
 	defer { term.deinit() }
-	state := RenderState{
+	mut state := RenderState{
 		mutex:     sync.new_mutex()
 		terminal_: &term
 	}
 	defer { state.mutex.destroy() }
 	mut render := Renderer{
+		grid_metrics:      grid.metrics
+		size: Size{
+			screen: ScreenSize{width: 4 * grid.metrics.cell_width, height: 2 * grid.metrics.cell_height}
+			cell: CellSize{width: grid.metrics.cell_width, height: grid.metrics.cell_height}
+		}
 		font_grid:         &grid
 		font_shaper:       font_shaper
 		font_shaper_cache: font_shaper_cache
@@ -1173,6 +1179,28 @@ fn test_clean_frame_skip_and_cursor_blink_invalidation() ! {
 	stream.next_slice('A'.bytes())!
 	render.update_frame(&state, false)!
 	assert render.cells_rebuilt
+
+	// A hint must draw real glyphs over a clean frame and restore its text.
+	original := render.cells.fg_rows.lists[1].clone()
+	state.key_hints = input.KeyHintSnapshot{
+		visible: true
+		prefix_label: 'f1>'
+		entries: [input.KeyHintEntry{key: 'a', label: 'new_window'}]
+	}
+	render.cells_rebuilt = false
+	render.update_frame(&state, false)!
+	assert render.cells_rebuilt
+	assert render.cells.fg_rows.lists[1] == original
+	popup := render.overlay or { panic('missing hint overlay') }
+	assert popup.surface.pixels.any((it & 255) > 150)
+	render.cells_rebuilt = false
+	render.update_frame(&state, false)!
+	assert !render.cells_rebuilt
+	state.key_hints = none
+	render.update_frame(&state, false)!
+	assert render.cells_rebuilt
+	assert render.cells.fg_rows.lists[1] == original
+	assert render.cells.fg_rows.lists[2].len == 0
 }
 
 fn test_software_fallback_framebuffer_lifecycle() ! {
@@ -1378,7 +1406,7 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 	term.colors.background = terminal.DynamicRGB.init(terminal.RGB{ r: 10, g: 20, b: 30 })
 	term.colors.foreground = terminal.DynamicRGB.init(terminal.RGB{ r: 220, g: 230, b: 240 })
 	term.modes.set(.cursor_visible, true)
-	state := RenderState{
+	mut state := RenderState{
 		mutex:     sync.new_mutex()
 		terminal_: &term
 	}
@@ -1398,6 +1426,7 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 	mut render := Renderer{
 		config:            DerivedConfig.init(&cfg)!
 		images:            ImageRenderState.empty()
+		grid_metrics:      grid.metrics
 		font_grid:         &grid
 		font_shaper:       font_shaper
 		font_shaper_cache: font_shaper_cache
@@ -1463,6 +1492,58 @@ fn test_software_lut_blending_and_dirty_row_partial_redraw() ! {
 	assert render.draw_software_framebuffer(sw, sh, true)
 	rgba_full, _, _ := render.software_framebuffer_rgba()
 	assert rgba_full == partial_copy
+
+	// Hint-only transitions must invalidate clean frames in both backends.
+	hints := input.KeyHintSnapshot{
+		visible: true
+		entries: [input.KeyHintEntry{key: 'n', label: 'A'}]
+	}
+	state.key_hints = hints
+	render.update_frame(&state, true)!
+	assert render.images.overlay_placements.len == 1
+	ov := render.overlay or { panic('missing popup') }
+	assert ov.surface.pixels.any(it >> 24 == 230)
+	assert ov.surface.pixels.any((it & 255) > 150)
+	assert render.draw_software_framebuffer(sw, sh, false)
+	with_hint, _, _ := render.software_framebuffer_rgba()
+	assert with_hint != partial_copy
+	render.update_frame(&state, true)!
+	assert !render.draw_software_framebuffer(sw, sh, false)
+	state.key_hints = none
+	render.update_frame(&state, true)!
+	assert render.images.overlay_placements.len == 0
+	assert render.overlay == none
+	assert render.draw_software_framebuffer(sw, sh, false)
+	cleared, _, _ := render.software_framebuffer_rgba()
+	assert cleared == partial_copy
+
+	// Showing and dismissing hints must preserve a fractionally scrolled frame.
+	term.scroll_up(1)!
+	term.smooth_scroll.viewport_offset_px = -3
+	render.update_frame(&state, true)!
+	assert render.uniforms.scroll_backgrounds
+	assert render.draw_software_framebuffer(sw, sh, false)
+	bare, _, _ := render.software_framebuffer_rgba()
+	baseline := bare.clone()
+
+	state.key_hints = hints
+	render.update_frame(&state, true)!
+	assert render.uniforms.scroll_backgrounds
+	assert render.images.overlay_placements.len == 1
+	assert render.draw_software_framebuffer(sw, sh, false)
+	blended, _, _ := render.software_framebuffer_rgba()
+	assert blended != baseline
+	snapshot := blended.clone()
+	assert render.draw_software_framebuffer(sw, sh, true)
+	full, _, _ := render.software_framebuffer_rgba()
+	assert full == snapshot
+
+	state.key_hints = none
+	render.update_frame(&state, true)!
+	assert render.uniforms.scroll_backgrounds
+	assert render.draw_software_framebuffer(sw, sh, false)
+	restored, _, _ := render.software_framebuffer_rgba()
+	assert restored == baseline
 }
 
 fn test_software_non_block_cursor_blink_and_visibility_dirty_rows() ! {

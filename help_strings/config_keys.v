@@ -144,6 +144,7 @@ pub const config_keys = [
 	'quit-after-last-window-closed-delay',
 	'initial-window',
 	'undo-timeout',
+	'multi-key-hint-delay',
 	'quick-terminal-position',
 	'quick-terminal-size',
 	'quick-terminal-screen',
@@ -190,4 +191,6 @@ pub const config_keys = [
 	'async-backend',
 	'auto-update',
 	'auto-update-channel',
+	'smooth-scrollback',
+	'scroll-momentum',
 ]
