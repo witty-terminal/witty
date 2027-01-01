@@ -12,6 +12,7 @@ pub enum Shell as u8 {
 	fish
 	nushell
 	zsh
+	pwsh
 }
 
 // The result of setting up a shell integration.
@@ -55,6 +56,9 @@ pub fn setup(resource_dir string, command configpkg.Command, mut env map[string]
 		}
 		.zsh {
 			setup_zsh(command, resource_dir, mut env) or { return ShellIntegrationResult{} }
+		}
+		.pwsh {
+			setup_pwsh(command, resource_dir, mut env) or { return ShellIntegrationResult{} }
 		}
 		.elvish, .fish {
 			if !setup_xdg_data_dirs(resource_dir, mut env) {
@@ -107,6 +111,10 @@ fn detect_shell(command configpkg.Command) ?Shell {
 	}
 	if exe == 'zsh' {
 		return .zsh
+	}
+	exe_lower := exe.to_lower()
+	if exe_lower in ['pwsh', 'pwsh.exe', 'powershell', 'powershell.exe'] {
+		return .pwsh
 	}
 
 	return none
@@ -281,6 +289,43 @@ fn setup_xdg_data_dirs(resource_dir string, mut env map[string]string) bool {
 	env['XDG_DATA_DIRS'] = internal_os.prepend_env(existing, integ_path)
 
 	return true
+}
+
+// Set up automatic PowerShell (pwsh / powershell.exe) shell integration by
+// injecting shell-integration/pwsh/witty.ps1 on interactive launches.
+fn setup_pwsh(command configpkg.Command, resource_dir string, mut env map[string]string) ?configpkg.Command {
+	script_path := os.join_path(resource_dir, 'shell-integration', 'pwsh', 'witty.ps1')
+	if !os.is_file(script_path) {
+		log.warn('unable to find PowerShell integration script at ${script_path}')
+		return none
+	}
+	mut iter := command.arg_iterator()
+	exe := iter.next() or { return none }
+	mut args := []string{}
+	for {
+		arg := iter.next() or { break }
+		lower := arg.to_lower()
+		// Skip automatic injection when the caller runs a non-interactive
+		// command, script file, or encoded payload.
+		if lower in ['-command', '-c', '-file', '-f', '-encodedcommand', '-e', '-ec',
+			'-noninteractive', '-noni'] {
+			return none
+		}
+		args << arg
+	}
+	env['WITTY_SHELL_INTEGRATION_PWSH'] = script_path
+	escaped := script_path.replace("'", "''")
+	mut cmd := internal_os.ShellCommandBuilder.init()
+	cmd.append_arg(exe)
+	for arg in args {
+		cmd.append_arg(arg)
+	}
+	cmd.append_arg('-NoExit')
+	cmd.append_arg('-Command')
+	cmd.append_arg(". '${escaped}'")
+	return configpkg.ShellCmd{
+		shell: cmd.to_owned_slice()
+	}
 }
 
 // Set up automatic Nushell shell integration. This works by adding our

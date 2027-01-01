@@ -10,6 +10,7 @@ fn test_shell_source_layout_and_ordinals() {
 	assert u8(Shell.fish) == 2
 	assert u8(Shell.nushell) == 3
 	assert u8(Shell.zsh) == 4
+	assert u8(Shell.pwsh) == 5
 }
 
 // TmpResourcesDir is a test helper that creates a temporary resources directory
@@ -30,6 +31,7 @@ fn TmpResourcesDir.init(shell Shell) !TmpResourcesDir {
 		.fish { 'fish' }
 		.nushell { 'nushell' }
 		.zsh { 'zsh' }
+		.pwsh { 'pwsh' }
 	}
 
 	relative_shell_path := 'shell-integration/${shell_name}'
@@ -41,6 +43,10 @@ fn TmpResourcesDir.init(shell Shell) !TmpResourcesDir {
 	if shell == .bash {
 		bash_script := os.join_path(tmp_path, 'shell-integration/bash/witty.bash')
 		os.write_file(bash_script, '')!
+	}
+	if shell == .pwsh {
+		pwsh_script := os.join_path(tmp_path, 'shell-integration/pwsh/witty.ps1')
+		os.write_file(pwsh_script, '# witty pwsh test')!
 	}
 
 	return TmpResourcesDir{
@@ -663,4 +669,39 @@ fn test_shell_integration_failure() {
 	result := setup('/nonexistent', configpkg.ShellCmd{ shell: 'sh' }, mut env, none) or { panic(err) }.value
 	assert result == none
 	assert env.len == 0
+}
+
+fn test_detect_and_setup_pwsh_interactive_and_noninteractive() {
+	for bin in ['pwsh', '/usr/bin/pwsh', 'pwsh.exe', 'powershell.exe'] {
+		shell := detect_shell(configpkg.ShellCmd{ shell: bin }) or {
+			panic('expected pwsh detection for ${bin}')
+		}
+		assert shell == .pwsh
+	}
+
+	mut res := TmpResourcesDir.init(.pwsh) or { panic(err) }
+	defer { res.deinit() }
+
+	mut env := map[string]string{}
+	res_ok := setup(res.path, configpkg.ShellCmd{ shell: 'pwsh -NoLogo' }, mut env, none) or {
+		panic(err)
+	}.value or { panic('expected pwsh integration') }
+	assert res_ok.shell == .pwsh
+	assert env['WITTY_SHELL_INTEGRATION_PWSH'].ends_with('witty.ps1')
+	cmd_str := match res_ok.command {
+		configpkg.ShellCmd { res_ok.command.shell }
+		else { '' }
+	}
+	assert cmd_str.contains('-NoLogo')
+	assert cmd_str.contains('-NoExit')
+	assert cmd_str.contains('witty.ps1')
+
+	// Non-interactive invocations must skip automatic prompt injection.
+	for args in ['pwsh -Command "echo hi"', 'pwsh -File script.ps1', 'pwsh -c date'] {
+		mut env2 := map[string]string{}
+		skipped := setup(res.path, configpkg.ShellCmd{ shell: args }, mut env2, none) or {
+			panic(err)
+		}.value
+		assert skipped == none
+	}
 }
