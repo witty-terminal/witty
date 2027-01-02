@@ -9761,6 +9761,22 @@ fn parse_hex_byte(s string) ?u8 {
 	return u8(hi * 16 + lo)
 }
 
+// resolve_windows_default_shell picks the default shell executable on Windows
+// when SHELL is unset: pwsh.exe -> powershell.exe -> COMSPEC -> cmd.exe.
+pub fn resolve_windows_default_shell(has_pwsh bool, has_powershell bool, comspec string) (string, string) {
+	if has_pwsh {
+		return 'path', 'pwsh.exe'
+	}
+	if has_powershell {
+		return 'path', 'powershell.exe'
+	}
+	trimmed := comspec.trim_space()
+	if trimmed.len > 0 {
+		return 'env', trimmed
+	}
+	return 'fallback', 'cmd.exe'
+}
+
 // finalize applies defaults and clamps values after loading.
 pub fn (mut c Config) finalize() ! {
 	// Load a referenced theme file, if any. This is done first so that the
@@ -9818,8 +9834,12 @@ pub fn (mut c Config) finalize() ! {
 
 			$if windows {
 				if c.command == none {
-					log.warn('no default shell found, will default to using cmd')
-					c.command = Command(ShellCmd{ shell: 'cmd.exe' })
+					has_pwsh := (os.find_abs_path_of_executable('pwsh.exe') or { '' }).len > 0
+					has_powershell := (os.find_abs_path_of_executable('powershell.exe') or { '' }).len > 0
+					source, shell := resolve_windows_default_shell(has_pwsh, has_powershell,
+						os.getenv('COMSPEC'))
+					log.info('default shell source=${source} value=${shell}')
+					c.command = Command(ShellCmd{ shell: shell })
 				}
 				if wd_home {
 					if home := internal_os.home()!.value {

@@ -162,7 +162,7 @@ fn main() {
 		eprintln('Rendered Scoop extract_dir mismatch: ${parsed.extract_dir}')
 		exit(1)
 	}
-	if parsed.bin != 'bin\\witty.exe' {
+	if parsed.bin != 'bin\\witty.com' {
 		eprintln('Rendered Scoop bin mismatch: ${parsed.bin}')
 		exit(1)
 	}

@@ -144,7 +144,7 @@ witty mcp --session=<id>
 
 - **Homebrew (macOS and Linux):** `brew tap witty-terminal/tap && brew install witty`
 - **Arch Linux (AUR):** `yay -S witty-bin` (or `witty` from source)
-- **Windows (WinGet):** `winget install WittyTerminal.Witty` (`0.0.15` live; `0.0.16` upgrade pending in `microsoft/winget-pkgs#524989`)
+- **Windows (WinGet):** `winget install WittyTerminal.Witty` (`0.0.15` live; `0.0.16` upgrade pending in `microsoft/winget-pkgs#524989`). If a newly published version is not found yet, run `winget source update` first.
 - **Windows (Scoop):** `scoop bucket add witty https://github.com/witty-terminal/scoop-bucket && scoop install witty`
 - **MCP Registry:** `io.github.witty-terminal/witty-mcp` (see [`server.json`](server.json))
 - **GitHub Releases:** [witty-terminal/witty/releases](https://github.com/witty-terminal/witty/releases)

@@ -80,6 +80,12 @@ pub fn starter_config_text() string {
 # Valid values: none, detect, bash, elvish, fish, nushell, zsh
 # shell-integration = detect
 
+# Windows default shell (optional; default detects pwsh.exe, powershell.exe, COMSPEC, cmd.exe)
+# command = pwsh.exe
+# command = powershell.exe
+# command = wsl.exe
+# command = cmd.exe
+
 # Keybinds
 # Run `witty +list-actions` to list available keybind actions.
 # keybind = ctrl+shift+r=reload_config
