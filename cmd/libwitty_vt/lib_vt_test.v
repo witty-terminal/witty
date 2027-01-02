@@ -317,3 +317,149 @@ fn test_lib_vt_replies_dirty_rows_and_aliases() {
 	assert reply_str.contains('\x1b[?0u')
 	assert witty_vt_terminal_reply_pending_export(term) == 0
 }
+
+fn test_lib_vt_tier3_search_selection_grid_ref_kitty_and_render_lock() {
+	assert sizeof(terminal_c.SearchOptionsC) == if sizeof(voidptr) == 8 { uint(16) } else { uint(12) }
+	assert sizeof(terminal_c.SearchMatchC) == if sizeof(voidptr) == 8 { uint(24) } else { uint(20) }
+	assert sizeof(terminal_c.SelectionRangeC) == if sizeof(voidptr) == 8 { uint(32) } else { uint(24) }
+	assert sizeof(terminal_c.GridCoordC) == if sizeof(voidptr) == 8 { uint(16) } else { uint(12) }
+	assert sizeof(terminal_c.ImageInfoC) == if sizeof(voidptr) == 8 { uint(48) } else { uint(40) }
+	assert sizeof(terminal_c.ImagePlacementC) == if sizeof(voidptr) == 8 { uint(48) } else { uint(44) }
+
+	mut term := voidptr(unsafe { nil })
+	opts := terminal_c.TerminalOptionsC{
+		cols:                 24
+		rows:                 4
+		max_scrollback_bytes: 256 * 1024
+	}
+	assert witty_vt_terminal_new_export(unsafe { nil }, &opts, &term) == .success
+	defer { witty_vt_terminal_free_export(term) }
+
+	// Feed multi-line text plus a 1x1 RGB Kitty image (id=42).
+	seq := 'Hello world\r\nhello Witty\r\nline three\r\n\x1b_Ga=T,f=24,s=1,v=1,i=42;/wAA\x1b\\'
+	assert witty_vt_terminal_feed_export(term, seq.str, uint(seq.len)) == .success
+
+	// Search: case-insensitive finds both "Hello" and "hello"
+	mut search := voidptr(unsafe { nil })
+	assert witty_vt_search_new_export(unsafe { nil }, term, &search) == .success
+	assert !isnil(search)
+	defer { witty_vt_search_free_export(search) }
+
+	needle := 'hello'
+	sopts_ci := terminal_c.SearchOptionsC{
+		size:           sizeof(terminal_c.SearchOptionsC)
+		case_sensitive: false
+		use_regex:      false
+		wrap:           true
+	}
+	assert witty_vt_search_set_query_export(search, needle.str, uint(needle.len), &sopts_ci) == .success
+	assert witty_vt_search_match_count_export(search) == 2
+	mut m0 := terminal_c.SearchMatchC{
+		size: sizeof(terminal_c.SearchMatchC)
+	}
+	mut m1 := terminal_c.SearchMatchC{
+		size: sizeof(terminal_c.SearchMatchC)
+	}
+	assert witty_vt_search_get_match_export(search, 0, &m0)
+	assert m0.valid && m0.row == 0 && m0.start_col == 0 && m0.end_col == 5
+	assert witty_vt_search_get_match_export(search, 1, &m1)
+	assert m1.valid && m1.row == 1 && m1.start_col == 0 && m1.end_col == 5
+	assert !witty_vt_search_get_match_export(search, 2, &m1)
+
+	// Search: case-sensitive finds only row 1
+	sopts_cs := terminal_c.SearchOptionsC{
+		size:           sizeof(terminal_c.SearchOptionsC)
+		case_sensitive: true
+	}
+	assert witty_vt_search_set_query_export(search, needle.str, uint(needle.len), &sopts_cs) == .success
+	assert witty_vt_search_match_count_export(search) == 1
+
+	// Search: regex mode returns invalid_value in no_oniguruma libwitty-vt builds
+	sopts_re := terminal_c.SearchOptionsC{
+		size:      sizeof(terminal_c.SearchOptionsC)
+		use_regex: true
+	}
+	assert witty_vt_search_set_query_export(search, needle.str, uint(needle.len), &sopts_re) == .invalid_value
+
+	// Selection: char, word, line, block, clear
+	mut sel_out := terminal_c.SelectionRangeC{
+		size: sizeof(terminal_c.SelectionRangeC)
+	}
+	assert witty_vt_selection_get_export(term, &sel_out) == .success && !sel_out.active
+
+	sel_char := terminal_c.SelectionRangeC{
+		size:      sizeof(terminal_c.SelectionRangeC)
+		start_row: 0
+		end_row:   0
+		start_col: 0
+		end_col:   4
+		mode:      .char_
+		active:    true
+	}
+	assert witty_vt_selection_set_export(term, &sel_char) == .success
+	assert witty_vt_selection_get_export(term, &sel_out) == .success
+	assert sel_out.active && sel_out.mode == .char_ && sel_out.start_row == 0 && sel_out.start_col == 0 && sel_out.end_col == 4
+
+	sel_word := terminal_c.SelectionRangeC{
+		size:      sizeof(terminal_c.SelectionRangeC)
+		start_row: 1
+		end_row:   1
+		start_col: 7
+		end_col:   7
+		mode:      .word
+		active:    true
+	}
+	assert witty_vt_selection_set_export(term, &sel_word) == .success
+	assert witty_vt_selection_get_export(term, &sel_out) == .success
+	assert sel_out.active && sel_out.mode == .word && sel_out.start_row == 1 && sel_out.start_col == 6 && sel_out.end_col == 10
+
+	witty_vt_selection_clear_export(term)
+	assert witty_vt_selection_get_export(term, &sel_out) == .success && !sel_out.active
+
+	// Tracked grid reference survives scrollback append
+	mut gref := voidptr(unsafe { nil })
+	assert witty_vt_grid_ref_track_export(term, 1, 6, &gref) == .success
+	assert !isnil(gref)
+	defer { witty_vt_grid_ref_untrack_export(gref) }
+	mut coord := terminal_c.GridCoordC{
+		size: sizeof(terminal_c.GridCoordC)
+	}
+	assert witty_vt_grid_ref_resolve_export(gref, &coord) == .success
+	assert coord.valid && coord.row == 1 && coord.col == 6
+
+	scroll := '\r\nfour\r\nfive\r\nsix'
+	assert witty_vt_terminal_feed_export(term, scroll.str, uint(scroll.len)) == .success
+	assert witty_vt_grid_ref_resolve_export(gref, &coord) == .success
+	assert coord.valid && coord.row == 1 && coord.col == 6
+
+	// Kitty graphics image metadata & placement iterator
+	assert witty_vt_kitty_image_count_export(term) == 1
+	mut img_info := terminal_c.ImageInfoC{
+		size: sizeof(terminal_c.ImageInfoC)
+	}
+	assert witty_vt_kitty_image_get_export(term, 42, &img_info) == .success
+	assert img_info.image_id == 42 && img_info.width == 1 && img_info.height == 1
+	assert !img_info.anonymous
+	assert witty_vt_kitty_image_get_export(term, 9999, &img_info) == .invalid_value
+
+	mut pcursor := uint(0)
+	mut placement := terminal_c.ImagePlacementC{
+		size: sizeof(terminal_c.ImagePlacementC)
+	}
+	assert witty_vt_kitty_next_placement_export(term, &pcursor, &placement)
+	assert placement.image_id == 42 && placement.source_width == 1 && placement.source_height == 1
+	assert !witty_vt_kitty_next_placement_export(term, &pcursor, &placement)
+
+	// RenderState lock-split begin_update / end_update
+	mut rs := voidptr(unsafe { nil })
+	assert witty_vt_render_state_new_export(unsafe { nil }, &rs) == .success
+	defer { witty_vt_render_state_free_export(rs) }
+	assert witty_vt_render_state_end_update_export(rs) == .invalid_value
+	assert witty_vt_render_state_begin_update_export(rs, term) == .success
+	assert witty_vt_render_state_begin_update_export(rs, term) == .invalid_value
+	mut rinfo := terminal_c.RenderInfoC{}
+	assert witty_vt_render_state_get_info_export(rs, &rinfo) == .success
+	assert rinfo.cols == 24 && rinfo.rows == 4
+	assert witty_vt_render_state_end_update_export(rs) == .success
+	assert witty_vt_render_state_end_update_export(rs) == .invalid_value
+}
