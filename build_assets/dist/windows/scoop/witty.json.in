@@ -14,7 +14,7 @@
     }
   },
   "extract_dir": "witty",
-  "bin": "bin\\witty.exe",
+  "bin": "bin\\witty.com",
   "checkver": {
     "github": "https://github.com/witty-terminal/witty"
   },

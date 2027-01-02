@@ -6,6 +6,7 @@ import sokol.sapp
 
 #flag windows -DNTDDI_VERSION=0x0A000006
 #include "@VMODROOT/modules/apprt/ui_runtime/window_windows_dwm.h"
+#include "@VMODROOT/modules/apprt/ui_runtime/input_windows.h"
 
 fn C.witty_win_read_system_dark_mode() int
 fn C.witty_win_apply_dwm(hwnd voidptr, dark_mode int, backdrop_type int, corner_pref int, extend_frame int)
@@ -14,6 +15,7 @@ fn C.witty_win_set_client_size(hwnd voidptr, width u32, height u32) int
 fn C.witty_win_set_window_position(hwnd voidptr, x int, y int) int
 fn C.witty_win_set_maximized(hwnd voidptr, maximized int)
 fn C.witty_win_get_geometry(hwnd voidptr, x &int, y &int, width &u32, height &u32, maximized &int) int
+fn C.witty_win_install_key_scancode_fix(hwnd voidptr)
 
 fn identify_window_with_instance(class_name string, _ string) {
 	if class_name.len == 0 {
@@ -35,6 +37,7 @@ fn configure_window_background(config &configpkg.Config) {
 	C.witty_win_apply_dwm(hwnd, if settings.dark_mode { 1 } else { 0 }, int(settings.backdrop),
 		int(settings.corner_preference), if settings.extend_frame_for_transparency { 1 } else { 0 })
 	configure_quick_terminal(hwnd, config)
+	C.witty_win_install_key_scancode_fix(hwnd)
 }
 
 fn set_initial_window_size(width u32, height u32) bool {

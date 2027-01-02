@@ -767,6 +767,10 @@ pub mut:
 // This is extracted from the Zig compiler source code. Returns the previous
 // limit so it can later be restored, or none if the limit couldn't be queried.
 pub fn fix_max_files() ?Rlimit {
+	$if windows {
+		log.debug('skipping POSIX file handle limit query on windows')
+		return none
+	}
 	old := getrlimit_nofile() or {
 		log.warn('failed to query file handle limit, may limit max windows')
 		return none

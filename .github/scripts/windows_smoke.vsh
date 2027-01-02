@@ -305,6 +305,29 @@ fn main() {
 	if ver_code != 0 || !ver_out.contains('app runtime') {
 		fail('witty.exe --version failed outside checkout (${ver_code}): ${ver_out}\n${ver_err}')
 	}
+	if ver_err.contains('failed to query file handle limit')
+		|| ver_err.contains('no default shell found') {
+		fail('witty.exe --version emitted spurious startup warning: ${ver_err}')
+	}
+
+	shim := join_path(exe_dir, 'witty.com')
+	if !exists(shim) {
+		fail('witty.com console shim missing from ${exe_dir}')
+	}
+	shim_ver_code, shim_ver_out, shim_ver_err := run_with_timeout([shim, '--version'], root, env,
+		30 * time.second) or { fail(err.msg()) }
+	if shim_ver_code != 0 || !shim_ver_out.contains('app runtime') {
+		fail('witty.com --version failed (${shim_ver_code}): ${shim_ver_out}\n${shim_ver_err}')
+	}
+	cfg_code, cfg_out, cfg_err := run_with_timeout([shim, '+show-config', '--default'], root,
+		env, 30 * time.second) or { fail(err.msg()) }
+	if cfg_code != 0 || !cfg_out.contains('font-size') {
+		fail('witty.com +show-config --default failed (${cfg_code}): ${cfg_out}\n${cfg_err}')
+	}
+	if cfg_err.contains('failed to query file handle limit')
+		|| cfg_err.contains('no default shell found') {
+		fail('witty.com +show-config emitted spurious startup warning: ${cfg_err}')
+	}
 
 	work := join_path(root, 'shell directory')
 	mkdir_all(work) or { fail('failed to create ${work}: ${err}') }

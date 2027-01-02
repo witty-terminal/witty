@@ -46,6 +46,7 @@ pub fn (d Driver) install() ! {
 			}
 			d.install_file(executable, 'bin/' + os.base(executable))!
 			d.install_linux_client()!
+			d.install_windows_console_shim()!
 		})!
 		d.install_docs()!
 		if d.cfg.emit_webdata { d.install_webdata()! }
@@ -62,6 +63,7 @@ pub fn (d Driver) install() ! {
 			executable := d.build_executable(deps)!
 			d.install_file(executable, 'bin/' + os.base(executable))!
 			d.install_linux_client()!
+			d.install_windows_console_shim()!
 			dylib_intl := os.join_path(d.native_dir(), 'libintl.dylib')
 			if d.cfg.target.darwin() && os.is_file(dylib_intl) {
 				d.install_file(dylib_intl, 'lib/libintl.dylib')!
@@ -121,6 +123,31 @@ fn (d Driver) install_linux_client() ! {
 	$if !windows {
 		os.chmod(os.join_path(d.cfg.prefix, 'bin', 'wittyclient'), 0o755) or {}
 	}
+}
+
+// install_windows_console_shim compiles and installs bin/witty.com so CLI
+// invocations wait synchronously in cmd.exe/PowerShell while GUI launches
+// detach witty.exe immediately.
+fn (d Driver) install_windows_console_shim() ! {
+	if d.cfg.target.os != 'windows' {
+		return
+	}
+	src := os.join_path(d.cfg.root, 'cmd', 'witty_com', 'witty_com.c')
+	if !os.is_file(src) {
+		return
+	}
+	output := d.cache_path('artifacts', 'witty.com')
+	os.mkdir_all(os.dir(output))!
+	cc := d.cfg.target_tool('CC', 'clang')
+	mut cmd := [cc]
+	cmd << d.cfg.sdk_arguments()!
+	cmd << ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+		'-Wl,--subsystem,console', '-static', '-o', output, src, '-lshell32']
+	checked_process(d.cfg.root, cmd)!
+	if d.cfg.strip {
+		checked_process(d.cfg.root, [d.cfg.target_tool('STRIP', 'strip'), output])!
+	}
+	d.install_file(output, 'bin/witty.com')!
 }
 
 // overlaps_vt_with_app reports whether a Linux install of the app compiles libwitty-vt
