@@ -1249,3 +1249,174 @@ fn witty_vt_snapshot_free_export(allocator &memalloc.Allocator, ptr &u8, len uin
 		terminal_c.snapshot_free(lib_vt_allocator(allocator), ptr, len)
 	}
 }
+
+// ============================================================
+// Tier 3: Search, Selection, GridRef, Kitty graphics, lock-split RenderState
+// ============================================================
+
+@[export: 'witty_vt_search_new']
+fn witty_vt_search_new_export(allocator &memalloc.Allocator, term_raw voidptr, out &voidptr) terminal_c.Result {
+	terminal_c.ensure_runtime_thread()
+	if isnil(out) || isnil(term_raw) {
+		return .invalid_value
+	}
+	term := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	status, handle := unsafe { terminal_c.search_new_alloc(lib_vt_allocator(allocator), term) }
+	unsafe {
+		*out = voidptr(handle)
+	}
+	return status
+}
+
+@[export: 'witty_vt_search_free']
+fn witty_vt_search_free_export(raw voidptr) {
+	terminal_c.ensure_runtime_thread()
+	if isnil(raw) {
+		return
+	}
+	mut handle := unsafe { &terminal_c.SearchHandle(raw) }
+	terminal_c.search_free(mut handle)
+}
+
+@[export: 'witty_vt_search_set_query']
+fn witty_vt_search_set_query_export(raw voidptr, needle &u8, needle_len uint, opts &terminal_c.SearchOptionsC) terminal_c.Result {
+	terminal_c.ensure_runtime_thread()
+	if isnil(raw) {
+		return .invalid_value
+	}
+	mut handle := unsafe { &terminal_c.SearchHandle(raw) }
+	opt_val := if isnil(opts) {
+		?(&terminal_c.SearchOptionsC)(none)
+	} else {
+		?(&terminal_c.SearchOptionsC)(unsafe { opts })
+	}
+	return handle.set_query(needle, needle_len, opt_val)
+}
+
+@[export: 'witty_vt_search_match_count']
+fn witty_vt_search_match_count_export(raw voidptr) uint {
+	if isnil(raw) {
+		return 0
+	}
+	handle := unsafe { &terminal_c.SearchHandle(raw) }
+	return handle.match_count()
+}
+
+@[export: 'witty_vt_search_get_match']
+fn witty_vt_search_get_match_export(raw voidptr, index uint, out &terminal_c.SearchMatchC) bool {
+	if isnil(raw) {
+		return false
+	}
+	handle := unsafe { &terminal_c.SearchHandle(raw) }
+	return handle.get_match(index, out)
+}
+
+@[export: 'witty_vt_selection_set']
+fn witty_vt_selection_set_export(term_raw voidptr, range &terminal_c.SelectionRangeC) terminal_c.Result {
+	terminal_c.ensure_runtime_thread()
+	if isnil(term_raw) {
+		return .invalid_value
+	}
+	mut term := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	return term.selection_set(range)
+}
+
+@[export: 'witty_vt_selection_get']
+fn witty_vt_selection_get_export(term_raw voidptr, out &terminal_c.SelectionRangeC) terminal_c.Result {
+	if isnil(term_raw) {
+		return .invalid_value
+	}
+	term := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	return term.selection_get(out)
+}
+
+@[export: 'witty_vt_selection_clear']
+fn witty_vt_selection_clear_export(term_raw voidptr) {
+	terminal_c.ensure_runtime_thread()
+	if isnil(term_raw) {
+		return
+	}
+	mut term := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	term.selection_clear()
+}
+
+@[export: 'witty_vt_grid_ref_track']
+fn witty_vt_grid_ref_track_export(term_raw voidptr, row u32, col u16, out &voidptr) terminal_c.Result {
+	terminal_c.ensure_runtime_thread()
+	if isnil(term_raw) || isnil(out) {
+		return .invalid_value
+	}
+	mut term := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	status, handle := unsafe { terminal_c.grid_ref_track(mut term, row, col) }
+	unsafe {
+		*out = voidptr(handle)
+	}
+	return status
+}
+
+@[export: 'witty_vt_grid_ref_resolve']
+fn witty_vt_grid_ref_resolve_export(raw voidptr, out &terminal_c.GridCoordC) terminal_c.Result {
+	if isnil(raw) {
+		return .invalid_value
+	}
+	handle := unsafe { &terminal_c.GridRefHandle(raw) }
+	return handle.resolve(out)
+}
+
+@[export: 'witty_vt_grid_ref_untrack']
+fn witty_vt_grid_ref_untrack_export(raw voidptr) {
+	terminal_c.ensure_runtime_thread()
+	if isnil(raw) {
+		return
+	}
+	mut handle := unsafe { &terminal_c.GridRefHandle(raw) }
+	terminal_c.grid_ref_untrack(mut handle)
+}
+
+@[export: 'witty_vt_kitty_image_count']
+fn witty_vt_kitty_image_count_export(term_raw voidptr) uint {
+	if isnil(term_raw) {
+		return 0
+	}
+	term := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	return term.kitty_image_count()
+}
+
+@[export: 'witty_vt_kitty_image_get']
+fn witty_vt_kitty_image_get_export(term_raw voidptr, image_id u32, out &terminal_c.ImageInfoC) terminal_c.Result {
+	if isnil(term_raw) {
+		return .invalid_value
+	}
+	term := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	return term.kitty_image_get(image_id, out)
+}
+
+@[export: 'witty_vt_kitty_next_placement']
+fn witty_vt_kitty_next_placement_export(term_raw voidptr, cursor &uint, out &terminal_c.ImagePlacementC) bool {
+	if isnil(term_raw) {
+		return false
+	}
+	term := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	return term.kitty_next_placement(cursor, out)
+}
+
+@[export: 'witty_vt_render_state_begin_update']
+fn witty_vt_render_state_begin_update_export(state_raw voidptr, term_raw voidptr) terminal_c.Result {
+	terminal_c.ensure_runtime_thread()
+	if isnil(state_raw) || isnil(term_raw) {
+		return .invalid_value
+	}
+	mut state := unsafe { &terminal_c.RenderStateHandle(state_raw) }
+	mut term := unsafe { &terminal_c.TerminalHandle(term_raw) }
+	return state.begin_update(mut term)
+}
+
+@[export: 'witty_vt_render_state_end_update']
+fn witty_vt_render_state_end_update_export(state_raw voidptr) terminal_c.Result {
+	terminal_c.ensure_runtime_thread()
+	if isnil(state_raw) {
+		return .invalid_value
+	}
+	mut state := unsafe { &terminal_c.RenderStateHandle(state_raw) }
+	return state.end_update()
+}

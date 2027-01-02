@@ -265,8 +265,10 @@ pub const max_terminal_reply_bytes = uint(1024 * 1024)
 
 pub struct CHandler {
 pub mut:
-	readonly terminal.ReadonlyHandler
-	owner    &TerminalHandle = unsafe { nil }
+	readonly   terminal.ReadonlyHandler
+	owner      &TerminalHandle = unsafe { nil }
+	apc_state  u8 // 0=inactive, 1=identify, 2=kitty, 3=ignore
+	apc_parser terminal.CommandParser
 }
 
 pub fn CHandler.init(mut owner TerminalHandle) CHandler {
@@ -277,7 +279,69 @@ pub fn CHandler.init(mut owner TerminalHandle) CHandler {
 }
 
 pub fn (mut self CHandler) deinit() {
+	self.apc_parser.deinit()
+	self.apc_state = 0
 	self.readonly.deinit()
+}
+
+pub fn (mut self CHandler) vt_apc_start() {
+	if !isnil(self.owner) && self.owner.stop_mask != 0 {
+		unsafe {
+			self.owner.hit_boundary |= write_boundary_apc_start
+		}
+	}
+	self.apc_parser.deinit()
+	self.apc_state = 1
+}
+
+pub fn (mut self CHandler) vt_apc_put(byte_val u8) {
+	if self.apc_state == 1 {
+		if byte_val == `G` {
+			self.apc_parser = terminal.CommandParser.init()
+			self.apc_state = 2
+		} else {
+			self.apc_state = 3
+		}
+		return
+	}
+	if self.apc_state == 2 {
+		self.apc_parser.feed(byte_val) or {
+			self.apc_parser.deinit()
+			self.apc_state = 3
+		}
+	}
+}
+
+pub fn (mut self CHandler) vt_apc_put_slice(bytes []u8) {
+	for b in bytes {
+		self.vt_apc_put(b)
+		if self.apc_state == 3 {
+			return
+		}
+	}
+}
+
+pub fn (mut self CHandler) vt_apc_end() ! {
+	if !isnil(self.owner) && self.owner.stop_mask != 0 {
+		unsafe {
+			self.owner.hit_boundary |= write_boundary_apc_end
+		}
+	}
+	defer {
+		self.apc_parser.deinit()
+		self.apc_state = 0
+	}
+	if self.apc_state != 2 {
+		return
+	}
+	mut cmd := self.apc_parser.complete() or { return }
+	defer {
+		cmd.deinit()
+	}
+	if !isnil(self.owner) {
+		mut owner := unsafe { self.owner }
+		apply_kitty_apc_light(mut owner, &cmd)
+	}
 }
 
 @[inline]
@@ -508,9 +572,10 @@ pub mut:
 	hit_boundary u32
 	reply_cb     TerminalReplyFn = unsafe { nil }
 	reply_ctx    voidptr         = unsafe { nil }
-	reply_ptr    &u8             = unsafe { nil }
-	reply_len    uint
-	reply_cap    uint
+	reply_ptr      &u8             = unsafe { nil }
+	reply_len      uint
+	reply_cap      uint
+	selection_mode SelectionModeC
 }
 
 fn (mut self TerminalHandle) copy_owned_cstr(value string, mut ptr &&u8, mut len &uint, mut cap &uint) {
@@ -700,6 +765,7 @@ pub fn (mut self TerminalHandle) reset() {
 	self.cwd_cap = 0
 	self.reply_len = 0
 	self.bell_count = 0
+	self.selection_mode = .none_
 	self.stream = terminal.Stream.init_alloc[CHandler](voidptr(&self.allocator), CHandler.init(mut self))
 }
 
@@ -1412,6 +1478,7 @@ pub mut:
 	state     terminal.RenderState = terminal.RenderState.empty()
 	allocator memalloc.Allocator
 	allocated bool
+	updating  bool
 }
 
 @[unsafe]
