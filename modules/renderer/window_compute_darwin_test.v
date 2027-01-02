@@ -21,9 +21,10 @@ $if !renderer_opengl ? {
 			CellText{ bearings: [i16(0), 16]!, glyph_size: [u32(2), 2]!, grid_pos: [u16(2), 0]! },
 		]
 		count := state.bin_glyphs(grid, [glyphs])
-		assert state.tile_offsets == [u32(0), 1, 3]
+		// One start offset per tile plus the end of the last tile.
+		assert state.tile_offsets[..3] == [u32(0), 1, 3]
 		assert state.tile_indices[..count] == [u32(0), 0, 1]
 		assert state.bin_glyphs(grid, [][]CellText{}) == 0
-		assert state.tile_offsets == [u32(0), 0, 0]
+		assert state.tile_offsets[..3] == [u32(0), 0, 0]
 	}
 }

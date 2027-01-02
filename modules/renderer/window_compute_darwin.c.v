@@ -34,6 +34,7 @@ $if !renderer_opengl ? {
 		state.pipeline = unsafe { nil }
 		state.tile_offsets = []u32{}
 		state.tile_indices = []u32{}
+		state.tile_spans = []u64{}
 	}
 
 	fn (mut state WindowComputeState) start(api &MetalAPI, library voidptr) ! {
@@ -79,50 +80,73 @@ $if !renderer_opengl ? {
 			(right + window_tile_size - 1) / window_tile_size, (bottom + window_tile_size - 1) / window_tile_size
 	}
 
+	// Counts land two slots past their tile, so after the prefix sum the fill
+	// pass can advance each tile's cursor in place and still leave every start
+	// offset where the shader reads it. Each glyph's tile span is computed once.
+	@[direct_array_access]
 	fn (mut state WindowComputeState) bin_glyphs(grid ComputeGrid, glyph_rows [][]CellText) int {
 		tile_count := grid.columns * grid.rows
-		if state.tile_offsets.len != tile_count + 1 {
-			state.tile_offsets = []u32{len: tile_count + 1}
+		if state.tile_offsets.len != tile_count + 2 {
+			state.tile_offsets = []u32{len: tile_count + 2}
 		} else {
 			unsafe { vmemset(state.tile_offsets.data, 0, int(sizeof(u32)) * state.tile_offsets.len) }
 		}
-		// Count each glyph once per touched tile, then build contiguous lists.
-		// Glyph indices retain the draw order of the original rows.
+		mut glyph_count := 0
 		for row in glyph_rows {
-			for glyph in row {
-				left, top, right, bottom := grid.glyph_tiles(glyph)
+			glyph_count += row.len
+		}
+		if state.tile_spans.len < glyph_count {
+			state.tile_spans = []u64{len: glyph_count + glyph_count / 4}
+		}
+		// Glyph indices retain the draw order of the original rows.
+		mut counts := unsafe { &u32(state.tile_offsets.data) + 2 }
+		mut spans := unsafe { &u64(state.tile_spans.data) }
+		mut glyph_index := 0
+		for row in glyph_rows {
+			for i in 0 .. row.len {
+				left, top, right, bottom := grid.glyph_tiles(row[i])
+				unsafe {
+					spans[glyph_index] = u64(left) | (u64(top) << 16) | (u64(right) << 32) | (u64(bottom) << 48)
+				}
+				glyph_index++
 				for y in top .. bottom {
+					mut line := unsafe { counts + y * grid.columns }
 					for x in left .. right {
-						state.tile_offsets[y * grid.columns + x + 1]++
+						unsafe {
+							line[x]++
+						}
 					}
 				}
 			}
 		}
-		for tile in 1 .. tile_count + 1 {
-			state.tile_offsets[tile] += state.tile_offsets[tile - 1]
+		mut offsets := unsafe { &u32(state.tile_offsets.data) }
+		mut total := u32(0)
+		for tile in 2 .. tile_count + 2 {
+			unsafe {
+				total += offsets[tile]
+				offsets[tile] = total
+			}
 		}
-		index_count := int(state.tile_offsets[tile_count])
+		index_count := int(total)
 		if state.tile_indices.len < index_count {
 			state.tile_indices = []u32{len: index_count + index_count / 4}
 		}
-		mut glyph_index := u32(0)
-		for row in glyph_rows {
-			for glyph in row {
-				left, top, right, bottom := grid.glyph_tiles(glyph)
-				for y in top .. bottom {
-					for x in left .. right {
-						tile := y * grid.columns + x
-						state.tile_indices[state.tile_offsets[tile]] = glyph_index
-						state.tile_offsets[tile]++
+		mut indices := unsafe { &u32(state.tile_indices.data) }
+		mut cursors := unsafe { offsets + 1 }
+		for glyph in 0 .. glyph_count {
+			span := unsafe { spans[glyph] }
+			left := int(span & 0xffff)
+			right := int((span >> 32) & 0xffff)
+			for y in int((span >> 16) & 0xffff) .. int(span >> 48) {
+				mut line := unsafe { cursors + y * grid.columns }
+				for x in left .. right {
+					unsafe {
+						indices[line[x]] = u32(glyph)
+						line[x]++
 					}
 				}
-				glyph_index++
 			}
 		}
-		for tile := tile_count; tile > 0; tile-- {
-			state.tile_offsets[tile] = state.tile_offsets[tile - 1]
-		}
-		state.tile_offsets[0] = 0
 		return index_count
 	}
 
@@ -143,7 +167,7 @@ $if !renderer_opengl ? {
 			padding_y: int(size.padding.top)
 		}
 		index_count := state.bin_glyphs(grid, glyph_rows)
-		state.offsets.sync_values(state.tile_offsets)!
+		state.offsets.sync_values(state.tile_offsets[..grid.columns * grid.rows + 1])!
 		state.indices.sync_values(state.tile_indices[..index_count])!
 		params := ComputeParams{
 			padding: [u32(grid.padding_x), u32(grid.padding_y)]!

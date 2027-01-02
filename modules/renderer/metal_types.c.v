@@ -882,6 +882,7 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 		indices MetalBuffer
 		tile_offsets []u32
 		tile_indices []u32
+		tile_spans []u64
 		failed bool
 	}
 
