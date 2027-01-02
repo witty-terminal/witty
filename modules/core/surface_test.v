@@ -759,6 +759,64 @@ fn test_needs_confirm_quit_config_false() {
 	assert surf.needs_confirm_quit() == false
 }
 
+fn test_needs_confirm_quit_config_true_nil_mutex_and_nil_terminal() {
+	surf := Surface{
+		config: DerivedConfig{
+			confirm_close_surface: .true_
+		}
+	}
+	assert surf.needs_confirm_quit() == true
+}
+
+fn test_needs_confirm_quit_config_true_handles_nil_screen_with_mutex() {
+	mut mu := sync.new_mutex()
+	mut term := terminal.Terminal{}
+	surf := Surface{
+		config:         DerivedConfig{
+			confirm_close_surface: .true_
+		}
+		renderer_state: RendererState{
+			mutex:     mu
+			terminal_: &term
+		}
+	}
+	// With nil active screen, cursor_is_at_prompt returns false so confirm is required.
+	assert surf.needs_confirm_quit() == true
+}
+
+fn resize_stress_worker(mu &sync.Mutex, term &terminal.Terminal) {
+	mut m := unsafe { mu }
+	mut t := unsafe { term }
+	for i in 0 .. 50 {
+		m.lock()
+		t.resize(u16(40 + (i % 40)), u16(12 + (i % 12))) or {}
+		m.unlock()
+	}
+}
+
+fn test_needs_confirm_quit_config_true_locks_renderer_state_mutex() {
+	mu := sync.new_mutex()
+	mut term := terminal.Terminal.init(terminal.Options{ cols: 80, rows: 24 })!
+	defer {
+		term.deinit()
+	}
+	surf := Surface{
+		config:         DerivedConfig{
+			confirm_close_surface: .true_
+		}
+		renderer_state: RendererState{
+			mutex:     mu
+			terminal_: &term
+		}
+	}
+	// Run concurrent resizes under the mutex while calling needs_confirm_quit.
+	done := spawn resize_stress_worker(mu, &term)
+	for _ in 0 .. 50 {
+		_ = surf.needs_confirm_quit()
+	}
+	done.wait()
+}
+
 fn test_scaled_padding() {
 	cfg := DerivedConfig{
 		window_padding_top:    10

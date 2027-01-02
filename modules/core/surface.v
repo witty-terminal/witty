@@ -2795,14 +2795,27 @@ pub fn (self &Surface) needs_confirm_quit() bool {
 		.always { true }
 		.false_ { false }
 		.true_ {
-			// Check if cursor is at a shell prompt (process likely idle).
-			if !self.has_terminal() {
-				true
-			} else {
-				!self.renderer_state.terminal_.cursor_is_at_prompt()
-			}
+			self.cursor_needs_confirm_quit()
 		}
 	}
+}
+
+fn (self &Surface) cursor_needs_confirm_quit() bool {
+	if self.renderer_state.mutex == unsafe { nil } {
+		return if !self.has_terminal() {
+			true
+		} else {
+			!self.renderer_state.terminal_.cursor_is_at_prompt()
+		}
+	}
+	self.renderer_state.mutex.lock()
+	defer {
+		self.renderer_state.mutex.unlock()
+	}
+	if !self.has_terminal() {
+		return true
+	}
+	return !self.renderer_state.terminal_.cursor_is_at_prompt()
 }
 
 // handle_message handles mailbox messages to this specific surface.

@@ -3703,6 +3703,10 @@ pub fn (mut self Terminal) set_protected_mode(mode ProtectedMode) {
 //
 // If the shell integration doesn't exist, this will always return false.
 pub fn (self &Terminal) cursor_is_at_prompt() bool {
+	if isnil(self.screens.active) {
+		return false
+	}
+
 	// If we're on the secondary screen, we're never at a prompt.
 	if self.screens.active_key == .alternate {
 		return false
@@ -3710,12 +3714,12 @@ pub fn (self &Terminal) cursor_is_at_prompt() bool {
 
 	// If our page row is a prompt then we're always at a prompt
 	cursor := &self.screens.active.cursor
-	if cursor.page_row.header.semantic_prompt != .unknown {
+	if !isnil(cursor.page_row) && cursor.page_row.header.semantic_prompt != .unknown {
 		return true
 	}
 
 	// Otherwise, determine our cursor state
-	return match self.screens.active.cursor.semantic_content {
+	return match cursor.semantic_content {
 		.input, .prompt { true }
 		.output { false }
 	}
