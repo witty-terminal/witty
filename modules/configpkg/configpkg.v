@@ -3899,6 +3899,8 @@ pub mut:
 	scrollback_pager ?string
 	// Optional line-based scrollback cap (0 means unlimited / use byte limit only).
 	scrollback_limit_lines u64
+	// Settle delay (ms) before reflowing stashed scrollback after drag resize (0 = immediate).
+	resize_delay_ms u32 = 100
 	// Control when the scrollbar is shown to scroll the scrollback buffer.
 	scrollbar Scrollbar = .system
 	// Enable or disable command-finished notifications. See docs above.
@@ -7971,6 +7973,9 @@ fn (mut c Config) apply_kv(key string, value string) {
 		}
 		'scrollback-limit-lines' {
 			c.scrollback_limit_lines = c.parse_config_u64(key, value) or { return }
+		}
+		'resize-delay-ms' {
+			c.resize_delay_ms = u32(c.parse_config_u64(key, value) or { return })
 		}
 		'background-opacity' {
 			c.background_opacity = c.parse_config_f64(key, value) or { return }

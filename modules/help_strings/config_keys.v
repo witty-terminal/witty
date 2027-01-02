@@ -89,6 +89,7 @@ pub const config_keys = [
 	'scrollback-limit',
 	'scrollback-pager',
 	'scrollback-limit-lines',
+	'resize-delay-ms',
 	'scrollbar',
 	'link',
 	'link-url',

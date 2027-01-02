@@ -1132,6 +1132,9 @@ escape sequences preserved. An empty value disables the pager.
 scrollback-limit-lines
 Optional line-based scrollback cap. When set to a non-zero value, scrollback
 history is bounded to at most this many lines in addition to `scrollback-limit`.
+resize-delay-ms
+Settle delay in milliseconds before reflowing stashed scrollback history
+after an interactive drag resize. A value of 0 reflows immediately.
 scrollbar
 Control when the scrollbar is shown to scroll the scrollback buffer.
 
