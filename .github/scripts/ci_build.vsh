@@ -75,7 +75,7 @@ fn main() {
 
 	mut cmd_args := ['-b', 'c']
 	cmd_args << tool_cc
-	cmd_args << ['-path', '${root}|@vlib|@vmodules', 'run', 'tools/build']
+	cmd_args << ['-path', '${root}/modules|@vlib|@vmodules', 'run', 'tools/build']
 	cmd_args << pass_args
 	cmd_args << ['--prefix', join_path(runner_temp, 'witty')]
 

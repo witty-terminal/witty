@@ -28,7 +28,7 @@ fn main() {
 		root = root.replace('\\', '/')
 	}
 
-	ktf_path := join_path(root, 'build_support', 'known_test_failures.txt')
+	ktf_path := join_path(root, 'modules', 'build_support', 'known_test_failures.txt')
 	if is_file(ktf_path) {
 		ktf_text := read_file(ktf_path) or {
 			eprintln('ci_test.vsh: failed to read ${ktf_path}: ${err}')
@@ -42,7 +42,7 @@ fn main() {
 			}
 		}
 		if active.len > 0 {
-			eprintln('build_support/known_test_failures.txt must be empty (no silent xfails):')
+			eprintln('modules/build_support/known_test_failures.txt must be empty (no silent xfails):')
 			for entry in active {
 				eprintln('  ${entry}')
 			}
@@ -80,7 +80,8 @@ fn main() {
 		setenv('WITTY_VT_SNAPSHOT_FILE', 'write:${snap_path}', true)
 	}
 
-	mut cmd_args := ['-b', 'c', '-path', '${root}|@vlib|@vmodules', 'run', 'tools/build', 'test']
+	mut cmd_args := ['-b', 'c', '-path', '${root}/modules|@vlib|@vmodules', 'run', 'tools/build',
+		'test']
 	cmd_args << pass_args
 
 	mut p := new_process(v_exe)

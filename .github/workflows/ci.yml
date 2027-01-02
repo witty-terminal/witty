@@ -61,10 +61,10 @@ jobs:
       - name: Verify toolchain doctor, version sync, and xfail hygiene
         run: |
           make doctor
-          v -b c -path "$PWD|@vlib|@vmodules" run tools/build version
-          if [[ -f build_support/known_test_failures.txt ]]; then
-            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' build_support/known_test_failures.txt; then
-              echo "::error::build_support/known_test_failures.txt must be empty" >&2
+          v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build version
+          if [[ -f modules/build_support/known_test_failures.txt ]]; then
+            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' modules/build_support/known_test_failures.txt; then
+              echo "::error::modules/build_support/known_test_failures.txt must be empty" >&2
               exit 1
             fi
           fi
@@ -121,9 +121,9 @@ jobs:
             printf '%s\n' "$vt_libraries"
             exit 1
           fi
-          synced_version=$(v -b c -path "$PWD|@vlib|@vmodules" run tools/build version)
+          synced_version=$(v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build version)
           grep -Fxq "Version: ${synced_version}" "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
-          python3 build_support/reference_probes/vt_examples/check.py "$RUNNER_TEMP/witty"
+          python3 modules/build_support/reference_probes/vt_examples/check.py "$RUNNER_TEMP/witty"
           dl_tmp=$(mktemp -d "$RUNNER_TEMP/vt-dlopen.XXXXXX")
           trap 'rm -rf "$dl_tmp"' EXIT
           cat > "$dl_tmp/dlopen_check.c" <<'EOF'
@@ -292,10 +292,10 @@ jobs:
       - name: Verify toolchain doctor, version sync, and xfail hygiene
         run: |
           make doctor
-          v -b c -path "$PWD|@vlib|@vmodules" run tools/build version
-          if [[ -f build_support/known_test_failures.txt ]]; then
-            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' build_support/known_test_failures.txt; then
-              echo "::error::build_support/known_test_failures.txt must be empty" >&2
+          v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build version
+          if [[ -f modules/build_support/known_test_failures.txt ]]; then
+            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' modules/build_support/known_test_failures.txt; then
+              echo "::error::modules/build_support/known_test_failures.txt must be empty" >&2
               exit 1
             fi
           fi
@@ -304,9 +304,9 @@ jobs:
       - name: Verify standalone build generators
         run: |
           test ! -e .witty-build/native/libglslang.a
-          v -b c -path "$PWD|@vlib|@vmodules" run tools/helpgen > "$RUNNER_TEMP/helpgen.zig"
-          v -b c -path "$PWD|@vlib|@vmodules" run tools/docgen mdgen_witty_1 > "$RUNNER_TEMP/witty.1.md"
-          v -b c -path "$PWD|@vlib|@vmodules" run tools/build_data +vim-syntax > "$RUNNER_TEMP/witty.vim"
+          v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/helpgen > "$RUNNER_TEMP/helpgen.zig"
+          v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/docgen mdgen_witty_1 > "$RUNNER_TEMP/witty.1.md"
+          v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build_data +vim-syntax > "$RUNNER_TEMP/witty.vim"
           test -s "$RUNNER_TEMP/helpgen.zig"
           test -s "$RUNNER_TEMP/witty.1.md"
           test -s "$RUNNER_TEMP/witty.vim"
@@ -350,9 +350,9 @@ jobs:
           if grep -qE 'undefined symbol|not found' <<< "$ldd_vt"; then
             exit 1
           fi
-          synced_version=$(v -b c -path "$PWD|@vlib|@vmodules" run tools/build version)
+          synced_version=$(v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build version)
           grep -Fxq "Version: ${synced_version}" "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
-          python3 build_support/reference_probes/vt_examples/check.py "$RUNNER_TEMP/witty"
+          python3 modules/build_support/reference_probes/vt_examples/check.py "$RUNNER_TEMP/witty"
           dl_tmp=$(mktemp -d "$RUNNER_TEMP/vt-dlopen.XXXXXX")
           trap 'rm -rf "$dl_tmp"' EXIT
           cat > "$dl_tmp/dlopen_check.c" <<'EOF'
@@ -443,7 +443,7 @@ jobs:
       - name: Capture Linux terminal screenshots
         run: |
           xvfb-run -a -s "-screen 0 1440x900x24" \
-            v run build_support/reference_probes/render_parity/smoke_linux.vsh \
+            v run modules/build_support/reference_probes/render_parity/smoke_linux.vsh \
             "$RUNNER_TEMP/witty/bin/witty" --output "$RUNNER_TEMP/linux-screenshot-smoke"
       - name: Upload screenshot diagnostics on failure
         if: failure()
@@ -552,10 +552,10 @@ jobs:
       - name: Verify version sync and xfail hygiene
         run: |
           root=$(cygpath -am "$PWD")
-          v -b c -path "$root|@vlib|@vmodules" run tools/build version
-          if [[ -f build_support/known_test_failures.txt ]]; then
-            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' build_support/known_test_failures.txt; then
-              echo "::error::build_support/known_test_failures.txt must be empty" >&2
+          v -b c -path "$root/modules|@vlib|@vmodules" run tools/build version
+          if [[ -f modules/build_support/known_test_failures.txt ]]; then
+            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' modules/build_support/known_test_failures.txt; then
+              echo "::error::modules/build_support/known_test_failures.txt must be empty" >&2
               exit 1
             fi
           fi
@@ -568,9 +568,9 @@ jobs:
       - name: Verify standalone build generators on Windows
         run: |
           root=$(cygpath -am "$PWD")
-          v -b c -path "$root|@vlib|@vmodules" run tools/helpgen > "$RUNNER_TEMP/helpgen.zig"
-          v -b c -path "$root|@vlib|@vmodules" run tools/docgen mdgen_witty_1 > "$RUNNER_TEMP/witty.1.md"
-          v -b c -path "$root|@vlib|@vmodules" run tools/build_data +vim-syntax > "$RUNNER_TEMP/witty.vim"
+          v -b c -path "$root/modules|@vlib|@vmodules" run tools/helpgen > "$RUNNER_TEMP/helpgen.zig"
+          v -b c -path "$root/modules|@vlib|@vmodules" run tools/docgen mdgen_witty_1 > "$RUNNER_TEMP/witty.1.md"
+          v -b c -path "$root/modules|@vlib|@vmodules" run tools/build_data +vim-syntax > "$RUNNER_TEMP/witty.vim"
           test -s "$RUNNER_TEMP/helpgen.zig"
           test -s "$RUNNER_TEMP/witty.1.md"
           test -s "$RUNNER_TEMP/witty.vim"
@@ -578,7 +578,7 @@ jobs:
         shell: bash
         run: |
           root=$(cygpath -am "$PWD")
-          v -b c -path "$root|$root/.witty-build/ui-modules|@vlib|@vmodules" -d managed_native -d app_runtime_ui -d ui_custom_rendering -check .
+          v -b c -path "$root/modules|$root/.witty-build/ui-modules|@vlib|@vmodules" -d managed_native -d app_runtime_ui -d ui_custom_rendering -check cmd/witty
       - name: Build Witty and libwitty-vt
         run: v run .github/scripts/ci_build.vsh install
       - name: Check relocated VT SDK
@@ -601,7 +601,7 @@ jobs:
           test -f "$RUNNER_TEMP/witty/include/witty/vt.h"
           test -f "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
           root=$(cygpath -am "$PWD")
-          synced_version=$(v -b c -path "$root|@vlib|@vmodules" run tools/build version | tr -d '\r')
+          synced_version=$(v -b c -path "$root/modules|@vlib|@vmodules" run tools/build version | tr -d '\r')
           grep -Fxq "Version: ${synced_version}" "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
           if [[ -n "$RELEASE_TAG" ]]; then
             expected_version="${RELEASE_TAG#v}"
@@ -687,30 +687,30 @@ jobs:
         run: bash .github/scripts/install-v.sh
       - name: Verify version sync and xfail hygiene
         run: |
-          v -b c -path "$PWD|@vlib|@vmodules" run tools/build version
-          if [[ -f build_support/known_test_failures.txt ]]; then
-            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' build_support/known_test_failures.txt; then
-              echo "::error::build_support/known_test_failures.txt must be empty" >&2
+          v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build version
+          if [[ -f modules/build_support/known_test_failures.txt ]]; then
+            if awk '!/^[[:space:]]*($|#)/ { found = 1; print } END { exit !found }' modules/build_support/known_test_failures.txt; then
+              echo "::error::modules/build_support/known_test_failures.txt must be empty" >&2
               exit 1
             fi
           fi
       - name: Build libwitty-vt WASM module (-gc none)
         run: |
-          v -b c -path "$PWD|@vlib|@vmodules" run tools/build lib-vt \
+          v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build lib-vt \
             -Dtarget=wasm32-freestanding --prefix "$RUNNER_TEMP/witty-wasm"
           test -s "$RUNNER_TEMP/witty-wasm/bin/witty-vt.wasm"
           test -s "$RUNNER_TEMP/witty-wasm/bin/witty-vt.js"
       - name: Run WASM C-ABI parity test suite
-        run: node wasm_log/lib_vt_wasm_test.js "$RUNNER_TEMP/witty-wasm/bin/witty-vt.js"
+        run: node modules/wasm_log/lib_vt_wasm_test.js "$RUNNER_TEMP/witty-wasm/bin/witty-vt.js"
       - name: Verify direct emcc wasm_log parity (-os wasm32_emscripten -gc none)
         run: |
           wasm_tmp=$(mktemp -d "$RUNNER_TEMP/wasm-log.XXXXXX")
           trap 'rm -rf "$wasm_tmp"' EXIT
-          v -b c -path "$PWD|@vlib|@vmodules" -os wasm32_emscripten -gc none \
+          v -b c -path "$PWD/modules|@vlib|@vmodules" -os wasm32_emscripten -gc none \
             -d ghostty_wasm_module -d no_simd -d no_sentry -d no_i18n \
             -cc emcc \
-            -ldflags '-sSTANDALONE_WASM=1 --no-entry -sMODULARIZE=1 -sGLOBAL_BASE=65536 -sEXPORTED_FUNCTIONS=_probe_log --js-library='"$PWD"'/wasm_log/host.js' \
-            -o "$wasm_tmp/log.js" build_support/reference_probes/wasm_vt/log.v
+            -ldflags '-sSTANDALONE_WASM=1 --no-entry -sMODULARIZE=1 -sGLOBAL_BASE=65536 -sEXPORTED_FUNCTIONS=_probe_log --js-library='"$PWD"'/modules/wasm_log/host.js' \
+            -o "$wasm_tmp/log.js" modules/build_support/reference_probes/wasm_vt/log.v
           test -s "$wasm_tmp/log.wasm"
           test -s "$wasm_tmp/log.js"
           node -e '

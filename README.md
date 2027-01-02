@@ -37,17 +37,25 @@ Witty uses V UI for its Linux desktop interface. Install `make` and the Linux de
 Use the latest upstream V. CI builds the current default branch and lets V fetch its bootstrap compiler. From the Witty repository root, run
 
 ```sh
-make
+v run make.vsh
 ```
 
-Set `V=/path/to/v/v` to select a V checkout outside your `PATH`.
+Set `V=/path/to/v/v` to select a V checkout outside your `PATH`. `make` forwards every target to `make.vsh` for compatibility.
+
+The repository uses a clean `cmd/` + `modules/` layout:
+
+- `cmd/witty/`: main desktop, CLI, headless, and embedded C-API executable sources (`module main`)
+- `cmd/libwitty_vt/`: `libwitty-vt` shared/static/WASM library sources
+- `cmd/witty_wasm/`: WASM-only `module main` helpers
+- `modules/`: all internal and bundled V modules (loaded via `-path "$PWD/modules|@vlib|@vmodules"`)
+- `tools/`, `build_assets/`, `include/`, `thirdparty/`, `nix/`, `po/`, `images/`, `shell-integration/`: tooling, assets, headers, vendored native libs, and packaging
 
 The build fetches a pinned upstream V UI revision and builds its native libraries before compiling Witty. It includes the bundled glslang shader compiler. The `libslang-devel` package provides the separate S-Lang library.
 
-For a source-only check, run `make check`. To call the build driver directly, run the following command.
+For a source-only check, run `v run make.vsh check` (or `make check`). To call the build driver directly, run the following command.
 
 ```sh
-VFLAGS='-cc clang' v -b c -path "$PWD|@vlib|@vmodules" run tools/build install
+VFLAGS='-cc clang' v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build install
 ```
 
 Run the installed application with `./v-out/bin/witty`.
@@ -115,7 +123,7 @@ xvfb-run -a ./v-out/bin/witty --screenshot=/tmp/witty.png -e /bin/ls --color=alw
 
 Set `SCREENSHOT_SETTLE_SECONDS` to change the default two-second wait before capture.
 
-The [render comparison probes](build_support/reference_probes/render_parity/README.md) replay common workloads and compare Witty’s screenshots with freshly captured Ghostty windows on Linux and recorded Ghostty reference hashes on macOS.
+The [render comparison probes](modules/build_support/reference_probes/render_parity/README.md) replay common workloads and compare Witty’s screenshots with freshly captured Ghostty windows on Linux and recorded Ghostty reference hashes on macOS.
 
 ## Headless, Agent, and MCP Mode
 
