@@ -7,7 +7,7 @@ import font
 import os
 import renderer
 import v.util.version as vversion
-import xev
+import eventloop
 
 pub struct VersionOptions {}
 
@@ -35,7 +35,7 @@ fn version_output(tty bool) string {
 	output << '  - app runtime   : ${runtime_name(apprt.Runtime.selected())}'
 	output << '  - font engine   : ${font.Backend.selected_()}'
 	output << '  - renderer      : ${renderer.Backend.selected_()}'
-	output << '  - libxev        : ${xev.backend()}'
+	output << '  - libxev        : ${eventloop.backend()}'
 	output << platform_version_lines()
 	return header + output.join('\n') + '\n'
 }

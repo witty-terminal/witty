@@ -1,7 +1,7 @@
 module synthetic
 
 import io
-import source_file_writer
+import fd_writer
 
 // std.Io.Writer.fixed/fixedDrain: preserve the prefix on WriteFailed.
 pub struct FixedWriter {
@@ -36,7 +36,7 @@ fn (mut writer CollectingWriter) write(data []u8) !int {
 
 // std.Io.Writer.writeAll; error timing remains at each source write operation.
 fn source_write_all(mut writer io.Writer, data []u8) ! {
-	source_file_writer.write_all(mut writer, data)!
+	fd_writer.write_all(mut writer, data)!
 }
 
 fn source_url_percent_encode(mut writer io.Writer, data []u8) ! {

@@ -1,7 +1,7 @@
 @[has_globals]
 module terminal
 
-import lib_allocator
+import memalloc
 
 $if windows {
 	#flag windows -lntdll
@@ -72,7 +72,7 @@ fn page_pool_free(_ voidptr, memory voidptr, n uint, _ u8, _ uint) {
 	C.witty_page_pool_unmap(memory, n)
 }
 
-__global page_pool_vtable = lib_allocator.VTable{
+__global page_pool_vtable = memalloc.VTable{
 	alloc:   page_pool_alloc
 	resize:  page_pool_resize
 	remap:   page_pool_remap
@@ -82,10 +82,10 @@ __global page_pool_vtable = lib_allocator.VTable{
 // The original pageAllocator uses the test allocator during tests and tags
 // native Darwin mappings as application_specific_1. Tests can supply their
 // own allocator via PageList.init_alloc for identical failure instrumentation.
-fn page_list_page_allocator() lib_allocator.Allocator {
+fn page_list_page_allocator() memalloc.Allocator {
 	mut ctx := unsafe { nil }
 	$if macos || ios { ctx = unsafe { voidptr(uint(240)) } }
-	return lib_allocator.Allocator{
+	return memalloc.Allocator{
 		ctx:    ctx
 		vtable: &page_pool_vtable
 	}

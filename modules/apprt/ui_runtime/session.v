@@ -1,8 +1,8 @@
 module ui_runtime
 
 import configpkg
-import datastruct
-import internal_os
+import collections
+import sys_os
 import json2
 import os
 import security
@@ -58,21 +58,21 @@ pub:
 
 pub fn default_session_path() !string {
 	$if macos {
-		return internal_os.app_support_dir('session.json')
+		return sys_os.app_support_dir('session.json')
 	} $else {
-		return internal_os.config(internal_os.Options{
+		return sys_os.config(sys_os.Options{
 			subdir: os.join_path('witty', 'session.json')
 		})
 	}
 }
 
-fn capture_split_node(tree &datastruct.SplitTree[Pane], handle datastruct.Handle, depth int) SessionSplitNode {
+fn capture_split_node(tree &collections.SplitTree[Pane], handle collections.Handle, depth int) SessionSplitNode {
 	if depth > max_session_split_depth || handle.idx() >= tree.nodes.len {
 		return SessionSplitNode{}
 	}
 	node := tree.nodes[handle.idx()]
 	match node {
-		datastruct.Leaf[Pane] {
+		collections.Leaf[Pane] {
 			pane := node.view
 			pwd := pane.surface.pwd() or { '' }
 			return SessionSplitNode{
@@ -83,7 +83,7 @@ fn capture_split_node(tree &datastruct.SplitTree[Pane], handle datastruct.Handle
 				}
 			}
 		}
-		datastruct.Split {
+		collections.Split {
 			return SessionSplitNode{
 				is_split: true
 				vertical: node.layout == .vertical
@@ -104,7 +104,7 @@ pub fn (app &App) capture_session() SessionState {
 		tabs << SessionTab{
 			active_pane: int(tab.active.idx())
 			zoomed:      tab.tree.zoomed != none
-			root:        capture_split_node(&tab.tree, datastruct.handle_root, 0)
+			root:        capture_split_node(&tab.tree, collections.handle_root, 0)
 		}
 	}
 	theme_name := app.theme_override or { '' }
@@ -222,7 +222,7 @@ fn (mut app App) create_restored_pane(cwd string, title string) !&Pane {
 	return pane
 }
 
-fn (mut app App) restore_split_node(node SessionSplitNode, depth int, store &security.TrustStore, trusted_roots []string) !datastruct.SplitTree[Pane] {
+fn (mut app App) restore_split_node(node SessionSplitNode, depth int, store &security.TrustStore, trusted_roots []string) !collections.SplitTree[Pane] {
 	if depth > max_session_split_depth {
 		return error('session split depth exceeds limit')
 	}
@@ -230,12 +230,12 @@ fn (mut app App) restore_split_node(node SessionSplitNode, depth int, store &sec
 		mut left := app.restore_split_node(node.left[0], depth + 1, store, trusted_roots)!
 		mut right := app.restore_split_node(node.right[0], depth + 1, store, trusted_roots)!
 		layout := if node.vertical {
-			datastruct.Layout.vertical
+			collections.Layout.vertical
 		} else {
-			datastruct.Layout.horizontal
+			collections.Layout.horizontal
 		}
 		ratio := if node.ratio >= 0.05 && node.ratio <= 0.95 { node.ratio } else { f32(0.5) }
-		tree := left.split_(datastruct.handle_root, if layout == .vertical { .down } else { .right },
+		tree := left.split_(collections.handle_root, if layout == .vertical { .down } else { .right },
 			ratio, &right)
 		left.free()
 		right.free()
@@ -260,7 +260,7 @@ fn (mut app App) restore_split_node(node SessionSplitNode, depth int, store &sec
 	}
 	safe_title := security.sanitize_uri_for_display(node.pane.title)
 	pane := app.create_restored_pane(safe_cwd, if safe_title.len > 0 { safe_title } else { 'Terminal' })!
-	return datastruct.SplitTree.new[Pane](pane)
+	return collections.SplitTree.new[Pane](pane)
 }
 
 pub fn (mut app App) restore_session_from_state(state SessionState, store &security.TrustStore, trusted_roots []string) !RestoredSessionPlan {
@@ -278,7 +278,7 @@ pub fn (mut app App) restore_session_from_state(state SessionState, store &secur
 		app.tabs << Tab{
 			id:     if first_id > 0 { first_id } else { app.next_id + 1 }
 			tree:   tree
-			active: datastruct.handle_root
+			active: collections.handle_root
 		}
 	}
 	if plan.active_tab >= 0 && plan.active_tab < app.tabs.len {

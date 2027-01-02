@@ -6,25 +6,25 @@ module apprt
 import terminal
 import renderer
 import configpkg
-import datastruct
+import collections
 import osc
 
 // WriteReq represents a write request. Magic number comes from the max size
 // we want this union to be.
 pub struct WriteReq {
 mut:
-	payload datastruct.MessageData[u8]
+	payload collections.MessageData[u8]
 }
 
 pub fn WriteReq.init(data []u8) WriteReq {
 	return WriteReq{
-		payload: datastruct.MessageData.init[u8](255, data)
+		payload: collections.MessageData.init[u8](255, data)
 	}
 }
 
 pub fn WriteReq.stable(data []u8) WriteReq {
 	return WriteReq{
-		payload: datastruct.MessageData.from_stable[u8](data)
+		payload: collections.MessageData.from_stable[u8](data)
 	}
 }
 
@@ -275,13 +275,13 @@ pub:
 	push_fn SurfaceMailboxPushFn = unsafe { nil }
 }
 
-pub type SurfaceMailboxPushFn = fn (app voidptr, surface voidptr, msg SurfaceMessage, timeout datastruct.BlockingQueueTimeout) u32
+pub type SurfaceMailboxPushFn = fn (app voidptr, surface voidptr, msg SurfaceMessage, timeout collections.BlockingQueueTimeout) u32
 
 // push sends a message to the surface.
 // Surface message sending is implemented on the app thread, so the
 // message must be rewrapped with the surface pointer and sent to the
 // app thread.
-pub fn (m SurfaceMailbox) push(msg SurfaceMessage, timeout datastruct.BlockingQueueTimeout) u32 {
+pub fn (m SurfaceMailbox) push(msg SurfaceMessage, timeout collections.BlockingQueueTimeout) u32 {
 	if m.push_fn == unsafe { nil } {
 		return 0
 	}

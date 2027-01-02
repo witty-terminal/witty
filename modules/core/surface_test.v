@@ -15,7 +15,7 @@ import osc
 import crash
 import oniguruma
 import renderer as rendererpkg
-import xev
+import eventloop
 import font
 import os
 import security
@@ -115,7 +115,7 @@ fn surface_active_pin(surf &Surface, x u16, y u32) Pin {
 fn make_test_renderer_thread() rendererpkg.RendererThread {
 	return rendererpkg.RendererThread{
 		mailbox: rendererpkg.Mailbox.create() or { panic(err) }
-		wakeup:  xev.Async.init() or { panic(err) }
+		wakeup:  eventloop.Async.init() or { panic(err) }
 	}
 }
 

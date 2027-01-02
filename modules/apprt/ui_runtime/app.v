@@ -6,7 +6,7 @@ import buildcfg
 import configpkg
 import core
 import input
-import internal_os
+import sys_os
 import log
 import os
 import ui
@@ -106,11 +106,11 @@ pub fn run_server(mut terminal core.App, class_override string) ! {
 
 fn run_with_server_mode(mut terminal core.App, path string, delay f64, server_mode bool, class_override string) ! {
 	check_display_available()!
-	internal_os.init_global_domain() or { log.warn('i18n initialization failed: ${err}') }
+	sys_os.init_global_domain() or { log.warn('i18n initialization failed: ${err}') }
 	raw_args := if server_mode {
-		strip_server_cli_flags(internal_os.process_args())
+		strip_server_cli_flags(sys_os.process_args())
 	} else {
-		internal_os.process_args()
+		sys_os.process_args()
 	}
 	mut config := configpkg.Config.load_argv(raw_args) or { config_load_failure(err) }
 	$if windows {

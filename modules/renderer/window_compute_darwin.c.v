@@ -1,6 +1,6 @@
 module renderer
 
-import witty_macos as macos
+import macos_bridge as macos
 
 $if !renderer_opengl ? {
 	#include "@VMODROOT/modules/renderer/window_compute.h"

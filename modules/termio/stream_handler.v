@@ -3,17 +3,17 @@ module termio
 import apprt
 import build_meta
 import configpkg
-import datastruct
-import internal_os
+import collections
+import sys_os
 import log
-import lib_allocator
+import memalloc
 import osc
 import renderer
 import security
 import terminal
 import terminfo
 import tmux
-import xev
+import eventloop
 
 // Whether tmux control mode is present in this build. Ghostty exposes this on
 // StreamHandler from the synthesized terminal options.
@@ -38,11 +38,11 @@ pub mut:
 	renderer_state &renderer.State = unsafe { nil }
 
 	// The mailbox for notifying the renderer of things.
-	renderer_mailbox &datastruct.BlockingQueue[renderer.RendererMessage] = unsafe { nil }
+	renderer_mailbox &collections.BlockingQueue[renderer.RendererMessage] = unsafe { nil }
 
 	// A handle to wake up the renderer. This hints to the renderer that
 	// a repaint should happen.
-	renderer_wakeup xev.Async
+	renderer_wakeup eventloop.Async
 
 	// The default cursor state. This is used with CSI q. This is
 	// set to true when we're currently in the default cursor state.
@@ -129,10 +129,10 @@ pub fn (mut self StreamHandler) change_config(config &DerivedConfig) {
 fn (mut self StreamHandler) surface_message_writer(msg apprt.SurfaceMessage) {
 	// See message_writer which has similar logic and explains why
 	// we may have to do this.
-	if self.surface_mailbox.push(msg, datastruct.blocking_queue_instant) == 0 {
+	if self.surface_mailbox.push(msg, collections.blocking_queue_instant) == 0 {
 		self.renderer_state.mutex.unlock()
 		defer { self.renderer_state.mutex.lock() }
-		self.surface_mailbox.push(msg, datastruct.blocking_queue_forever)
+		self.surface_mailbox.push(msg, collections.blocking_queue_forever)
 	}
 }
 
@@ -149,7 +149,7 @@ fn (mut self StreamHandler) renderer_message_writer(msg renderer.RendererMessage
 	// See termio.Mailbox.send for more details on how this works.
 
 	// Try instant first. If it works then we can return.
-	if self.renderer_mailbox.push(msg, datastruct.blocking_queue_instant) > 0 {
+	if self.renderer_mailbox.push(msg, collections.blocking_queue_instant) > 0 {
 		return
 	}
 
@@ -164,7 +164,7 @@ fn (mut self StreamHandler) renderer_message_writer(msg renderer.RendererMessage
 		// that everything is fine, but log in case a freeze happens.
 		log.warn('failed to notify renderer, may deadlock err=${err}')
 	}
-	_ = self.renderer_mailbox.push(msg, datastruct.blocking_queue_forever)
+	_ = self.renderer_mailbox.push(msg, collections.blocking_queue_forever)
 }
 
 @[inline]
@@ -1959,7 +1959,7 @@ fn (mut self StreamHandler) report_pwd(url string) ! {
 
 	// Attempt to parse this file-style URI using options appropriate for
 	// this OSC 7 context. kitty-shell-cwd expects the full, unencoded path.
-	uri := internal_os.parse(url, internal_os.ParseOptions{
+	uri := sys_os.parse(url, sys_os.ParseOptions{
 		mac_address: $if macos { false } $else { true }
 		raw_path:    url.starts_with('kitty-shell-cwd://')
 	}) or {
@@ -1980,7 +1980,7 @@ fn (mut self StreamHandler) report_pwd(url string) ! {
 		log.warn('OSC 7 uri must contain a hostname: UriMissingHost')
 		return
 	}
-	host_valid := internal_os.is_local(host) or {
+	host_valid := sys_os.is_local(host) or {
 		log.warn('failed to get hostname for OSC 7 validation: ${err}')
 		return
 	}
@@ -2010,7 +2010,7 @@ fn (mut self StreamHandler) report_pwd(url string) ! {
 
 // color_operation applies the already-parsed OSC color requests. Parsing is
 // performed once by osc.Parser, matching Ghostty's typed stream action.
-fn (mut self StreamHandler) color_operation(op osc.ColorOperation, requests lib_allocator.SegmentedList[osc.ColorRequest], terminator osc.Terminator) ! {
+fn (mut self StreamHandler) color_operation(op osc.ColorOperation, requests memalloc.SegmentedList[osc.ColorRequest], terminator osc.Terminator) ! {
 	_ = op
 	if requests.len == 0 {
 		return

@@ -2,7 +2,7 @@ module main
 
 import apprt
 import configpkg
-import witty_macos as macos
+import macos_bridge as macos
 #insert "@VMODROOT/cmd/witty/native_controller_tree_focus_darwin_test_abi.h"
 
 fn C.witty_tree_focus_reset()

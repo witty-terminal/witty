@@ -1,7 +1,7 @@
 module crash
 
 import os
-import internal_os
+import sys_os
 import security
 
 #include "@VMODROOT/modules/crash/mtime.h"
@@ -147,7 +147,7 @@ pub:
 // default_dir returns Ghostty's XDG state directory for crash reports.
 pub fn default_dir() !Dir {
 	return Dir{
-		path: internal_os.state(internal_os.Options{
+		path: sys_os.state(sys_os.Options{
 			subdir: 'witty/crash'
 		})!
 	}

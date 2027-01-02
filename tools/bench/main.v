@@ -1,11 +1,11 @@
 module main
 
-import benchmark
-import source_startup
+import witty_bench
+import app_startup
 
 fn main() {
-	source_startup.prepare()
-	benchmark.main() or {
+	app_startup.prepare()
+	witty_bench.main() or {
 		eprintln(err)
 		exit(1)
 	}

@@ -7,7 +7,7 @@ import security
 import sync
 
 $if !windows && !wasm32_emscripten && !freestanding {
-	#include "@VMODROOT/modules/internal_os/posix_poll.h"
+	#include "@VMODROOT/modules/sys_os/posix_poll.h"
 	#include <sys/socket.h>
 	fn C.shutdown(sockfd int, how int) int
 	fn C.witty_posix_poll(fds voidptr, nfds u32, timeout int) int

@@ -1,8 +1,8 @@
 module terminal
 
 import buildcfg
-import datastruct
-import lib_allocator
+import collections
+import memalloc
 
 // --- Original Ghostty Comments Start: src/terminal/page.zig
 //
@@ -16,7 +16,7 @@ import lib_allocator
 // for alignment.
 // The allocator used for shared utf8-encoded strings within a page.
 // Note the chunk size below is the minimum size of a single allocation
-// and requires a single bit of metadata in our bitmap allocator. Therefore
+// and requires a single bit of metadata in our bitmap memalloc. Therefore
 // it should be tuned carefully (too small and we waste metadata, too large
 // and we have fragmentation). We can probably use a better allocation
 // strategy in the future.
@@ -80,7 +80,7 @@ import lib_allocator
 // The structures used for tracking hyperlinks within the page.
 // The map maps cell offsets to hyperlink IDs and the IDs are in
 // the ref counted set. The strings within the hyperlink structures
-// are allocated in the string allocator.
+// are allocated in the string memalloc.
 // The current dimensions of the page. The capacity may be larger
 // than this. This allows us to allocate a larger page than necessary
 // and also to resize a page smaller without reallocating.
@@ -114,7 +114,7 @@ import lib_allocator
 // violations but you know the page will end up in a consistent state.
 // A helper that can be used to assert the integrity of the page
 // when runtime safety is enabled. This is a no-op when runtime
-// safety is disabled. This uses the libc allocator.
+// safety is disabled. This uses the libc memalloc.
 // Verifies the integrity of the page data. This is not fast,
 // but it is useful for assertions, deserialization, etc. The
 // allocator is only used for temporary allocations -- all memory
@@ -168,7 +168,7 @@ import lib_allocator
 //     return IntegrityError.ZombieStyles;
 // }
 // Clone the contents of this page. This will allocate new memory
-// using the page allocator. If you want to manage memory manually,
+// using the page memalloc. If you want to manage memory manually,
 // use cloneBuf.
 // Clone the entire contents of this page.
 //
@@ -1541,7 +1541,7 @@ fn alloc_unmanaged_rows(count uint) []RowData {
 	if isnil(ptr) {
 		panic('OutOfMemory allocating Page rows')
 	}
-	return lib_allocator.borrowed_array[RowData](unsafe { &RowData(ptr) }, int(count),
+	return memalloc.borrowed_array[RowData](unsafe { &RowData(ptr) }, int(count),
 		int(count))
 }
 
@@ -1551,7 +1551,7 @@ fn ensure_unmanaged_rows(mut rows []RowData, needed uint) []RowData {
 		return rows
 	}
 	if !isnil(rows.data) && rows.cap >= int(needed) {
-		return lib_allocator.borrowed_array[RowData](unsafe { &RowData(rows.data) },
+		return memalloc.borrowed_array[RowData](unsafe { &RowData(rows.data) },
 			int(needed), rows.cap)
 	}
 	free_unmanaged_rows(mut rows)
@@ -1586,14 +1586,14 @@ fn Page.init_buf_with_rows(buf OffsetBuf, layout PageLayout, mut rows []RowData)
 	assert sizeof(GenericRefSetItem[StoredStyle, u16, u16]) == page_style_item_size
 	cap := layout.capacity
 	rows = ensure_unmanaged_rows(mut rows, uint(cap.rows))
-	mut headers := lib_allocator.borrowed_array[PageRowHeader](buf.member(layout.rows_start).ptr(buf.base), int(cap.rows), int(cap.rows))
+	mut headers := memalloc.borrowed_array[PageRowHeader](buf.member(layout.rows_start).ptr(buf.base), int(cap.rows), int(cap.rows))
 	for y in 0 .. int(cap.rows) {
 		offset := buf.member(layout.cells_start + uint(y) * uint(cap.cols) * sizeof(CellData))
 		headers[y] = PageRowHeader{ cells_offset: u32(offset.offset) }
-		rows[y] = RowData{ header: unsafe { &headers[y] }, cells: lib_allocator.borrowed_array[CellData](offset.ptr(buf.base), int(cap.cols), int(cap.cols)) }
+		rows[y] = RowData{ header: unsafe { &headers[y] }, cells: memalloc.borrowed_array[CellData](offset.ptr(buf.base), int(cap.cols), int(cap.cols)) }
 	}
 	return Page{
-		memory:         lib_allocator.borrowed_array[u8](buf.start(), int(layout.total_size), int(layout.total_size))
+		memory:         memalloc.borrowed_array[u8](buf.start(), int(layout.total_size), int(layout.total_size))
 		rows:           rows
 		capacity:       cap
 		size:           PageSize{ cols: cap.cols, rows: cap.rows }
@@ -1817,7 +1817,7 @@ pub fn (mut self Page) pause_integrity_checks(pause bool) {
 pub fn (self &Page) clone() !Page {
 	memory := C.witty_page_mmap(uint(self.memory.len))
 	if isnil(memory) { return error('OutOfMemory') }
-	return self.clone_buf(lib_allocator.borrowed_array[u8](memory, self.memory.len, self.memory.len))
+	return self.clone_buf(memalloc.borrowed_array[u8](memory, self.memory.len, self.memory.len))
 }
 
 pub fn (self &Page) clone_buf(buf []u8) Page {
@@ -1825,7 +1825,7 @@ pub fn (self &Page) clone_buf(buf []u8) Page {
 	assert uint(buf.data) % page_memory_alignment() == 0
 	unsafe { vmemcpy(buf.data, self.memory.data, self.memory.len) }
 	mut result := *self
-	result.memory = lib_allocator.borrowed_array[u8](buf.data, self.memory.len, self.memory.len)
+	result.memory = memalloc.borrowed_array[u8](buf.data, self.memory.len, self.memory.len)
 	result.rebind_views()
 	return result
 }
@@ -1833,10 +1833,10 @@ pub fn (self &Page) clone_buf(buf []u8) Page {
 fn (mut self Page) rebind_views() {
 	base := unsafe { &u8(self.memory.data) }
 	layout := Page.layout(self.capacity)
-	mut headers := lib_allocator.borrowed_array[PageRowHeader](unsafe { base + layout.rows_start }, int(self.capacity.rows), int(self.capacity.rows))
+	mut headers := memalloc.borrowed_array[PageRowHeader](unsafe { base + layout.rows_start }, int(self.capacity.rows), int(self.capacity.rows))
 	self.rows = alloc_unmanaged_rows(uint(self.capacity.rows))
 	for y in 0 .. self.rows.len {
-		self.rows[y] = RowData{ header: unsafe { &headers[y] }, cells: lib_allocator.borrowed_array[CellData](unsafe { base + headers[y].cells_offset }, int(self.capacity.cols), int(self.capacity.cols)) }
+		self.rows[y] = RowData{ header: unsafe { &headers[y] }, cells: memalloc.borrowed_array[CellData](unsafe { base + headers[y].cells_offset }, int(self.capacity.cols), int(self.capacity.cols)) }
 	}
 	self.styles.base = base
 	self.grapheme_map.base = base
@@ -2960,7 +2960,7 @@ pub fn (mut self PageNode) mark_warm_dirty() {
 // PageNodeList - doubly-linked list of PageNode
 // ============================================================
 
-pub type PageNodeList = datastruct.IntrusiveDoublyLinkedList[PageNode]
+pub type PageNodeList = collections.IntrusiveDoublyLinkedList[PageNode]
 
 // Pop and return the last node.
 pub fn (mut self PageNodeList) pop_last() ?&PageNode {

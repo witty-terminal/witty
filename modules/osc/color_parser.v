@@ -1,8 +1,8 @@
 module osc
 
 import x11rgb
-import zig_fmt
-import lib_allocator
+import numparse
+import memalloc
 
 // --- Original Ghostty Comments Start: src/terminal/osc/parsers/color.zig
 //
@@ -254,7 +254,7 @@ fn parse_color_channel(s string) ?u8 {
 
 // parse_hex parses a hex string to an integer.
 fn parse_hex(s string) ?u64 {
-	return zig_fmt.parse_unsigned(s, 65535, 16) or { return none }
+	return numparse.parse_unsigned(s, 65535, 16) or { return none }
 }
 
 // parse_rgbi parses "R.R/G.G/B.B" format (floating point intensity).
@@ -284,7 +284,7 @@ fn parse_rgbi(s string) ?RGB {
 
 // parse_float_channel parses a floating point color channel (0.0-1.0).
 fn parse_float_channel(s string) ?u8 {
-	val := zig_fmt.parse_f64(s) or { return none }
+	val := numparse.parse_f64(s) or { return none }
 	if val < 0.0 || val > 1.0 {
 		return none
 	}
@@ -421,7 +421,7 @@ fn parse_color_operation(mut parser Parser, terminator_ch ?u8) ?Command {
 	// parseColor which produces a SegmentedList(Request). Here we produce a
 	// []ColorRequest and store it directly on the command.
 	requests := parse_color_data_alloc(parser.allocator, op, data_str) or {
-		lib_allocator.SegmentedList[ColorRequest]{}
+		memalloc.SegmentedList[ColorRequest]{}
 	}
 
 	parser.command = ColorOperationCommand{
@@ -434,7 +434,7 @@ fn parse_color_operation(mut parser Parser, terminator_ch ?u8) ?Command {
 
 // parse_color_data parses the color data string based on operation type.
 // Returns a list of parsed color requests.
-fn parse_color_data_alloc(allocator lib_allocator.Allocator, op ColorOperation, data string) !lib_allocator.SegmentedList[ColorRequest] {
+fn parse_color_data_alloc(allocator memalloc.Allocator, op ColorOperation, data string) !memalloc.SegmentedList[ColorRequest] {
 	return match op {
 		.osc_4 { parse_get_set_ansi_color_alloc(allocator, .osc_4, data)! }
 		.osc_5 { parse_get_set_ansi_color_alloc(allocator, .osc_5, data)! }
@@ -475,10 +475,10 @@ fn color_tokens(data string) []string {
 }
 
 // OSC 4/5: Get/Set ANSI colors
-fn parse_get_set_ansi_color_alloc(allocator lib_allocator.Allocator, op ColorOperation, data string) !lib_allocator.SegmentedList[ColorRequest] {
+fn parse_get_set_ansi_color_alloc(allocator memalloc.Allocator, op ColorOperation, data string) !memalloc.SegmentedList[ColorRequest] {
 	// Note: in ANY error scenario below we return the accumulated results.
 	// This matches the xterm behavior (see misc.c ChangeAnsiColorRequest)
-	mut result := lib_allocator.SegmentedList[ColorRequest]{}
+	mut result := memalloc.SegmentedList[ColorRequest]{}
 	tokens := color_tokens(data)
 	mut offset := 0
 	for offset < tokens.len {
@@ -547,8 +547,8 @@ fn parse_get_set_ansi_color_alloc(allocator lib_allocator.Allocator, op ColorOpe
 }
 
 // OSC 104/105: Reset ANSI Colors
-fn parse_reset_ansi_color_alloc(allocator lib_allocator.Allocator, op ColorOperation, data string) !lib_allocator.SegmentedList[ColorRequest] {
-	mut result := lib_allocator.SegmentedList[ColorRequest]{}
+fn parse_reset_ansi_color_alloc(allocator memalloc.Allocator, op ColorOperation, data string) !memalloc.SegmentedList[ColorRequest] {
+	mut result := memalloc.SegmentedList[ColorRequest]{}
 
 	if data.len == 0 {
 		// If no parameters are given, we reset the full table.
@@ -623,10 +623,10 @@ fn parse_reset_ansi_color_alloc(allocator lib_allocator.Allocator, op ColorOpera
 }
 
 // OSC 10-19: Get/Set Dynamic Colors
-fn parse_get_set_dynamic_color_alloc(allocator lib_allocator.Allocator, start DynamicColor, data string) !lib_allocator.SegmentedList[ColorRequest] {
+fn parse_get_set_dynamic_color_alloc(allocator memalloc.Allocator, start DynamicColor, data string) !memalloc.SegmentedList[ColorRequest] {
 	// Note: in ANY error scenario below we return the accumulated results.
 	// This matches the xterm behavior (see misc.c ChangeColorsRequest)
-	mut result := lib_allocator.SegmentedList[ColorRequest]{}
+	mut result := memalloc.SegmentedList[ColorRequest]{}
 	mut color := start
 	for spec_str in color_tokens(data) {
 		target := ColorTarget(ColorTargetDynamic{ color: color })
@@ -654,8 +654,8 @@ fn parse_get_set_dynamic_color_alloc(allocator lib_allocator.Allocator, start Dy
 }
 
 // OSC 110-119: Reset Dynamic Colors
-fn parse_reset_dynamic_color_alloc(allocator lib_allocator.Allocator, color DynamicColor, data string) !lib_allocator.SegmentedList[ColorRequest] {
-	mut result := lib_allocator.SegmentedList[ColorRequest]{}
+fn parse_reset_dynamic_color_alloc(allocator memalloc.Allocator, color DynamicColor, data string) !memalloc.SegmentedList[ColorRequest] {
+	mut result := memalloc.SegmentedList[ColorRequest]{}
 	// xterm behavior: only semicolons are ignored (trailing semicolons ok).
 	// Any other content (including whitespace) means the command is invalid.
 	if data.len > 0 {
@@ -677,7 +677,7 @@ fn parse_reset_dynamic_color_alloc(allocator lib_allocator.Allocator, color Dyna
 }
 
 fn parse_color_data(op ColorOperation, data string) []ColorRequest {
-	allocator := lib_allocator.default(none)
+	allocator := memalloc.default(none)
 	mut list := parse_color_data_alloc(allocator, op, data) or { return []ColorRequest{} }
 	defer { list.deinit(allocator) }
 	mut result := []ColorRequest{cap: list.len}
@@ -686,7 +686,7 @@ fn parse_color_data(op ColorOperation, data string) []ColorRequest {
 }
 
 fn parse_get_set_ansi_color(op ColorOperation, data string) []ColorRequest {
-	allocator := lib_allocator.default(none)
+	allocator := memalloc.default(none)
 	mut list := parse_get_set_ansi_color_alloc(allocator, op, data) or { return []ColorRequest{} }
 	defer { list.deinit(allocator) }
 	mut result := []ColorRequest{cap: list.len}
@@ -695,7 +695,7 @@ fn parse_get_set_ansi_color(op ColorOperation, data string) []ColorRequest {
 }
 
 fn parse_reset_ansi_color(op ColorOperation, data string) []ColorRequest {
-	allocator := lib_allocator.default(none)
+	allocator := memalloc.default(none)
 	mut list := parse_reset_ansi_color_alloc(allocator, op, data) or { return []ColorRequest{} }
 	defer { list.deinit(allocator) }
 	mut result := []ColorRequest{cap: list.len}
@@ -704,7 +704,7 @@ fn parse_reset_ansi_color(op ColorOperation, data string) []ColorRequest {
 }
 
 fn parse_get_set_dynamic_color(start DynamicColor, data string) []ColorRequest {
-	allocator := lib_allocator.default(none)
+	allocator := memalloc.default(none)
 	mut list := parse_get_set_dynamic_color_alloc(allocator, start, data) or { return []ColorRequest{} }
 	defer { list.deinit(allocator) }
 	mut result := []ColorRequest{cap: list.len}
@@ -713,7 +713,7 @@ fn parse_get_set_dynamic_color(start DynamicColor, data string) []ColorRequest {
 }
 
 fn parse_reset_dynamic_color(color DynamicColor, data string) []ColorRequest {
-	allocator := lib_allocator.default(none)
+	allocator := memalloc.default(none)
 	mut list := parse_reset_dynamic_color_alloc(allocator, color, data) or { return []ColorRequest{} }
 	defer { list.deinit(allocator) }
 	mut result := []ColorRequest{cap: list.len}

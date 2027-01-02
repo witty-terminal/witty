@@ -1,9 +1,9 @@
 module renderer
 
 import configpkg
-import datastruct
+import collections
 import font
-import witty_macos as macos
+import macos_bridge as macos
 import sokol.gfx
 import sync
 
@@ -177,7 +177,7 @@ $if macos && !renderer_opengl ? {
 	}
 }
 
-fn capture_metal_health_event(data voidptr, event SurfaceEvent, timeout datastruct.BlockingQueueTimeout) u32 {
+fn capture_metal_health_event(data voidptr, event SurfaceEvent, timeout collections.BlockingQueueTimeout) u32 {
 	assert timeout.kind() == .forever
 	mut events := unsafe { &[]Health(data) }
 	if event is RendererHealthEvent {

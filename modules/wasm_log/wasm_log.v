@@ -4,7 +4,7 @@
 module wasm_log
 
 import buildcfg
-import lib_allocator
+import memalloc
 
 #include "@VMODROOT/modules/wasm_log/host.h"
 fn C.ghostty_wasm_host_log(&u8, uint)
@@ -28,7 +28,7 @@ pub fn write(level Level, scope string, message string) {
 	length := level_text.len + message.len + if scope.len == 0 { 2 } else { scope.len + 4 }
 	mut stack := [2048]u8{}
 	mut allocated := false
-	allocator := lib_allocator.default(none)
+	allocator := memalloc.default(none)
 	mut buffer := unsafe { &stack[0] }
 	if length > stack.len {
 		buffer = &u8(allocator.alloc_bytes(uint(length), 0, 0))

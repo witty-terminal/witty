@@ -5,8 +5,8 @@ import input
 import font.shaper as fontshaper
 import terminal
 import configpkg
-import datastruct
-import witty_macos as macos
+import collections
+import macos_bridge as macos
 import os
 import sync
 import wuffs.png as wuffs_png
@@ -14,12 +14,12 @@ import wuffs.png as wuffs_png
 struct SurfaceEventCapture {
 mut:
 	health_events      []Health
-	health_timeouts    []datastruct.BlockingQueueTimeoutKind
+	health_timeouts    []collections.BlockingQueueTimeoutKind
 	scrollbar_events   []terminal.Scrollbar
-	scrollbar_timeouts []datastruct.BlockingQueueTimeoutKind
+	scrollbar_timeouts []collections.BlockingQueueTimeoutKind
 }
 
-fn capture_surface_event(data voidptr, event SurfaceEvent, timeout datastruct.BlockingQueueTimeout) u32 {
+fn capture_surface_event(data voidptr, event SurfaceEvent, timeout collections.BlockingQueueTimeout) u32 {
 	mut capture := unsafe { &SurfaceEventCapture(data) }
 	match event {
 		RendererHealthEvent {

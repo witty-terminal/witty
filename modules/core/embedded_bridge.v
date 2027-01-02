@@ -10,7 +10,7 @@ module core
 
 import apprt
 import configpkg
-import datastruct
+import collections
 import font
 import input
 import log
@@ -629,7 +629,7 @@ fn bridge_surface_display_id(ptr voidptr, display_id u32) {
 	mut self := unsafe { &EmbeddedSurfaceCore(ptr) }
 	_ = self.surface.renderer_thread.mailbox.push(renderer.RendererMessage(renderer.MacosDisplayIdMessage{
 		display_id: display_id
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 	self.surface.renderer_thread.wakeup.notify() or {}
 }
 

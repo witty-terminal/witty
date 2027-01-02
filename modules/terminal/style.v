@@ -1,6 +1,6 @@
 module terminal
 
-import internal_hash
+import fast_hash
 
 // --- Original Ghostty Comments Start: src/terminal/style.zig
 //
@@ -301,7 +301,7 @@ pub fn (self &CellStyle) underline_color(palette [256]RGB) ?RGB {
 @[inline]
 pub fn (self &CellStyle) hash() u64 {
 	low, high := self.packed_halves()
-	return internal_hash.int_u64(low ^ high)
+	return fast_hash.int_u64(low ^ high)
 }
 
 // Page style lookups already have packed colors. Hash the payloads directly
@@ -311,7 +311,7 @@ fn (self &StoredStyle) hash() u64 {
 	low, high := packed_halves_from_u32(pack_stored_style_color(self.fg_color),
 		pack_stored_style_color(self.bg_color), pack_stored_style_color(self.underline_color),
 		self.flags)
-	return internal_hash.int_u64(low ^ high)
+	return fast_hash.int_u64(low ^ high)
 }
 
 @[inline]

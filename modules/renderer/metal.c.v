@@ -3,7 +3,7 @@ module renderer
 $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 	import configpkg
 	import font
-	import witty_macos as macos
+	import macos_bridge as macos
 
 
 	// MetalAPI wraps the Metal graphics API implementation.

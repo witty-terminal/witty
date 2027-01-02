@@ -2,7 +2,7 @@ module themepkg
 
 import os
 import global_state
-import internal_os
+import sys_os
 import diagnostics
 
 // Location of possible themes. The order of this enum matters because it
@@ -20,7 +20,7 @@ pub enum Location as u8 {
 pub fn (l Location) dir() ?string {
 	match l {
 		.user {
-			return internal_os.config(internal_os.Options{
+			return sys_os.config(sys_os.Options{
 				subdir: os.join_path('witty', 'themes')
 			}) or { none }
 		}
@@ -62,7 +62,7 @@ pub fn (mut self LocationIterator) next() ?LocationEntry {
 		loc := locations[int(self.i)]
 		self.i += 1
 		d := if self.i == 2 {
-			legacy := internal_os.config(internal_os.Options{
+			legacy := sys_os.config(sys_os.Options{
 				subdir: os.join_path('ghostty', 'themes')
 			}) or { continue }
 			if !os.is_dir(legacy) { continue }

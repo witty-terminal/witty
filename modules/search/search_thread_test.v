@@ -1,6 +1,6 @@
 module search
 
-import datastruct
+import collections
 import sync
 import terminal
 import time
@@ -47,7 +47,7 @@ fn test_search_thread_processes_messages_asynchronously() ! {
 	})!
 	thread_ := spawn worker.thread_main()
 
-	_ = worker.mailbox.push(MessageChangeNeedle{ needle: datastruct.MessageData.init[u8](255, 'world'.bytes()) }, datastruct.blocking_queue_forever)
+	_ = worker.mailbox.push(MessageChangeNeedle{ needle: collections.MessageData.init[u8](255, 'world'.bytes()) }, collections.blocking_queue_forever)
 	worker.wakeup.notify()!
 	mut total := uint(0)
 	mut complete := false

@@ -2,14 +2,14 @@ module termio
 
 import apprt
 import configpkg
-import datastruct
+import collections
 import os
 import renderer
 import sync
 import sync.stdatomic
 import terminal
 import time
-import xev
+import eventloop
 
 // Variants are wrapped in Message explicitly before push: through the
 // MailboxQueue alias, current V tags an implicitly converted variant wrongly.
@@ -47,7 +47,7 @@ mut:
 	count int
 }
 
-fn termio_wakeup_probe(ud voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn termio_wakeup_probe(ud voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -68,7 +68,7 @@ fn make_termio_opts() TermioOpts {
 		renderer_state:   &renderer.State{
 			mutex: sync.new_mutex()
 		}
-		renderer_wakeup:  xev.Async.init() or { panic(err) }
+		renderer_wakeup:  eventloop.Async.init() or { panic(err) }
 		renderer_mailbox: renderer.Mailbox.create() or { panic(err) }
 	}
 }
@@ -79,8 +79,8 @@ fn test_mailbox_push_pop_fifo() {
 		mailbox.deinit()
 	}
 
-	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'one' }), datastruct.blocking_queue_instant) > 0
-	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'two' }), datastruct.blocking_queue_instant) > 0
+	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'one' }), collections.blocking_queue_instant) > 0
+	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'two' }), collections.blocking_queue_instant) > 0
 	assert mailbox_queue_len(mut mailbox.spsc.queue) == 2
 
 	first := mailbox.spsc.queue.pop() or {
@@ -309,12 +309,12 @@ fn test_mailbox_fill_drain_reuse() {
 
 	// Push until we're full. Each push succeeds (returns 1) until capacity.
 	for i in 0 .. mailbox_capacity {
-		assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'm${i}' }), datastruct.blocking_queue_instant) > 0
+		assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'm${i}' }), collections.blocking_queue_instant) > 0
 	}
 	assert mailbox_queue_len(mut mailbox.spsc.queue) == mailbox_capacity
 
 	// The next push fails because the queue is full.
-	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'overflow' }), datastruct.blocking_queue_instant) == 0
+	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'overflow' }), collections.blocking_queue_instant) == 0
 
 	// Pop everything back out in FIFO order.
 	for i in 0 .. mailbox_capacity {
@@ -328,7 +328,7 @@ fn test_mailbox_fill_drain_reuse() {
 	assert mailbox_queue_len(mut mailbox.spsc.queue) == 0
 
 	// Verify we can still push after fully draining (ring buffer wraps).
-	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'again' }), datastruct.blocking_queue_instant) > 0
+	assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'again' }), collections.blocking_queue_instant) > 0
 	assert mailbox_queue_len(mut mailbox.spsc.queue) == 1
 }
 
@@ -358,11 +358,11 @@ fn test_mailbox_notify_wakes_writer_loop() ! {
 		mailbox.deinit()
 	}
 	mut probe := TermioWakeupProbe{}
-	mut loop := xev.Loop.init(xev.Options{})!
+	mut loop := eventloop.Loop.init(eventloop.Options{})!
 	defer {
 		loop.deinit()
 	}
-	c := &xev.Completion{}
+	c := &eventloop.Completion{}
 	mailbox.spsc.wakeup.wait(mut loop, c, &probe, termio_wakeup_probe)
 
 	loop.run(.no_wait)!
@@ -378,7 +378,7 @@ fn test_mailbox_send_waits_for_space_without_dropping_message() {
 		mailbox.deinit()
 	}
 	for i in 0 .. mailbox_capacity {
-		assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'm${i}' }), datastruct.blocking_queue_instant) > 0
+		assert mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'm${i}' }), collections.blocking_queue_instant) > 0
 	}
 
 	done := chan bool{cap: 1}
@@ -423,11 +423,11 @@ fn test_thread_drain_mailbox_updates_writer_state() ! {
 		screen: renderer.ScreenSize{ width: 800, height: 600 }
 		cell:   renderer.CellSize{ width: 10, height: 20 }
 	}
-	tio.mailbox.spsc.queue.push(Message(MessageInspector{ value: true }), datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(Message(MessageLinefeedMode{ value: true }), datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: true }), datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(Message(MessageStartSynchronizedOutput{}), datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(Message(resize), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageInspector{ value: true }), collections.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageLinefeedMode{ value: true }), collections.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: true }), collections.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageStartSynchronizedOutput{}), collections.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(resize), collections.blocking_queue_instant)
 
 	writer.drain_mailbox(mut cb)!
 	assert writer.flags.has_inspector()
@@ -450,7 +450,7 @@ fn test_thread_drain_mailbox_discards_messages_while_draining() ! {
 	mut cb := termio_test_callback_data(mut writer, mut tio)
 
 	writer.flags.set_drain(true)
-	tio.mailbox.spsc.queue.push(Message(MessageInspector{ value: true }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageInspector{ value: true }), collections.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	assert !writer.flags.has_inspector()
 	assert mailbox_queue_len(mut tio.mailbox.spsc.queue) == 0
@@ -459,10 +459,10 @@ fn test_thread_drain_mailbox_discards_messages_while_draining() ! {
 struct SelectionScrollProbe {
 mut:
 	values   []bool
-	timeouts []datastruct.BlockingQueueTimeoutKind
+	timeouts []collections.BlockingQueueTimeoutKind
 }
 
-fn selection_scroll_probe_push(_ voidptr, surface voidptr, msg apprt.SurfaceMessage, timeout datastruct.BlockingQueueTimeout) u32 {
+fn selection_scroll_probe_push(_ voidptr, surface voidptr, msg apprt.SurfaceMessage, timeout collections.BlockingQueueTimeout) u32 {
 	if msg.kind() == .selection_scroll_tick {
 		mut probe := unsafe { &SelectionScrollProbe(surface) }
 		probe.values << (msg as apprt.SurfaceMessageSelectionScrollTick).value
@@ -486,18 +486,18 @@ fn test_thread_selection_scroll_timer_reports_final_stop() ! {
 	defer { writer.deinit() }
 	mut cb := termio_test_callback_data(mut writer, mut tio)
 
-	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: true }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: true }), collections.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	assert writer.scroll_c.state() == .active
 
 	// Repeated starts leave the currently armed completion untouched.
-	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: true }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: true }), collections.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	assert writer.scroll_c.state() == .active
 
 	// Stopping does not cancel the completion. It fires once with false and
 	// then disarms, matching selectionScrollCallback.
-	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: false }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageSelectionScroll{ value: false }), collections.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	assert !writer.scroll_active
 	assert writer.scroll_c.state() == .active
@@ -536,15 +536,15 @@ fn test_thread_start_error_explains_invalid_input() {
 
 fn test_process_output_notifies_renderer_wakeup() ! {
 	mut probe := TermioWakeupProbe{}
-	mut loop := xev.Loop.init(xev.Options{})!
+	mut loop := eventloop.Loop.init(eventloop.Options{})!
 	defer {
 		loop.deinit()
 	}
-	mut wakeup := xev.Async.init()!
+	mut wakeup := eventloop.Async.init()!
 	defer {
 		wakeup.deinit()
 	}
-	c := &xev.Completion{}
+	c := &eventloop.Completion{}
 	wakeup.wait(mut loop, c, &probe, termio_wakeup_probe)
 
 	mut tio := Termio{}
@@ -561,15 +561,15 @@ fn test_process_output_notifies_renderer_wakeup() ! {
 
 fn test_thread_drain_mailbox_skips_stale_wakeup_for_writes_and_focus() ! {
 	mut probe := TermioWakeupProbe{}
-	mut loop := xev.Loop.init(xev.Options{})!
+	mut loop := eventloop.Loop.init(eventloop.Options{})!
 	defer {
 		loop.deinit()
 	}
-	mut wakeup := xev.Async.init()!
+	mut wakeup := eventloop.Async.init()!
 	defer {
 		wakeup.deinit()
 	}
-	c := &xev.Completion{}
+	c := &eventloop.Completion{}
 	wakeup.wait(mut loop, c, &probe, termio_wakeup_probe)
 
 	mut tio := Termio{}
@@ -584,10 +584,10 @@ fn test_thread_drain_mailbox_skips_stale_wakeup_for_writes_and_focus() ! {
 	cb.data.backend.exec.exited = true
 
 	// Keystroke writes, focus toggles, and mode flags must not push stale frames.
-	tio.mailbox.spsc.queue.push(Message(WriteSmall.from_slice('abc'.bytes())), datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'xyz' }), datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(Message(MessageLinefeedMode{ value: true }), datastruct.blocking_queue_instant)
-	tio.mailbox.spsc.queue.push(Message(MessageFocused{ value: false }), datastruct.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(WriteSmall.from_slice('abc'.bytes())), collections.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageWriteStable{ data: 'xyz' }), collections.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageLinefeedMode{ value: true }), collections.blocking_queue_instant)
+	tio.mailbox.spsc.queue.push(Message(MessageFocused{ value: false }), collections.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	loop.run(.no_wait)!
 	assert probe.count == 0
@@ -595,7 +595,7 @@ fn test_thread_drain_mailbox_skips_stale_wakeup_for_writes_and_focus() ! {
 	// Viewport scroll directly changes rendered state and must wake the renderer.
 	tio.mailbox.spsc.queue.push(Message(MessageScrollViewport{
 		scroll: terminal.scroll_viewport_top
-	}), datastruct.blocking_queue_instant)
+	}), collections.blocking_queue_instant)
 	writer.drain_mailbox(mut cb)!
 	loop.run(.no_wait)!
 	assert probe.count == 1

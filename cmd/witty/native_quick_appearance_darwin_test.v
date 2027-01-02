@@ -4,7 +4,7 @@ module main
 import apprt
 import configpkg
 import core
-import witty_macos as macos
+import macos_bridge as macos
 #insert "@VMODROOT/cmd/witty/native_config_scope_darwin_test_abi.h"
 
 fn C.witty_config_scope_drain_main()

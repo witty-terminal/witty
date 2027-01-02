@@ -4,22 +4,22 @@ import agent
 import apprt
 import configpkg
 import core
-import datastruct
+import collections
 import json2
 import os
 import renderer
 import sync
 import terminal
 import ui
-import xev
+import eventloop
 
 struct AgentPanelHarness {
 mut:
 	core_app         &core.App
 	rt_app           &apprt.RuntimeApp
 	term             terminal.Terminal
-	renderer_mailbox &datastruct.BlockingQueue[renderer.RendererMessage]
-	renderer_wakeup  xev.Async
+	renderer_mailbox &collections.BlockingQueue[renderer.RendererMessage]
+	renderer_wakeup  eventloop.Async
 	derived          core.DerivedConfig
 	surf             core.Surface
 	pane             &Pane
@@ -39,7 +39,7 @@ fn new_agent_panel_harness() !&AgentPanelHarness {
 		rows: 24
 	})!
 	renderer_mailbox := renderer.Mailbox.create()!
-	renderer_wakeup := xev.Async.init()!
+	renderer_wakeup := eventloop.Async.init()!
 	derived := core.DerivedConfig.from_config(&rt_app.config)!
 
 	mut h := &AgentPanelHarness{
@@ -79,7 +79,7 @@ fn new_agent_panel_harness() !&AgentPanelHarness {
 		}
 		frame:   ui.rect(0, 0, 800, 480)
 	}
-	tree := datastruct.SplitTree.new[Pane](h.pane)
+	tree := collections.SplitTree.new[Pane](h.pane)
 	h.app = &App{
 		core:       h.core_app
 		runtime:    h.rt_app
@@ -87,7 +87,7 @@ fn new_agent_panel_harness() !&AgentPanelHarness {
 			Tab{
 				id:     1
 				tree:   tree
-				active: datastruct.handle_root
+				active: collections.handle_root
 			},
 		]
 		active_tab: 0

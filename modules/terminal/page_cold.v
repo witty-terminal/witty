@@ -1,6 +1,6 @@
 module terminal
 
-import lib_allocator
+import memalloc
 
 // Tiered cold scrollback compression and LRU warm-page cache.
 //
@@ -49,7 +49,7 @@ mut:
 @[heap; nocopy]
 pub struct ColdWarmCache {
 pub mut:
-	page_alloc       lib_allocator.Allocator
+	page_alloc       memalloc.Allocator
 	pool_page_size   uint
 	slots            [4]&PageNode
 	lru              [4]u64
@@ -76,7 +76,7 @@ pub mut:
 	rows         []RowData
 }
 
-fn ColdWarmCache.init(page_alloc lib_allocator.Allocator, pool_page_size uint) &ColdWarmCache {
+fn ColdWarmCache.init(page_alloc memalloc.Allocator, pool_page_size uint) &ColdWarmCache {
 	return &ColdWarmCache{
 		page_alloc:     page_alloc
 		pool_page_size: pool_page_size
@@ -451,7 +451,7 @@ fn (mut self ColdWarmCache) warm_node(mut node PageNode) {
 
 	buf := OffsetBuf.init(reused_buf)
 	mut page := Page.init_buf_with_rows(buf, layout, mut reused_rows)
-	page.memory = lib_allocator.borrowed_array[u8](reused_buf, int(reused_len), int(reused_len))
+	page.memory = memalloc.borrowed_array[u8](reused_buf, int(reused_len), int(reused_len))
 	self.decompress_into_page(node.cold, target_cols, mut page)
 	node.data = page
 	node.warm_dirty = false
@@ -933,7 +933,7 @@ fn (mut self ColdWarmCache) decompress_into_page(cold &ColdPageData, target_cols
 	} else {
 		cold.blob
 	}
-	raw_view := lib_allocator.borrowed_array[u8](raw_ptr, int(cold.raw_len), int(cold.raw_len))
+	raw_view := memalloc.borrowed_array[u8](raw_ptr, int(cold.raw_len), int(cold.raw_len))
 
 	mut pos := 0
 	assert raw_view[0] == u8(0x57) && raw_view[1] == u8(0x43)

@@ -1,17 +1,17 @@
 module termio
 
-import internal_os
+import sys_os
 import log
 import os
-import xev
+import eventloop
 
 // Kill the underlying process started via Flatpak host command.
 // This sends a signal via the Flatpak API.
-fn kill_command_flatpak(mut command internal_os.FlatpakHostCommand) ! {
+fn kill_command_flatpak(mut command sys_os.FlatpakHostCommand) ! {
 	command.signal(u8(sig_hup), true)!
 }
 
-fn exec_flatpak_exit(td_ voidptr, _ &xev.Loop, _ &internal_os.FlatpakCompletion, r ?IError, exit_code u8) {
+fn exec_flatpak_exit(td_ voidptr, _ &eventloop.Loop, _ &sys_os.FlatpakCompletion, r ?IError, exit_code u8) {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -29,7 +29,7 @@ fn flatpak_cwd_accessible(cwd string) !bool {
 	defer {
 		dev_null.close()
 	}
-	mut command := internal_os.FlatpakHostCommand{
+	mut command := sys_os.FlatpakHostCommand{
 		argv:   ['/bin/sh', '-c', ':']
 		cwd:    cwd
 		stdin:  dev_null.fd

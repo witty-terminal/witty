@@ -4,7 +4,7 @@ module main
 import apprt
 import core
 import json2
-import witty_macos as macos
+import macos_bridge as macos
 import os
 
 #insert "@VMODROOT/cmd/witty/native_clipboard_darwin_test_abi.h"

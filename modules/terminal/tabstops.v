@@ -1,7 +1,7 @@
 module terminal
 
-import fastmem
-import tripwire
+import memops
+import fault_inject
 
 enum TabstopsResizeFailPoint as u8 {
 	dynamic_alloc
@@ -9,12 +9,12 @@ enum TabstopsResizeFailPoint as u8 {
 
 struct TabstopsResizeTripwire {
 mut:
-	value tripwire.TripwireModule[TabstopsResizeFailPoint]
+	value fault_inject.TripwireModule[TabstopsResizeFailPoint]
 }
 
 const resize_tw_singleton = &TabstopsResizeTripwire{}
 
-fn resize_tripwire() &tripwire.TripwireModule[TabstopsResizeFailPoint] {
+fn resize_tripwire() &fault_inject.TripwireModule[TabstopsResizeFailPoint] {
 	return unsafe { &resize_tw_singleton.value }
 }
 
@@ -158,7 +158,7 @@ pub fn (mut self Tabstops) resize(cols uint) ! {
 	mut new_stops := []u8{len: int(size)}
 	// Copy existing dynamic data if any
 	if self.dynamic_stops.len > 0 {
-		fastmem.copy(mut new_stops, self.dynamic_stops)
+		memops.copy(mut new_stops, self.dynamic_stops)
 	}
 
 	self.dynamic_stops = new_stops

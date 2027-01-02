@@ -1,7 +1,7 @@
 module main
 
 import apprt
-import witty_macos as macos
+import macos_bridge as macos
 fn test_native_present_terminal_preserves_zoom_and_source_observer_guards() {
 	macos.app_init()
 	first := macos.create_window(640, 480, 'present')

@@ -1,88 +1,88 @@
 module cli
 
 import configpkg
-import vaxis
+import tui_framework
 
-fn (self &Preview) put_window_segment(pane vaxis.Window, x_off int, row int, col int, right int, text string, style vaxis.Style) {
+fn (self &Preview) put_window_segment(pane tui_framework.Window, x_off int, row int, col int, right int, text string, style tui_framework.Style) {
 	_ = self
 	if row < 0 || row >= int(pane.height) || col < x_off || col >= right {
 		return
 	}
-	pane.print_segment(vaxis.CellSegment{
+	pane.print_segment(tui_framework.CellSegment{
 		text:  text
 		style: style
-	}, vaxis.PrintOptions{
+	}, tui_framework.PrintOptions{
 		row_offset: u16(row)
 		col_offset: u16(col - x_off)
 	})
 }
 
-fn (self &Preview) put_window_link(pane vaxis.Window, x_off int, row int, col int, right int, text string, uri string, style vaxis.Style, wrap vaxis.PrintWrap) {
+fn (self &Preview) put_window_link(pane tui_framework.Window, x_off int, row int, col int, right int, text string, uri string, style tui_framework.Style, wrap tui_framework.PrintWrap) {
 	_ = self
 	if row < 0 || row >= int(pane.height) || col < x_off || col >= right {
 		return
 	}
-	pane.print_segment(vaxis.CellSegment{
+	pane.print_segment(tui_framework.CellSegment{
 		text:  text
 		style: style
-		link:  vaxis.CellHyperlink{
+		link:  tui_framework.CellHyperlink{
 			uri: uri
 		}
-	}, vaxis.PrintOptions{
+	}, tui_framework.PrintOptions{
 		row_offset: u16(row)
 		col_offset: u16(col - x_off)
 		wrap:       wrap
 	})
 }
 
-fn (self &Preview) put_window_preview_segment(pane vaxis.Window, x_off int, row int, col int, right int, bottom int, text string, style vaxis.Style) {
+fn (self &Preview) put_window_preview_segment(pane tui_framework.Window, x_off int, row int, col int, right int, bottom int, text string, style tui_framework.Style) {
 	if row >= bottom {
 		return
 	}
 	self.put_window_segment(pane, x_off, row, col, right, text, style)
 }
 
-fn (self &Preview) put_window_preview_segments(pane vaxis.Window, x_off int, row int, col int, right int, bottom int, segments []PreviewSegment) {
+fn (self &Preview) put_window_preview_segments(pane tui_framework.Window, x_off int, row int, col int, right int, bottom int, segments []PreviewSegment) {
 	_ = self
 	if row < 0 || row >= bottom || col < x_off || col >= right {
 		return
 	}
-	mut cells := []vaxis.CellSegment{cap: segments.len}
+	mut cells := []tui_framework.CellSegment{cap: segments.len}
 	for segment in segments {
-		cells << vaxis.CellSegment{
+		cells << tui_framework.CellSegment{
 			text:  segment.text
 			style: segment.style
 		}
 	}
-	bounded := pane.child(vaxis.WindowChildOptions{
+	bounded := pane.child(tui_framework.WindowChildOptions{
 		x_off:  0
 		y_off:  0
 		width:  pane.width
 		height: u16(min_int(bottom, int(pane.height)))
 	})
-	bounded.print(cells, vaxis.PrintOptions{
+	bounded.print(cells, tui_framework.PrintOptions{
 		row_offset: u16(row)
 		col_offset: u16(col - x_off)
 	})
 }
 
-pub fn (mut self Preview) draw_preview_window(win vaxis.Window, x_off int) ! {
+pub fn (mut self Preview) draw_preview_window(win tui_framework.Window, x_off int) ! {
 	width := max_int(int(win.width) - x_off, 0)
 	height := int(win.height)
-	pane := win.child(vaxis.WindowChildOptions{
+	pane := win.child(tui_framework.WindowChildOptions{
 		x_off:  x_off
 		y_off:  0
 		width:  u16(width)
 		height: win.height
 	})
 	if self.filtered.len == 0 {
-		win.fill(vaxis.Cell{
+		win.fill(tui_framework.Cell{
 			style: self.ui_standard()
 		})
-		win.print_segment(vaxis.CellSegment{
+		win.print_segment(tui_framework.CellSegment{
 			text:  'No theme found!'
 			style: self.ui_standard()
-		}, vaxis.PrintOptions{
+		}, tui_framework.PrintOptions{
 			row_offset: u16(max_int(height / 2 - 1, 0))
 			col_offset: u16(max_int(int(win.width) / 2 - 7, 0))
 		})
@@ -93,7 +93,7 @@ pub fn (mut self Preview) draw_preview_window(win vaxis.Window, x_off int) ! {
 	mut config := configpkg.Config.default_config()
 	config.load_file(theme.path) or {
 		standard := self.ui_standard()
-		pane.fill(vaxis.Cell{
+		pane.fill(tui_framework.Cell{
 			style: standard
 		})
 		middle := height / 2
@@ -107,76 +107,76 @@ pub fn (mut self Preview) draw_preview_window(win vaxis.Window, x_off int) ! {
 			error_text.len) / 2, 0), x_off + width, error_text, self.ui_err())
 		return
 	}
-	fg := vaxis.ColorRgb{
+	fg := tui_framework.ColorRgb{
 		rgb: [config.foreground.r, config.foreground.g, config.foreground.b]!
 	}
-	bg := vaxis.ColorRgb{
+	bg := tui_framework.ColorRgb{
 		rgb: [config.background.r, config.background.g, config.background.b]!
 	}
 	cursor_fg := preview_terminal_color(config.cursor_text, bg)
 	cursor_bg := preview_terminal_color(config.cursor_color, fg)
 	selection_fg := preview_terminal_color(config.selection_foreground, bg)
 	selection_bg := preview_terminal_color(config.selection_background, fg)
-	cursor := vaxis.Style{
+	cursor := tui_framework.Style{
 		fg: cursor_fg
 		bg: cursor_bg
 	}
-	standard_selection := vaxis.Style{
+	standard_selection := tui_framework.Style{
 		fg: selection_fg
 		bg: selection_bg
 	}
-	standard := vaxis.Style{
+	standard := tui_framework.Style{
 		fg: fg
 		bg: bg
 	}
-	standard_bold := vaxis.Style{
+	standard_bold := tui_framework.Style{
 		fg:   fg
 		bg:   bg
 		bold: true
 	}
-	standard_italic := vaxis.Style{
+	standard_italic := tui_framework.Style{
 		fg:     fg
 		bg:     bg
 		italic: true
 	}
-	standard_bold_italic := vaxis.Style{
+	standard_bold_italic := tui_framework.Style{
 		fg:     fg
 		bg:     bg
 		bold:   true
 		italic: true
 	}
-	standard_underline := vaxis.Style{
+	standard_underline := tui_framework.Style{
 		fg:       fg
 		bg:       bg
 		ul_style: .single
 	}
-	standard_double_underline := vaxis.Style{
+	standard_double_underline := tui_framework.Style{
 		fg:       fg
 		bg:       bg
 		ul_style: .double_
 	}
-	standard_dashed_underline := vaxis.Style{
+	standard_dashed_underline := tui_framework.Style{
 		fg:       fg
 		bg:       bg
 		ul_style: .dashed
 	}
-	standard_curly_underline := vaxis.Style{
+	standard_curly_underline := tui_framework.Style{
 		fg:       fg
 		bg:       bg
 		ul_style: .curly
 	}
-	standard_dotted_underline := vaxis.Style{
+	standard_dotted_underline := tui_framework.Style{
 		fg:       fg
 		bg:       bg
 		ul_style: .dotted
 	}
 
-	pane.child(vaxis.WindowChildOptions{
+	pane.child(tui_framework.WindowChildOptions{
 		x_off:  0
 		y_off:  0
 		width:  pane.width
 		height: 4
-	}).fill(vaxis.Cell{ style: standard })
+	}).fill(tui_framework.Cell{ style: standard })
 	self.put_window_link(pane, x_off, 1, x_off + max_int((width - theme.theme.len) / 2, 0), x_off + width,
 		theme.theme, theme.to_uri(), standard_bold_italic, .grapheme)
 	self.put_window_link(pane, x_off, 2, x_off + max_int((width - theme.path.len) / 2, 0), x_off + width,
@@ -194,12 +194,12 @@ pub fn (mut self Preview) draw_preview_window(win vaxis.Window, x_off int) ! {
 		next_row += 2 + config.diagnostics.len
 	}
 
-	pane.child(vaxis.WindowChildOptions{
+	pane.child(tui_framework.WindowChildOptions{
 		x_off:  0
 		y_off:  next_row
 		width:  pane.width
 		height: 6
-	}).fill(vaxis.Cell{ style: standard })
+	}).fill(tui_framework.Cell{ style: standard })
 	for i in 0 .. 16 {
 		row := next_row + (i / 8) * 3
 		col := x_off + (i % 8) * 8
@@ -208,7 +208,7 @@ pub fn (mut self Preview) draw_preview_window(win vaxis.Window, x_off int) ! {
 		}
 		label := if self.hex { ' ${i:02x}' } else { '${i:3}' }
 		self.put_window_preview_segment(pane, x_off, row, col, x_off + width, height, label, standard)
-		palette_style := vaxis.Style{
+		palette_style := tui_framework.Style{
 			fg: color_from_palette(config, i)
 			bg: bg
 		}
@@ -224,7 +224,7 @@ pub fn (mut self Preview) draw_preview_window(win vaxis.Window, x_off int) ! {
 	color4 := preview_palette_style(config, 4, bg)
 	color5 := preview_palette_style(config, 5, bg)
 	color6 := preview_palette_style(config, 6, bg)
-	color6ul := vaxis.Style{
+	color6ul := tui_framework.Style{
 		fg:       color_from_palette(config, 6)
 		bg:       bg
 		ul_style: .single
@@ -234,12 +234,12 @@ pub fn (mut self Preview) draw_preview_window(win vaxis.Window, x_off int) ! {
 	color238 := preview_palette_style(config, 238, bg)
 	right := x_off + width
 	sample_bottom := min_int(next_row + 24, height)
-	pane.child(vaxis.WindowChildOptions{
+	pane.child(tui_framework.WindowChildOptions{
 		x_off:  0
 		y_off:  next_row
 		width:  pane.width
 		height: 24
-	}).fill(vaxis.Cell{ style: standard })
+	}).fill(tui_framework.Cell{ style: standard })
 	self.put_window_preview_segments(pane, x_off, next_row, x_off + 2, right, sample_bottom, [
 		PreviewSegment{ text: '→', style: color2 },
 		PreviewSegment{ text: ' ', style: standard },
@@ -406,12 +406,12 @@ pub fn (mut self Preview) draw_preview_window(win vaxis.Window, x_off int) ! {
 	])
 	next_row += 24
 	if next_row < height {
-		pane.child(vaxis.WindowChildOptions{
+		pane.child(tui_framework.WindowChildOptions{
 			x_off:  0
 			y_off:  next_row
 			width:  pane.width
 			height: u16(height - next_row)
-		}).fill(vaxis.Cell{ style: standard })
+		}).fill(tui_framework.Cell{ style: standard })
 	}
 
 	words := lorem_ipsum.split_any(' \n')
@@ -431,7 +431,7 @@ pub fn (mut self Preview) draw_preview_window(win vaxis.Window, x_off int) ! {
 		}
 		style := match word {
 			'ipsum' {
-				vaxis.Style{
+				tui_framework.Style{
 					fg: color_from_palette(config, 2)
 					bg: bg
 				}

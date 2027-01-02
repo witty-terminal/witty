@@ -5,7 +5,7 @@ import build_meta
 import font
 import renderer
 import v.util.version as vversion
-import xev
+import eventloop
 
 fn test_version_output_reports_translated_build_metadata() {
 	output := version_output(false)
@@ -16,7 +16,7 @@ fn test_version_output_reports_translated_build_metadata() {
 	assert output.contains('  - app runtime   : ${runtime_name(apprt.Runtime.selected())}\n')
 	assert output.contains('  - font engine   : ${font.Backend.selected_()}\n')
 	assert output.contains('  - renderer      : ${renderer.Backend.selected_()}\n')
-	assert output.contains('  - libxev        : ${xev.backend()}\n')
+	assert output.contains('  - libxev        : ${eventloop.backend()}\n')
 	assert !output.contains(@VEXE)
 }
 

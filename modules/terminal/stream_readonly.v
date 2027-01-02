@@ -1,7 +1,7 @@
 module terminal
 
 import osc
-import lib_allocator
+import memalloc
 
 // --- Original Ghostty Comments Start: src/terminal/stream_readonly.zig
 //
@@ -993,7 +993,7 @@ fn (mut self ReadonlyHandler) horizontal_tab_back(count u16) {
 }
 
 // color_operation applies the parsed request list emitted by osc.Parser.
-fn (mut self ReadonlyHandler) color_operation(op osc.ColorOperation, requests lib_allocator.SegmentedList[osc.ColorRequest]) {
+fn (mut self ReadonlyHandler) color_operation(op osc.ColorOperation, requests memalloc.SegmentedList[osc.ColorRequest]) {
 	_ = op
 	for request_index in 0 .. requests.len {
 		request := requests.at(request_index)

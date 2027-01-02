@@ -5,10 +5,10 @@ import build_meta
 import font
 
 $if !no_sentry ?&& !windows && ( sentry ?|| macos || ios ) {
-	import internal_os
+	import sys_os
 	import log
 	import os
-	import source_file_writer
+	import fd_writer
 }
 
 const sentry_enabled = $if no_sentry ? { false } $else $if windows { false } $else $if sentry ? { true } $else $if macos || ios { true } $else { false }
@@ -123,7 +123,7 @@ pub fn initialize_with_info(info BuildInfo) ! {
 fn sentry_init_thread() {
 	$if !no_sentry ?&& !windows && ( sentry ?|| macos || ios ) {
 		$if macos || ios {
-			internal_os.set_thread_name('sentry-init')
+			sys_os.set_thread_name('sentry-init')
 		}
 		sentry_init_thread_internal() or { panic(err) }
 	}
@@ -147,10 +147,10 @@ fn sentry_init_thread_internal() ! {
 		C.sentry_options_set_before_send(opts, sentry_before_send, unsafe { nil })
 		mut cache := ''
 		$if macos {
-			if os.getenv_opt('XDG_CACHE_HOME') == none { cache = internal_os.cache_dir('sentry')! }
+			if os.getenv_opt('XDG_CACHE_HOME') == none { cache = sys_os.cache_dir('sentry')! }
 		}
 		if cache.len == 0 {
-			cache = internal_os.cache(internal_os.Options{ subdir: 'witty/sentry' })!
+			cache = sys_os.cache(sys_os.Options{ subdir: 'witty/sentry' })!
 		}
 		os.mkdir_all(cache) or {}
 		$if !windows {
@@ -262,8 +262,8 @@ fn sentry_transport_send_internal(envelope voidptr) ! {
 		$if !windows {
 			os.chmod(path, 0o600)!
 		}
-		mut writer := source_file_writer.FileWriter.init(file.fd, 4096)
-		source_file_writer.write_all(mut writer, scrubbed_bytes)!
+		mut writer := fd_writer.FileWriter.init(file.fd, 4096)
+		fd_writer.write_all(mut writer, scrubbed_bytes)!
 		writer.flush()!
 		log.warn('crash report written to disk path=${path}')
 	}

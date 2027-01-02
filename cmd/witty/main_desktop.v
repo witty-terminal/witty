@@ -13,9 +13,9 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 	import cli
 	import core
 	import global_state
-	import internal_os
+	import sys_os
 	import os
-	import source_startup
+	import app_startup
 }
 
 $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ?&& macos && !renderer_opengl ? {
@@ -29,7 +29,7 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 		eprintln(message)
 		$if windows {
 			if os.args.len == 1 {
-				source_startup.report_launch_error(message)
+				app_startup.report_launch_error(message)
 			}
 		}
 		exit(1)
@@ -41,10 +41,10 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 	// prepare_app attaches to a parent console when needed.
 	@[console]
 	fn main() {
-		source_startup.prepare_app()
+		app_startup.prepare_app()
 		mut screenshot := ScreenshotLaunch{}
 		mut args := if os.args.len > 1 { os.args[1..] } else { []string{} }
-		is_terminal_exec := internal_os.parse_terminal_exec(os.args) != none
+		is_terminal_exec := sys_os.parse_terminal_exec(os.args) != none
 		mut server_mode := false
 		mut quick_class := ''
 		// xdg-terminal-exec supplies a command in argv, including its own flags.
@@ -96,7 +96,7 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 					args = options.clone()
 					mut argv := [os.args[0]]
 					argv << options
-					internal_os.set_process_args(argv)
+					sys_os.set_process_args(argv)
 				}
 			}
 			server_mode = cli.has_server_flag(args)
@@ -117,7 +117,7 @@ $if (linux || macos || windows) && app_runtime_ui ?&& !app_runtime_none ? {
 			if screenshot.path != '' {
 				mut argv := [os.args[0]]
 				argv << args
-				internal_os.set_process_args(argv)
+				sys_os.set_process_args(argv)
 			}
 		}
 		detected := global_state.detect_action(args) or {

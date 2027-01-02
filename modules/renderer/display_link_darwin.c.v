@@ -1,6 +1,6 @@
 module renderer
 
-import xev
+import eventloop
 import log
 
 fn renderer_display_link_callback(display_link voidptr, now voidptr, output_time voidptr, flags_in u64, flags_out &u64, context voidptr) int {
@@ -12,7 +12,7 @@ fn renderer_display_link_callback(display_link voidptr, now voidptr, output_time
 	if context == unsafe { nil } {
 		return 0
 	}
-	draw_now := unsafe { &xev.Async(context) }
+	draw_now := unsafe { &eventloop.Async(context) }
 	draw_now.notify() or { log.error('error notifying draw_now err=${err}') }
 	return 0
 }

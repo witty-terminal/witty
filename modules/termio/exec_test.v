@@ -3,7 +3,7 @@ module termio
 import build_meta
 import command as commandpkg
 import configpkg
-import internal_os
+import sys_os
 import os
 import renderer
 import terminal
@@ -96,7 +96,7 @@ fn test_subprocess_process_union_retains_only_active_arm() {
 			path: '/bin/sh'
 		}
 	})
-	host_command := &internal_os.FlatpakHostCommand{}
+	host_command := &sys_os.FlatpakHostCommand{}
 	flatpak := SubprocessProcess(SubprocessFlatpak{
 		command: host_command
 	})

@@ -6,11 +6,11 @@ import buildcfg
 import font
 import fontconfig
 import harfbuzz
-import internal_os
+import sys_os
 import cli_args
 import crash
 import log
-import xev
+import eventloop
 
 // Global process state. This is initialized in main() for exe artifacts
 // and by ghostty_init() for lib artifacts. This should ONLY be used by
@@ -51,7 +51,7 @@ pub mut:
 
 	// The app resources directory, equivalent to zig-out/share when we build
 	// from source. This is empty if we can't detect it.
-	resources_dir internal_os.ResourcesDir
+	resources_dir sys_os.ResourcesDir
 
 	// Process arguments after argv[0]. The embedded C entrypoint supplies
 	// these directly because its argv may differ from V's os.args.
@@ -285,7 +285,7 @@ pub fn (mut self GlobalState) init_args(args []string) ! {
 	self.action = none
 	self.logging = Logging{}
 	self.rlimits = ResourceLimits{}
-	self.resources_dir = internal_os.ResourcesDir{}
+	self.resources_dir = sys_os.ResourcesDir{}
 	self.cli_args = args.clone()
 
 	self.action = detect_action(args)!.action
@@ -312,7 +312,7 @@ pub fn (mut self GlobalState) init_args(args []string) ! {
 	// Setup our Xev backend if we're dynamic. The dynamic API exists only on
 	// Linux, the one platform with more than one candidate backend.
 	$if linux {
-		xev.detect() or {
+		eventloop.detect() or {
 			log.warn('failed to detect xev backend, falling back to most compatible backend err=${err}')
 		}
 	}
@@ -352,7 +352,7 @@ pub fn (mut self GlobalState) init_args(args []string) ! {
 		log.info('dependency fontconfig=${fontconfig.version()}')
 	}
 	log.info('renderer=${renderer_backend}')
-	log.info('libxev default backend=${xev.backend()}')
+	log.info('libxev default backend=${eventloop.backend()}')
 
 	// As early as possible, initialize our resource limits.
 	self.rlimits = ResourceLimits.new()
@@ -378,13 +378,13 @@ pub fn (mut self GlobalState) init_args(args []string) ! {
 
 	// Locale affects libc, gettext, and every child shell, so initialize it
 	// before loading translated resources or starting an application runtime.
-	internal_os.ensure_locale()!
+	sys_os.ensure_locale()!
 
 	// Find our resources directory once for the app so every launch
 	// hereafter can use this cached value.
-	self.resources_dir = internal_os.resources_dir()
+	self.resources_dir = sys_os.resources_dir()
 	if resources_dir := self.resources_dir.app() {
-		internal_os.init(resources_dir) or {
+		sys_os.init(resources_dir) or {
 			log.warn('failed to init i18n, translations will not be available err=${err}')
 		}
 	}
@@ -395,7 +395,7 @@ pub fn (mut self GlobalState) init_args(args []string) ! {
 pub fn (mut self GlobalState) deinit() {
 	self.resources_dir.deinit()
 	self.cli_args.clear()
-	internal_os.shutdown_i18n()
+	sys_os.shutdown_i18n()
 	crash.shutdown()
 }
 
@@ -418,7 +418,7 @@ fn init_signals() {
 pub struct ResourceLimits {
 pub mut:
 	// The saved previous nofile limit, so we can restore it later.
-	nofile ?internal_os.Rlimit
+	nofile ?sys_os.Rlimit
 }
 
 // new creates a ResourceLimits, maximizing file descriptor limits.
@@ -426,7 +426,7 @@ pub fn ResourceLimits.new() ResourceLimits {
 	// Maximize the number of file descriptors we can have open
 	// because we can consume a lot of them if we make many terminals.
 	mut limits := ResourceLimits{}
-	if lim := internal_os.fix_max_files() {
+	if lim := sys_os.fix_max_files() {
 		limits.nofile = lim
 	}
 	return limits
@@ -435,7 +435,7 @@ pub fn ResourceLimits.new() ResourceLimits {
 // restore restores the resource limits to their original values.
 pub fn (self &ResourceLimits) restore() {
 	if lim := self.nofile {
-		internal_os.restore_max_files(lim)
+		sys_os.restore_max_files(lim)
 	}
 }
 

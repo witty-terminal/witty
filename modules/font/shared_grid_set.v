@@ -1,7 +1,7 @@
 module font
 
 import sync
-import zig_fmt
+import numparse
 import fontstyle
 import log
 
@@ -920,7 +920,7 @@ pub fn MetricsModifier.parse(input string) !MetricsModifier {
 	}
 
 	if input[input.len - 1] == `%` {
-		mut percent := zig_fmt.parse_f64(input[0..input.len - 1]) or {
+		mut percent := numparse.parse_f64(input[0..input.len - 1]) or {
 			return error('invalid format')
 		}
 		percent /= 100.0
@@ -949,7 +949,7 @@ pub fn MetricsModifier.parse_cli(input ?string) !MetricsModifier {
 
 // Direct translation of `std.fmt.parseInt(i32, input, 10)`.
 fn parse_metrics_i32(input string) ?i32 {
-	return i32(zig_fmt.parse_int_signed(input, 32, 10) or { return none })
+	return i32(numparse.parse_int_signed(input, 32, 10) or { return none })
 }
 
 // apply applies this modifier to the numeric field types retained by Metrics.

@@ -1,6 +1,6 @@
 module terminal
 
-import internal_hash
+import fast_hash
 
 // Hyperlink types translated from Ghostty's terminal/hyperlink.zig.
 //
@@ -148,7 +148,7 @@ pub fn (self &HyperlinkPageEntry) hash() u64 {
 		}
 	}
 	hyperlink_hash_put_slice(mut data, self.uri)
-	return internal_hash.wyhash(data, 0)
+	return fast_hash.wyhash(data, 0)
 }
 
 pub fn (self &HyperlinkPageEntry) eql(other &HyperlinkPageEntry) bool {

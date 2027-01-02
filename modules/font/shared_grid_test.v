@@ -1,6 +1,6 @@
 module font
 
-import internal_hash
+import fast_hash
 import terminal
 
 fn test_font_style_and_presentation_storage() {
@@ -335,7 +335,7 @@ fn test_flat_caches_grow_and_rehash() {
 }
 
 fn internal_hash_test_cp(k CodepointKey) u64 {
-	return internal_hash.int_u64(k.packed_key())
+	return fast_hash.int_u64(k.packed_key())
 }
 
 fn codepoint_cache_get(cache &CodepointCache, hash u64, key CodepointKey) ?CodepointValue {

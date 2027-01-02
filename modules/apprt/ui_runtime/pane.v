@@ -3,7 +3,7 @@ module ui_runtime
 import apprt
 import configpkg
 import core
-import datastruct
+import collections
 import math
 import terminal
 import ui
@@ -35,8 +35,8 @@ mut:
 struct Tab {
 	id int
 mut:
-	tree            datastruct.SplitTree[Pane]
-	active          datastruct.Handle
+	tree            collections.SplitTree[Pane]
+	active          collections.Handle
 	broadcast_input bool
 }
 
@@ -131,8 +131,8 @@ fn (mut app App) attach_initial_tab() ! {
 	pane.enable_presentation()
 	app.core.add_surface(pane.surface_ref)
 	attached = true
-	app.tabs << Tab{ id: pane.id, tree: datastruct.SplitTree.new[Pane](pane) }
-	app.select_pane(app.tabs.len - 1, datastruct.handle_root)
+	app.tabs << Tab{ id: pane.id, tree: collections.SplitTree.new[Pane](pane) }
+	app.select_pane(app.tabs.len - 1, collections.handle_root)
 }
 
 fn (mut app App) create_pane(parent ?&Pane) !&Pane {

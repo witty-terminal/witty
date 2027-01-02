@@ -1,6 +1,6 @@
 module terminal_c
 
-import lib_allocator
+import memalloc
 import strings
 import terminal
 
@@ -494,7 +494,7 @@ pub struct TerminalHandle {
 pub mut:
 	term         terminal.Terminal
 	stream       TerminalStreamC
-	allocator    lib_allocator.Allocator
+	allocator    memalloc.Allocator
 	allocated    bool
 	init_opts    terminal.Options
 	title_ptr    &u8 = unsafe { nil }
@@ -608,7 +608,7 @@ fn build_terminal_options(opts ?&TerminalOptionsC) terminal.Options {
 }
 
 @[unsafe]
-pub fn terminal_new_alloc(allocator ?&lib_allocator.Allocator, opts ?&TerminalOptionsC) (Result, &TerminalHandle) {
+pub fn terminal_new_alloc(allocator ?&memalloc.Allocator, opts ?&TerminalOptionsC) (Result, &TerminalHandle) {
 	if o := opts {
 		if (o.cols == 0 && o.rows != 0) || (o.cols != 0 && o.rows == 0) {
 			return .invalid_value, unsafe { nil }
@@ -617,7 +617,7 @@ pub fn terminal_new_alloc(allocator ?&lib_allocator.Allocator, opts ?&TerminalOp
 			return .invalid_value, unsafe { nil }
 		}
 	}
-	selected := lib_allocator.default(allocator)
+	selected := memalloc.default(allocator)
 	t_opts := build_terminal_options(opts)
 	if !valid_terminal_size(t_opts.cols, t_opts.rows) {
 		return .invalid_value, unsafe { nil }
@@ -635,7 +635,7 @@ pub fn terminal_new_alloc(allocator ?&lib_allocator.Allocator, opts ?&TerminalOp
 	unsafe {
 		vmemset(raw, 0, int(sizeof(TerminalHandle)))
 	}
-	lib_allocator.register_value_storage(raw, sizeof(TerminalHandle))
+	memalloc.register_value_storage(raw, sizeof(TerminalHandle))
 	unsafe {
 		*handle = TerminalHandle{
 			term:      term
@@ -677,7 +677,7 @@ pub fn terminal_free(mut handle TerminalHandle) {
 	handle.reply_ctx = unsafe { nil }
 	handle.allocated = false
 	if allocated {
-		lib_allocator.unregister_value_storage(ptr, sizeof(TerminalHandle))
+		memalloc.unregister_value_storage(ptr, sizeof(TerminalHandle))
 		allocator.free_bytes(ptr, sizeof(TerminalHandle), object_alignment, 0)
 	}
 }
@@ -832,7 +832,7 @@ pub fn (mut self TerminalHandle) feed(bytes &u8, len uint) Result {
 	if isnil(bytes) {
 		return .invalid_value
 	}
-	slice := lib_allocator.borrowed_array[u8](voidptr(bytes), int(len), int(len))
+	slice := memalloc.borrowed_array[u8](voidptr(bytes), int(len), int(len))
 	self.stream.next_slice(slice) or {
 		return .out_of_memory
 	}
@@ -858,7 +858,7 @@ pub fn (mut self TerminalHandle) write_until(bytes &u8, len uint, boundary_mask 
 		return .success
 	}
 	if boundary_mask == write_boundary_none {
-		slice := lib_allocator.borrowed_array[u8](voidptr(bytes), int(len), int(len))
+		slice := memalloc.borrowed_array[u8](voidptr(bytes), int(len), int(len))
 		self.stream.next_slice(slice) or {
 			return .out_of_memory
 		}
@@ -888,7 +888,7 @@ pub fn (mut self TerminalHandle) write_until(bytes &u8, len uint, boundary_mask 
 				j++
 			}
 			if j > i {
-				chunk := lib_allocator.borrowed_array[u8](unsafe { voidptr(&bytes[i]) }, int(j - i),
+				chunk := memalloc.borrowed_array[u8](unsafe { voidptr(&bytes[i]) }, int(j - i),
 					int(j - i))
 				self.stream.next_slice(chunk) or {
 					unsafe {
@@ -1410,13 +1410,13 @@ pub fn (self &TerminalHandle) scrollback_text(row_index uint, out_buf &u8, out_b
 pub struct RenderStateHandle {
 pub mut:
 	state     terminal.RenderState = terminal.RenderState.empty()
-	allocator lib_allocator.Allocator
+	allocator memalloc.Allocator
 	allocated bool
 }
 
 @[unsafe]
-pub fn render_state_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &RenderStateHandle) {
-	selected := lib_allocator.default(allocator)
+pub fn render_state_new_alloc(allocator ?&memalloc.Allocator) (Result, &RenderStateHandle) {
+	selected := memalloc.default(allocator)
 	raw := selected.alloc_bytes(sizeof(RenderStateHandle), object_alignment, 0)
 	if isnil(raw) {
 		return .out_of_memory, unsafe { nil }
@@ -1425,7 +1425,7 @@ pub fn render_state_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &Ren
 	unsafe {
 		vmemset(raw, 0, int(sizeof(RenderStateHandle)))
 	}
-	lib_allocator.register_value_storage(raw, sizeof(RenderStateHandle))
+	memalloc.register_value_storage(raw, sizeof(RenderStateHandle))
 	unsafe {
 		*handle = RenderStateHandle{
 			state:     terminal.RenderState.empty()
@@ -1456,7 +1456,7 @@ pub fn render_state_free(mut handle RenderStateHandle) {
 	handle.state.deinit()
 	handle.allocated = false
 	if allocated {
-		lib_allocator.unregister_value_storage(ptr, sizeof(RenderStateHandle))
+		memalloc.unregister_value_storage(ptr, sizeof(RenderStateHandle))
 		allocator.free_bytes(ptr, sizeof(RenderStateHandle), object_alignment, 0)
 	}
 }
@@ -1698,16 +1698,16 @@ pub struct FormatterHandle {
 pub mut:
 	term      &TerminalHandle = unsafe { nil }
 	opts      FormatterOptionsC
-	allocator lib_allocator.Allocator
+	allocator memalloc.Allocator
 	allocated bool
 }
 
 @[unsafe]
-pub fn formatter_new_alloc(allocator ?&lib_allocator.Allocator, term &TerminalHandle, opts ?&FormatterOptionsC) (Result, &FormatterHandle) {
+pub fn formatter_new_alloc(allocator ?&memalloc.Allocator, term &TerminalHandle, opts ?&FormatterOptionsC) (Result, &FormatterHandle) {
 	if isnil(term) {
 		return .invalid_value, unsafe { nil }
 	}
-	selected := lib_allocator.default(allocator)
+	selected := memalloc.default(allocator)
 	raw := selected.alloc_bytes(sizeof(FormatterHandle), object_alignment, 0)
 	if isnil(raw) {
 		return .out_of_memory, unsafe { nil }
@@ -1726,7 +1726,7 @@ pub fn formatter_new_alloc(allocator ?&lib_allocator.Allocator, term &TerminalHa
 	unsafe {
 		vmemset(raw, 0, int(sizeof(FormatterHandle)))
 	}
-	lib_allocator.register_value_storage(raw, sizeof(FormatterHandle))
+	memalloc.register_value_storage(raw, sizeof(FormatterHandle))
 	unsafe {
 		*handle = FormatterHandle{
 			term:      term
@@ -1745,7 +1745,7 @@ pub fn formatter_free(mut handle FormatterHandle) {
 	handle.term = unsafe { nil }
 	handle.allocated = false
 	if allocated {
-		lib_allocator.unregister_value_storage(ptr, sizeof(FormatterHandle))
+		memalloc.unregister_value_storage(ptr, sizeof(FormatterHandle))
 		allocator.free_bytes(ptr, sizeof(FormatterHandle), object_alignment, 0)
 	}
 }
@@ -1802,7 +1802,7 @@ pub fn (self &FormatterHandle) format_buf(out_buf &u8, out_buf_size uint, out_le
 }
 
 @[unsafe]
-pub fn (self &FormatterHandle) format_alloc(allocator ?&lib_allocator.Allocator, out_buf &&u8, out_len &uint) Result {
+pub fn (self &FormatterHandle) format_alloc(allocator ?&memalloc.Allocator, out_buf &&u8, out_len &uint) Result {
 	if isnil(self.term) || isnil(out_buf) || isnil(out_len) {
 		return .invalid_value
 	}
@@ -1810,7 +1810,7 @@ pub fn (self &FormatterHandle) format_alloc(allocator ?&lib_allocator.Allocator,
 	defer {
 		unsafe { text.free() }
 	}
-	selected := lib_allocator.default(allocator)
+	selected := memalloc.default(allocator)
 	raw := selected.alloc_bytes(uint(text.len) + 1, 0, 0)
 	if isnil(raw) {
 		return .out_of_memory
@@ -1829,11 +1829,11 @@ pub fn (self &FormatterHandle) format_alloc(allocator ?&lib_allocator.Allocator,
 }
 
 @[unsafe]
-pub fn string_free(allocator ?&lib_allocator.Allocator, ptr &u8, len uint) {
+pub fn string_free(allocator ?&memalloc.Allocator, ptr &u8, len uint) {
 	if isnil(ptr) {
 		return
 	}
-	selected := lib_allocator.default(allocator)
+	selected := memalloc.default(allocator)
 	selected.free_bytes(voidptr(ptr), len + 1, 0, 0)
 }
 
@@ -2137,7 +2137,7 @@ fn snapshot_alloc_sink_write(ctx voidptr, data &u8, len uint) bool {
 }
 
 @[unsafe]
-pub fn (self &TerminalHandle) snapshot_alloc(opts ?&SnapshotOptionsC, allocator ?&lib_allocator.Allocator, out_buf &&u8, out_len &uint) Result {
+pub fn (self &TerminalHandle) snapshot_alloc(opts ?&SnapshotOptionsC, allocator ?&memalloc.Allocator, out_buf &&u8, out_len &uint) Result {
 	if isnil(out_buf) || isnil(out_len) {
 		return .invalid_value
 	}
@@ -2151,7 +2151,7 @@ pub fn (self &TerminalHandle) snapshot_alloc(opts ?&SnapshotOptionsC, allocator 
 	if status != .success {
 		return status
 	}
-	selected := lib_allocator.default(allocator)
+	selected := memalloc.default(allocator)
 	n := uint(sink.buf.len)
 	alloc_size := if n == 0 { uint(1) } else { n }
 	raw := selected.alloc_bytes(alloc_size, 0, 0)
@@ -2171,11 +2171,11 @@ pub fn (self &TerminalHandle) snapshot_alloc(opts ?&SnapshotOptionsC, allocator 
 }
 
 @[unsafe]
-pub fn snapshot_free(allocator ?&lib_allocator.Allocator, ptr &u8, len uint) {
+pub fn snapshot_free(allocator ?&memalloc.Allocator, ptr &u8, len uint) {
 	if isnil(ptr) {
 		return
 	}
-	selected := lib_allocator.default(allocator)
+	selected := memalloc.default(allocator)
 	free_size := if len == 0 { uint(1) } else { len }
 	selected.free_bytes(voidptr(ptr), free_size, 0, 0)
 }

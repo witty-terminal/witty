@@ -174,7 +174,7 @@ module termio
 import apprt
 import configpkg
 import crash
-import datastruct
+import collections
 import log
 import os
 import renderer
@@ -182,10 +182,10 @@ import sync
 import sync.stdatomic
 import terminal
 import time
-import xev
+import eventloop
 
 $if macos || ios {
-	import internal_os
+	import sys_os
 }
 
 const log_tag_termio = 'io_exec'
@@ -263,10 +263,10 @@ pub mut:
 	renderer_state &renderer.State = unsafe { nil }
 
 	// A handle to wake up the renderer.
-	renderer_wakeup xev.Async
+	renderer_wakeup eventloop.Async
 
 	// The mailbox for notifying the renderer of things.
-	renderer_mailbox &datastruct.BlockingQueue[renderer.RendererMessage] = unsafe { nil }
+	renderer_mailbox &collections.BlockingQueue[renderer.RendererMessage] = unsafe { nil }
 
 	// The mailbox for communicating with the surface.
 	surface_mailbox apprt.SurfaceMailbox
@@ -436,10 +436,10 @@ pub:
 
 	// A handle to wake up the renderer. This hints to the renderer that that
 	// a repaint should happen.
-	renderer_wakeup xev.Async
+	renderer_wakeup eventloop.Async
 
 	// The mailbox for renderer messages.
-	renderer_mailbox &datastruct.BlockingQueue[renderer.RendererMessage] = unsafe { nil }
+	renderer_mailbox &collections.BlockingQueue[renderer.RendererMessage] = unsafe { nil }
 
 	// The mailbox for sending the surface messages.
 	surface_mailbox apprt.SurfaceMailbox
@@ -709,7 +709,7 @@ pub fn (mut t Termio) resize(mut td ThreadData, size renderer.Size) ! {
 	// Mail the renderer so that it can update the GPU and re-render.
 	_ = t.renderer_mailbox.push(renderer.RendererMessage(renderer.ResizeMessage{
 		size: t.size
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 	t.renderer_wakeup.notify() or {}
 }
 
@@ -971,7 +971,7 @@ fn (mut t Termio) reset_cursor_blink_throttled() {
 	if t.last_cursor_reset < 0 || (now - t.last_cursor_reset) > (500 * i64(time.millisecond)) {
 		t.last_cursor_reset = now
 		_ = t.renderer_mailbox.push(renderer.RendererMessage(renderer.ResetCursorBlinkMessage{}),
-			datastruct.blocking_queue_instant)
+			collections.blocking_queue_instant)
 	}
 }
 
@@ -1048,7 +1048,7 @@ pub struct ThreadData {
 pub mut:
 	// The event loop associated with this thread. This is owned by
 	// the Thread but we have a pointer so we can queue new work to it.
-	loop &xev.Loop = unsafe { nil }
+	loop &eventloop.Loop = unsafe { nil }
 
 	// The shared render state
 	renderer_state &renderer.State = unsafe { nil }
@@ -1162,36 +1162,36 @@ pub mut:
 	// The main event loop for the thread. The user data of this loop
 	// is always the allocator used to create the loop. This is a convenience
 	// so that users of the loop always have an allocator.
-	loop xev.Loop
+	loop eventloop.Loop
 
 	// The completion to use for the wakeup async handle that is present
 	// on the termio.Writer.
-	wakeup_c xev.Completion
+	wakeup_c eventloop.Completion
 
 	// This can be used to stop the thread on the next loop iteration.
-	stop   xev.Async
-	stop_c xev.Completion
+	stop   eventloop.Async
+	stop_c eventloop.Completion
 
 	// This is used for timer-based selection scrolling.
-	scroll        xev.Timer
-	scroll_c      xev.Completion
+	scroll        eventloop.Timer
+	scroll_c      eventloop.Completion
 	scroll_active bool
 
 	// This is used to coalesce resize events.
-	coalesce          xev.Timer
-	coalesce_c        xev.Completion
-	coalesce_cancel_c xev.Completion
+	coalesce          eventloop.Timer
+	coalesce_c        eventloop.Completion
+	coalesce_cancel_c eventloop.Completion
 	coalesce_data     Coalesce
 
 	// This timer is used to reset synchronized output modes so that
 	// the terminal doesn't freeze with a bad actor.
-	sync_reset          xev.Timer
-	sync_reset_c        xev.Completion
-	sync_reset_cancel_c xev.Completion
+	sync_reset          eventloop.Timer
+	sync_reset_c        eventloop.Completion
+	sync_reset_cancel_c eventloop.Completion
 
 	// Periodic idle timer for progressive LZ4 scrollback compression.
-	idle_compress   xev.Timer
-	idle_compress_c xev.Completion
+	idle_compress   eventloop.Timer
+	idle_compress_c eventloop.Completion
 
 	flags ThreadFlags
 }
@@ -1204,7 +1204,7 @@ pub fn Thread.init() !Thread {
 	mut init_ok := false
 
 	// Create our event loop.
-	mut loop := xev.Loop.init(xev.Options{})!
+	mut loop := eventloop.Loop.init(eventloop.Options{})!
 	defer {
 		if !init_ok {
 			loop.deinit()
@@ -1212,7 +1212,7 @@ pub fn Thread.init() !Thread {
 	}
 
 	// This async handle is used to stop the loop and force the thread to end.
-	mut stop_h := xev.Async.init()!
+	mut stop_h := eventloop.Async.init()!
 	defer {
 		if !init_ok {
 			stop_h.deinit()
@@ -1220,7 +1220,7 @@ pub fn Thread.init() !Thread {
 	}
 
 	// This timer is used for selection scrolling.
-	scroll_h := xev.Timer.init()!
+	scroll_h := eventloop.Timer.init()!
 	defer {
 		if !init_ok {
 			scroll_h.deinit()
@@ -1228,7 +1228,7 @@ pub fn Thread.init() !Thread {
 	}
 
 	// This timer is used to coalesce resize events.
-	coalesce_h := xev.Timer.init()!
+	coalesce_h := eventloop.Timer.init()!
 	defer {
 		if !init_ok {
 			coalesce_h.deinit()
@@ -1236,7 +1236,7 @@ pub fn Thread.init() !Thread {
 	}
 
 	// This timer is used to reset synchronized output modes.
-	sync_reset_h := xev.Timer.init()!
+	sync_reset_h := eventloop.Timer.init()!
 	defer {
 		if !init_ok {
 			sync_reset_h.deinit()
@@ -1244,7 +1244,7 @@ pub fn Thread.init() !Thread {
 	}
 
 	// Periodic timer for budgeted idle scrollback compression.
-	idle_compress_h := xev.Timer.init()!
+	idle_compress_h := eventloop.Timer.init()!
 	defer {
 		if !init_ok {
 			idle_compress_h.deinit()
@@ -1310,8 +1310,8 @@ fn (mut self Thread) thread_main_(mut io Termio) ! {
 	// thread, and we have no way to get the current thread from within it,
 	// so instead we use this code to name the thread instead.
 	$if macos || ios {
-		internal_os.set_thread_name('io')
-		internal_os.set_qos_class(.user_initiated) or {}
+		sys_os.set_thread_name('io')
+		sys_os.set_qos_class(.user_initiated) or {}
 	}
 
 	// Setup our crash metadata
@@ -1475,7 +1475,7 @@ fn (mut self Thread) handle_resize(mut cb CallbackData, resize renderer.Size) {
 		cb, termio_thread_coalesce_callback)
 }
 
-fn termio_thread_sync_reset_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn termio_thread_sync_reset_callback(cb_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		match err {
 			.canceled {}
@@ -1494,7 +1494,7 @@ fn termio_thread_sync_reset_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion
 	return .disarm
 }
 
-fn termio_thread_coalesce_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn termio_thread_coalesce_callback(cb_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		match err {
 			.canceled {}
@@ -1518,7 +1518,7 @@ fn termio_thread_coalesce_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, 
 	return .disarm
 }
 
-fn termio_thread_wakeup_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn termio_thread_wakeup_callback(cb_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		log.error('error in wakeup err=${err}')
 		return .rearm
@@ -1547,7 +1547,7 @@ fn (mut self Thread) ensure_idle_compress_timer(mut cb CallbackData) {
 		cb, termio_thread_idle_compress_callback)
 }
 
-fn termio_thread_idle_compress_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn termio_thread_idle_compress_callback(cb_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		match err {
 			.canceled {
@@ -1574,7 +1574,7 @@ fn termio_thread_idle_compress_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Complet
 	return .disarm
 }
 
-fn termio_thread_stop_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn termio_thread_stop_callback(cb_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -1606,7 +1606,7 @@ fn (mut self Thread) stop_scroll_timer() {
 	self.scroll_active = false
 }
 
-fn termio_thread_selection_scroll_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn termio_thread_selection_scroll_callback(cb_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		match err {
 			.canceled {}
@@ -1624,7 +1624,7 @@ fn termio_thread_selection_scroll_callback(cb_ voidptr, _ &xev.Loop, _ &xev.Comp
 	mut self := cb.self_
 
 	// Send the tick to the main surface
-	cb.io.surface_mailbox.push(apprt.SurfaceMessageSelectionScrollTick{ value: self.scroll_active }, datastruct.blocking_queue_instant)
+	cb.io.surface_mailbox.push(apprt.SurfaceMessageSelectionScrollTick{ value: self.scroll_active }, collections.blocking_queue_instant)
 
 	if self.scroll_active {
 		self.scroll.run(mut self.loop, &self.scroll_c, selection_scroll_ms, cb, termio_thread_selection_scroll_callback)
@@ -1830,18 +1830,18 @@ pub mut:
 // as Message.write_small.
 pub struct WriteReq {
 mut:
-	payload datastruct.MessageData[u8]
+	payload collections.MessageData[u8]
 }
 
 pub fn WriteReq.init(data []u8) WriteReq {
 	return WriteReq{
-		payload: datastruct.MessageData.init[u8](38, data)
+		payload: collections.MessageData.init[u8](38, data)
 	}
 }
 
 pub fn WriteReq.from_stable(data []u8) WriteReq {
 	return WriteReq{
-		payload: datastruct.MessageData.from_stable[u8](data)
+		payload: collections.MessageData.from_stable[u8](data)
 	}
 }
 
@@ -1919,13 +1919,13 @@ const mailbox_capacity = 64
 // Typically used by a multi-threaded application. The capacity is
 // hardcoded to a value that empirically has made sense for Ghostty usage
 // but I'm open to changing it with good arguments.
-pub type MailboxQueue = datastruct.BlockingQueue[Message]
+pub type MailboxQueue = collections.BlockingQueue[Message]
 
 pub struct MailboxSpsc {
 pub mut:
 	// Write messages to a SPSC queue for multi-threaded applications.
 	queue  &MailboxQueue = unsafe { nil }
-	wakeup xev.Async
+	wakeup eventloop.Async
 }
 
 // The location to where write-related messages are sent. Ghostty's union has
@@ -1937,7 +1937,7 @@ pub mut:
 
 // Init the SPSC writer.
 pub fn Mailbox.init_spsc() !Mailbox {
-	mut queue := datastruct.BlockingQueue.create[Message](mailbox_capacity)!
+	mut queue := collections.BlockingQueue.create[Message](mailbox_capacity)!
 	// Zig's errdefer is emulated by a reached defer that runs until init succeeds.
 	mut ok := false
 	defer {
@@ -1946,7 +1946,7 @@ pub fn Mailbox.init_spsc() !Mailbox {
 		}
 	}
 
-	wakeup := xev.Async.init()!
+	wakeup := eventloop.Async.init()!
 
 	ok = true
 	return Mailbox{
@@ -1971,7 +1971,7 @@ pub fn (mut m Mailbox) deinit() {
 pub fn (mut m Mailbox) send(msg Message, mtx &sync.Mutex) {
 	// Try to write to the queue with an instant timeout. This is the
 	// fast path because we can queue without a lock.
-	if m.spsc.queue.push(msg, datastruct.blocking_queue_instant) > 0 {
+	if m.spsc.queue.push(msg, collections.blocking_queue_instant) > 0 {
 		return
 	}
 
@@ -2001,7 +2001,7 @@ pub fn (mut m Mailbox) send(msg Message, mtx &sync.Mutex) {
 			mtx.lock()
 		}
 	}
-	_ = m.spsc.queue.push(msg, datastruct.blocking_queue_forever)
+	_ = m.spsc.queue.push(msg, collections.blocking_queue_forever)
 }
 
 // Notify that there are new messages. This may be a noop depending

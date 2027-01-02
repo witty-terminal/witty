@@ -1,6 +1,6 @@
 module font
 
-import internal_hash
+import fast_hash
 import math
 
 // SourceHash mirrors the ordered scalar writes made by Zig's
@@ -73,5 +73,5 @@ fn (mut h SourceHash) put_optional_string(value ?string) {
 }
 
 fn (h &SourceHash) final() u64 {
-	return internal_hash.wyhash(h.data, 0)
+	return fast_hash.wyhash(h.data, 0)
 }

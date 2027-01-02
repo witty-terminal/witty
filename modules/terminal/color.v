@@ -14,7 +14,7 @@ module terminal
 // - BoldColor
 
 import math
-import zig_fmt
+import numparse
 
 // ============================================================
 // Palette - the 256 color palette.
@@ -402,7 +402,7 @@ pub fn (self RGB) perceived_luminance() f64 {
 // from_intensity parses a color component from a floating point intensity value.
 // The value should be between 0.0 and 1.0, inclusive.
 fn from_intensity(value string) ?u8 {
-	i := zig_fmt.parse_f64(value) or {
+	i := numparse.parse_f64(value) or {
 		return none
 	}
 	if i < 0.0 || i > 1.0 {
@@ -420,7 +420,7 @@ fn from_hex(value string) ?u8 {
 		return none
 	}
 
-	color := zig_fmt.parse_unsigned(value, 65535, 16) or { return none }
+	color := numparse.parse_unsigned(value, 65535, 16) or { return none }
 
 	divisor := match value.len {
 		1 { u64(0xf) } // maxInt(u4) = 15

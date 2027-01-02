@@ -5,7 +5,7 @@
 module main
 
 import apprt
-import benchmark
+import witty_bench
 import configpkg
 import input
 
@@ -133,7 +133,7 @@ fn ghostty_benchmark_cli_c(action_name &char, args &char) bool {
 	}
 	action := unsafe { cstring_to_vstring(action_name) }
 	argument_string := unsafe { cstring_to_vstring(args) }
-	benchmark.run_cli(action, argument_string) or {
+	witty_bench.run_cli(action, argument_string) or {
 		eprintln('benchmark: failed to run action=${action} err=${err}')
 		return false
 	}

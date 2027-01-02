@@ -5,8 +5,8 @@ import os
 import net.urllib
 import configpkg
 import themepkg
-import vaxis
-import zf
+import tui_framework
+import fuzzy
 import global_state
 
 // When the number of filtered themes is less than or equal to this threshold,
@@ -66,29 +66,29 @@ pub fn (self &ThemeListElement) to_uri() string {
 }
 
 // The terminal event subscription from pinned cli/list_themes.zig.
-type PreviewInputEvent = vaxis.Key | vaxis.Mouse | vaxis.ColorScheme | vaxis.Winsize
+type PreviewInputEvent = tui_framework.Key | tui_framework.Mouse | tui_framework.ColorScheme | tui_framework.Winsize
 
 // Event is the union of possible input events for the TUI preview.
 pub type Event = KeyPressEvent | MouseEvent | ColorSchemeEvent | WinsizeEvent
 
 pub struct KeyPressEvent {
 pub:
-	key vaxis.Key
+	key tui_framework.Key
 }
 
 pub struct MouseEvent {
 pub:
-	mouse vaxis.Mouse
+	mouse tui_framework.Mouse
 }
 
 pub struct ColorSchemeEvent {
 pub:
-	scheme vaxis.Scheme
+	scheme tui_framework.Scheme
 }
 
 pub struct WinsizeEvent {
 pub:
-	winsize vaxis.Winsize
+	winsize tui_framework.Winsize
 }
 
 // PreviewMode tracks which mode the TUI preview is in.
@@ -109,11 +109,11 @@ mut:
 	window       uint
 	hex          bool
 	mode         PreviewMode  = .normal
-	color_scheme vaxis.Scheme = .light
-	mouse        ?vaxis.Mouse
-	text_input   vaxis.TextInput
-	tty          ?&vaxis.Tty
-	winsize      vaxis.Winsize
+	color_scheme tui_framework.Scheme = .light
+	mouse        ?tui_framework.Mouse
+	text_input   tui_framework.TextInput
+	tty          ?&tui_framework.Tty
+	winsize      tui_framework.Winsize
 	theme_filter ColorScheme
 }
 
@@ -124,8 +124,8 @@ pub fn Preview.init(themes []ThemeListElement, theme_filter ColorScheme) !Previe
 	mut p := Preview{
 		themes:       themes
 		theme_filter: theme_filter
-		text_input:   vaxis.TextInput.new()
-		winsize:      vaxis.terminal_size()
+		text_input:   tui_framework.TextInput.new()
+		winsize:      tui_framework.terminal_size()
 		color_scheme: .light
 	}
 	p.update_filtered()!
@@ -162,7 +162,7 @@ fn (mut self Preview) update_filtered() ! {
 			if !should_include_theme(self.theme_filter, theme_config) {
 				continue
 			}
-			r := zf.rank(theme.theme, tokens, zf.RankOptions{
+			r := fuzzy.rank(theme.theme, tokens, fuzzy.RankOptions{
 				to_lower: true
 				plain:    true
 			})
@@ -241,69 +241,69 @@ pub fn (mut self Preview) update(event Event) ! {
 	match event {
 		KeyPressEvent {
 			key := event.key
-			if key.matches(u32(`c`), vaxis.Modifiers.init(false, false, true, false, false, false,
+			if key.matches(u32(`c`), tui_framework.Modifiers.init(false, false, true, false, false, false,
 				false, false))
 			{
 				self.should_quit = true
 			}
 			match self.mode {
 				.normal {
-					if key.matches_any([u32(`q`), vaxis.escape], vaxis.Modifiers{}) {
+					if key.matches_any([u32(`q`), tui_framework.escape], tui_framework.Modifiers{}) {
 						self.should_quit = true
 					}
-					if key.matches_any([u32(`?`), vaxis.f1], vaxis.Modifiers{}) {
+					if key.matches_any([u32(`?`), tui_framework.f1], tui_framework.Modifiers{}) {
 						self.mode = .help
 					}
-					if key.matches(u32(`h`), vaxis.Modifiers.init(false, false, true, false, false,
+					if key.matches(u32(`h`), tui_framework.Modifiers.init(false, false, true, false, false,
 						false, false, false))
 					{
 						self.mode = .help
 					}
-					if key.matches(u32(`/`), vaxis.Modifiers{}) {
+					if key.matches(u32(`/`), tui_framework.Modifiers{}) {
 						self.mode = .search
 					}
-					if key.matches_any([vaxis.enter, vaxis.kp_enter], vaxis.Modifiers{}) {
+					if key.matches_any([tui_framework.enter, tui_framework.kp_enter], tui_framework.Modifiers{}) {
 						self.mode = .save
 					}
-					if key.matches_any([u32(`x`), u32(`/`)], vaxis.Modifiers.init(false, false,
+					if key.matches_any([u32(`x`), u32(`/`)], tui_framework.Modifiers.init(false, false,
 						true, false, false, false, false, false))
 					{
 						self.text_input.clear_retaining_capacity()
 						self.update_filtered()!
 					}
-					if key.matches_any([vaxis.home, vaxis.kp_home], vaxis.Modifiers{}) {
+					if key.matches_any([tui_framework.home, tui_framework.kp_home], tui_framework.Modifiers{}) {
 						self.current = 0
 					}
-					if key.matches_any([vaxis.end, vaxis.kp_end], vaxis.Modifiers{}) {
+					if key.matches_any([tui_framework.end, tui_framework.kp_end], tui_framework.Modifiers{}) {
 						assert self.filtered.len > 0
 						self.current = uint(self.filtered.len - 1)
 					}
-					if key.matches_any([u32(`j`), u32(`+`), vaxis.down, vaxis.kp_down, vaxis.kp_add], vaxis.Modifiers{}) {
+					if key.matches_any([u32(`j`), u32(`+`), tui_framework.down, tui_framework.kp_down, tui_framework.kp_add], tui_framework.Modifiers{}) {
 						self.down(1)
 					}
-					if key.matches_any([vaxis.page_down, vaxis.kp_down], vaxis.Modifiers{}) {
+					if key.matches_any([tui_framework.page_down, tui_framework.kp_down], tui_framework.Modifiers{}) {
 						self.down(20)
 					}
-					if key.matches_any([u32(`k`), u32(`-`), vaxis.up, vaxis.kp_up, vaxis.kp_subtract], vaxis.Modifiers{}) {
+					if key.matches_any([u32(`k`), u32(`-`), tui_framework.up, tui_framework.kp_up, tui_framework.kp_subtract], tui_framework.Modifiers{}) {
 						self.up(1)
 					}
-					if key.matches_any([vaxis.page_up, vaxis.kp_page_up], vaxis.Modifiers{}) {
+					if key.matches_any([tui_framework.page_up, tui_framework.kp_page_up], tui_framework.Modifiers{}) {
 						self.up(20)
 					}
-					if key.matches_any([u32(`h`), u32(`x`)], vaxis.Modifiers{}) {
+					if key.matches_any([u32(`h`), u32(`x`)], tui_framework.Modifiers{}) {
 						self.hex = true
 					}
-					if key.matches(u32(`d`), vaxis.Modifiers{}) {
+					if key.matches(u32(`d`), tui_framework.Modifiers{}) {
 						self.hex = false
 					}
-					if key.matches(u32(`c`), vaxis.Modifiers{}) {
+					if key.matches(u32(`c`), tui_framework.Modifiers{}) {
 						self.copy_to_system_clipboard(self.themes[self.filtered[self.current]].theme)!
-					} else if key.matches(u32(`c`), vaxis.Modifiers.init(true, false, false, false,
+					} else if key.matches(u32(`c`), tui_framework.Modifiers.init(true, false, false, false,
 						false, false, false, false))
 					{
 						self.copy_to_system_clipboard(self.themes[self.filtered[self.current]].path)!
 					}
-					if key.matches(u32(`f`), vaxis.Modifiers{}) {
+					if key.matches(u32(`f`), tui_framework.Modifiers{}) {
 						match self.theme_filter {
 							.all {
 								self.theme_filter = .dark
@@ -320,24 +320,24 @@ pub fn (mut self Preview) update(event Event) ! {
 					}
 				}
 				.help {
-					if key.matches(u32(`q`), vaxis.Modifiers{}) {
+					if key.matches(u32(`q`), tui_framework.Modifiers{}) {
 						self.should_quit = true
 					}
-					if key.matches_any([u32(`?`), vaxis.escape, vaxis.f1], vaxis.Modifiers{}) {
+					if key.matches_any([u32(`?`), tui_framework.escape, tui_framework.f1], tui_framework.Modifiers{}) {
 						self.mode = .normal
 					}
-					if key.matches(u32(`h`), vaxis.Modifiers.init(false, false, true, false, false,
+					if key.matches(u32(`h`), tui_framework.Modifiers.init(false, false, true, false, false,
 						false, false, false))
 					{
 						self.mode = .normal
 					}
 				}
 				.search {
-					if key.matches_any([vaxis.escape, vaxis.enter], vaxis.Modifiers{}) {
+					if key.matches_any([tui_framework.escape, tui_framework.enter], tui_framework.Modifiers{}) {
 						self.mode = .normal
 						return
 					}
-					if key.matches_any([u32(`x`), u32(`/`)], vaxis.Modifiers.init(false, false,
+					if key.matches_any([u32(`x`), u32(`/`)], tui_framework.Modifiers.init(false, false,
 						true, false, false, false, false, false))
 					{
 						self.text_input.clear_retaining_capacity()
@@ -348,13 +348,13 @@ pub fn (mut self Preview) update(event Event) ! {
 					self.update_filtered()!
 				}
 				.save {
-					if key.matches(u32(`q`), vaxis.Modifiers{}) {
+					if key.matches(u32(`q`), tui_framework.Modifiers{}) {
 						self.should_quit = true
 					}
-					if key.matches_any([vaxis.escape, vaxis.enter, vaxis.kp_enter], vaxis.Modifiers{}) {
+					if key.matches_any([tui_framework.escape, tui_framework.enter, tui_framework.kp_enter], tui_framework.Modifiers{}) {
 						self.mode = .normal
 					}
-					if key.matches(u32(`w`), vaxis.Modifiers{}) {
+					if key.matches(u32(`w`), tui_framework.Modifiers{}) {
 						self.save_selected_theme()
 					}
 				}
@@ -374,19 +374,19 @@ pub fn (mut self Preview) update(event Event) ! {
 
 fn (mut self Preview) copy_to_system_clipboard(text string) ! {
 	tty := self.tty or { return error('NoTty') }
-	tty.write(vaxis.clipboard_copy_sequence(text))!
+	tty.write(tui_framework.clipboard_copy_sequence(text))!
 }
 
 // ui_fg returns the foreground color for the UI based on color scheme.
-pub fn (self &Preview) ui_fg() vaxis.Color {
+pub fn (self &Preview) ui_fg() tui_framework.Color {
 	return match self.color_scheme {
 		.light {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0x00), 0x00, 0x00]!
 			}
 		}
 		.dark {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0xff), 0xff, 0xff]!
 			}
 		}
@@ -394,15 +394,15 @@ pub fn (self &Preview) ui_fg() vaxis.Color {
 }
 
 // ui_bg returns the background color for the UI based on color scheme.
-pub fn (self &Preview) ui_bg() vaxis.Color {
+pub fn (self &Preview) ui_bg() tui_framework.Color {
 	return match self.color_scheme {
 		.light {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0xff), 0xff, 0xff]!
 			}
 		}
 		.dark {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0x00), 0x00, 0x00]!
 			}
 		}
@@ -410,23 +410,23 @@ pub fn (self &Preview) ui_bg() vaxis.Color {
 }
 
 // ui_standard returns a standard style with UI fg/bg.
-pub fn (self &Preview) ui_standard() vaxis.Style {
-	return vaxis.Style{
+pub fn (self &Preview) ui_standard() tui_framework.Style {
+	return tui_framework.Style{
 		fg: self.ui_fg()
 		bg: self.ui_bg()
 	}
 }
 
 // ui_hover_bg returns the hover background color.
-pub fn (self &Preview) ui_hover_bg() vaxis.Color {
+pub fn (self &Preview) ui_hover_bg() tui_framework.Color {
 	return match self.color_scheme {
 		.light {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0xbb), 0xbb, 0xbb]!
 			}
 		}
 		.dark {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0x22), 0x22, 0x22]!
 			}
 		}
@@ -434,23 +434,23 @@ pub fn (self &Preview) ui_hover_bg() vaxis.Color {
 }
 
 // ui_highlighted returns a style for hovered items.
-pub fn (self &Preview) ui_highlighted() vaxis.Style {
-	return vaxis.Style{
+pub fn (self &Preview) ui_highlighted() tui_framework.Style {
+	return tui_framework.Style{
 		fg: self.ui_fg()
 		bg: self.ui_hover_bg()
 	}
 }
 
 // ui_selected_fg returns the foreground color for selected items.
-pub fn (self &Preview) ui_selected_fg() vaxis.Color {
+pub fn (self &Preview) ui_selected_fg() tui_framework.Color {
 	return match self.color_scheme {
 		.light {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0x00), 0xaa, 0x00]!
 			}
 		}
 		.dark {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0x00), 0xaa, 0x00]!
 			}
 		}
@@ -458,15 +458,15 @@ pub fn (self &Preview) ui_selected_fg() vaxis.Color {
 }
 
 // ui_selected_bg returns the background color for selected items.
-pub fn (self &Preview) ui_selected_bg() vaxis.Color {
+pub fn (self &Preview) ui_selected_bg() tui_framework.Color {
 	return match self.color_scheme {
 		.light {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0xaa), 0xaa, 0xaa]!
 			}
 		}
 		.dark {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0x33), 0x33, 0x33]!
 			}
 		}
@@ -474,23 +474,23 @@ pub fn (self &Preview) ui_selected_bg() vaxis.Color {
 }
 
 // ui_selected returns a style for selected items.
-pub fn (self &Preview) ui_selected() vaxis.Style {
-	return vaxis.Style{
+pub fn (self &Preview) ui_selected() tui_framework.Style {
+	return tui_framework.Style{
 		fg: self.ui_selected_fg()
 		bg: self.ui_selected_bg()
 	}
 }
 
 // ui_err_fg returns the foreground color for error messages.
-pub fn (self &Preview) ui_err_fg() vaxis.Color {
+pub fn (self &Preview) ui_err_fg() tui_framework.Color {
 	return match self.color_scheme {
 		.light {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0xff), 0x00, 0x00]!
 			}
 		}
 		.dark {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [u8(0xff), 0x00, 0x00]!
 			}
 		}
@@ -498,8 +498,8 @@ pub fn (self &Preview) ui_err_fg() vaxis.Color {
 }
 
 // ui_err returns a style for error messages.
-pub fn (self &Preview) ui_err() vaxis.Style {
-	return vaxis.Style{
+pub fn (self &Preview) ui_err() tui_framework.Style {
+	return tui_framework.Style{
 		fg: self.ui_err_fg()
 		bg: self.ui_bg()
 	}
@@ -507,16 +507,16 @@ pub fn (self &Preview) ui_err() vaxis.Style {
 
 // run is the TUI preview event loop.
 pub fn (mut self Preview) run() ! {
-	mut tty := vaxis.Tty.new()!
+	mut tty := tui_framework.Tty.new()!
 	defer { tty.deinit() }
 	self.tty = &tty
 	defer { self.tty = none }
 	self.winsize = tty.get_winsize()!
-	mut vx := vaxis.Vaxis.new(vaxis.VaxisOptions{})
+	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
 	defer {
 		tty.write(vx.deinit()) or {}
 	}
-	mut loop := vaxis.Loop.new[PreviewInputEvent](mut tty, mut vx)
+	mut loop := tui_framework.Loop.new[PreviewInputEvent](mut tty, mut vx)
 	loop.init()!
 	loop.start()!
 	defer { loop.deinit() }
@@ -535,7 +535,7 @@ pub fn (mut self Preview) run() ! {
 		}
 		for {
 			event := loop.try_event() or { break }
-			if event is vaxis.Winsize {
+			if event is tui_framework.Winsize {
 				tty.write(vx.resize(event))!
 			}
 			self.update_from_vaxis(event)!
@@ -552,23 +552,23 @@ pub fn (mut self Preview) run() ! {
 
 fn (mut self Preview) update_from_vaxis(event PreviewInputEvent) ! {
 	match event {
-		vaxis.Key { self.update(Event(KeyPressEvent{ key: event }))! }
-		vaxis.Mouse { self.update(Event(MouseEvent{ mouse: event }))! }
-		vaxis.ColorScheme { self.update(Event(ColorSchemeEvent{ scheme: event.scheme }))! }
-		vaxis.Winsize { self.update(Event(WinsizeEvent{ winsize: event }))! }
+		tui_framework.Key { self.update(Event(KeyPressEvent{ key: event }))! }
+		tui_framework.Mouse { self.update(Event(MouseEvent{ mouse: event }))! }
+		tui_framework.ColorScheme { self.update(Event(ColorSchemeEvent{ scheme: event.scheme }))! }
+		tui_framework.Winsize { self.update(Event(WinsizeEvent{ winsize: event }))! }
 	}
 }
 
 struct PreviewSegment {
 	text  string
-	style vaxis.Style
+	style tui_framework.Style
 }
 
-fn preview_terminal_color(value ?configpkg.TerminalColor, fallback vaxis.Color) vaxis.Color {
+fn preview_terminal_color(value ?configpkg.TerminalColor, fallback tui_framework.Color) tui_framework.Color {
 	color := value or { return fallback }
 	return match color {
 		configpkg.TerminalColorColor {
-			vaxis.ColorRgb{
+			tui_framework.ColorRgb{
 				rgb: [color.color.r, color.color.g, color.color.b]!
 			}
 		}
@@ -579,8 +579,8 @@ fn preview_terminal_color(value ?configpkg.TerminalColor, fallback vaxis.Color) 
 	}
 }
 
-fn preview_palette_style(config configpkg.Config, index int, bg vaxis.Color) vaxis.Style {
-	return vaxis.Style{
+fn preview_palette_style(config configpkg.Config, index int, bg tui_framework.Color) tui_framework.Style {
+	return tui_framework.Style{
 		fg: color_from_palette(config, index)
 		bg: bg
 	}
@@ -630,9 +630,9 @@ fn write_auto_theme_file(theme_name string) ! {
 }
 
 // color returns a vaxis.Color from the config palette at the given index.
-fn color_from_palette(cfg configpkg.Config, palette int) vaxis.Color {
+fn color_from_palette(cfg configpkg.Config, palette int) tui_framework.Color {
 	c := cfg.palette.value[palette]
-	return vaxis.ColorRgb{
+	return tui_framework.ColorRgb{
 		rgb: [c.r, c.g, c.b]!
 	}
 }

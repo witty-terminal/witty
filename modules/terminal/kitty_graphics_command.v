@@ -10,7 +10,7 @@ module terminal
 
 import security
 import simd
-import zig_fmt
+import numparse
 
 // ============================================================
 // CommandParser
@@ -275,7 +275,7 @@ fn (mut self CommandParser) finish_value(next_state CommandParserState) ! {
 	temp_str := self.kv_temp[0..self.kv_temp_len].bytestr()
 	v := match self.kv_current {
 		`z`, `H`, `V` {
-			signed := zig_fmt.parse_int_signed(temp_str, 32, 10) or {
+			signed := numparse.parse_int_signed(temp_str, 32, 10) or {
 				if err.msg() == 'overflow' {
 					return error('Overflow')
 				}
@@ -286,7 +286,7 @@ fn (mut self CommandParser) finish_value(next_state CommandParserState) ! {
 			unsafe { *(&u32(&signed_i32)) }
 		}
 		else {
-			parsed := zig_fmt.parse_int_unsigned(temp_str, 32, 10) or {
+			parsed := numparse.parse_int_unsigned(temp_str, 32, 10) or {
 				if err.msg() == 'overflow' {
 					return error('Overflow')
 				}

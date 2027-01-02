@@ -1,7 +1,7 @@
 module main
 
 import core
-import witty_macos as macos
+import macos_bridge as macos
 fn begin_screenshot(_ voidptr) {
 	mut runtime := standalone_runtime()
 	macos.native_undo_disable()

@@ -1,22 +1,22 @@
 module terminal
 
-import lib_allocator
-import internal_hash
+import memalloc
+import fast_hash
 
 pub struct AutoHashContext[K] {}
 
 @[inline]
 pub fn (_ AutoHashContext[K]) hash(key K) u64 {
 	$if K.unaliased_typ is u32 && little_endian {
-		return internal_hash.auto_hash_u32(key)
+		return fast_hash.auto_hash_u32(key)
 	} $else $if K.unaliased_typ is u64 && little_endian {
-		return internal_hash.auto_hash_u64(key)
+		return fast_hash.auto_hash_u64(key)
 	} $else $if K.unaliased_typ is $int || K.unaliased_typ is $enum || K.unaliased_typ is $pointer
 		|| K.unaliased_typ is $function {
-		return internal_hash.wyhash_ptr(unsafe { &u8(&key) }, int(sizeof(K)), 0)
+		return fast_hash.wyhash_ptr(unsafe { &u8(&key) }, int(sizeof(K)), 0)
 	} $else {
 		validate_auto_hash_key[K](key)
-		return internal_hash.wyhash(auto_hash_bytes[K](key), 0)
+		return fast_hash.wyhash(auto_hash_bytes[K](key), 0)
 	}
 }
 
@@ -311,13 +311,13 @@ pub:
 }
 
 pub fn generic_hash_map_align[K, V]() uint {
-	return hash_max(uint(4), hash_max(uint(1) << lib_allocator.alignment_log[K](),
-		uint(1) << lib_allocator.alignment_log[V]()))
+	return hash_max(uint(4), hash_max(uint(1) << memalloc.alignment_log[K](),
+		uint(1) << memalloc.alignment_log[V]()))
 }
 
 pub fn generic_hash_map_layout[K, V](capacity u32) HashMapLayout {
 	return layout_for_capacity(capacity, sizeof(K), sizeof(V),
-		uint(1) << lib_allocator.alignment_log[K](), uint(1) << lib_allocator.alignment_log[V]())
+		uint(1) << memalloc.alignment_log[K](), uint(1) << memalloc.alignment_log[V]())
 }
 
 pub fn generic_offset_hash_map_init[K, V, X](buf OffsetBuf, layout HashMapLayout, context X) GenericOffsetHashMap[K, V, X] {
@@ -343,11 +343,11 @@ fn generic_hash_map_view[K, V, X](metadata &u8, context X) GenericHashMap[K, V, 
 	header := unsafe { &OffsetMapHeader(metadata - sizeof(OffsetMapHeader)) }
 	return GenericHashMap[K, V, X]{
 		header:   header
-		metadata: lib_allocator.borrowed_array[HashSlotMetadata](metadata, int(header.capacity),
+		metadata: memalloc.borrowed_array[HashSlotMetadata](metadata, int(header.capacity),
 			int(header.capacity))
-		keys:     lib_allocator.borrowed_array[K](unsafe { metadata + header.keys_offset },
+		keys:     memalloc.borrowed_array[K](unsafe { metadata + header.keys_offset },
 			int(header.capacity), int(header.capacity))
-		values:   lib_allocator.borrowed_array[V](unsafe { metadata + header.values_offset },
+		values:   memalloc.borrowed_array[V](unsafe { metadata + header.values_offset },
 			int(header.capacity), int(header.capacity))
 		context:  context
 	}

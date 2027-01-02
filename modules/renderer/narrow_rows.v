@@ -1,6 +1,6 @@
 module renderer
 
-import internal_hash
+import fast_hash
 import terminal
 
 // Wider buckets reduce eviction when scrolling a viewport of related rows.
@@ -90,7 +90,7 @@ fn (mut cache NarrowRows) lookup(cells []terminal.RenderCell, colors &terminal.R
 	if cache.entries.len == 0 {
 		cache.entries = []NarrowRow{len: cache.next.len * rows_per_bucket}
 	}
-	cache.hash = internal_hash.auto_hash_u64(fingerprint)
+	cache.hash = fast_hash.auto_hash_u64(fingerprint)
 	return int(cache.hash % u64(cache.next.len)) * rows_per_bucket
 }
 

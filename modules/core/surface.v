@@ -1448,7 +1448,7 @@ module core
 
 import configpkg
 import apprt
-import datastruct
+import collections
 import font
 import fontstyle
 import input
@@ -1460,8 +1460,8 @@ import encoding.base64
 import sync
 import search as searchpkg
 import osc
-import internal_hash
-import internal_os
+import fast_hash
+import sys_os
 import terminal
 $if !(linux && !vinix ? && sw_wayland ? && !sokol_wayland ?) {
 	import inspector as inspectorpkg
@@ -1722,7 +1722,7 @@ fn (mut surface Surface) search_callback_(event searchpkg.Event) ! {
 			}
 			_ = surface.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.SearchViewportMatchesMessage{
 				matches: matches
-			}), datastruct.blocking_queue_forever)
+			}), collections.blocking_queue_forever)
 			surface.renderer_thread.wakeup.notify()!
 		}
 		searchpkg.EventSelectedMatch {
@@ -1734,24 +1734,24 @@ fn (mut surface Surface) search_callback_(event searchpkg.Event) ! {
 			}
 			_ = surface.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.SearchSelectedMatchMessage{
 				match_: match_
-			}), datastruct.blocking_queue_forever)
-			surface.surface_mailbox().push(apprt.SurfaceMessageSearchSelected{ selected: selected }, datastruct.blocking_queue_forever)
+			}), collections.blocking_queue_forever)
+			surface.surface_mailbox().push(apprt.SurfaceMessageSearchSelected{ selected: selected }, collections.blocking_queue_forever)
 			surface.renderer_thread.wakeup.notify()!
 		}
 		searchpkg.EventTotalMatches {
-			surface.surface_mailbox().push(apprt.SurfaceMessageSearchTotal{ total: event.total }, datastruct.blocking_queue_forever)
+			surface.surface_mailbox().push(apprt.SurfaceMessageSearchTotal{ total: event.total }, collections.blocking_queue_forever)
 		}
 		searchpkg.EventQuit {
 			_ = surface.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.SearchSelectedMatchMessage{
 				match_: none
-			}), datastruct.blocking_queue_forever)
+			}), collections.blocking_queue_forever)
 			_ = surface.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.SearchViewportMatchesMessage{
 				matches: []highlight.Flattened{}
-			}), datastruct.blocking_queue_forever)
+			}), collections.blocking_queue_forever)
 			surface.renderer_thread.wakeup.notify()!
 			mailbox := surface.surface_mailbox()
-			mailbox.push(apprt.SurfaceMessageSearchTotal{ total: none }, datastruct.blocking_queue_forever)
-			mailbox.push(apprt.SurfaceMessageSearchSelected{ selected: none }, datastruct.blocking_queue_forever)
+			mailbox.push(apprt.SurfaceMessageSearchTotal{ total: none }, collections.blocking_queue_forever)
+			mailbox.push(apprt.SurfaceMessageSearchSelected{ selected: none }, collections.blocking_queue_forever)
 		}
 		searchpkg.EventComplete {}
 	}
@@ -2039,7 +2039,7 @@ pub type SurfaceMessageKind = apprt.SurfaceMessageKind
 
 // termio_surface_message_push implements apprt.SurfaceMailbox.push for a core
 // surface by rewrapping the message for the app thread.
-fn termio_surface_message_push(app_ptr voidptr, surface_ptr voidptr, msg apprt.SurfaceMessage, timeout datastruct.BlockingQueueTimeout) u32 {
+fn termio_surface_message_push(app_ptr voidptr, surface_ptr voidptr, msg apprt.SurfaceMessage, timeout collections.BlockingQueueTimeout) u32 {
 	app := unsafe { &App(app_ptr) }
 	surface := unsafe { &Surface(surface_ptr) }
 	app_mailbox := Mailbox{
@@ -2069,10 +2069,10 @@ fn surface_renderer_wakeup(surface_ptr voidptr) {
 	}
 	_ = app_mailbox.push(Message(RedrawSurfaceMsg{
 		surface: surface
-	}), datastruct.blocking_queue_instant)
+	}), collections.blocking_queue_instant)
 }
 
-fn renderer_surface_event_push(surface_ptr voidptr, event rendererpkg.SurfaceEvent, timeout datastruct.BlockingQueueTimeout) u32 {
+fn renderer_surface_event_push(surface_ptr voidptr, event rendererpkg.SurfaceEvent, timeout collections.BlockingQueueTimeout) u32 {
 	surface := unsafe { &Surface(surface_ptr) }
 	message := match event {
 		rendererpkg.RendererHealthEvent {
@@ -2392,7 +2392,7 @@ pub fn (mut self Surface) init_io_with_options(config_original &Config, mut app 
 	mut env := rt_surface.default_termio_env() or {
 		// If an error occurs, we don't want to block surface startup.
 		log.warn('error getting env map for surface err=${err}')
-		internal_os.get_env_map() or { map[string]string{} }
+		sys_os.get_env_map() or { map[string]string{} }
 	}
 
 	// don't leak GHOSTTY_LOG to any subprocesses
@@ -2667,7 +2667,7 @@ fn prune_aborted_surface_mailbox(app_ptr &App, target &Surface) {
 		}
 	}
 	for msg in kept {
-		_ = app.mailbox.push(msg, datastruct.blocking_queue_instant)
+		_ = app.mailbox.push(msg, collections.blocking_queue_instant)
 	}
 }
 
@@ -3024,7 +3024,7 @@ pub fn (mut self Surface) activate_inspector() ! {
 	// Notify components that inspector is active
 	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.InspectorMessage{
 		active: true
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 	self.queue_io(termiopkg.MessageInspector{ value: true }, .unlocked)
 }
 
@@ -3038,7 +3038,7 @@ pub fn (mut self Surface) deactivate_inspector() {
 	// Notify components
 	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.InspectorMessage{
 		active: false
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 	self.queue_io(termiopkg.MessageInspector{ value: false }, .unlocked)
 
 	// Cleanup
@@ -3195,7 +3195,7 @@ pub fn (mut self Surface) update_config(config &Config) ! {
 
 	// Notify renderer and IO of config change
 	renderer_message := rendererpkg.RendererMessage.init_change_config(&resolved)!
-	_ = self.renderer_thread.mailbox.push(renderer_message, datastruct.blocking_queue_forever)
+	_ = self.renderer_thread.mailbox.push(renderer_message, collections.blocking_queue_forever)
 	self.queue_io(termiopkg.MessageChangeConfig{ config: termio_config }, .unlocked)
 
 	// With mailbox messages sent, we have to wake them up so they process it.
@@ -3414,10 +3414,10 @@ pub fn (mut self Surface) set_font_size(size DesiredSize) ! {
 		set:     &self.app.font_grid_set
 		old_key: self.font_grid_key
 		new_key: font_grid_key
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.ResizeMessage{
 		size: self.size
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 
 	// Once we've sent the key we can replace our key
 	self.font_grid_key = font_grid_key
@@ -3791,7 +3791,7 @@ pub fn (mut self Surface) occlusion_callback(visible bool) ! {
 
 	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.VisibleMessage{
 		visible: visible
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 	self.queue_render()!
 }
 
@@ -3810,7 +3810,7 @@ pub fn (mut self Surface) focus_callback(focused bool) ! {
 	// Notify our render thread of the new state
 	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.FocusMessage{
 		focused: focused
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 
 	if focused {
 		// On focus gain, notify app.
@@ -4822,8 +4822,8 @@ pub fn (mut self Surface) perform_binding_action(action input.Action) !bool {
 				self.search = none
 			} else {
 				_ = s.state.mailbox.push(searchpkg.MessageChangeNeedle{
-					needle: datastruct.MessageData.init[u8](255, text.bytes())
-				}, datastruct.blocking_queue_forever)
+					needle: collections.MessageData.init[u8](255, text.bytes())
+				}, collections.blocking_queue_forever)
 				s.state.wakeup.notify() or {}
 			}
 		}
@@ -4832,7 +4832,7 @@ pub fn (mut self Surface) perform_binding_action(action input.Action) !bool {
 			nav := action.value
 			_ = s.state.mailbox.push(searchpkg.MessageSelect{
 				select: if nav == .next { .next } else { .prev }
-			}, datastruct.blocking_queue_forever)
+			}, collections.blocking_queue_forever)
 			s.state.wakeup.notify() or {}
 		}
 		input.ActionCopyToClipboard {
@@ -5312,7 +5312,7 @@ pub fn (mut self Surface) perform_binding_action(action input.Action) !bool {
 				.main_thread { panic('crash binding action, crashing intentionally') }
 				.render {
 					_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.CrashMessage{}),
-						datastruct.blocking_queue_forever)
+						collections.blocking_queue_forever)
 					self.queue_render() or {
 						// Not a big deal if this fails.
 						log.warn('failed to notify renderer of crash message err=${err}')
@@ -5549,7 +5549,7 @@ fn (mut self Surface) notify_key_hint_change() {
 		return
 	}
 	_ = self.renderer_thread.mailbox.push(rendererpkg.RendererMessage(rendererpkg.KeyHintsChanged{}),
-		datastruct.blocking_queue_forever)
+		collections.blocking_queue_forever)
 	self.queue_render() or { log.warn('failed to schedule key hints err=${err}') }
 }
 
@@ -6760,7 +6760,7 @@ fn (mut self Surface) open_url(action apprt.OpenUrl) ! {
 	)!
 	if !handled {
 		log.warn('apprt did not handle open URL action, falling back to default opener')
-		internal_os.open(safe_action.kind, safe_action.url.trim_space())!
+		sys_os.open(safe_action.kind, safe_action.url.trim_space())!
 	}
 }
 
@@ -6978,7 +6978,7 @@ fn desktop_notification_digest(title string, body string) u64 {
 	mut contents := []u8{cap: title.len + body.len}
 	contents << title.bytes()
 	contents << body.bytes()
-	return internal_hash.wyhash(contents, 0)
+	return fast_hash.wyhash(contents, 0)
 }
 
 fn (mut self Surface) copy_selection_to_clipboards(sel TermSelection, clipboards []apprt.Clipboard, format input.CopyToClipboard) ! {

@@ -2,7 +2,7 @@ module renderer
 
 $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 	import log
-	import witty_macos as macos
+	import macos_bridge as macos
 
 	#include "@VMODROOT/modules/renderer/metal_device.h"
 

@@ -1,8 +1,8 @@
 module cli
 
 import compress.deflate
-import vaxis
-import vaxis.vxfw
+import tui_framework
+import tui_framework.vxfw
 
 const boo_compressed = $if generated_framedata ? {
 	$embed_file('@VMODROOT/.witty-build/generated/framedata.compressed')
@@ -50,16 +50,16 @@ fn decompress_boo_frames() ![]string {
 struct Boo {
 	frames        []string
 	framerate     u32 = boo_frame_rate
-	ghostty_style vaxis.Style
-	outline_style vaxis.Style = vaxis.Style{
-		fg: vaxis.ColorIndex{
+	ghostty_style tui_framework.Style
+	outline_style tui_framework.Style = tui_framework.Style{
+		fg: tui_framework.ColorIndex{
 			index: 4
 		}
 	}
 mut:
 	frame u8
 	// A fixed array emits thousands of separate Cell initializers in C.
-	buffer []vaxis.Cell = []vaxis.Cell{len: boo_frame_width * boo_frame_height}
+	buffer []tui_framework.Cell = []tui_framework.Cell{len: boo_frame_width * boo_frame_height}
 }
 
 fn (boo &Boo) widget() vxfw.Widget {
@@ -78,9 +78,9 @@ fn boo_event(ptr voidptr, mut ctx vxfw.EventContext, event vxfw.Event) ! {
 			ctx.redraw = true
 			ctx.tick(boo.framerate, boo.widget())
 		}
-		vaxis.Key {
-			if event.matches(u32(`c`), vaxis.Modifiers.from_int(4))
-				|| event.matches(vaxis.escape, vaxis.Modifiers{}) {
+		tui_framework.Key {
+			if event.matches(u32(`c`), tui_framework.Modifiers.from_int(4))
+				|| event.matches(tui_framework.escape, tui_framework.Modifiers{}) {
 				ctx.quit = true
 			}
 		}
@@ -100,7 +100,7 @@ fn boo_draw(ptr voidptr, ctx vxfw.DrawContext) !vxfw.Surface {
 		}
 		return center.draw(ctx)
 	}
-	mut buffer := []vaxis.Cell{}
+	mut buffer := []tui_framework.Cell{}
 	unsafe {
 		buffer.data = boo.buffer.data
 		buffer.len = boo.buffer.len
@@ -117,7 +117,7 @@ fn boo_draw(ptr voidptr, ctx vxfw.DrawContext) !vxfw.Surface {
 		buffer:   buffer
 	}
 	return vxfw.Surface{
-		buffer:   []vaxis.Cell{}
+		buffer:   []tui_framework.Cell{}
 		size:     size
 		widget:   boo.widget()
 		children: [
@@ -181,8 +181,8 @@ fn (mut boo Boo) update_frame() {
 				}
 			}
 
-			boo.buffer[cell_idx] = vaxis.Cell{
-				char_: vaxis.CellCharacter{
+			boo.buffer[cell_idx] = tui_framework.Cell{
+				char_: tui_framework.CellCharacter{
 					grapheme: grapheme
 					width:    1
 				}

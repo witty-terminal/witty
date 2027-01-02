@@ -1,11 +1,11 @@
 module shaper
 
 $if macos || ios {
-	import datastruct
+	import collections
 	import font
-	import internal_os
+	import sys_os
 	import log
-	import witty_macos as macos
+	import macos_bridge as macos
 	import math
 	import unicode
 
@@ -54,7 +54,7 @@ $if macos || ios {
 		// Dedicated thread for releasing CoreFoundation objects. Some objects,
 		// such as those produced by CoreText, have excessively slow release
 		// callback logic.
-		cf_release_thread &internal_os.CFReleaseThread = unsafe { nil }
+		cf_release_thread &sys_os.CFReleaseThread = unsafe { nil }
 		cf_release_thr    ?thread
 		// User-specified font features.
 		feature_strings []string
@@ -203,9 +203,9 @@ $if macos || ios {
 		typesetter_attr_dict := macos.CFDictionary.create(ts_keys, ts_vals)!
 
 		// Create the CF release thread.
-		mut cf_release_thread := &internal_os.CFReleaseThread{}
+		mut cf_release_thread := &sys_os.CFReleaseThread{}
 		unsafe {
-			*cf_release_thread = internal_os.CFReleaseThread.init()!
+			*cf_release_thread = sys_os.CFReleaseThread.init()!
 		}
 		// Start the CF release thread.
 		cf_release_thr := spawn cf_release_thread.thread_main()
@@ -288,11 +288,11 @@ $if macos || ios {
 		// Send the items. If the send succeeds then we wake up the
 		// thread to process the items. If the send fails then do a manual
 		// cleanup.
-		if self.cf_release_thread.mailbox.push(internal_os.CFReleaseMessage{
-			release: internal_os.CFReleaseMessageRelease{
+		if self.cf_release_thread.mailbox.push(sys_os.CFReleaseMessage{
+			release: sys_os.CFReleaseMessageRelease{
 				refs: items
 			}
-		}, datastruct.blocking_queue_forever) != 0 {
+		}, collections.blocking_queue_forever) != 0 {
 			self.cf_release_thread.wakeup.notify() or {
 				log.warn('error notifying cf release thread to wake up, may stall err=${err}')
 			}

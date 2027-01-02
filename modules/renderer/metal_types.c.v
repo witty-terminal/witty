@@ -4,7 +4,7 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 	import font
 	import log
 	import os
-	import witty_macos as macos
+	import macos_bridge as macos
 	import time
 
 

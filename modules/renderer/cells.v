@@ -1,6 +1,6 @@
 module renderer
 
-import datastruct
+import collections
 import terminal
 import unicode
 
@@ -249,7 +249,7 @@ pub mut:
 	// Foreground cells. Screen row y is stored at y + 1: list zero is
 	// reserved for a block cursor that must be drawn first, and the final
 	// list is reserved for cursor styles that must be drawn last.
-	fg_rows datastruct.ArrayListCollection[CellText]
+	fg_rows collections.ArrayListCollection[CellText]
 }
 
 // Resize the cell contents to the given grid size.
@@ -260,7 +260,7 @@ pub fn (mut c CellContents) resize(size GridSize) ! {
 	// Reserve 1x columns per row initially (matching typical 1-glyph-per-cell
 	// text) instead of 3x worst-case; rows with underlines, strikethroughs, or
 	// combining clusters grow dynamically on demand.
-	mut fg_rows := datastruct.ArrayListCollection.init[CellText](uint(size.rows) + 2, uint(size.columns))
+	mut fg_rows := collections.ArrayListCollection.init[CellText](uint(size.rows) + 2, uint(size.columns))
 	fg_rows.lists[0] = []CellText{cap: 1}
 	fg_rows.lists[int(size.rows) + 1] = []CellText{cap: 1}
 	c.fg_rows = fg_rows

@@ -6,9 +6,9 @@ $if linux && !vinix ? {
 	import apprt
 	import configpkg
 	import core
-	import datastruct
+	import collections
 	import input
-	import internal_os
+	import sys_os
 	import log
 	import math
 	import os
@@ -132,8 +132,8 @@ $if linux && !vinix ? {
 	struct SwTab {
 		id int
 	mut:
-		tree   datastruct.SplitTree[SwPane]
-		active datastruct.Handle
+		tree   collections.SplitTree[SwPane]
+		active collections.Handle
 	}
 
 	fn (mut pane SwPane) ref() &SwPane {
@@ -224,7 +224,7 @@ $if linux && !vinix ? {
 		}
 		tab := &w.tabs[w.active_tab]
 		node := tab.tree.nodes[tab.active.idx()]
-		if node is datastruct.Leaf[SwPane] {
+		if node is collections.Leaf[SwPane] {
 			return node.view
 		}
 		return none
@@ -1288,7 +1288,7 @@ $if linux && !vinix ? {
 		}
 		w.tabs << SwTab{
 			id:   pane.id
-			tree: datastruct.SplitTree.new[SwPane](pane)
+			tree: collections.SplitTree.new[SwPane](pane)
 		}
 		w.active_tab = w.tabs.len - 1
 	}
@@ -1713,9 +1713,9 @@ $if linux && !vinix ? {
 		}
 		// Force software fallback in Renderer.init before any surface/renderer spawns.
 		os.setenv('WITTY_RENDERER', 'software', true)
-		internal_os.init_global_domain() or { log.warn('i18n initialization failed: ${err}') }
+		sys_os.init_global_domain() or { log.warn('i18n initialization failed: ${err}') }
 
-		raw_args := internal_os.process_args()
+		raw_args := sys_os.process_args()
 		mut config := configpkg.Config.load_argv(raw_args) or {
 			mut def := configpkg.Config.default()
 			def.add_diagnostic_fmt(err.msg())

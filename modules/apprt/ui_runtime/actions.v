@@ -2,7 +2,7 @@ module ui_runtime
 
 import apprt
 import configpkg
-import internal_os
+import sys_os
 import os
 import osc
 import security
@@ -116,14 +116,14 @@ fn (mut app App) app_action(event apprt.RuntimeAction) !bool {
 		}
 		.open_config {
 			path := configpkg.open_path()!
-			internal_os.open(.text, path)!
+			sys_os.open(.text, path)!
 		}
 		.reload_config {
 			if data is apprt.ReloadConfig {
 				mut config := if data.soft {
 					app.runtime.config.clone()
 				} else {
-					configpkg.Config.load_argv(internal_os.process_args())!
+					configpkg.Config.load_argv(sys_os.process_args())!
 				}
 				if theme_name := app.theme_override {
 					if !data.soft {
@@ -309,7 +309,7 @@ fn (mut app App) set_inspector(mut pane Pane, show bool) ! {
 fn (mut app App) handle_open_url(data apprt.OpenUrl) ! {
 	if data.kind in [.text, .html] && os.is_abs_path(data.url) && !data.url.starts_with('//') {
 		canon := security.canonicalize_path(data.url)!
-		internal_os.open(data.kind, canon)!
+		sys_os.open(data.kind, canon)!
 		return
 	}
 	validated := security.validate_open_uri(data.url, security.UriValidationConfig{
@@ -336,5 +336,5 @@ fn (mut app App) handle_open_url(data apprt.OpenUrl) ! {
 		app.toast = 'Blocked unsafe URL: ${security.sanitize_uri_for_display(data.url)}'
 		return err
 	}
-	internal_os.open(data.kind, validated.normalized)!
+	sys_os.open(data.kind, validated.normalized)!
 }

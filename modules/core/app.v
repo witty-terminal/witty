@@ -199,7 +199,7 @@ module core
 
 import apprt
 import configpkg
-import datastruct
+import collections
 import font
 import input
 import log
@@ -294,7 +294,7 @@ pub mut:
 
 	// The mailbox that can be used to send this thread messages. Note
 	// this is a blocking queue so if it is full you will get errors (or block).
-	mailbox &datastruct.BlockingQueue[AppMailboxMessage] = unsafe { nil }
+	mailbox &collections.BlockingQueue[AppMailboxMessage] = unsafe { nil }
 
 	// The set of font GroupCache instances shared by surfaces with the
 	// same font configuration.
@@ -861,22 +861,22 @@ pub:
 pub struct Mailbox {
 pub mut:
 	rt_app  &apprt.RuntimeApp = unsafe { nil }
-	mailbox &datastruct.BlockingQueue[AppMailboxMessage] = unsafe { nil }
+	mailbox &collections.BlockingQueue[AppMailboxMessage] = unsafe { nil }
 }
 
 const app_mailbox_capacity = 64
 
 // The type used for sending messages to the app thread.
-pub type MailboxQueue = datastruct.BlockingQueue[AppMailboxMessage]
+pub type MailboxQueue = collections.BlockingQueue[AppMailboxMessage]
 
 // create allocates the queue with its fixed source capacity. V generics have
 // no integer parameters, so the capacity is supplied here instead of the type.
-pub fn MailboxQueue.create() !&datastruct.BlockingQueue[AppMailboxMessage] {
-	return datastruct.BlockingQueue.create[AppMailboxMessage](app_mailbox_capacity)!
+pub fn MailboxQueue.create() !&collections.BlockingQueue[AppMailboxMessage] {
+	return collections.BlockingQueue.create[AppMailboxMessage](app_mailbox_capacity)!
 }
 
 // Send a message to the surface.
-pub fn (self Mailbox) push(msg Message, timeout datastruct.BlockingQueueTimeout) u32 {
+pub fn (self Mailbox) push(msg Message, timeout collections.BlockingQueueTimeout) u32 {
 	mut queue := unsafe { self.mailbox }
 	result := queue.push(msg, timeout)
 

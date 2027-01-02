@@ -1,6 +1,6 @@
 module terminal
 
-import lib_allocator
+import memalloc
 
 @[heap]
 struct DeletionLog {
@@ -26,7 +26,7 @@ fn (mut ctx GenericSetContext) deleted(value u32) {
 }
 
 fn test_generic_ref_set_independent_types_callback_and_relocation() {
-	allocator := lib_allocator.default(none)
+	allocator := memalloc.default(none)
 	layout := generic_ref_set_layout[u32, u8, u32](16)
 	assert layout.total_size == 172
 	assert layout.items_start == 16

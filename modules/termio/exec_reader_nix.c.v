@@ -1,7 +1,7 @@
 module termio
 
 import crash
-import internal_os
+import sys_os
 import log
 import os
 import pty
@@ -34,13 +34,13 @@ pub const pty_batch_max_bytes = 262144
 const pty_coalesce_drain_max_bytes = 524288
 const pty_wakeup_coalesce_ns = i64(16_000_000)
 
-fn spawn_reader(fd pty.Fd, quit internal_os.PipeFd, io &Termio) thread {
+fn spawn_reader(fd pty.Fd, quit sys_os.PipeFd, io &Termio) thread {
 	return spawn thread_main_posix(fd, quit, io)
 }
 
 fn reader_consumer_main(ring voidptr, io &Termio) {
 	$if macos {
-		internal_os.set_qos_class(.user_initiated) or {}
+		sys_os.set_qos_class(.user_initiated) or {}
 	}
 	mut tio := unsafe { io }
 	mut last_wakeup_ns := i64(0)
@@ -138,8 +138,8 @@ pub fn thread_main_posix(fd int, quit int, io &Termio) {
 	}
 
 	$if macos || ios {
-		internal_os.set_thread_name('io-reader')
-		internal_os.set_qos_class(.user_initiated) or {}
+		sys_os.set_thread_name('io-reader')
+		sys_os.set_qos_class(.user_initiated) or {}
 	}
 
 	has_crash_state := io != unsafe { nil }

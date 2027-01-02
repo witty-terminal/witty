@@ -4,7 +4,7 @@ import apprt
 import configpkg
 import font
 import input
-import witty_macos as macos
+import macos_bridge as macos
 import os
 import time
 

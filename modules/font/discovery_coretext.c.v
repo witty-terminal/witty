@@ -6,7 +6,7 @@ module font
 $if macos || ios {
 	import ascii
 	import log
-	import witty_macos as macos
+	import macos_bridge as macos
 	import opentype
 
 

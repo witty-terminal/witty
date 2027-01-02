@@ -1,12 +1,12 @@
 module command
 
-import internal_os
+import sys_os
 import global_state
 
 // PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE needs the Windows 10 1809 SDK level, as
 // in pty_windows.c.v; command does not depend on pty for it.
 #flag windows -DNTDDI_VERSION=0x0A000006
-#include "@VMODROOT/modules/internal_os/command_exec.h"
+#include "@VMODROOT/modules/sys_os/command_exec.h"
 
 // --- Original Ghostty Comments Start: src/Command.zig
 //
@@ -369,7 +369,7 @@ $if !windows {
 		mut pid := int(0)
 		$if linux {
 			if cgroup := self.linux_cgroup {
-				pid = internal_os.clone_into(cgroup)!
+				pid = sys_os.clone_into(cgroup)!
 			} else {
 				pid = C.fork()
 			}

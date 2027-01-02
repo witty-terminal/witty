@@ -2,12 +2,12 @@ module renderer
 
 import configpkg
 import input
-import datastruct
-import internal_os
+import collections
+import sys_os
 import sync
 import terminal
 import time
-import xev
+import eventloop
 
 struct RedrawCapture {
 mut:
@@ -29,11 +29,11 @@ fn test_renderer_mailbox_is_bounded_and_fifo() {
 	for i in 0 .. renderer_mailbox_capacity {
 		assert mailbox.push(RendererMessage(InspectorMessage{
 			active: i % 2 == 0
-		}), datastruct.blocking_queue_instant) == u32(i + 1)
+		}), collections.blocking_queue_instant) == u32(i + 1)
 	}
 	assert mailbox.push(RendererMessage(InspectorMessage{
 		active: true
-	}), datastruct.blocking_queue_instant) == 0
+	}), collections.blocking_queue_instant) == 0
 
 	for i in 0 .. renderer_mailbox_capacity {
 		msg := mailbox.pop() or {
@@ -56,14 +56,14 @@ fn test_renderer_mailbox_is_bounded_and_fifo() {
 // thread, so tests can drive the loop directly.
 fn renderer_test_thread(render &Renderer, config ThreadDerivedConfig, flags ThreadFlags) !RendererThread {
 	return RendererThread{
-		loop:     xev.Loop.init(xev.Options{})!
-		wakeup:   xev.Async.init()!
-		stop:     xev.Async.init()!
-		render_h: xev.Timer.init()!
-		draw_h:   xev.Timer.init()!
-		draw_now: xev.Async.init()!
-		hint_h: xev.Timer.init()!
-		cursor_h: xev.Timer.init()!
+		loop:     eventloop.Loop.init(eventloop.Options{})!
+		wakeup:   eventloop.Async.init()!
+		stop:     eventloop.Async.init()!
+		render_h: eventloop.Timer.init()!
+		draw_h:   eventloop.Timer.init()!
+		draw_now: eventloop.Async.init()!
+		hint_h: eventloop.Timer.init()!
+		cursor_h: eventloop.Timer.init()!
 		renderer: unsafe { render }
 		mailbox:  Mailbox.create()!
 		config:   config
@@ -76,7 +76,7 @@ mut:
 	count int
 }
 
-fn renderer_test_count_async(ud voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_test_count_async(ud voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -122,7 +122,7 @@ fn test_renderer_thread_stop_callback_ends_loop() ! {
 fn test_renderer_thread_cursor_blink_interval() {
 	assert cursor_blink_interval_ms == 600
 	assert draw_interval == 8
-	if internal_os.running_on_valgrind() > 0 {
+	if sys_os.running_on_valgrind() > 0 {
 		assert cursor_blink_interval() == 3_000
 	} else {
 		assert cursor_blink_interval() == 600
@@ -267,7 +267,7 @@ fn test_renderer_thread_wakeup_keeps_active_coalesced_timer_and_resets_kitty_tim
 
 	assert render_thread.mailbox.push(RendererMessage(InspectorMessage{
 		active: true
-	}), datastruct.blocking_queue_instant) == 1
+	}), collections.blocking_queue_instant) == 1
 
 	// Wakeup must drain the mailbox and return without running render_callback
 	// or calling render_h.run on the already-active completion.
@@ -401,7 +401,7 @@ fn test_renderer_thread_skips_update_when_hidden_and_rebuilds_on_visible() ! {
 	assert !render.surface_visible
 	assert render_thread.mailbox.push(RendererMessage(VisibleMessage{
 		visible: true
-	}), datastruct.blocking_queue_instant) == 1
+	}), collections.blocking_queue_instant) == 1
 	render_thread.drain_mailbox()!
 	assert render_thread.flags.visible()
 	assert render.surface_visible
@@ -434,7 +434,7 @@ fn test_hint_timer_fires_without_input_and_cancels_or_replaces_deadlines() ! {
 	assert t.hint_c.state() == .dead
 	state.hint_controller.delay_ns = 1_000_000_000
 	assert state.hint_controller.begin_sequence(time.sys_mono_now(), trigger, &bindings)
-	_ = t.mailbox.push(RendererMessage(KeyHintsChanged{}), datastruct.blocking_queue_instant)
+	_ = t.mailbox.push(RendererMessage(KeyHintsChanged{}), collections.blocking_queue_instant)
 	t.drain_mailbox()!
 	assert t.hint_c.state() == .active
 	state.hint_controller.cancel()
@@ -491,7 +491,7 @@ fn test_idle_key_hint_deadline_wakes_renderer_once() ! {
 	keys.parse_and_put('n=new_window')!
 	state.hint_controller.delay_ns = 50_000_000
 	assert state.hint_controller.begin_sequence(time.sys_mono_now(), input.Trigger.parse('f1')!, &keys)
-	_ = worker.mailbox.push(RendererMessage(KeyHintsChanged{}), datastruct.blocking_queue_instant)
+	_ = worker.mailbox.push(RendererMessage(KeyHintsChanged{}), collections.blocking_queue_instant)
 	_ = renderer_thread_wakeup_callback(&worker, unsafe { nil }, unsafe { nil }, none)
 	assert state.key_hints == none
 	assert worker.hint_c.state() == .active
@@ -521,7 +521,7 @@ fn test_hint_cancel_ack_waits_for_queued_timer_callback() ! {
 	_ = hint_cancel_callback(&t, &t.loop, &t.hint_cancel, none)
 	assert t.hint_c.state() == .dead
 	assert t.hint_deadline == replacement - 1
-	_ = hint_timer_callback(&t, &t.loop, &t.hint_c, xev.ErrorKind.canceled)
+	_ = hint_timer_callback(&t, &t.loop, &t.hint_c, eventloop.ErrorKind.canceled)
 	assert t.hint_c.state() == .active
 	assert t.hint_deadline == replacement
 

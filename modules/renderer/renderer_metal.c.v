@@ -13,7 +13,7 @@ $if renderer_metal ?|| ( ( macos || ios ) && !renderer_opengl ?) {
 	import terminal
 
 	$if macos {
-		import witty_macos as macos
+		import macos_bridge as macos
 	}
 
 	$if gcboehm ? {

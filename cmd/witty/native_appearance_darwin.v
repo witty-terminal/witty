@@ -1,7 +1,7 @@
 module main
 
 import apprt
-import witty_macos as macos
+import macos_bridge as macos
 // AppDelegate observes NSApplication.effectiveAppearance with .new/.initial
 // after the optional libwitty application has been initialized.
 fn native_application_appearance_changed(dark bool) {

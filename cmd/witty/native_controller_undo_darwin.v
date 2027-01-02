@@ -1,7 +1,7 @@
 module main
 
 import apprt
-import witty_macos as macos
+import macos_bridge as macos
 enum ControllerUndoKind { tree tree_redo restore close focus new_close new_redo }
 struct ControllerUndoState {
 	tree macos.NativeSplitTree

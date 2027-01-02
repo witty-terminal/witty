@@ -5,7 +5,7 @@ import configpkg
 import input
 import sync
 import terminal
-import xev
+import eventloop
 
 fn test_modal_bindings_consume_keys_and_copy_or_insert() ! {
 	mut t := terminal.Terminal.init(terminal.Options{ cols: 18, rows: 3 })!
@@ -21,7 +21,7 @@ fn test_modal_bindings_consume_keys_and_copy_or_insert() ! {
 		renderer_state: RendererState{ mutex: sync.new_mutex(), terminal_: &t }
 	}
 	defer { s.renderer_state.mutex.destroy() }
-	s.renderer_thread.wakeup = xev.Async.init()!
+	s.renderer_thread.wakeup = eventloop.Async.init()!
 	defer { s.renderer_thread.wakeup.deinit() }
 	mods := input.Mods.init(true, true, false, false, false, false, input.SideInfo{})
 	assert s.key_callback(input.KeyEvent{ key: .key_u, mods: mods, unshifted_codepoint: u32(`u`) })! == .consumed

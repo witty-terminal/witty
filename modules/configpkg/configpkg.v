@@ -8,11 +8,11 @@ import encoding.utf8.validate
 import themepkg
 import cli_args
 import font
-import internal_os
-import zig_fmt
+import sys_os
+import numparse
 import diagnostics as diagnosticspkg
 import buildcfg
-import comma_splitter
+import csv_option_parser
 import fontstyle
 import log
 
@@ -5459,7 +5459,7 @@ pub fn (mut r RepeatableCommand) parse_cli(input ?string) ! {
 	mut action_text := ''
 	mut has_title := false
 	mut has_action := false
-	mut splitter := comma_splitter.CommaSplitter.init(input_value)
+	mut splitter := csv_option_parser.CommaSplitter.init(input_value)
 	for {
 		entry := splitter.next() or {
 			if splitter.last_error.len > 0 {
@@ -5670,7 +5670,7 @@ pub fn (mut p Path) expand(base string, mut diagnostics []Diagnostic) ! {
 	if path.starts_with('~/') {
 		$if !windows {
 			original := path
-			expanded := internal_os.expand_home(original) or {
+			expanded := sys_os.expand_home(original) or {
 				p = PathRequired{
 					path: ''
 				}
@@ -5840,7 +5840,7 @@ pub fn (mut r RepeatableFontVariation) parse_cli(input ?string) ! {
 	if id.len != 4 {
 		return perr(ParseError.invalid_value)
 	}
-	parsed := zig_fmt.parse_f64(axis_value) or { return perr(ParseError.invalid_value) }
+	parsed := numparse.parse_f64(axis_value) or { return perr(ParseError.invalid_value) }
 	r.list << font.Variation{
 		id:    font.VariationId.init(id)
 		value: parsed
@@ -6165,13 +6165,13 @@ fn parse_unicode_codepoint(value string) !u32 {
 	if !value.starts_with('U+') {
 		return perr(ParseError.invalid_value)
 	}
-	return u32(zig_fmt.parse_int_unsigned_max(value[2..], 0x1fffff, 16) or {
+	return u32(numparse.parse_int_unsigned_max(value[2..], 0x1fffff, 16) or {
 		return perr(ParseError.invalid_value)
 	})
 }
 
 fn parse_unicode_hex(value string) !u32 {
-	return u32(zig_fmt.parse_int_unsigned_max(value, 0x1fffff, 16) or {
+	return u32(numparse.parse_int_unsigned_max(value, 0x1fffff, 16) or {
 		return perr(ParseError.invalid_value)
 	})
 }
@@ -7289,7 +7289,7 @@ fn (mut self ReplayIterator) next() ?string {
 // arguments, recursively referenced files, and finalization order.
 pub fn Config.load() !Config {
 	$if linux || freebsd {
-		return Config.load_argv(internal_os.process_args())
+		return Config.load_argv(sys_os.process_args())
 	} $else $if windows {
 		return Config.load_args([])
 	} $else {
@@ -7309,7 +7309,7 @@ pub fn Config.load() !Config {
 // executable name. This preserves xdg-terminal-exec's argv[0] convention.
 pub fn Config.load_argv(argv []string) !Config {
 	$if linux || freebsd {
-		if command_args := internal_os.parse_terminal_exec(argv) {
+		if command_args := sys_os.parse_terminal_exec(argv) {
 			mut c := Config.default_config()
 			c.load_default_files()!
 			c.load_xdg_terminal_exec_args(command_args)
@@ -7416,7 +7416,7 @@ fn write_config_template(path string) ! {
 pub fn (mut c Config) load_cli_argv(argv []string) ! {
 	$if linux || freebsd {
 		if argv.len <= 1 { return }
-		if command_args := internal_os.parse_terminal_exec(argv) {
+		if command_args := sys_os.parse_terminal_exec(argv) {
 			c.load_xdg_terminal_exec_args(command_args)
 			return
 		}
@@ -9362,7 +9362,7 @@ fn (mut c Config) parse_config_i16(key string, value string) ?i16 {
 }
 
 fn (mut c Config) parse_config_f64(key string, value string) ?f64 {
-	parsed := zig_fmt.parse_f64(value) or {
+	parsed := numparse.parse_f64(value) or {
 		c.invalid_config_value(key, value)
 		return none
 	}
@@ -9814,7 +9814,7 @@ pub fn (mut c Config) finalize() ! {
 	// Shell and passwd lookup are deliberately skipped in tests in Witty.
 	$if !test {
 		if c.command == none || wd_home {
-			if c.command == none && !internal_os.is_flatpak() && probable_cli {
+			if c.command == none && !sys_os.is_flatpak() && probable_cli {
 				if shell := os.getenv_opt('SHELL') {
 					if shell.len > 0 {
 						log.info('default shell source=env value=${shell}')
@@ -9833,12 +9833,12 @@ pub fn (mut c Config) finalize() ! {
 					c.command = Command(ShellCmd{ shell: shell })
 				}
 				if wd_home {
-					if home := internal_os.home()!.value {
+					if home := sys_os.home()!.value {
 						c.working_directory = home
 					}
 				}
 			} $else {
-				passwd := internal_os.get()!
+				passwd := sys_os.get()!
 				if c.command == none {
 					if shell := passwd.shell {
 						log.info('default shell src=passwd value=${shell}')
@@ -9865,7 +9865,7 @@ pub fn (mut c Config) finalize() ! {
 
 	$if !test {
 		if c.click_repeat_interval == 0 {
-			c.click_repeat_interval = internal_os.click_interval() or { 500 }
+			c.click_repeat_interval = sys_os.click_interval() or { 500 }
 		}
 	}
 
@@ -9913,7 +9913,7 @@ fn probable_cli_environment() bool {
 		return false
 	}
 	$if macos {
-		if internal_os.launched_from_desktop() {
+		if sys_os.launched_from_desktop() {
 			return false
 		}
 	}
@@ -10108,27 +10108,27 @@ fn ensure_editable_config_path(path string) ! {
 
 // default_xdg_path returns Witty's current XDG configuration path.
 pub fn default_xdg_path() !string {
-	return internal_os.config(internal_os.Options{
+	return sys_os.config(sys_os.Options{
 		subdir: os.join_path('witty', 'config.witty')
 	})
 }
 
 // plain_default_xdg_path returns Witty's base XDG configuration path (`witty/config`).
 pub fn plain_default_xdg_path() !string {
-	return internal_os.config(internal_os.Options{
+	return sys_os.config(sys_os.Options{
 		subdir: os.join_path('witty', 'config')
 	})
 }
 
 fn previous_default_xdg_path() !string {
-	return internal_os.config(internal_os.Options{
+	return sys_os.config(sys_os.Options{
 		subdir: os.join_path('ghostty', 'config.ghostty')
 	})
 }
 
 // legacy_default_xdg_path returns Witty's pre-1.3 XDG configuration path.
 pub fn legacy_default_xdg_path() !string {
-	return internal_os.config(internal_os.Options{
+	return sys_os.config(sys_os.Options{
 		subdir: os.join_path('ghostty', 'config')
 	})
 }
@@ -10155,7 +10155,7 @@ pub fn preferred_xdg_path() !string {
 // Support configuration path.
 pub fn default_app_support_path() !string {
 	$if macos {
-		return internal_os.app_support_dir('config.witty')
+		return sys_os.app_support_dir('config.witty')
 	} $else {
 		return error('Application Support is only available on macOS')
 	}
@@ -10165,7 +10165,7 @@ pub fn default_app_support_path() !string {
 // Application Support configuration path.
 pub fn legacy_default_app_support_path() !string {
 	$if macos {
-		return internal_os.previous_app_support_dir('config')
+		return sys_os.previous_app_support_dir('config')
 	} $else {
 		return error('Application Support is only available on macOS')
 	}
@@ -10173,7 +10173,7 @@ pub fn legacy_default_app_support_path() !string {
 
 fn previous_default_app_support_path() !string {
 	$if macos {
-		return internal_os.previous_app_support_dir('config.ghostty')
+		return sys_os.previous_app_support_dir('config.ghostty')
 	} $else {
 		return error('Application Support is only available on macOS')
 	}
@@ -10495,7 +10495,7 @@ pub fn (d Duration) format_entry() string {
 
 // parse_uint is the std.fmt.parseUnsigned adapter used by Duration.parseCLI.
 fn parse_uint(s string) ?u64 {
-	return zig_fmt.parse_unsigned(s, max_u64, 10) or { return none }
+	return numparse.parse_unsigned(s, max_u64, 10) or { return none }
 }
 
 // ------------------------------------------------------------
@@ -10669,7 +10669,7 @@ pub fn (m MouseScrollMultiplier) format_entry() string {
 
 // parse_float is the V equivalent of std.fmt.parseFloat(f64, s).
 fn parse_float(s string) ?f64 {
-	return zig_fmt.parse_f64(s) or { return none }
+	return numparse.parse_f64(s) or { return none }
 }
 
 // format_f64 renders a float without a trailing `.0` for whole numbers, to
@@ -10711,7 +10711,7 @@ pub fn QuickTerminalSizeValue.parse(input string) !QuickTerminalSizeValue {
 	}
 	if input.ends_with('%') {
 		digits := input[..input.len - 1]
-		pct := zig_fmt.parse_f32(digits) or { return perr(ParseError.invalid_value) }
+		pct := numparse.parse_f32(digits) or { return perr(ParseError.invalid_value) }
 		if pct < 0 {
 			return perr(ParseError.invalid_value)
 		}

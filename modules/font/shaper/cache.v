@@ -1,6 +1,6 @@
 module shaper
 
-import datastruct
+import collections
 import font
 
 // This structure caches the shaped cells for a given text run.
@@ -24,13 +24,13 @@ mut:
 	//
 	// I'd expect then an average of 256 frequently cached runs is a
 	// safe guess most terminal screens.
-	entries datastruct.U64CacheTable[[]font.ShapeCell]
+	entries collections.U64CacheTable[[]font.ShapeCell]
 }
 
 // init creates a new ShaperCache.
 pub fn ShaperCache.init() ShaperCache {
 	return ShaperCache{
-		entries: datastruct.U64CacheTable.init[[]font.ShapeCell]()
+		entries: collections.U64CacheTable.init[[]font.ShapeCell]()
 	}
 }
 

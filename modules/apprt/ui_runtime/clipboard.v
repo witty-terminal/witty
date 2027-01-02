@@ -9,7 +9,7 @@ import ui
 
 $if !windows {
 	#include <fcntl.h>
-	#include "@VMODROOT/modules/internal_os/posix_poll.h"
+	#include "@VMODROOT/modules/sys_os/posix_poll.h"
 	#include <unistd.h>
 
 	struct ClipboardPollFd {

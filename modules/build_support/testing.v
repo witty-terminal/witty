@@ -27,8 +27,8 @@ pub fn (d Driver) test_files(vt_only bool) ![]string {
 			parts := file.split('/')
 			top := if parts.len > 1 && parts[0] == 'modules' { parts[1] } else { parts[0] }
 			return top in ['terminal', 'terminal_c', 'input', 'unicode',
-				'osc', 'tmux', 'bitmap_allocator', 'page_allocator', 'lib_allocator', 'lib_abi',
-				'segmented_list', 'fastmem', 'simd', 'base64', 'buildcfg']
+				'osc', 'tmux', 'bitmap_allocator', 'page_allocator', 'memalloc', 'vt_abi_codegen',
+				'segmented_list', 'memops', 'simd', 'base64', 'buildcfg']
 		})
 	}
 	files = files.filter(!(it.contains('_darwin_test.v') && !d.cfg.target.darwin())
@@ -112,7 +112,7 @@ pub fn (d Driver) run_tests(vt_only bool, valgrind bool, install_only bool) ! {
 	files := tests.test_files(vt_only)!
 	// The native updater tests construct the pinned framework's real objects.
 	// Other test selections do not need to download or load Sparkle.
-	if files.contains('modules/witty_macos/updater_darwin_test.v') {
+	if files.contains('modules/macos_bridge/updater_darwin_test.v') {
 		os.setenv('WITTY_SPARKLE_TEST_FRAMEWORK', tests.build_sparkle()!, true)
 	}
 	normal, serial_scale := partition_test_files(files)

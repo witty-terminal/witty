@@ -8,7 +8,7 @@ module apprt
 
 import input
 import configpkg
-import internal_os
+import sys_os
 import math
 import os
 
@@ -923,7 +923,7 @@ pub fn (self &Surface) new_surface_options(context NewSurfaceContext) SurfaceOpt
 // default_termio_env returns the default environment variables for the
 // terminal IO process.
 pub fn (self &Surface) default_termio_env() !map[string]string {
-	mut env := internal_os.get_env_map()!
+	mut env := sys_os.get_env_map()!
 
 	$if macos || ios {
 		// Xcode injects a set of loader variables as a group. Only scrub the group
@@ -938,7 +938,7 @@ pub fn (self &Surface) default_termio_env() !map[string]string {
 		}
 
 		env.delete('GHOSTTY_MAC_LAUNCH_SOURCE')
-		if internal_os.launched_from_desktop() {
+		if sys_os.launched_from_desktop() {
 			env.delete('LANGUAGE')
 		}
 	}

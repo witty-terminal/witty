@@ -2,7 +2,7 @@ module main
 
 import apprt
 import configpkg
-import witty_macos as macos
+import macos_bridge as macos
 #insert "@VMODROOT/cmd/witty/native_config_scope_darwin_test_abi.h"
 #insert "@VMODROOT/cmd/witty/native_title_font_darwin_test_abi.h"
 

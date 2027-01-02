@@ -1,6 +1,6 @@
 #!/usr/bin/env -S v run
 
-// Witty root build task runner (pure V, no dependency on modules/build).
+// Witty root build task runner (pure V, no dependency on modules/docgen).
 // Usage: ./make.vsh [--tasks] [--prefix PATH] [target]
 
 import flag

@@ -8,7 +8,7 @@ import renderer
 import configpkg
 import input
 import osc
-import internal_os
+import sys_os
 
 // Target is the target for an action. This is generally the thing that had
 // focus while the action was made but the concept of "focus" is not guaranteed
@@ -469,14 +469,14 @@ pub struct OpenUrl {
 pub:
 	// The type of data that the URL refers to. Declared through the aliased
 	// enum so `.text`-style shorthands resolve against internal_os.OpenUrlKind.
-	kind internal_os.OpenUrlKind
+	kind sys_os.OpenUrlKind
 	// The URL.
 	url string
 }
 
 // OpenUrlKind identifies the type of the data at the URL.
 // Sync with: ghostty_action_open_url_kind_e
-pub type OpenUrlKind = internal_os.OpenUrlKind
+pub type OpenUrlKind = sys_os.OpenUrlKind
 
 // CloseTabMode controls which tab(s) to close.
 // Sync with ghostty_action_close_tab_mode_e in witty.h

@@ -1,7 +1,7 @@
 module cli
 
-import vaxis
-import vaxis.vxfw
+import tui_framework
+import tui_framework.vxfw
 
 fn test_boo_parser_state_source_layout_and_ordinals() {
 	assert sizeof(BooParseState) == 1
@@ -27,7 +27,7 @@ fn test_boo_all_pinned_frames_update_the_retained_buffer_and_wrap() {
 		for cell in boo.buffer {
 			assert cell.char_.grapheme.len > 0
 			assert cell.char_.width == 1
-			if cell.style.fg is vaxis.ColorIndex {
+			if cell.style.fg is tui_framework.ColorIndex {
 				has_outline = true
 				assert cell.style.fg.index == 4
 			}
@@ -67,8 +67,8 @@ fn test_boo_surface_centers_borrowed_cells_and_wraps_small_screen_warning() {
 		height: 41
 	}
 	assert child.surface.buffer.data == unsafe { voidptr(&boo.buffer[0]) }
-	child.surface.write_cell(0, 0, vaxis.Cell{
-		char_: vaxis.CellCharacter{
+	child.surface.write_cell(0, 0, tui_framework.Cell{
+		char_: tui_framework.CellCharacter{
 			grapheme: 'x'
 		}
 	})
@@ -120,18 +120,18 @@ fn test_boo_init_tick_and_exit_keys_use_widget_events() {
 	assert tick.widget.eql(widget)
 	widget.handle_event(mut ctx, vxfw.Event(vxfw.TickEvent{}))!
 	assert boo.frame == 2
-	widget.handle_event(mut ctx, vxfw.Event(vaxis.Key{
+	widget.handle_event(mut ctx, vxfw.Event(tui_framework.Key{
 		codepoint: u32(`c`)
 	}))!
 	assert !ctx.quit
-	widget.handle_event(mut ctx, vxfw.Event(vaxis.Key{
+	widget.handle_event(mut ctx, vxfw.Event(tui_framework.Key{
 		codepoint: u32(`c`)
-		mods:      vaxis.Modifiers.from_int(4)
+		mods:      tui_framework.Modifiers.from_int(4)
 	}))!
 	assert ctx.quit
 	ctx.quit = false
-	widget.handle_event(mut ctx, vxfw.Event(vaxis.Key{
-		codepoint: vaxis.escape
+	widget.handle_event(mut ctx, vxfw.Event(tui_framework.Key{
+		codepoint: tui_framework.escape
 	}))!
 	assert ctx.quit
 }

@@ -1,7 +1,7 @@
 module input
 
 import strings
-import zig_fmt
+import numparse
 
 // --- Original Ghostty Comments Start: src/input/Binding.zig
 //
@@ -3021,25 +3021,25 @@ fn parse_write_screen_format(s string) !WriteScreenFormat {
 // --- String/number parsers ---
 
 fn parse_float(s string) !f32 {
-	return zig_fmt.parse_f32(s) or { return error('InvalidFormat') }
+	return numparse.parse_f32(s) or { return error('InvalidFormat') }
 }
 
 fn strconv_parse_i16(s string) !i64 {
-	return zig_fmt.parse_int_signed(s, 16, 10) or { return error('InvalidFormat') }
+	return numparse.parse_int_signed(s, 16, 10) or { return error('InvalidFormat') }
 }
 
 fn strconv_parse_isize(s string) !i64 {
 	// Ghostty supports only 64-bit application targets, where isize is i64.
-	return zig_fmt.parse_int_signed(s, 64, 10) or { return error('InvalidFormat') }
+	return numparse.parse_int_signed(s, 64, 10) or { return error('InvalidFormat') }
 }
 
 fn strconv_parse_usize(s string) !u64 {
 	// Ghostty supports only 64-bit application targets, where usize is u64.
-	return zig_fmt.parse_int_unsigned(s, 64, 10) or { return error('InvalidFormat') }
+	return numparse.parse_int_unsigned(s, 64, 10) or { return error('InvalidFormat') }
 }
 
 fn parse_unsigned_decimal(s string, maximum u64) !u64 {
-	return zig_fmt.parse_int_unsigned_max(s, maximum, 10) or { return error('InvalidFormat') }
+	return numparse.parse_int_unsigned_max(s, maximum, 10) or { return error('InvalidFormat') }
 }
 
 // --- Parser ---

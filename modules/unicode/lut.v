@@ -109,8 +109,8 @@ pub fn (self &LutTables[T]) get(cp u32) T {
 	return self.stage3[self.stage2[self.stage1[high] + low]]
 }
 
-// write_zig emits the same generated Zig type factory as Ghostty's writeZig.
-pub fn (self &LutTables[T]) write_zig(mut writer io.Writer) ! {
+// write_tables emits the three-stage lookup table definition.
+pub fn (self &LutTables[T]) write_tables(mut writer io.Writer) ! {
 	lut_write_all(mut writer, ('//! This file is auto-generated. Do not edit.\n\n'
 		+ 'pub fn Tables(comptime Elem: type) type {\n'
 		+ '    return struct {\n'
@@ -127,16 +127,16 @@ pub fn (self &LutTables[T]) write_zig(mut writer io.Writer) ! {
 
 	lut_write_all(mut writer, ('\npub const stage3: [${self.stage3.len}]Elem = .{').bytes())!
 	for entry in self.stage3 {
-		lut_write_all(mut writer, '${lut_zig_value(entry)},'.bytes())!
+		lut_write_all(mut writer, '${lut_format_value(entry)},'.bytes())!
 	}
 	lut_write_all(mut writer, '};\n    };\n}\n'.bytes())!
 }
 
-fn lut_zig_value[T](value T) string {
+fn lut_format_value[T](value T) string {
 	$if T is $struct {
 		$for method in T.methods {
-			$if method.name == 'zig_format' && method.return_type is string {
-				return value.zig_format()
+			$if method.name == 'table_format' && method.return_type is string {
+				return value.table_format()
 			}
 		}
 		return '${value}'

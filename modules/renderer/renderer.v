@@ -752,7 +752,7 @@ import harfbuzz
 import input
 import time
 import configpkg
-import datastruct
+import collections
 import file_type
 import highlight
 import log
@@ -1795,7 +1795,7 @@ fn (mut self Renderer) draw_frame_to_target(sync_ bool, window ?WindowRenderTarg
 	defer {
 		if self.scrollbar_dirty && self.surface_mailbox.push(SurfaceEvent(ScrollbarEvent{
 			scrollbar: self.scrollbar
-		}), datastruct.blocking_queue_instant) > 0 {
+		}), collections.blocking_queue_instant) > 0 {
 			self.scrollbar_dirty = false
 		}
 	}
@@ -1819,7 +1819,7 @@ pub fn (mut self Renderer) frame_completed(health Health) {
 		self.health = health
 		_ = self.surface_mailbox.push(SurfaceEvent(RendererHealthEvent{
 			health: health
-		}), datastruct.blocking_queue_forever)
+		}), collections.blocking_queue_forever)
 	}
 
 	// Always release our semaphore, including when health is unchanged.

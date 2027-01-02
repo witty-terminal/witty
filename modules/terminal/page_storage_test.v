@@ -1,9 +1,9 @@
 module terminal
 
-import lib_allocator
+import memalloc
 
 fn test_page_caller_buffer_and_memcpy_relocation_own_all_storage() ! {
-	allocator := lib_allocator.c_allocator_value()
+	allocator := memalloc.c_allocator_value()
 	cap := PageCapacity{ cols: 4, rows: 2, styles: 16 }
 	layout := Page.layout(cap)
 	mut alignment := u8(0)
@@ -37,7 +37,7 @@ fn test_page_caller_buffer_and_memcpy_relocation_own_all_storage() ! {
 	clone_backing := allocator.alloc_bytes(layout.total_size, alignment, 0)
 	assert !isnil(clone_backing)
 	defer { allocator.free_bytes(clone_backing, layout.total_size, alignment, 0) }
-	mut clone := source.clone_buf(lib_allocator.borrowed_array[u8](clone_backing, int(layout.total_size), int(layout.total_size)))
+	mut clone := source.clone_buf(memalloc.borrowed_array[u8](clone_backing, int(layout.total_size), int(layout.total_size)))
 	defer { free_unmanaged_rows(mut clone.rows) }
 	assert clone.memory.data != source.memory.data
 	assert clone.memory == source.memory

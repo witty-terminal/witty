@@ -1,8 +1,8 @@
 module terminal
 
 import osc
-import lib_allocator
-import tripwire
+import memalloc
+import fault_inject
 import unicode
 
 // --- Original Ghostty Comments Start: src/terminal/Screen.zig
@@ -2031,12 +2031,12 @@ enum SelectionStringFailPoint as u8 {
 
 struct SelectionStringTripwire {
 mut:
-	value tripwire.TripwireModule[SelectionStringFailPoint]
+	value fault_inject.TripwireModule[SelectionStringFailPoint]
 }
 
 const selection_string_tw_singleton = &SelectionStringTripwire{}
 
-fn selection_string_tripwire() &tripwire.TripwireModule[SelectionStringFailPoint] {
+fn selection_string_tripwire() &fault_inject.TripwireModule[SelectionStringFailPoint] {
 	return unsafe { &selection_string_tw_singleton.value }
 }
 
@@ -2147,14 +2147,14 @@ pub mut:
 //
 // If max scrollback is 0, then no scrollback is kept at all.
 pub fn Screen.init(cols u32, rows u32, max_scrollback uint) !Screen {
-	return Screen.init_alloc(lib_allocator.c_allocator_value(), cols, rows, max_scrollback)
+	return Screen.init_alloc(memalloc.c_allocator_value(), cols, rows, max_scrollback)
 }
 
 pub fn Screen.init_options(opts ScreenOptions) !Screen {
-	return Screen.init_alloc_opts(lib_allocator.c_allocator_value(), opts)
+	return Screen.init_alloc_opts(memalloc.c_allocator_value(), opts)
 }
 
-pub fn Screen.init_alloc(allocator lib_allocator.Allocator, cols u32, rows u32, max_scrollback uint) !Screen {
+pub fn Screen.init_alloc(allocator memalloc.Allocator, cols u32, rows u32, max_scrollback uint) !Screen {
 	return Screen.init_alloc_opts(allocator, ScreenOptions{
 		cols:           cols
 		rows:           rows
@@ -2162,7 +2162,7 @@ pub fn Screen.init_alloc(allocator lib_allocator.Allocator, cols u32, rows u32, 
 	})
 }
 
-pub fn Screen.init_alloc_opts(allocator lib_allocator.Allocator, opts ScreenOptions) !Screen {
+pub fn Screen.init_alloc_opts(allocator memalloc.Allocator, opts ScreenOptions) !Screen {
 	// Initialize our backing pages.
 	mut pages := PageList.init_alloc_opts(allocator, page_list_page_allocator(), u16(opts.cols), u16(opts.rows), opts.max_scrollback, opts.compact_pages)!
 
@@ -2305,7 +2305,7 @@ pub fn (self &Screen) clone(top Point, bot ?Point) !Screen {
 	return self.clone_alloc(self.pages.pool.alloc, top, bot)
 }
 
-pub fn (self &Screen) clone_alloc(allocator lib_allocator.Allocator, top Point, bot ?Point) !Screen {
+pub fn (self &Screen) clone_alloc(allocator memalloc.Allocator, top Point, bot ?Point) !Screen {
 	// Create a tracked pin remapper for our selection and cursor. Note
 	// that we may want to expose this generally in the future but at the
 	// time of doing this we don't need to.

@@ -1,6 +1,6 @@
 module renderer
 
-import datastruct
+import collections
 import font
 import terminal
 
@@ -19,7 +19,7 @@ pub:
 	scrollbar terminal.Scrollbar
 }
 
-pub type SurfaceEventPushFn = fn (voidptr, SurfaceEvent, datastruct.BlockingQueueTimeout) u32
+pub type SurfaceEventPushFn = fn (voidptr, SurfaceEvent, collections.BlockingQueueTimeout) u32
 
 pub struct SurfaceMailbox {
 pub:
@@ -27,7 +27,7 @@ pub:
 	push_fn   SurfaceEventPushFn = unsafe { nil }
 }
 
-pub fn (m SurfaceMailbox) push(event SurfaceEvent, timeout datastruct.BlockingQueueTimeout) u32 {
+pub fn (m SurfaceMailbox) push(event SurfaceEvent, timeout collections.BlockingQueueTimeout) u32 {
 	return m.push_fn(m.user_data, event, timeout)
 }
 

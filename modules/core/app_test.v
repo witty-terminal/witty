@@ -2,7 +2,7 @@ module core
 
 import apprt
 import configpkg
-import datastruct
+import collections
 import input
 import terminal
 
@@ -41,7 +41,7 @@ fn redraw_target(msg Message) &Surface {
 
 fn app_mailbox_push_forever_for_test(queue_ptr voidptr, done chan bool) {
 	mut queue := unsafe { &MailboxQueue(queue_ptr) }
-	assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(999) }), datastruct.blocking_queue_forever) == app_mailbox_capacity
+	assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(999) }), collections.blocking_queue_forever) == app_mailbox_capacity
 	done <- true
 }
 
@@ -65,7 +65,7 @@ fn test_app_initialized_font_grid_set_is_empty_at_teardown() ! {
 fn test_app_mailbox_dispatches_open_config() ! {
 	mut app := make_test_app()
 	mut runtime := apprt.RuntimeApp{}
-	_ = app.mailbox.push(Message(OpenConfigMsg{}), datastruct.blocking_queue_forever)
+	_ = app.mailbox.push(Message(OpenConfigMsg{}), collections.blocking_queue_forever)
 	app.tick(mut runtime)!
 	assert runtime.actions.len == 1
 	assert runtime.actions[0].action == .open_config
@@ -85,9 +85,9 @@ fn test_app_mailbox_push_wakes_runtime() {
 		rt_app:  &runtime
 		mailbox: queue
 	}
-	assert app_mailbox.push(Message(QuitMsg{}), datastruct.blocking_queue_instant) == 1
+	assert app_mailbox.push(Message(QuitMsg{}), collections.blocking_queue_instant) == 1
 	assert probe.count == 1
-	assert app_mailbox.push(Message(QuitMsg{}), datastruct.blocking_queue_instant) == 2
+	assert app_mailbox.push(Message(QuitMsg{}), collections.blocking_queue_instant) == 2
 	assert probe.count == 2
 }
 
@@ -121,9 +121,9 @@ fn test_app_mailbox_is_bounded_fifo_and_reusable() {
 
 	assert queue.pop() == none
 	for i in 0 .. app_mailbox_capacity {
-		assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(i) }), datastruct.blocking_queue_instant) == u32(i + 1)
+		assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(i) }), collections.blocking_queue_instant) == u32(i + 1)
 	}
-	assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(999) }), datastruct.blocking_queue_instant) == 0
+	assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(999) }), collections.blocking_queue_instant) == 0
 	assert queue.len() == app_mailbox_capacity
 
 	for i in 0 .. app_mailbox_capacity {
@@ -134,7 +134,7 @@ fn test_app_mailbox_is_bounded_fifo_and_reusable() {
 		assert voidptr(redraw_target(msg)) == voidptr(fake_surface(i))
 	}
 	assert queue.pop() == none
-	assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(64) }), datastruct.blocking_queue_instant) == 1
+	assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(64) }), collections.blocking_queue_instant) == 1
 	msg := queue.pop() or {
 		assert false
 		return
@@ -148,7 +148,7 @@ fn test_app_mailbox_blocking_push_waits_for_capacity() {
 		queue.destroy()
 	}
 	for i in 0 .. app_mailbox_capacity {
-		assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(i) }), datastruct.blocking_queue_instant) == u32(i + 1)
+		assert queue.push(Message(RedrawSurfaceMsg{ surface: fake_surface(i) }), collections.blocking_queue_instant) == u32(i + 1)
 	}
 
 	done := chan bool{cap: 1}
@@ -181,7 +181,7 @@ fn test_app_present_surface_message_ignores_stale_pointer() ! {
 	_ = app.mailbox.push(Message(SurfaceMessageMsg{
 		surface: stale
 		message: apprt.SurfaceMessagePresentSurface{}
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 	assert app.mailbox.len() == 1
 	app.tick(mut runtime)!
 	assert app.mailbox.len() == 0
@@ -232,7 +232,7 @@ fn test_termio_surface_message_routes_core_pointer_to_live_surface() ! {
 	mut core_surface := Surface{ rt_app: &core_runtime }
 	mut surface := &SurfaceRef{ core_surface: &core_surface }
 	app.surfaces = SurfaceList([surface])
-	assert termio_surface_message_push(voidptr(&app), voidptr(&core_surface), apprt.SurfaceMessageSetMouseShape{ shape: .pointer }, datastruct.blocking_queue_forever) == 1
+	assert termio_surface_message_push(voidptr(&app), voidptr(&core_surface), apprt.SurfaceMessageSetMouseShape{ shape: .pointer }, collections.blocking_queue_forever) == 1
 	assert probe.count == 1
 	app.tick(mut apprt_runtime)!
 	assert core_runtime.actions.len == 1
@@ -244,7 +244,7 @@ fn test_termio_surface_message_ignores_closed_surface() ! {
 	mut app := make_test_app()
 	mut apprt_runtime := apprt.RuntimeApp{}
 	mut stale_surface := Surface{}
-	assert termio_surface_message_push(voidptr(&app), voidptr(&stale_surface), apprt.SurfaceMessageRingBell{}, datastruct.blocking_queue_forever) == 1
+	assert termio_surface_message_push(voidptr(&app), voidptr(&stale_surface), apprt.SurfaceMessageRingBell{}, collections.blocking_queue_forever) == 1
 	app.tick(mut apprt_runtime)!
 	assert app.mailbox.len() == 0
 }
@@ -253,10 +253,10 @@ fn test_termio_surface_message_preserves_instant_timeout() {
 	mut app := make_test_app()
 	defer { app.mailbox.destroy() }
 	for i in 0 .. app_mailbox_capacity {
-		assert app.mailbox.push(Message(RedrawSurfaceMsg{ surface: fake_surface(i) }), datastruct.blocking_queue_instant) == u32(i + 1)
+		assert app.mailbox.push(Message(RedrawSurfaceMsg{ surface: fake_surface(i) }), collections.blocking_queue_instant) == u32(i + 1)
 	}
 	mut surface := Surface{}
-	assert termio_surface_message_push(voidptr(&app), voidptr(&surface), apprt.SurfaceMessageRingBell{}, datastruct.blocking_queue_instant) == 0
+	assert termio_surface_message_push(voidptr(&app), voidptr(&surface), apprt.SurfaceMessageRingBell{}, collections.blocking_queue_instant) == 0
 }
 
 fn test_app_key_event_uses_runtime_config_binding() {

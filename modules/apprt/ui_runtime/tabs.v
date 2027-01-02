@@ -2,7 +2,7 @@ module ui_runtime
 
 import apprt
 import configpkg
-import datastruct
+import collections
 import log
 import math
 import ui
@@ -11,7 +11,7 @@ fn (app &App) active_pane() ?&Pane {
 	if app.tabs.len == 0 { return none }
 	tab := &app.tabs[app.active_tab]
 	node := tab.tree.nodes[tab.active.idx()]
-	if node is datastruct.Leaf[Pane] { return node.view }
+	if node is collections.Leaf[Pane] { return node.view }
 	return none
 }
 
@@ -41,8 +41,8 @@ fn (mut app App) new_tab_with_options(parent ?&Pane, working_directory ?string, 
 	} else {
 		none
 	}, working_directory, command, title)!
-	app.tabs << Tab{ id: pane.id, tree: datastruct.SplitTree.new[Pane](pane) }
-	app.select_pane(app.tabs.len - 1, datastruct.handle_root)
+	app.tabs << Tab{ id: pane.id, tree: collections.SplitTree.new[Pane](pane) }
+	app.select_pane(app.tabs.len - 1, collections.handle_root)
 }
 
 fn (mut app App) new_split(direction apprt.SplitDirection) ! {
@@ -55,7 +55,7 @@ fn (mut app App) new_split(direction apprt.SplitDirection) ! {
 		none
 	})!
 	mut tab := &app.tabs[app.active_tab]
-	mut insert := datastruct.SplitTree.new[Pane](pane)
+	mut insert := collections.SplitTree.new[Pane](pane)
 	defer { insert.free() }
 	tree := tab.tree.split_(tab.active, match direction {
 		.left { .left }
@@ -90,7 +90,7 @@ fn (tab &Tab) set_panes_visible(visible bool) {
 	}
 }
 
-fn (mut app App) select_pane(tab int, handle datastruct.Handle) {
+fn (mut app App) select_pane(tab int, handle collections.Handle) {
 	if previous := app.active_pane() {
 		mut pane := unsafe { previous }
 		pane.surface.focus_callback(false) or { log.warn(err.msg()) }
@@ -124,12 +124,12 @@ fn (mut app App) goto_split(direction apprt.GotoSplit) {
 	if app.tabs.len == 0 { return }
 	tab := &app.tabs[app.active_tab]
 	to := match direction {
-		.previous { datastruct.Goto(datastruct.GotoPreviousWrapped{}) }
-		.next { datastruct.Goto(datastruct.GotoNextWrapped{}) }
-		.left { datastruct.Goto(datastruct.GotoSpatial{ direction: .left }) }
-		.right { datastruct.Goto(datastruct.GotoSpatial{ direction: .right }) }
-		.up { datastruct.Goto(datastruct.GotoSpatial{ direction: .up }) }
-		.down { datastruct.Goto(datastruct.GotoSpatial{ direction: .down }) }
+		.previous { collections.Goto(collections.GotoPreviousWrapped{}) }
+		.next { collections.Goto(collections.GotoNextWrapped{}) }
+		.left { collections.Goto(collections.GotoSpatial{ direction: .left }) }
+		.right { collections.Goto(collections.GotoSpatial{ direction: .right }) }
+		.up { collections.Goto(collections.GotoSpatial{ direction: .up }) }
+		.down { collections.Goto(collections.GotoSpatial{ direction: .down }) }
 	}
 	if handle := tab.tree.goto_(tab.active, to) {
 		if _ := tab.tree.zoomed {
@@ -159,14 +159,14 @@ fn (mut app App) close_pane(id int) {
 		for {
 			entry := iterator.next() or { break }
 			if entry.view.id != id { continue }
-			next := tab.tree.goto_(entry.handle, datastruct.GotoNext{}) or {
-				tab.tree.goto_(entry.handle, datastruct.GotoPrevious{}) or { entry.handle }
+			next := tab.tree.goto_(entry.handle, collections.GotoNext{}) or {
+				tab.tree.goto_(entry.handle, collections.GotoPrevious{}) or { entry.handle }
 			}
 			next_node := tab.tree.nodes[next.idx()]
 			active_node := tab.tree.nodes[tab.active.idx()]
-			replacement := if tab.active == entry.handle && next_node is datastruct.Leaf[Pane] {
+			replacement := if tab.active == entry.handle && next_node is collections.Leaf[Pane] {
 				next_node.view.id
-			} else if active_node is datastruct.Leaf[Pane] {
+			} else if active_node is collections.Leaf[Pane] {
 				active_node.view.id
 			} else {
 				id

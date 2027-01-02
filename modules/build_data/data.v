@@ -1,7 +1,7 @@
 // Translated from src/main_build_data.zig; shared by the standalone host tool.
 module build_data
 
-import extra
+import editor_assets
 import terminfo
 
 // cli.action.detectIter specialized to the generator's enum. Only a leading
@@ -67,14 +67,14 @@ pub fn build_data_action(name string) ?BuildDataAction {
 // writes this to stdout.
 pub fn generate_build_data(action BuildDataAction) string {
 	return match action {
-		.bash { extra.bash_completions() }
-		.fish { extra.fish_completions() }
-		.zsh { extra.zsh_completions() }
-		.sublime { extra.sublime_syntax() }
-		.vim_syntax { extra.syntax() }
-		.vim_ftdetect { extra.ftdetect }
-		.vim_ftplugin { extra.ftplugin }
-		.vim_compiler { extra.compiler }
+		.bash { editor_assets.bash_completions() }
+		.fish { editor_assets.fish_completions() }
+		.zsh { editor_assets.zsh_completions() }
+		.sublime { editor_assets.sublime_syntax() }
+		.vim_syntax { editor_assets.syntax() }
+		.vim_ftdetect { editor_assets.ftdetect }
+		.vim_ftplugin { editor_assets.ftplugin }
+		.vim_compiler { editor_assets.compiler }
 		.terminfo { terminfo.witty.encode() }
 	}
 }
