@@ -976,11 +976,7 @@ fn (self &RenderState) copy_render_cells(mut rendered RenderRow, p &Page, row &R
 				rcell.grapheme.clear()
 			}
 		}
-		if self.bidi_implicit {
-			resolve_bidi_cells(rendered.cells, self.bidi_base_level, mut rendered.bidi)
-		} else {
-			rendered.bidi.clear()
-		}
+		self.resolve_row_bidi(mut rendered, page_cells)
 		return
 	}
 
@@ -1034,11 +1030,34 @@ fn (self &RenderState) copy_render_cells(mut rendered RenderRow, p &Page, row &R
 			}
 		}
 	}
-	if self.bidi_implicit {
-		resolve_bidi_cells(rendered.cells, self.bidi_base_level, mut rendered.bidi)
-	} else {
-		rendered.bidi.clear()
+	self.resolve_row_bidi(mut rendered, page_cells)
+}
+
+// Only codepoints from U+0590 and grapheme clusters can change direction. The
+// page's packed cells answer that in one short pass, so other rows skip the
+// resolver's scan of the much larger render cells.
+@[direct_array_access]
+fn page_cells_may_reorder(page_cells []CellData) bool {
+	for i in 0 .. page_cells.len {
+		cell := unsafe { &page_cells[i] }
+		// A background-only cell keeps its color in these bits. Treating it as
+		// a candidate only sends the row to the exact check.
+		if cell.codepoint >= 0x0590 || cell.content_tag == .codepoint_grapheme {
+			return true
+		}
 	}
+	return false
+}
+
+fn (self &RenderState) resolve_row_bidi(mut rendered RenderRow, page_cells []CellData) {
+	if self.bidi_implicit {
+		rtl_base := if level := self.bidi_base_level { (level & 1) == 1 } else { false }
+		if rtl_base || page_cells_may_reorder(page_cells) {
+			resolve_bidi_cells(rendered.cells, self.bidi_base_level, mut rendered.bidi)
+			return
+		}
+	}
+	rendered.bidi.clear()
 }
 
 fn (self &RenderState) scroll_edge(p &Page, y int) RenderRow {
