@@ -6,8 +6,8 @@ import font
 import input
 import log
 import os
+import term
 import terminal
-import vaxis
 
 const can_pretty_print = $if ios { false } $else { true }
 
@@ -79,7 +79,8 @@ pub fn run_list_colors(args []string) !int {
 	opts := parse_action_options[ListColorsOptions](args)!
 	entries := sorted_color_entries()
 	if can_pretty_print && !opts.plain && os.is_atty(1) > 0 {
-		print(list_colors_pretty_output(entries, int(vaxis.terminal_size().cols)))
+		cols, _ := term.get_terminal_size()
+		print(list_colors_pretty_output(entries, if cols > 0 { cols } else { 1 }))
 	} else {
 		print(list_colors_plain(entries))
 	}
