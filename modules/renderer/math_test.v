@@ -1,4 +1,4 @@
-module mathutil
+module renderer
 
 fn test_ortho2d() {
 	m := ortho2d(0, 800, 600, 0)

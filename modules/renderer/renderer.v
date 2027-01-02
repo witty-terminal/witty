@@ -757,7 +757,6 @@ import file_type
 import highlight
 import log
 import math
-import mathutil
 import os
 import sync
 import wuffs.jpeg as wuffs_jpeg
@@ -2000,7 +1999,7 @@ fn (mut self Renderer) update_screen_size_uniforms() {
 	vp_top := -f32(self.size.padding.top)
 	vp_right := f32(terminal_size.width + self.size.padding.right)
 	vp_bottom := f32(terminal_size.height + self.size.padding.bottom)
-	self.uniforms.projection_matrix = mathutil.ortho2d(vp_left, vp_right, vp_bottom, vp_top)
+	self.uniforms.projection_matrix = ortho2d(vp_left, vp_right, vp_bottom, vp_top)
 	self.uniforms.grid_padding = [
 		f32(blank.top),
 		f32(blank.right),

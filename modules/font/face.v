@@ -1,6 +1,5 @@
 module font
 
-import quirks
 
 // --- Original Ghostty Comments Start: src/font/face/freetype.zig
 //
@@ -1119,7 +1118,7 @@ fn init_freetype_face(lib Library, mut ft_face freetype.Face, opts FaceOptions) 
 		load_flags: opts.freetype_load_flags
 		size:       opts.size
 	}
-	result.quirks_disable_default_font_features = quirks.disable_default_font_features(&result)
+	result.quirks_disable_default_font_features = false
 
 	// In debug mode, output the available variation axes when they exist.
 	$if debug {

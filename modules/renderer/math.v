@@ -1,4 +1,4 @@
-module mathutil
+module renderer
 
 // Mat is the 4x4 shader matrix type. V represents the four source vectors as
 // one flat fixed array with the same element order and byte layout.

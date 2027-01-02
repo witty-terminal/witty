@@ -5,7 +5,6 @@ import os
 import net.urllib
 import configpkg
 import themepkg
-import tui
 import vaxis
 import zf
 import global_state
@@ -742,7 +741,7 @@ pub fn run_list_themes(args []string) !int {
 
 	themes.sort_with_compare(theme_list_less_than)
 
-	if tui.can_pretty_print && !opts.plain && os.is_atty(1) > 0 {
+	if can_pretty_print && !opts.plain && os.is_atty(1) > 0 {
 		preview(themes, opts.color)!
 		return 0
 	}

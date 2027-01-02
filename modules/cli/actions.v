@@ -7,8 +7,9 @@ import input
 import log
 import os
 import terminal
-import tui
 import vaxis
+
+const can_pretty_print = $if ios { false } $else { true }
 
 pub struct ListActionsOptions {
 pub mut:
@@ -77,7 +78,7 @@ fn list_colors_plain(entries []terminal.NamedRGB) string {
 pub fn run_list_colors(args []string) !int {
 	opts := parse_action_options[ListColorsOptions](args)!
 	entries := sorted_color_entries()
-	if tui.can_pretty_print && !opts.plain && os.is_atty(1) > 0 {
+	if can_pretty_print && !opts.plain && os.is_atty(1) > 0 {
 		print(list_colors_pretty_output(entries, int(vaxis.terminal_size().cols)))
 	} else {
 		print(list_colors_plain(entries))
@@ -123,7 +124,7 @@ fn load_keybind_config(opts ListKeybindsOptions) !configpkg.Config {
 pub fn run_list_keybinds(args []string) !int {
 	opts := parse_action_options[ListKeybindsOptions](args)!
 	config := load_keybind_config(opts)!
-	if tui.can_pretty_print && !opts.plain && os.is_atty(1) > 0 {
+	if can_pretty_print && !opts.plain && os.is_atty(1) > 0 {
 		print(list_keybinds_pretty_output(config.keybind))
 	} else {
 		print(output_lines(config.keybind.format_entry_docs(opts.docs)))
