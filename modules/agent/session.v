@@ -622,24 +622,12 @@ pub fn (mut s HeadlessSession) poll() bool {
 	return s.poll_locked()
 }
 
-fn (mut s HeadlessSession) poll_locked() bool {
-	if s.closed {
-		return false
-	}
+fn (mut s HeadlessSession) drain_surface_queue_locked(now_ms i64) (bool, bool) {
+	mut drained := false
 	mut changed := false
-	s.wakeup_seen = false
-	s.loop.run(.no_wait) or {}
-	if s.wakeup_seen {
-		changed = true
-	}
-	for {
-		_ = s.renderer_mailbox.pop() or { break }
-		changed = true
-	}
-
-	now_ms := i64(time.sys_mono_now() / 1_000_000)
 	for {
 		msg := s.surface_queue.pop() or { break }
+		drained = true
 		match msg {
 			apprt.ChildExited {
 				s.alive = false
@@ -719,6 +707,29 @@ fn (mut s HeadlessSession) poll_locked() bool {
 			}
 			else {}
 		}
+	}
+	return drained, changed
+}
+
+fn (mut s HeadlessSession) poll_locked() bool {
+	if s.closed {
+		return false
+	}
+	mut changed := false
+	s.wakeup_seen = false
+	s.loop.run(.no_wait) or {}
+	if s.wakeup_seen {
+		changed = true
+	}
+	for {
+		_ = s.renderer_mailbox.pop() or { break }
+		changed = true
+	}
+
+	now_ms := i64(time.sys_mono_now() / 1_000_000)
+	_, queue_changed := s.drain_surface_queue_locked(now_ms)
+	if queue_changed {
+		changed = true
 	}
 
 	if changed {
@@ -881,6 +892,9 @@ pub fn (mut s HeadlessSession) inspect() SessionInspectInfo {
 	}
 	s.poll_locked()
 	snap := s.snapshot_locked(SnapshotOptions{ include_text: false }) or { ObservationSnapshot{} }
+	// Re-drain surface messages queued between poll_locked() and snapshot_locked()
+	// so command/title/cwd/exit state cannot lag behind the captured screen state.
+	s.drain_surface_queue_locked(i64(time.sys_mono_now() / 1_000_000))
 	return SessionInspectInfo{
 		schema_version:      observation_schema_version
 		session_id:          s.session_id
@@ -909,8 +923,25 @@ pub fn (mut s HeadlessSession) wait(opts WaitOptions) !WaitResult {
 	for {
 		s.mu.lock()
 		s.poll_locked()
-		snap := s.snapshot_locked(SnapshotOptions{ include_text: true })!
+		mut snap := s.snapshot_locked(SnapshotOptions{ include_text: true })!
 		now_ms := i64(time.sys_mono_now() / 1_000_000)
+		// Re-drain surface messages emitted before the text read above (for example,
+		// OSC 133;D written in the same chunk as visible terminal output) so metadata
+		// is never behind the matched screen text.
+		drained, _ := s.drain_surface_queue_locked(now_ms)
+		if drained {
+			meta := s.meta_locked()
+			snap = ObservationSnapshot{
+				...snap
+				alive:               meta.alive
+				has_child_exit_code: meta.has_child_exit_code
+				child_exit_code:     meta.child_exit_code
+				sequence:            meta.sequence
+				title:               meta.title
+				cwd:                 meta.cwd
+				command:             meta.command
+			}
+		}
 		idle_elapsed := now_ms - s.last_activity_ms
 		alive := s.alive
 		has_code := s.has_child_exit_code

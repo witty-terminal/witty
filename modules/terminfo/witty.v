@@ -92,8 +92,9 @@ pub const witty = Source{
 		// Curly, dashed, etc underlines
 		Capability{ name: 'Smulx', value: CapabilityValueString{ value: '\\E[4:%p1%dm' } },
 
-		// Overline (SGR 53)
+		// Overline (SGR 53 / SGR 55)
 		Capability{ name: 'Smol', value: CapabilityValueString{ value: '\\E[53m' } },
+		Capability{ name: 'Rmol', value: CapabilityValueString{ value: '\\E[55m' } },
 
 		// Colored underlines
 		Capability{ name: 'Setulc', value: CapabilityValueString{ value: '\\E[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm' } },
@@ -220,7 +221,7 @@ pub const witty = Source{
 		Capability{ name: 'setaf', value: CapabilityValueString{ value: '\\E[%?%p1%{8}%<%t3%p1%d%e%p1%{16}%<%t9%p1%{8}%-%d%e38;5;%p1%d%;m' } },
 		Capability{ name: 'setrgbb', value: CapabilityValueString{ value: '\\E[48:2:%p1%d:%p2%d:%p3%dm' } },
 		Capability{ name: 'setrgbf', value: CapabilityValueString{ value: '\\E[38:2:%p1%d:%p2%d:%p3%dm' } },
-		Capability{ name: 'sgr', value: CapabilityValueString{ value: '%?%p9%t\\E(0%e\\E(B%;\\E[0%?%p6%t;1%;%?%p2%t;4%;%?%p1%p3%|%t;7%;%?%p4%t;5%;%?%p7%t;8%;m' } },
+		Capability{ name: 'sgr', value: CapabilityValueString{ value: '%?%p9%t\\E(0%e\\E(B%;\\E[0%?%p6%t;1%;%?%p5%t;2%;%?%p2%t;4%;%?%p1%p3%|%t;7%;%?%p4%t;5%;%?%p7%t;8%;m' } },
 		Capability{ name: 'sgr0', value: CapabilityValueString{ value: '\\E(B\\E[m' } },
 		Capability{ name: 'sitm', value: CapabilityValueString{ value: '\\E[3m' } },
 		Capability{ name: 'smacs', value: CapabilityValueString{ value: '\\E(0' } },
