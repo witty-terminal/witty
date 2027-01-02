@@ -1,8 +1,7 @@
 module cli
 
 import compress.deflate
-import tui_framework
-import tui_framework.vxfw
+import term.ui as termui
 
 const boo_compressed = $if generated_framedata ? {
 	$embed_file('@VMODROOT/.witty-build/generated/framedata.compressed')
@@ -50,86 +49,18 @@ fn decompress_boo_frames() ![]string {
 struct Boo {
 	frames        []string
 	framerate     u32 = boo_frame_rate
-	ghostty_style tui_framework.Style
-	outline_style tui_framework.Style = tui_framework.Style{
-		fg: tui_framework.ColorIndex{
-			index: 4
-		}
+	ghostty_style TuiStyle
+	outline_style TuiStyle = TuiStyle{
+		fg_index: u8(4)
 	}
 mut:
-	frame u8
-	// A fixed array emits thousands of separate Cell initializers in C.
-	buffer []tui_framework.Cell = []tui_framework.Cell{len: boo_frame_width * boo_frame_height}
+	frame  u8
+	buffer []TuiCell = []TuiCell{len: boo_frame_width * boo_frame_height}
 }
 
-fn (boo &Boo) widget() vxfw.Widget {
-	return vxfw.Widget{
-		userdata:      unsafe { voidptr(boo) }
-		event_handler: boo_event
-		draw_fn:       boo_draw
-	}
-}
-
-fn boo_event(ptr voidptr, mut ctx vxfw.EventContext, event vxfw.Event) ! {
-	mut boo := unsafe { &Boo(ptr) }
-	match event {
-		vxfw.InitEvent, vxfw.TickEvent {
-			boo.update_frame()
-			ctx.redraw = true
-			ctx.tick(boo.framerate, boo.widget())
-		}
-		tui_framework.Key {
-			if event.matches(u32(`c`), tui_framework.Modifiers.from_int(4))
-				|| event.matches(tui_framework.escape, tui_framework.Modifiers{}) {
-				ctx.quit = true
-			}
-		}
-		else {}
-	}
-}
-
-fn boo_draw(ptr voidptr, ctx vxfw.DrawContext) !vxfw.Surface {
-	boo := unsafe { &Boo(ptr) }
-	size := ctx.max.size()
-	if size.width < boo_frame_width || size.height < boo_frame_height {
-		text := &vxfw.Text{
-			text: 'Screen must be at least 100w x 41h'
-		}
-		center := vxfw.Center{
-			child: text.widget()
-		}
-		return center.draw(ctx)
-	}
-	mut buffer := []tui_framework.Cell{}
-	unsafe {
-		buffer.data = boo.buffer.data
-		buffer.len = boo.buffer.len
-		buffer.cap = boo.buffer.len
-		buffer.flags = .nofree
-	}
-	child := vxfw.Surface{
-		children: []vxfw.SubSurface{}
-		size:     vxfw.Size{
-			width:  boo_frame_width
-			height: boo_frame_height
-		}
-		widget:   boo.widget()
-		buffer:   buffer
-	}
-	return vxfw.Surface{
-		buffer:   []tui_framework.Cell{}
-		size:     size
-		widget:   boo.widget()
-		children: [
-			vxfw.SubSurface{
-				origin:  vxfw.RelativePoint{
-					row: (size.height - boo_frame_height) / 2
-					col: (size.width - boo_frame_width) / 2
-				}
-				surface: child
-			},
-		]
-	}
+fn boo_should_quit(key TuiKey) bool {
+	return key.is_char(`c`, true, false, false) || key.is_char(`q`, false, false, false)
+		|| key.is_kind(.escape)
 }
 
 fn (mut boo Boo) update_frame() {
@@ -176,16 +107,16 @@ fn (mut boo Boo) update_frame() {
 					continue
 				}
 				.in_closing_tag {
-					if grapheme == '>' { state = .normal }
+					if grapheme == '>' {
+						state = .normal
+					}
 					continue
 				}
 			}
 
-			boo.buffer[cell_idx] = tui_framework.Cell{
-				char_: tui_framework.CellCharacter{
-					grapheme: grapheme
-					width:    1
-				}
+			boo.buffer[cell_idx] = TuiCell{
+				text:  grapheme
+				width: 1
 				style: style
 			}
 			cell_idx++
@@ -193,7 +124,69 @@ fn (mut boo Boo) update_frame() {
 	}
 	assert cell_idx == boo.buffer.len
 	boo.frame++
-	if int(boo.frame) == boo.frames.len { boo.frame = 0 }
+	if int(boo.frame) == boo.frames.len {
+		boo.frame = 0
+	}
+}
+
+fn (boo &Boo) render_to_screen(mut screen TuiScreen) {
+	screen.clear()
+	w := int(screen.width)
+	h := int(screen.height)
+	if w < boo_frame_width || h < boo_frame_height {
+		msg := 'Screen must be at least 100w x 41h'
+		row := max_int((h - 1) / 2, 0)
+		col := max_int((w - msg.len) / 2, 0)
+		screen.print_segments_wrapped(0, col, row, w, h, [TuiSegment{
+			text: msg
+		}])
+		return
+	}
+	ox := (w - boo_frame_width) / 2
+	oy := (h - boo_frame_height) / 2
+	for r in 0 .. boo_frame_height {
+		base := r * boo_frame_width
+		for c in 0 .. boo_frame_width {
+			screen.write_cell(u16(ox + c), u16(oy + r), boo.buffer[base + c])
+		}
+	}
+}
+
+struct BooApp {
+mut:
+	boo    Boo
+	screen TuiScreen
+	ctx    &termui.Context = unsafe { nil }
+}
+
+fn boo_frame_cb(userdata voidptr) {
+	mut app := unsafe { &BooApp(userdata) }
+	ws := TuiWinsize{
+		cols: u16(if app.ctx.window_width > 0 { app.ctx.window_width } else { 80 })
+		rows: u16(if app.ctx.window_height > 0 { app.ctx.window_height } else { 24 })
+	}
+	app.screen.resize(ws)
+	app.boo.update_frame()
+	app.boo.render_to_screen(mut app.screen)
+	app.screen.render(mut app.ctx)
+}
+
+fn boo_event_cb(ev &termui.Event, userdata voidptr) {
+	mut app := unsafe { &BooApp(userdata) }
+	if ev.typ == .key_down {
+		key := TuiKey.from_term_event(ev)
+		if boo_should_quit(key) {
+			app.ctx.show_cursor()
+			app.ctx.reset()
+			app.ctx.flush()
+			exit(0)
+		}
+	} else if ev.typ == .resized {
+		app.screen.resize(TuiWinsize{
+			cols: u16(if ev.width > 0 { ev.width } else { 80 })
+			rows: u16(if ev.height > 0 { ev.height } else { 24 })
+		})
+	}
 }
 
 pub fn run_boo(args []string) !int {
@@ -202,13 +195,27 @@ pub fn run_boo(args []string) !int {
 		return 1
 	}
 	opts := parse_action_options[BooOptions](args)!
-	defer { opts.deinit() }
-	frames := decompress_boo_frames()!
-	mut app := vxfw.App.init()!
-	defer { app.deinit() }
-	mut boo := Boo{
-		frames: frames
+	defer {
+		opts.deinit()
 	}
-	app.run(boo.widget(), vxfw.AppOptions{})!
+	frames := decompress_boo_frames()!
+	ws := tui_terminal_size()
+	mut app := &BooApp{
+		boo:    Boo{
+			frames: frames
+		}
+		screen: TuiScreen.new(ws)
+	}
+	mut ctx := termui.init(
+		user_data:            app
+		frame_fn:             boo_frame_cb
+		event_fn:             boo_event_cb
+		frame_rate:           30
+		hide_cursor:          true
+		use_alternate_buffer: true
+		capture_events:       true
+	)
+	app.ctx = ctx
+	ctx.run()!
 	return 0
 }

@@ -1,8 +1,5 @@
 module cli
 
-import tui_framework
-import tui_framework.vxfw
-
 fn test_boo_parser_state_source_layout_and_ordinals() {
 	assert sizeof(BooParseState) == 1
 	assert [BooParseState.normal, .span, .in_tag, .in_closing_tag].map(u8(it)) == [
@@ -25,11 +22,11 @@ fn test_boo_all_pinned_frames_update_the_retained_buffer_and_wrap() {
 		assert int(boo.frame) == i
 		boo.update_frame()
 		for cell in boo.buffer {
-			assert cell.char_.grapheme.len > 0
-			assert cell.char_.width == 1
-			if cell.style.fg is tui_framework.ColorIndex {
+			assert cell.text.len > 0
+			assert cell.width == 1
+			if idx := cell.style.fg_index {
 				has_outline = true
-				assert cell.style.fg.index == 4
+				assert idx == 4
 			}
 		}
 	}
@@ -37,101 +34,40 @@ fn test_boo_all_pinned_frames_update_the_retained_buffer_and_wrap() {
 	assert has_outline
 }
 
-fn test_boo_surface_centers_borrowed_cells_and_wraps_small_screen_warning() {
-	vxfw.DrawContext.init(.unicode)
+fn test_boo_render_centers_frame_and_shows_small_screen_warning() {
 	mut boo := Boo{
 		frames: decompress_boo_frames()!
 	}
 	boo.update_frame()
-	surface := boo.widget().draw(vxfw.DrawContext{
-		min:       vxfw.Size{}
-		cell_size: vxfw.Size{}
-		max:       vxfw.MaxSize{
-			width:  102
-			height: 43
-		}
-	})!
-	assert surface.size == vxfw.Size{
-		width:  102
-		height: 43
-	}
-	assert surface.buffer.len == 0
-	assert surface.children.len == 1
-	child := surface.children[0]
-	assert child.origin == vxfw.RelativePoint{
-		row: 1
-		col: 1
-	}
-	assert child.surface.size == vxfw.Size{
-		width:  100
-		height: 41
-	}
-	assert child.surface.buffer.data == unsafe { voidptr(&boo.buffer[0]) }
-	child.surface.write_cell(0, 0, tui_framework.Cell{
-		char_: tui_framework.CellCharacter{
-			grapheme: 'x'
-		}
+
+	mut screen := TuiScreen.new(TuiWinsize{
+		cols: 102
+		rows: 43
 	})
-	assert boo.buffer[0].char_.grapheme == 'x'
-	warning := boo.widget().draw(vxfw.DrawContext{
-		min:       vxfw.Size{}
-		cell_size: vxfw.Size{}
-		max:       vxfw.MaxSize{
-			width:  80
-			height: 24
-		}
-	})!
-	assert warning.size == vxfw.Size{
-		width:  80
-		height: 24
-	}
-	assert warning.children.len == 1
-	assert warning.children[0].origin == vxfw.RelativePoint{
-		row: 11
-		col: 23
-	}
-	assert warning.children[0].surface.buffer.map(it.char_.grapheme).join('') == 'Screen must be at least 100w x 41h'
-	narrow := boo.widget().draw(vxfw.DrawContext{
-		min:       vxfw.Size{}
-		cell_size: vxfw.Size{}
-		max:       vxfw.MaxSize{
-			width:  20
-			height: 24
-		}
-	})!
-	assert narrow.children[0].surface.size.height == 2
+	boo.render_to_screen(mut screen)
+	cell := screen.read_cell(1, 1) or { panic('missing centered cell') }
+	assert cell.text == boo.buffer[0].text
+	assert !screen.cursor_vis
+
+	mut small := TuiScreen.new(TuiWinsize{
+		cols: 80
+		rows: 24
+	})
+	boo.render_to_screen(mut small)
+	assert small.row_text(11).contains('Screen must be at least 100w x 41h')
+
+	mut narrow := TuiScreen.new(TuiWinsize{
+		cols: 20
+		rows: 24
+	})
+	boo.render_to_screen(mut narrow)
+	assert narrow.row_text(11).contains('Screen must be at le')
+	assert narrow.row_text(12).contains('ast 100w x 41h')
 }
 
-fn test_boo_init_tick_and_exit_keys_use_widget_events() {
-	mut boo := Boo{
-		frames: decompress_boo_frames()!
-	}
-	widget := boo.widget()
-	mut ctx := vxfw.EventContext{
-		cmds:   []vxfw.Command{}
-		redraw: false
-	}
-	widget.handle_event(mut ctx, vxfw.Event(vxfw.InitEvent{}))!
-	assert boo.frame == 1
-	assert ctx.redraw
-	assert ctx.cmds.len == 1
-	tick := ctx.cmds[0]
-	assert tick is vxfw.Tick
-	assert tick.widget.eql(widget)
-	widget.handle_event(mut ctx, vxfw.Event(vxfw.TickEvent{}))!
-	assert boo.frame == 2
-	widget.handle_event(mut ctx, vxfw.Event(tui_framework.Key{
-		codepoint: u32(`c`)
-	}))!
-	assert !ctx.quit
-	widget.handle_event(mut ctx, vxfw.Event(tui_framework.Key{
-		codepoint: u32(`c`)
-		mods:      tui_framework.Modifiers.from_int(4)
-	}))!
-	assert ctx.quit
-	ctx.quit = false
-	widget.handle_event(mut ctx, vxfw.Event(tui_framework.Key{
-		codepoint: tui_framework.escape
-	}))!
-	assert ctx.quit
+fn test_boo_exit_keys() {
+	assert !boo_should_quit(TuiKey{ kind: .char_, ch: `c` })
+	assert boo_should_quit(TuiKey{ kind: .char_, ch: `c`, ctrl: true })
+	assert boo_should_quit(TuiKey{ kind: .char_, ch: `q` })
+	assert boo_should_quit(TuiKey{ kind: .escape })
 }

@@ -1,9 +1,6 @@
 // TTY presentation for the list-colors and list-keybinds actions.
 //
-// Translated from ghostty/src/cli/list_colors.zig and list_keybinds.zig. The
-// pinned source uses vaxis windows to produce this stream; Witty emits the
-// equivalent styled rows directly because its small vaxis compatibility
-// module does not retain an off-screen cell window.
+// Emits styled ANSI rows directly for list-colors and list-keybinds.
 module cli
 
 import configpkg
