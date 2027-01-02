@@ -5270,8 +5270,8 @@ pub fn parse_zig_string(value string) !string {
 				if i + 2 >= value.len {
 					return error('invalid string')
 				}
-				hi := zig_hex_digit(value[i + 1]) or { return error('invalid string') }
-				lo := zig_hex_digit(value[i + 2]) or { return error('invalid string') }
+				hi := hex_digit(value[i + 1]) or { return error('invalid string') }
+				lo := hex_digit(value[i + 2]) or { return error('invalid string') }
 				result << u8((hi << 4) | lo)
 				i += 2
 			}
@@ -5283,7 +5283,7 @@ pub fn parse_zig_string(value string) !string {
 				mut codepoint := u32(0)
 				mut digits := 0
 				for i < value.len && value[i] != `}` {
-					nibble := zig_hex_digit(value[i]) or { return error('invalid string') }
+					nibble := u32(hex_digit(value[i]) or { return error('invalid string') })
 					if codepoint > 0x10ffff / 16
 						|| (codepoint == 0x10ffff / 16 && nibble > 0x10ffff % 16) {
 						return error('invalid string')
@@ -5305,15 +5305,6 @@ pub fn parse_zig_string(value string) !string {
 		i++
 	}
 	return result.bytestr()
-}
-
-fn zig_hex_digit(value u8) ?u32 {
-	return match value {
-		`0`...`9` { u32(value - `0`) }
-		`a`...`f` { u32(value - `a` + 10) }
-		`A`...`F` { u32(value - `A` + 10) }
-		else { none }
-	}
 }
 
 pub fn ReadableIO.parse_cli(input ?string) !ReadableIO {

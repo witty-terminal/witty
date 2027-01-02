@@ -2147,10 +2147,8 @@ fn format_style_close(emit Format) string {
 
 // Helper to format a u8 as a two-digit lowercase hex string.
 fn hex02(val u8) string {
-	hex_chars := '0123456789abcdef'.bytes()
-	mut buf := [u8(0), 0]
-	buf[0] = hex_chars[val >> 4]
-	buf[1] = hex_chars[val & 0x0f]
+	hex_chars := '0123456789abcdef'
+	buf := [hex_chars[val >> 4], hex_chars[val & 0x0f]]!
 	return buf[..].bytestr()
 }
 
