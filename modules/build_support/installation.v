@@ -139,8 +139,10 @@ fn (d Driver) install_windows_console_shim() ! {
 	output := d.cache_path('artifacts', 'witty.com')
 	os.mkdir_all(os.dir(output))!
 	cc := d.cfg.target_tool('CC', 'clang')
-	cmd := [cc, '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-		'-Wl,--subsystem,console', '-o', output, src, '-lshell32']
+	mut cmd := [cc]
+	cmd << d.cfg.sdk_arguments()!
+	cmd << ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+		'-Wl,--subsystem,console', '-static', '-o', output, src, '-lshell32']
 	checked_process(d.cfg.root, cmd)!
 	if d.cfg.strip {
 		checked_process(d.cfg.root, [d.cfg.target_tool('STRIP', 'strip'), output])!
