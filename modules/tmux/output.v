@@ -1,6 +1,6 @@
 module tmux
 
-import zig_fmt
+import numparse
 
 // Tmux output handling - format variables and parsing.
 //
@@ -133,7 +133,7 @@ pub fn (self Variable) name() string {
 // Parse an unsigned integer with Zig's `std.fmt.parseInt(usize, value, 10)`
 // semantics.
 pub fn parse_usize(value string) !uint {
-	result := zig_fmt.parse_int_unsigned(value, int(sizeof(uint) * 8), 10) or {
+	result := numparse.parse_int_unsigned(value, int(sizeof(uint) * 8), 10) or {
 		if err.msg() == 'overflow' {
 			return error('Overflow')
 		}

@@ -1,6 +1,6 @@
 module harfbuzz
 
-import witty_macos as macos
+import macos_bridge as macos
 
 fn test_coretext_font_surface() {
 	$if macos {

@@ -2,9 +2,9 @@ module cli
 
 import os
 import strings
-import vaxis
+import tui_framework
 
-fn preview_screen_row(screen &vaxis.Screen, row u16) string {
+fn preview_screen_row(screen &tui_framework.Screen, row u16) string {
 	mut out := strings.new_builder(int(screen.width) * 2)
 	for col := u16(0); col < screen.width; col++ {
 		cell := screen.read_cell(col, row) or { continue }
@@ -15,8 +15,8 @@ fn preview_screen_row(screen &vaxis.Screen, row u16) string {
 
 fn test_preview_window_draws_empty_state_and_search_cursor() {
 	mut p := Preview.init([], .all)!
-	mut vx := vaxis.Vaxis.new(vaxis.VaxisOptions{})
-	vx.resize(vaxis.Winsize{
+	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
+	vx.resize(tui_framework.Winsize{
 		cols: 80
 		rows: 20
 	})
@@ -44,10 +44,10 @@ fn test_preview_window_draws_theme_list_and_load_error() {
 			path:  missing
 		}]
 		filtered:   [uint(0)]
-		text_input: vaxis.TextInput.new()
+		text_input: tui_framework.TextInput.new()
 	}
-	mut vx := vaxis.Vaxis.new(vaxis.VaxisOptions{})
-	vx.resize(vaxis.Winsize{
+	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
+	vx.resize(tui_framework.Winsize{
 		cols: 100
 		rows: 24
 	})
@@ -69,8 +69,8 @@ fn test_preview_window_retains_pinned_palette_and_selection_colors() {
 		theme: 'Window Preview'
 		path:  path
 	}], .all)!
-	mut vx := vaxis.Vaxis.new(vaxis.VaxisOptions{})
-	vx.resize(vaxis.Winsize{
+	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
+	vx.resize(tui_framework.Winsize{
 		cols: 120
 		rows: 60
 	})
@@ -79,7 +79,7 @@ fn test_preview_window_retains_pinned_palette_and_selection_colors() {
 	assert preview_screen_row(&vx.screen, 21).contains('stdout.writeAll')
 	assert preview_screen_row(&vx.screen, 27).contains('stdout.print')
 	selected := vx.screen.read_cell(35, 27) or { panic('missing sample cell') }
-	assert selected.style.bg is vaxis.ColorRgb
+	assert selected.style.bg is tui_framework.ColorRgb
 	p.deinit()
 	vx.screen.deinit()
 	vx.screen_last.deinit()
@@ -92,15 +92,15 @@ fn test_preview_window_mouse_selection_and_highlight() {
 			path:  '/missing/two'
 		}, ThemeListElement{ theme: 'Three', path: '/missing/three' }]
 		filtered:   [uint(0), 1, 2]
-		text_input: vaxis.TextInput.new()
+		text_input: tui_framework.TextInput.new()
 	}
-	mut vx := vaxis.Vaxis.new(vaxis.VaxisOptions{})
-	vx.resize(vaxis.Winsize{
+	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
+	vx.resize(tui_framework.Winsize{
 		cols: 100
 		rows: 20
 	})
 	p.update(Event(MouseEvent{
-		mouse: vaxis.Mouse{
+		mouse: tui_framework.Mouse{
 			button: .left
 			type_:  .release
 			row:    2
@@ -111,7 +111,7 @@ fn test_preview_window_mouse_selection_and_highlight() {
 	assert p.current == 2
 	assert p.mouse == none
 	p.update(Event(MouseEvent{
-		mouse: vaxis.Mouse{
+		mouse: tui_framework.Mouse{
 			button: .none_
 			type_:  .motion
 			row:    1
@@ -126,19 +126,19 @@ fn test_preview_window_mouse_selection_and_highlight() {
 }
 
 fn test_preview_window_segments_wrap_with_reported_width() {
-	mut screen := vaxis.Screen.new(vaxis.Winsize{
+	mut screen := tui_framework.Screen.new(tui_framework.Winsize{
 		cols: 8
 		rows: 4
 	})
-	root := vaxis.Window.new(&screen)
-	pane := root.child(vaxis.WindowChildOptions{
+	root := tui_framework.Window.new(&screen)
+	pane := root.child(tui_framework.WindowChildOptions{
 		x_off:  2
 		y_off:  0
 		width:  6
 		height: 4
 	})
 	p := Preview{
-		text_input: vaxis.TextInput.new()
+		text_input: tui_framework.TextInput.new()
 	}
 	p.put_window_preview_segments(pane, 2, 1, 4, 8, 4, [PreviewSegment{
 		text: 'ABCDEF'
@@ -158,10 +158,10 @@ fn test_preview_window_help_and_save_modals() {
 	mut p := Preview{
 		themes: [ThemeListElement{ theme: 'Theme A', path: '/missing/theme-a' }]
 		filtered: [uint(0)]
-		text_input: vaxis.TextInput.new()
+		text_input: tui_framework.TextInput.new()
 	}
-	mut vx := vaxis.Vaxis.new(vaxis.VaxisOptions{})
-	vx.resize(vaxis.Winsize{
+	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
+	vx.resize(tui_framework.Winsize{
 		cols: 120
 		rows: 40
 	})

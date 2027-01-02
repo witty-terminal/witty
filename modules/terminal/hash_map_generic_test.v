@@ -1,7 +1,7 @@
 module terminal
 
-import lib_allocator
-import internal_hash
+import memalloc
+import fast_hash
 
 struct CustomMapKey {
 	value u32
@@ -43,7 +43,7 @@ fn test_generic_offset_map_custom_context_and_relocation() {
 	assert layout.total_size == 224
 	assert layout.keys_start == 16
 	assert layout.vals_start == 80
-	allocator := lib_allocator.default(none)
+	allocator := memalloc.default(none)
 	base := allocator.alloc_bytes(layout.total_size + 64, 6, 0)
 	copy := allocator.alloc_bytes(layout.total_size + 64, 6, 0)
 	defer {
@@ -85,7 +85,7 @@ fn test_generic_offset_map_custom_context_and_relocation() {
 }
 
 fn test_auto_offset_map_struct_padding_and_pointer_access() {
-	allocator := lib_allocator.default(none)
+	allocator := memalloc.default(none)
 	layout := generic_hash_map_layout[PaddedMapKey, u64](16)
 	base := allocator.alloc_bytes(layout.total_size, 6, 0)
 	defer { allocator.free_bytes(base, layout.total_size, 6, 0) }
@@ -158,7 +158,7 @@ fn test_auto_hash_source_error_numeric_identity_and_error_union() {
 fn test_auto_offset_map_optional_key_inference_and_relocation() ! {
 	present := ?u32(u32(0x11223344))
 	absent := ?u32(none)
-	allocator := lib_allocator.c_allocator_value()
+	allocator := memalloc.c_allocator_value()
 	base := allocator.alloc_bytes(4096, 6, 0)
 	copy := allocator.alloc_bytes(4096, 6, 0)
 	assert !isnil(base) && !isnil(copy)
@@ -196,11 +196,11 @@ enum SourceHashTag as u8 {
 fn test_auto_hash_original_native_results() {
 	assert AutoHashContext[u32]{}.hash(u32(0x11223344)) == u64(4378133365921508531)
 	fixed := [u16(0x1122), u16(0x3344)]!
-	assert internal_hash.wyhash(auto_hash_bytes(fixed), 0) == u64(9630118702735392078)
+	assert fast_hash.wyhash(auto_hash_bytes(fixed), 0) == u64(9630118702735392078)
 	present := ?u32(u32(0x11223344))
 	absent := ?u32(none)
-	assert internal_hash.wyhash(auto_hash_bytes(present), 0) == u64(4378133365921508531)
-	assert internal_hash.wyhash(auto_hash_bytes(absent), 0) == u64(290873116282709081)
+	assert fast_hash.wyhash(auto_hash_bytes(present), 0) == u64(4378133365921508531)
+	assert fast_hash.wyhash(auto_hash_bytes(absent), 0) == u64(290873116282709081)
 	assert AutoHashContext[SourceHashOptional[u32]]{}.hash(source_hash_optional(present)) == u64(4378133365921508531)
 	assert AutoHashContext[SourceHashOptional[u32]]{}.hash(source_hash_optional(absent)) == u64(290873116282709081)
 	assert AutoHashContext[HashUnion]{}.hash(HashUnion(HashNoPayload{})) == u64(18151106360299273605)
@@ -212,7 +212,7 @@ fn test_auto_hash_original_native_results() {
 		error_code: 1
 	}) == u64(4180067508479897175)
 	null_pointer := ?&u32(none)
-	assert internal_hash.wyhash(auto_hash_bytes(null_pointer), 0) == u64(16624905383039181106)
+	assert fast_hash.wyhash(auto_hash_bytes(null_pointer), 0) == u64(16624905383039181106)
 	assert AutoHashContext[PaddedMapKey]{}.hash(PaddedMapKey{ small: 7, large: 42 }) == u64(13689850338909966510)
 	assert AutoHashContext[SourceHashTag]{}.hash(SourceHashTag.high) == u64(15579651072214242561)
 	assert AutoHashContext[bool]{}.hash(true) == u64(15398492003712018733)

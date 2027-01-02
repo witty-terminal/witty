@@ -3,7 +3,7 @@ module terminal
 import encoding.utf8.validate
 import osc
 import simd
-import lib_allocator
+import memalloc
 
 // --- Original Ghostty Comments Start: src/terminal/stream.zig
 //
@@ -528,7 +528,7 @@ pub:
 pub struct ActionColorOperation {
 pub:
 	op         osc.ColorOperation
-	requests   lib_allocator.SegmentedList[osc.ColorRequest]
+	requests   memalloc.SegmentedList[osc.ColorRequest]
 	terminator osc.Terminator
 }
 
@@ -738,7 +738,7 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 	// If we're not in the ground state then we process until
 	// we are. This can happen if the last chunk of input put us
 	// in the middle of a control sequence.
-	offset += self.consume_until_ground(lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+	offset += self.consume_until_ground(memalloc.borrowed_array[u8](unsafe { &input[offset] },
 		int(input.len) - int(offset), int(input.len) - int(offset)))!
 	if offset >= uint(input.len) {
 		return
@@ -768,14 +768,14 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 				}
 				mut end := p
 				if p == offset + 8 && p < uint(input.len) {
-					end += uint(simd.scan_ascii_printable_len(lib_allocator.borrowed_array[u8](unsafe { &input[p] },
+					end += uint(simd.scan_ascii_printable_len(memalloc.borrowed_array[u8](unsafe { &input[p] },
 						int(input.len) - int(p), int(input.len) - int(p))))
 				}
 				run_len := int(end - offset)
 				// SGR often separates runs of just one to three bytes. The byte
 				// handler can write these directly without widening or copying.
 				if has_print_ascii_bytes {
-					run := lib_allocator.borrowed_array[u8](unsafe { &input[offset] }, run_len,
+					run := memalloc.borrowed_array[u8](unsafe { &input[offset] }, run_len,
 						run_len)
 					self.dispatch_print_ascii_bytes(run)!
 				} else if has_print_run && run_len >= 8 {
@@ -783,7 +783,7 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 					for k in 0 .. run_len {
 						self.cp_scratch[k] = u32(input[int(offset) + k])
 					}
-					self.dispatch_print_run(lib_allocator.borrowed_array[u32](self.cp_scratch.data,
+					self.dispatch_print_run(memalloc.borrowed_array[u32](self.cp_scratch.data,
 						run_len, self.cp_scratch.cap))!
 				} else {
 					for k in int(offset) .. int(end) {
@@ -810,11 +810,11 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 		}
 
 		self.ensure_cp_scratch()
-		res := simd.utf8_decode_until_control_seq(lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+		res := simd.utf8_decode_until_control_seq(memalloc.borrowed_array[u8](unsafe { &input[offset] },
 			int(input.len) - int(offset), int(input.len) - int(offset)), mut self.cp_scratch)
 		if res.decoded > 0 {
 			// Print runs are consumed synchronously before the next decode reuses self.cp_scratch.
-			decoded := lib_allocator.borrowed_array[u32](self.cp_scratch.data, res.decoded,
+			decoded := memalloc.borrowed_array[u32](self.cp_scratch.data, res.decoded,
 				self.cp_scratch.cap)
 			if (has_print_run || stream_has_print_codepoint_run[H]()) && decoded.len >= 4 {
 				self.dispatch_decoded_runs(decoded)!
@@ -841,7 +841,7 @@ fn (mut self Stream[H]) next_slice_capped(input []u8) ! {
 		if input[offset] != 0x1B {
 			for offset < uint(input.len) {
 				if self.parser.state != .ground {
-					offset += self.consume_until_ground(lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+					offset += self.consume_until_ground(memalloc.borrowed_array[u8](unsafe { &input[offset] },
 						int(input.len) - int(offset), int(input.len) - int(offset)))!
 					break
 				}
@@ -946,7 +946,7 @@ fn (mut self Stream[H]) dispatch_decoded_runs(decoded []u32) ! {
 					ascii_end++
 				}
 				if ascii_end - idx >= 4 {
-					self.dispatch_print_run(lib_allocator.borrowed_array[u32](unsafe { &decoded[idx] },
+					self.dispatch_print_run(memalloc.borrowed_array[u32](unsafe { &decoded[idx] },
 						ascii_end - idx, ascii_end - idx))!
 					idx = ascii_end
 					continue
@@ -969,7 +969,7 @@ fn (mut self Stream[H]) dispatch_decoded_runs(decoded []u32) ! {
 					run_end++
 				}
 				if run_end - idx >= 2 {
-					self.dispatch_print_codepoint_run(lib_allocator.borrowed_array[u32](unsafe { &decoded[idx] },
+					self.dispatch_print_codepoint_run(memalloc.borrowed_array[u32](unsafe { &decoded[idx] },
 						run_end - idx, run_end - idx))!
 					idx = run_end
 					continue
@@ -998,7 +998,7 @@ fn (mut self Stream[H]) dispatch_decoded_runs(decoded []u32) ! {
 				run_end++
 			}
 			if run_end - idx >= 4 {
-				self.dispatch_print_run(lib_allocator.borrowed_array[u32](unsafe { &decoded[idx] },
+				self.dispatch_print_run(memalloc.borrowed_array[u32](unsafe { &decoded[idx] },
 					run_end - idx, run_end - idx))!
 				idx = run_end
 				continue
@@ -1540,7 +1540,7 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 		if has_batch_hook && !has_single {
 			self.ensure_sgr_scratch(1)
 			self.sgr_scratch[0] = attr
-			self.emit_sgr_batch(lib_allocator.borrowed_array[SgrAttribute](self.sgr_scratch.data,
+			self.emit_sgr_batch(memalloc.borrowed_array[SgrAttribute](self.sgr_scratch.data,
 				1, self.sgr_scratch.cap))!
 		} else {
 			self.emit_sgr_attr(attr)!
@@ -1551,7 +1551,7 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 		if has_batch_hook && !has_single {
 			self.ensure_sgr_scratch(1)
 			self.sgr_scratch[0] = SgrUnset{}
-			self.emit_sgr_batch(lib_allocator.borrowed_array[SgrAttribute](self.sgr_scratch.data,
+			self.emit_sgr_batch(memalloc.borrowed_array[SgrAttribute](self.sgr_scratch.data,
 				1, self.sgr_scratch.cap))!
 			return
 		}
@@ -1856,7 +1856,7 @@ fn (mut self Stream[H]) dispatch_sgr_params(params []u16, param_count int, param
 		if batch_count == 1 && has_single {
 			self.emit_sgr_attr(self.sgr_scratch[0])!
 		} else {
-			self.emit_sgr_batch(lib_allocator.borrowed_array[SgrAttribute](self.sgr_scratch.data,
+			self.emit_sgr_batch(memalloc.borrowed_array[SgrAttribute](self.sgr_scratch.data,
 				batch_count, self.sgr_scratch.cap))!
 		}
 	}
@@ -2187,13 +2187,13 @@ fn (mut self Stream[H]) consume_all_escapes(input []u8, start uint) !uint {
 						intermediates := if inter_len == 0 {
 							[]u8{}
 						} else {
-							lib_allocator.borrowed_array[u8](self.parser.intermediates.data,
+							memalloc.borrowed_array[u8](self.parser.intermediates.data,
 								inter_len, max_intermediate)
 						}
 						params := if p_idx == 0 {
 							[]u16{}
 						} else {
-							lib_allocator.borrowed_array[u16](self.parser.params.data,
+							memalloc.borrowed_array[u16](self.parser.params.data,
 								p_idx, max_params)
 						}
 						self.csi_dispatch(CSIAction{
@@ -2218,7 +2218,7 @@ fn (mut self Stream[H]) consume_all_escapes(input []u8, start uint) !uint {
 		self.parser.clear()
 		offset += 1
 		if offset < uint(input.len) {
-			offset += self.consume_until_ground(lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+			offset += self.consume_until_ground(memalloc.borrowed_array[u8](unsafe { &input[offset] },
 				int(input.len) - int(offset), int(input.len) - int(offset)))!
 		}
 		if offset >= uint(input.len) {
@@ -2240,11 +2240,11 @@ fn (mut self Stream[H]) consume_until_ground(input []u8) !uint {
 		}
 		match self.parser.state {
 			.osc_string {
-				rem := lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+				rem := memalloc.borrowed_array[u8](unsafe { &input[offset] },
 					int(input.len) - int(offset), int(input.len) - int(offset))
 				safe_len := simd.scan_ascii_0x20_0x7f_len(rem)
 				if safe_len > 0 {
-					self.parser.osc_parser.next_slice(lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+					self.parser.osc_parser.next_slice(memalloc.borrowed_array[u8](unsafe { &input[offset] },
 						safe_len, safe_len))
 					offset += uint(safe_len)
 					continue
@@ -2252,12 +2252,12 @@ fn (mut self Stream[H]) consume_until_ground(input []u8) !uint {
 			}
 			.sos_pm_apc_string {
 				if !has_vt_raw {
-					rem := lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+					rem := memalloc.borrowed_array[u8](unsafe { &input[offset] },
 						int(input.len) - int(offset), int(input.len) - int(offset))
 					safe_len := simd.scan_ascii_0x20_0x7f_len(rem)
 					if safe_len > 0 {
 						end := offset + uint(safe_len)
-						self.emit_apc_put_slice(lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+						self.emit_apc_put_slice(memalloc.borrowed_array[u8](unsafe { &input[offset] },
 							safe_len, safe_len))!
 						offset = end
 						continue
@@ -2266,12 +2266,12 @@ fn (mut self Stream[H]) consume_until_ground(input []u8) !uint {
 			}
 			.dcs_passthrough {
 				if !has_vt_raw {
-					rem := lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+					rem := memalloc.borrowed_array[u8](unsafe { &input[offset] },
 						int(input.len) - int(offset), int(input.len) - int(offset))
 					safe_len := simd.scan_ascii_printable_len(rem)
 					if safe_len > 0 {
 						end := offset + uint(safe_len)
-						self.emit_dcs_put_slice(lib_allocator.borrowed_array[u8](unsafe { &input[offset] },
+						self.emit_dcs_put_slice(memalloc.borrowed_array[u8](unsafe { &input[offset] },
 							safe_len, safe_len))!
 						offset = end
 						continue
@@ -2385,9 +2385,9 @@ fn (mut self Stream[H]) next_non_utf8(c u8) ! {
 			0x40...0x7E {
 				self.parser.state = .ground
 				if c == u8(`m`) || self.parser.params_sep.count() == 0 {
-					intermediates := lib_allocator.borrowed_array[u8](self.parser.intermediates.data,
+					intermediates := memalloc.borrowed_array[u8](self.parser.intermediates.data,
 						int(self.parser.intermediates_idx), max_intermediate)
-					params := lib_allocator.borrowed_array[u16](self.parser.params.data,
+					params := memalloc.borrowed_array[u16](self.parser.params.data,
 						0, max_params)
 					self.csi_dispatch(CSIAction{
 						intermediates: intermediates
@@ -2455,9 +2455,9 @@ fn (mut self Stream[H]) next_non_utf8(c u8) ! {
 							self.parser.params_idx += 1
 						}
 						if c == u8(`m`) || self.parser.params_sep.count() == 0 {
-							intermediates := lib_allocator.borrowed_array[u8](self.parser.intermediates.data,
+							intermediates := memalloc.borrowed_array[u8](self.parser.intermediates.data,
 								int(self.parser.intermediates_idx), max_intermediate)
-							params := lib_allocator.borrowed_array[u16](self.parser.params.data,
+							params := memalloc.borrowed_array[u16](self.parser.params.data,
 								int(self.parser.params_idx), max_params)
 							self.csi_dispatch(CSIAction{
 								intermediates: intermediates

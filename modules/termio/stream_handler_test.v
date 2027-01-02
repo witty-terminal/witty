@@ -4,7 +4,7 @@ import renderer
 import terminal
 import apprt
 import build_meta
-import datastruct
+import collections
 import osc
 import sync
 import tmux
@@ -22,11 +22,11 @@ mut:
 	rmailbox       &renderer.Mailbox = unsafe { nil }
 	rsize          renderer.Size
 	messages       []apprt.SurfaceMessage
-	timeouts       []datastruct.BlockingQueueTimeoutKind
+	timeouts       []collections.BlockingQueueTimeoutKind
 	reject_instant bool
 }
 
-fn collect_surface_message(app voidptr, surface voidptr, msg apprt.SurfaceMessage, timeout datastruct.BlockingQueueTimeout) u32 {
+fn collect_surface_message(app voidptr, surface voidptr, msg apprt.SurfaceMessage, timeout collections.BlockingQueueTimeout) u32 {
 	_ = app
 	mut ctx := unsafe { &TestContext(surface) }
 	ctx.timeouts << timeout.kind()

@@ -1,7 +1,7 @@
 module search
 
 import log
-import tripwire
+import fault_inject
 
 // --- Original Ghostty Comments Start: src/terminal/search/screen.zig
 //
@@ -413,12 +413,12 @@ enum ReloadActiveFailPoint as u8 {
 
 struct ReloadActiveTripwire {
 mut:
-	value tripwire.TripwireModule[ReloadActiveFailPoint]
+	value fault_inject.TripwireModule[ReloadActiveFailPoint]
 }
 
 const reload_active_tw_singleton = &ReloadActiveTripwire{}
 
-fn reload_active_tripwire() &tripwire.TripwireModule[ReloadActiveFailPoint] {
+fn reload_active_tripwire() &fault_inject.TripwireModule[ReloadActiveFailPoint] {
 	return unsafe { &reload_active_tw_singleton.value }
 }
 

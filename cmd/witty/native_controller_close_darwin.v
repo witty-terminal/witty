@@ -1,7 +1,7 @@
 module main
 
 import apprt
-import witty_macos as macos
+import macos_bridge as macos
 @[heap]
 struct CloseControllerTask {
 	current &TermState = unsafe { nil }

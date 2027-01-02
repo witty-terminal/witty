@@ -1,6 +1,6 @@
 module osc
 
-import lib_allocator
+import memalloc
 import log
 import security
 $if ghostty_wasm_module ? {
@@ -111,7 +111,7 @@ $if ghostty_wasm_module ? {
 // Handle any cleanup that individual OSCs require.
 // Initialize our undefined fields so Valgrind can catch it.
 // https://github.com/ziglang/zig/issues/19148
-// Make sure that we have an allocator. If we don't, set the state to
+// Make sure that we have an memalloc. If we don't, set the state to
 // invalid so that any additional OSC data is discarded.
 // Set up a fixed Writer to collect the rest of the OSC data.
 // Set up an allocating Writer to collect the rest of the OSC data. If we
@@ -352,7 +352,7 @@ pub:
 pub struct ColorOperationCommand {
 pub:
 	op         ColorOperation
-	requests   lib_allocator.SegmentedList[ColorRequest]
+	requests   memalloc.SegmentedList[ColorRequest]
 	terminator Terminator = .st
 }
 
@@ -551,10 +551,10 @@ enum OscWriter as u8 {
 // the appropriate sub-parser on end().
 pub struct Parser {
 pub mut:
-	// Optional source allocator. Payload and parsed result ownership remains
+	// Optional source memalloc. Payload and parsed result ownership remains
 	// with this allocator, including C embedding callbacks and their failures.
 	has_allocator bool
-	allocator lib_allocator.Allocator
+	allocator memalloc.Allocator
 	fixed [2048]u8
 	allocated_buffer voidptr
 	allocated_capacity uint
@@ -574,14 +574,14 @@ pub mut:
 
 // init retains the existing untyped V entry point. The historical value 1
 // selects the default allocator; other nonnull values point to an Allocator.
-// C entry points use init_allocator and pass the actual selected allocator.
+// C entry points use init_allocator and pass the actual selected memalloc.
 pub fn Parser.init(allocator voidptr) Parser {
 	if isnil(allocator) { return Parser{} }
-	if uint(allocator) == 1 { return Parser.init_allocator(lib_allocator.default(none)) }
-	return Parser.init_allocator(unsafe { *(&lib_allocator.Allocator(allocator)) })
+	if uint(allocator) == 1 { return Parser.init_allocator(memalloc.default(none)) }
+	return Parser.init_allocator(unsafe { *(&memalloc.Allocator(allocator)) })
 }
 
-pub fn Parser.init_allocator(allocator lib_allocator.Allocator) Parser {
+pub fn Parser.init_allocator(allocator memalloc.Allocator) Parser {
 	return Parser{
 		has_allocator: true
 		allocator: allocator
@@ -637,7 +637,7 @@ fn (mut self Parser) write_to_allocating() {
 	self.allocated_buffer = raw
 	self.allocated_capacity = 2048
 	self.writer = .allocating
-	self.buf = lib_allocator.borrowed_array[u8](raw, 0, 2048)
+	self.buf = memalloc.borrowed_array[u8](raw, 0, 2048)
 }
 
 // next processes the next byte of OSC data.
@@ -1034,7 +1034,7 @@ pub fn (mut self Parser) write_byte(b u8) {
 	if self.writer == .fixed {
 		if length >= max_buf { self.state = .invalid; return }
 		self.fixed[length] = b
-		self.buf = lib_allocator.borrowed_array[u8](&self.fixed[0], length + 1, max_buf)
+		self.buf = memalloc.borrowed_array[u8](&self.fixed[0], length + 1, max_buf)
 		return
 	}
 	if uint(length) == self.allocated_capacity {
@@ -1053,7 +1053,7 @@ pub fn (mut self Parser) write_byte(b u8) {
 		self.allocated_capacity = capacity
 	}
 	unsafe { (&u8(self.allocated_buffer))[length] = b }
-	self.buf = lib_allocator.borrowed_array[u8](self.allocated_buffer, length + 1, int(self.allocated_capacity))
+	self.buf = memalloc.borrowed_array[u8](self.allocated_buffer, length + 1, int(self.allocated_capacity))
 }
 
 // write_slice appends a slice of bytes to the OSC buffer in one resize/copy pass.
@@ -1088,7 +1088,7 @@ fn (mut self Parser) write_slice(bytes []u8) {
 		unsafe {
 			vmemcpy(&self.fixed[length], bytes.data, bytes.len)
 		}
-		self.buf = lib_allocator.borrowed_array[u8](&self.fixed[0], new_len, max_buf)
+		self.buf = memalloc.borrowed_array[u8](&self.fixed[0], new_len, max_buf)
 		return
 	}
 	if uint(new_len) > self.allocated_capacity {
@@ -1115,7 +1115,7 @@ fn (mut self Parser) write_slice(bytes []u8) {
 	unsafe {
 		vmemcpy(&u8(self.allocated_buffer) + length, bytes.data, bytes.len)
 	}
-	self.buf = lib_allocator.borrowed_array[u8](self.allocated_buffer, new_len, int(self.allocated_capacity))
+	self.buf = memalloc.borrowed_array[u8](self.allocated_buffer, new_len, int(self.allocated_capacity))
 }
 
 // finish_zero_terminated mirrors parsers that append a sentinel byte before

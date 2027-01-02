@@ -3,8 +3,8 @@ module agent
 import apprt
 import configpkg
 import crypto.sha256
-import datastruct
-import internal_os
+import collections
+import sys_os
 import json2
 import osc
 import os
@@ -14,7 +14,7 @@ import sync
 import terminal
 import termio
 import time
-import xev
+import eventloop
 
 $if !windows {
 	#include <sys/socket.h>
@@ -264,15 +264,15 @@ pub fn session_socket_path(session_id string) !string {
 	return hashed
 }
 
-fn surface_message_push_headless(_ voidptr, queue_ptr voidptr, msg apprt.SurfaceMessage, timeout datastruct.BlockingQueueTimeout) u32 {
+fn surface_message_push_headless(_ voidptr, queue_ptr voidptr, msg apprt.SurfaceMessage, timeout collections.BlockingQueueTimeout) u32 {
 	if isnil(queue_ptr) {
 		return 0
 	}
-	mut q := unsafe { &datastruct.BlockingQueue[apprt.SurfaceMessage](queue_ptr) }
+	mut q := unsafe { &collections.BlockingQueue[apprt.SurfaceMessage](queue_ptr) }
 	return q.push(msg, timeout)
 }
 
-fn headless_wakeup_cb(ud voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn headless_wakeup_cb(ud voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		return .rearm
 	}
@@ -297,14 +297,14 @@ pub mut:
 	config              configpkg.Config
 	size                renderer.Size
 	renderer_state      renderer.RenderState
-	renderer_wakeup     xev.Async
-	renderer_mailbox    &datastruct.BlockingQueue[renderer.RendererMessage] = unsafe { nil }
-	surface_queue       &datastruct.BlockingQueue[apprt.SurfaceMessage]     = unsafe { nil }
+	renderer_wakeup     eventloop.Async
+	renderer_mailbox    &collections.BlockingQueue[renderer.RendererMessage] = unsafe { nil }
+	surface_queue       &collections.BlockingQueue[apprt.SurfaceMessage]     = unsafe { nil }
 	io                  termio.Termio
 	io_thread           termio.Thread
 	io_os_thread        ?thread
-	loop                xev.Loop
-	wakeup_c            xev.Completion
+	loop                eventloop.Loop
+	wakeup_c            eventloop.Completion
 	wakeup_seen         bool
 	block_tracker       BlockTracker
 	history             ObservationHistory
@@ -364,7 +364,7 @@ pub fn HeadlessSession.start(cfg HeadlessConfig) !&HeadlessSession {
 		}
 	}
 
-	mut env := internal_os.get_env_map() or { map[string]string{} }
+	mut env := sys_os.get_env_map() or { map[string]string{} }
 	env.delete('GHOSTTY_LOG')
 	env.delete('VTE_VERSION')
 	for k, v in cfg.env {
@@ -404,28 +404,28 @@ pub fn HeadlessSession.start(cfg HeadlessConfig) !&HeadlessSession {
 		}
 	}
 
-	mut loop := xev.Loop.init(xev.Options{})!
+	mut loop := eventloop.Loop.init(eventloop.Options{})!
 	defer {
 		if !init_ok {
 			loop.deinit()
 		}
 	}
 
-	mut wakeup := xev.Async.init()!
+	mut wakeup := eventloop.Async.init()!
 	defer {
 		if !init_ok {
 			wakeup.deinit()
 		}
 	}
 
-	mut r_mailbox := datastruct.BlockingQueue.create[renderer.RendererMessage](64)!
+	mut r_mailbox := collections.BlockingQueue.create[renderer.RendererMessage](64)!
 	defer {
 		if !init_ok {
 			r_mailbox.destroy()
 		}
 	}
 
-	mut s_queue := datastruct.BlockingQueue.create[apprt.SurfaceMessage](256)!
+	mut s_queue := collections.BlockingQueue.create[apprt.SurfaceMessage](256)!
 	defer {
 		if !init_ok {
 			s_queue.destroy()

@@ -180,15 +180,15 @@ module renderer
 // --- Original Ghostty Comments End: src/renderer/Thread.zig
 import configpkg
 import crash
-import datastruct
-import internal_os
+import collections
+import sys_os
 import log
 import os
 import time
-import xev
+import eventloop
 
 $if macos || ios {
-	import witty_macos as macos
+	import macos_bridge as macos
 }
 
 const draw_interval = 8 // 120 FPS
@@ -240,12 +240,12 @@ fn adaptive_draw_interval_ms(hz u16) u64 {
 // The type used for sending messages to the IO thread. For now this is
 // hardcoded with a capacity. We can make this a comptime parameter in
 // the future if we want it configurable.
-pub type Mailbox = datastruct.BlockingQueue[RendererMessage]
+pub type Mailbox = collections.BlockingQueue[RendererMessage]
 
 // create allocates the mailbox with its fixed source capacity. V generics have
 // no integer parameters, so the capacity is supplied here instead of the type.
-pub fn Mailbox.create() !&datastruct.BlockingQueue[RendererMessage] {
-	return datastruct.BlockingQueue.create[RendererMessage](renderer_mailbox_capacity)!
+pub fn Mailbox.create() !&collections.BlockingQueue[RendererMessage] {
+	return collections.BlockingQueue.create[RendererMessage](renderer_mailbox_capacity)!
 }
 
 // ThreadDerivedConfig holds configuration derived from the main config
@@ -339,47 +339,47 @@ pub mut:
 	// The main event loop for the application. The user data of this loop
 	// is always the allocator used to create the loop. This is a convenience
 	// so that users of the loop always have an allocator.
-	loop xev.Loop
+	loop eventloop.Loop
 
 	// This can be used to wake up the renderer and force a render safely from
 	// any thread.
-	wakeup   xev.Async
-	wakeup_c xev.Completion
+	wakeup   eventloop.Async
+	wakeup_c eventloop.Completion
 
 	// This can be used to stop the renderer on the next loop iteration.
-	stop   xev.Async
-	stop_c xev.Completion
+	stop   eventloop.Async
+	stop_c eventloop.Completion
 
 	// The timer used for rebuilding a frame when a Kitty animation advances or
 	// coalescing rapid wakeup bursts to burst_coalesce_interval (60 Hz).
-	render_h        xev.Timer
-	render_c        xev.Completion
-	render_c_cancel xev.Completion
+	render_h        eventloop.Timer
+	render_c        eventloop.Completion
+	render_c_cancel eventloop.Completion
 	render_deadline u64
 	last_render_ns  i64
 
 	// Independent of frame coalescing and Kitty animation deadlines.
-	hint_h        xev.Timer
-	hint_c        xev.Completion
-	hint_cancel   xev.Completion
+	hint_h        eventloop.Timer
+	hint_c        eventloop.Completion
+	hint_cancel   eventloop.Completion
 	hint_deadline i64
 
 	// The timer used for draw calls. Draw calls don't update from the
 	// terminal state so they're much cheaper. They're used for animation
 	// and follow the configured animation policy and terminal visibility.
-	draw_h      xev.Timer
-	draw_c      xev.Completion
+	draw_h      eventloop.Timer
+	draw_c      eventloop.Completion
 	draw_active bool
 
 	// This async is used to force a draw immediately. This does not
 	// coalesce like the wakeup does.
-	draw_now   xev.Async
-	draw_now_c xev.Completion
+	draw_now   eventloop.Async
+	draw_now_c eventloop.Completion
 
 	// The timer used for cursor blinking
-	cursor_h        xev.Timer
-	cursor_c        xev.Completion
-	cursor_c_cancel xev.Completion
+	cursor_h        eventloop.Timer
+	cursor_c        eventloop.Completion
+	cursor_c_cancel eventloop.Completion
 
 	// The underlying renderer implementation.
 	renderer &Renderer = unsafe { nil }
@@ -389,7 +389,7 @@ pub mut:
 
 	// The mailbox that can be used to send this thread messages. Note
 	// this is a blocking queue so if it is full you will get errors (or block).
-	mailbox &datastruct.BlockingQueue[RendererMessage] = unsafe { nil }
+	mailbox &collections.BlockingQueue[RendererMessage] = unsafe { nil }
 
 	// Mailbox to send messages to the app thread. The UI runtime requires GPU work on the
 	// application thread; this callback is the translated App.Mailbox
@@ -412,7 +412,7 @@ pub fn RendererThread.init(config &configpkg.Config, renderer_impl &Renderer, st
 	mut init_ok := false
 
 	// Create our event loop.
-	mut loop := xev.Loop.init(xev.Options{})!
+	mut loop := eventloop.Loop.init(eventloop.Options{})!
 	defer {
 		if !init_ok {
 			loop.deinit()
@@ -420,7 +420,7 @@ pub fn RendererThread.init(config &configpkg.Config, renderer_impl &Renderer, st
 	}
 
 	// This async handle is used to "wake up" the renderer and force a render.
-	mut wakeup_h := xev.Async.init()!
+	mut wakeup_h := eventloop.Async.init()!
 	defer {
 		if !init_ok {
 			wakeup_h.deinit()
@@ -428,7 +428,7 @@ pub fn RendererThread.init(config &configpkg.Config, renderer_impl &Renderer, st
 	}
 
 	// This async handle is used to stop the loop and force the thread to end.
-	mut stop_h := xev.Async.init()!
+	mut stop_h := eventloop.Async.init()!
 	defer {
 		if !init_ok {
 			stop_h.deinit()
@@ -436,7 +436,7 @@ pub fn RendererThread.init(config &configpkg.Config, renderer_impl &Renderer, st
 	}
 
 	// The primary timer for rendering.
-	render_h := xev.Timer.init()!
+	render_h := eventloop.Timer.init()!
 	defer {
 		if !init_ok {
 			render_h.deinit()
@@ -444,7 +444,7 @@ pub fn RendererThread.init(config &configpkg.Config, renderer_impl &Renderer, st
 	}
 
 	// Draw timer, see comments.
-	draw_h := xev.Timer.init()!
+	draw_h := eventloop.Timer.init()!
 	defer {
 		if !init_ok {
 			draw_h.deinit()
@@ -452,20 +452,20 @@ pub fn RendererThread.init(config &configpkg.Config, renderer_impl &Renderer, st
 	}
 
 	// Draw now async, see comments.
-	mut draw_now := xev.Async.init()!
+	mut draw_now := eventloop.Async.init()!
 	defer {
 		if !init_ok {
 			draw_now.deinit()
 		}
 	}
 
-	hint_h := xev.Timer.init()!
+	hint_h := eventloop.Timer.init()!
 	defer {
 		if !init_ok { hint_h.deinit() }
 	}
 
 	// Setup a timer for blinking the cursor
-	cursor_timer := xev.Timer.init()!
+	cursor_timer := eventloop.Timer.init()!
 	defer {
 		if !init_ok {
 			cursor_timer.deinit()
@@ -561,7 +561,7 @@ fn (mut self RendererThread) thread_main_() ! {
 	// thread, and we have no way to get the current thread from within it,
 	// so instead we use this code to name the thread instead.
 	$if macos {
-		internal_os.set_thread_name('renderer')
+		sys_os.set_thread_name('renderer')
 	}
 
 	// Setup our crash metadata
@@ -627,18 +627,18 @@ fn (self &RendererThread) set_qos_class() {
 			// The renderer itself should be doing this as well (for example
 			// Metal will stop our DisplayLink) but this also helps with
 			// general forced updates and CPU usage i.e. a rebuild cells call.
-			internal_os.QosClass.utility
+			sys_os.QosClass.utility
 		} else if !self.flags.focused() {
 			// If we're not focused, but we're visible, then we set a higher
 			// than default priority because framerates still matter but it isn't
 			// as important as when we're focused.
-			internal_os.QosClass.user_initiated
+			sys_os.QosClass.user_initiated
 		} else {
 			// We are focused and visible, we are the definition of user interactive.
-			internal_os.QosClass.user_interactive
+			sys_os.QosClass.user_interactive
 		}
 
-		internal_os.set_qos_class(class) or {
+		sys_os.set_qos_class(class) or {
 			log.warn('error setting QoS class err=${err}')
 			return
 		}
@@ -855,7 +855,7 @@ fn (mut self RendererThread) draw_frame(now bool) {
 	}
 }
 
-fn renderer_thread_wakeup_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_thread_wakeup_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		log.error('error in wakeup err=${err}')
 		return .rearm
@@ -904,7 +904,7 @@ fn renderer_thread_wakeup_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion
 	return .rearm
 }
 
-fn renderer_thread_coalesced_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_thread_coalesced_render_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		if err == .canceled {
 			return .disarm
@@ -919,7 +919,7 @@ fn renderer_thread_coalesced_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.
 	return renderer_thread_render_callback(self_, unsafe { nil }, unsafe { nil }, none)
 }
 
-fn renderer_thread_draw_now_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_thread_draw_now_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		log.error('error in draw now err=${err}')
 		return .rearm
@@ -932,7 +932,7 @@ fn renderer_thread_draw_now_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completi
 	return .rearm
 }
 
-fn renderer_thread_draw_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_thread_draw_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -955,7 +955,7 @@ fn renderer_thread_draw_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, 
 	return .disarm
 }
 
-fn renderer_thread_render_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_thread_render_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -1016,7 +1016,7 @@ fn (mut t RendererThread) schedule_kitty_animation() {
 	}
 }
 
-fn renderer_thread_animation_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_thread_animation_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if r != none || self_ == unsafe { nil } {
 		return .disarm
 	}
@@ -1028,7 +1028,7 @@ fn renderer_thread_animation_callback(self_ voidptr, _ &xev.Loop, _ &xev.Complet
 	return .disarm
 }
 
-fn renderer_thread_cursor_timer_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_thread_cursor_timer_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		match err {
 			// This is sent when our timer is canceled. That's fine.
@@ -1061,7 +1061,7 @@ fn renderer_thread_cursor_timer_callback(self_ voidptr, _ &xev.Loop, _ &xev.Comp
 	return .disarm
 }
 
-fn renderer_thread_cursor_cancel_callback(_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_thread_cursor_cancel_callback(_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	// This makes it easier to work across platforms where different platforms
 	// support different sets of errors, so we just unify it.
 	if err := r {
@@ -1084,7 +1084,7 @@ fn renderer_thread_cursor_cancel_callback(_ voidptr, _ &xev.Loop, _ &xev.Complet
 //     tracy.frameMark();
 // }
 
-fn renderer_thread_stop_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn renderer_thread_stop_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -1095,7 +1095,7 @@ fn renderer_thread_stop_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, 
 
 // Returns the interval for the blinking cursor in milliseconds.
 fn cursor_blink_interval() u64 {
-	if internal_os.running_on_valgrind() > 0 {
+	if sys_os.running_on_valgrind() > 0 {
 		// If we're running under Valgrind, the cursor blink adds enough
 		// churn that it makes some stalls annoying unless you're on a
 		// super powerful computer, so we delay it.
@@ -1131,13 +1131,13 @@ fn (mut t RendererThread) sync_hint_timer() {
 	t.hint_h.run(mut t.loop, &t.hint_c, delay, t, hint_timer_callback)
 }
 
-fn hint_cancel_callback(data voidptr, _ &xev.Loop, _ &xev.Completion, _ ?xev.ErrorKind) xev.CallbackAction {
+fn hint_cancel_callback(data voidptr, _ &eventloop.Loop, _ &eventloop.Completion, _ ?eventloop.ErrorKind) eventloop.CallbackAction {
 	mut t := unsafe { &RendererThread(data) }
 	t.sync_hint_timer()
 	return .disarm
 }
 
-fn hint_timer_callback(data voidptr, _ &xev.Loop, _ &xev.Completion, result ?xev.ErrorKind) xev.CallbackAction {
+fn hint_timer_callback(data voidptr, _ &eventloop.Loop, _ &eventloop.Completion, result ?eventloop.ErrorKind) eventloop.CallbackAction {
 	mut t := unsafe { &RendererThread(data) }
 	t.hint_deadline = 0
 	if err := result {

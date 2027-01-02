@@ -1,8 +1,8 @@
 module cli_args
 
-import comma_splitter
+import csv_option_parser
 import diagnostics
-import zig_fmt
+import numparse
 
 // TODO:
 //   - Only `--long=value` format is accepted. Do we want to allow
@@ -432,13 +432,13 @@ pub fn parse_into_field[T](mut dst T, key string, value ?string) ! {
 				if !has_value {
 					return error('value required')
 				}
-				dst.$(field.name) = zig_fmt.parse_f32(raw) or { return error('invalid value') }
+				dst.$(field.name) = numparse.parse_f32(raw) or { return error('invalid value') }
 				return
 			} $else $if field.unaliased_typ is f64 || field.unaliased_typ is ?f64 {
 				if !has_value {
 					return error('value required')
 				}
-				dst.$(field.name) = zig_fmt.parse_f64(raw) or { return error('invalid value') }
+				dst.$(field.name) = numparse.parse_f64(raw) or { return error('invalid value') }
 				return
 			} $else $if field.unaliased_typ is $enum {
 				if !has_value {
@@ -490,12 +490,12 @@ pub fn parse_unsigned_int(raw string, bits int) !u64 {
 
 // parse_unsigned_int_base is the explicit-base form of parse_unsigned_int.
 pub fn parse_unsigned_int_base(raw string, bits int, base u8) !u64 {
-	return zig_fmt.parse_int_unsigned(raw, bits, base)
+	return numparse.parse_int_unsigned(raw, bits, base)
 }
 
 // parse_signed_int matches std.fmt.parseInt for a signed integer type.
 pub fn parse_signed_int(raw string, bits int) !i64 {
-	return zig_fmt.parse_int_signed(raw, bits, 0)
+	return numparse.parse_int_signed(raw, bits, 0)
 }
 
 fn parse_enum_value[T](mut out T, raw string) ! {
@@ -514,7 +514,7 @@ fn parse_enum_value[T](mut out T, raw string) ! {
 pub fn parse_auto_struct[T](value string, default_value T) !T {
 	mut result := default_value
 	mut fields_set := map[string]bool{}
-	mut splitter := comma_splitter.CommaSplitter.init(value)
+	mut splitter := csv_option_parser.CommaSplitter.init(value)
 	for {
 		entry := splitter.next() or {
 			if splitter.last_error.len > 0 {

@@ -1,10 +1,10 @@
 module main
 
 import synthetic
-import source_startup
+import app_startup
 
 fn main() {
-	source_startup.prepare()
+	app_startup.prepare()
 	synthetic.main() or {
 		eprintln(err)
 		exit(1)

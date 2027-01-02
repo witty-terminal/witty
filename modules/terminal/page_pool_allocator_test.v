@@ -1,6 +1,6 @@
 module terminal
 
-import lib_allocator
+import memalloc
 import os
 
 fn read_self_resident_bytes() u64 {
@@ -53,7 +53,7 @@ fn test_page_pool_allocator_stats_and_decommit() ! {
 fn test_page_pool_raw_memory_pool_churn_bounds_rss() ! {
 	alloc := page_list_page_allocator()
 	page_size := uint(585728)
-	mut pool := lib_allocator.RawMemoryPool.init(alloc, page_size, 12, true, false)
+	mut pool := memalloc.RawMemoryPool.init(alloc, page_size, 12, true, false)
 	defer { pool.deinit() }
 
 	mut ptrs := []voidptr{cap: 32}

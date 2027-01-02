@@ -6,7 +6,7 @@ import cli
 import configpkg
 import global_state
 import input
-import witty_macos as macos
+import macos_bridge as macos
 
 // The translated AppKit host helpers are exercised by the macOS embedding
 // tests. The standalone executable starts in main_desktop.v.

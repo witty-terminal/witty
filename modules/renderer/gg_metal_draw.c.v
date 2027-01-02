@@ -2,7 +2,7 @@ module renderer
 
 $if macos && !renderer_opengl ? {
 	import sokol.gfx
-	import witty_macos as macos
+	import macos_bridge as macos
 
 	enum GGMetalDrawKind {
 		background

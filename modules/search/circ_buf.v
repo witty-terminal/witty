@@ -5,7 +5,7 @@ module search
 // empty Meta. All circular-buffer behavior lives in the shared translation of
 // src/datastruct/circ_buf.zig.
 
-import datastruct
+import collections
 import terminal
 
 // Meta stores the page identity and the byte-to-cell map for one page in the
@@ -17,14 +17,14 @@ mut:
 	cell_map []terminal.Coordinate
 }
 
-type DataBuf = datastruct.CircBuf[u8]
+type DataBuf = collections.CircBuf[u8]
 
-type MetaBuf = datastruct.CircBuf[Meta]
+type MetaBuf = collections.CircBuf[Meta]
 
 fn DataBuf.new() DataBuf {
-	return datastruct.new_circ_buf[u8](0, 0)
+	return collections.new_circ_buf[u8](0, 0)
 }
 
 fn MetaBuf.new() MetaBuf {
-	return datastruct.new_circ_buf[Meta](0, Meta{})
+	return collections.new_circ_buf[Meta](0, Meta{})
 }

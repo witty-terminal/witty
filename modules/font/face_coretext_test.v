@@ -1,6 +1,6 @@
 module font
 
-import witty_macos as macos
+import macos_bridge as macos
 import math
 import opentype
 

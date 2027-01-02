@@ -2,7 +2,7 @@ module terminal_c
 
 import buildcfg
 import input
-import lib_allocator
+import memalloc
 import terminal
 
 // Tests for terminal_c.v
@@ -36,13 +36,13 @@ fn c_api_test_free(ctx voidptr, memory voidptr, _ uint, _ u8, _ uint) {
 
 fn test_c_api_objects_use_supplied_allocator() {
 	mut state := CApiAllocatorState{}
-	vtable := lib_allocator.VTable{
+	vtable := memalloc.VTable{
 		alloc:   c_api_test_alloc
 		resize:  c_api_test_resize
 		remap:   c_api_test_remap
 		free_fn: c_api_test_free
 	}
-	allocator := lib_allocator.Allocator{
+	allocator := memalloc.Allocator{
 		ctx:    &state
 		vtable: &vtable
 	}

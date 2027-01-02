@@ -1,7 +1,7 @@
 module main
 
 import apprt
-import witty_macos as macos
+import macos_bridge as macos
 #insert "@VMODROOT/cmd/witty/initial_size_darwin_test_abi.h"
 
 fn C.witty_initial_size_test_scale2(view voidptr) voidptr

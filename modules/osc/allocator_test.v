@@ -1,6 +1,6 @@
 module osc
 
-import lib_allocator
+import memalloc
 
 @[heap]
 struct LimitedAllocator {
@@ -17,7 +17,7 @@ fn limited_alloc(ctx voidptr, len uint, alignment u8, ret_addr uint) voidptr {
 	if state.remaining == 0 { return unsafe { nil } }
 	state.remaining--
 	state.live++
-	return lib_allocator.default(none).alloc_bytes(len, alignment, ret_addr)
+	return memalloc.default(none).alloc_bytes(len, alignment, ret_addr)
 }
 
 fn limited_resize(_ voidptr, _ voidptr, _ uint, _ u8, _ uint, _ uint) bool { return false }
@@ -26,13 +26,13 @@ fn limited_free(ctx voidptr, memory voidptr, len uint, alignment u8, ret_addr ui
 	mut state := unsafe { &LimitedAllocator(ctx) }
 	state.frees++
 	state.live--
-	lib_allocator.default(none).free_bytes(memory, len, alignment, ret_addr)
+	memalloc.default(none).free_bytes(memory, len, alignment, ret_addr)
 }
 
-fn limited_allocator(mut state LimitedAllocator) lib_allocator.Allocator {
-	return lib_allocator.Allocator{
+fn limited_allocator(mut state LimitedAllocator) memalloc.Allocator {
+	return memalloc.Allocator{
 		ctx: &state
-		vtable: &lib_allocator.VTable{alloc: limited_alloc, resize: limited_resize, remap: limited_remap, free_fn: limited_free}
+		vtable: &memalloc.VTable{alloc: limited_alloc, resize: limited_resize, remap: limited_remap, free_fn: limited_free}
 	}
 }
 

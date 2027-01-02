@@ -227,12 +227,12 @@ module search
 import sync
 import terminal
 import highlight
-import datastruct
+import collections
 import log
-import xev
+import eventloop
 
 $if macos {
-	import internal_os
+	import sys_os
 }
 
 // The interval at which we refresh the terminal state to check if
@@ -273,7 +273,7 @@ pub mut:
 // stop the prior search and start a new one.
 pub struct MessageChangeNeedle {
 pub mut:
-	needle datastruct.MessageData[u8]
+	needle collections.MessageData[u8]
 }
 
 // Select a search result.
@@ -355,25 +355,25 @@ pub struct SearchThread {
 pub mut:
 	// The mailbox that can be used to send this thread messages. Note
 	// this is a blocking queue so if it is full you will get errors (or block).
-	mailbox &datastruct.BlockingQueue[SearchThreadMessage] = unsafe { nil }
+	mailbox &collections.BlockingQueue[SearchThreadMessage] = unsafe { nil }
 
 	// The event loop for the search thread.
-	loop xev.Loop
+	loop eventloop.Loop
 
 	// This can be used to wake up the renderer and force a render safely from
 	// any thread.
-	wakeup   xev.Async
-	wakeup_c xev.Completion
+	wakeup   eventloop.Async
+	wakeup_c eventloop.Completion
 
 	// This can be used to stop the thread on the next loop iteration.
-	stop   xev.Async
-	stop_c xev.Completion
+	stop   eventloop.Async
+	stop_c eventloop.Completion
 
 	// The timer used for refreshing the terminal state to determine if
 	// we have a stale active area, viewport, screen change, etc. This is
 	// CPU intensive so we stop doing this under certain conditions.
-	refresh        xev.Timer
-	refresh_c      xev.Completion
+	refresh        eventloop.Timer
+	refresh_c      eventloop.Completion
 	refresh_active bool
 mut:
 	// Search state. Starts as none and is populated when a search is
@@ -385,12 +385,12 @@ mut:
 }
 
 // The type used for sending messages to the thread.
-pub type Mailbox = datastruct.BlockingQueue[SearchThreadMessage]
+pub type Mailbox = collections.BlockingQueue[SearchThreadMessage]
 
 // create allocates the mailbox with its fixed source capacity. V generics have
 // no integer parameters, so the capacity is supplied here instead of the type.
-pub fn Mailbox.create() !&datastruct.BlockingQueue[SearchThreadMessage] {
-	return datastruct.BlockingQueue.create[SearchThreadMessage](64)!
+pub fn Mailbox.create() !&collections.BlockingQueue[SearchThreadMessage] {
+	return collections.BlockingQueue.create[SearchThreadMessage](64)!
 }
 
 // Initialize the thread. This does not START the thread. This only sets
@@ -412,7 +412,7 @@ pub fn SearchThread.init(opts ThreadOptions) !&SearchThread {
 	}
 
 	// Create our event loop.
-	mut loop := xev.Loop.init(xev.Options{})!
+	mut loop := eventloop.Loop.init(eventloop.Options{})!
 	defer {
 		if !init_ok {
 			loop.deinit()
@@ -420,7 +420,7 @@ pub fn SearchThread.init(opts ThreadOptions) !&SearchThread {
 	}
 
 	// This async handle is used to "wake up" the renderer and force a render.
-	mut wakeup_h := xev.Async.init()!
+	mut wakeup_h := eventloop.Async.init()!
 	defer {
 		if !init_ok {
 			wakeup_h.deinit()
@@ -428,7 +428,7 @@ pub fn SearchThread.init(opts ThreadOptions) !&SearchThread {
 	}
 
 	// This async handle is used to stop the loop and force the thread to end.
-	mut stop_h := xev.Async.init()!
+	mut stop_h := eventloop.Async.init()!
 	defer {
 		if !init_ok {
 			stop_h.deinit()
@@ -436,7 +436,7 @@ pub fn SearchThread.init(opts ThreadOptions) !&SearchThread {
 	}
 
 	// Refresh timer, see comments.
-	refresh_h := xev.Timer.init()!
+	refresh_h := eventloop.Timer.init()!
 	defer {
 		if !init_ok {
 			refresh_h.deinit()
@@ -489,11 +489,11 @@ fn (mut self SearchThread) thread_main_() ! {
 	// thread, and we have no way to get the current thread from within it,
 	// so instead we use this code to name the thread instead.
 	$if macos {
-		internal_os.set_thread_name('search')
+		sys_os.set_thread_name('search')
 
 		// We can run with lower priority than other threads.
-		class := internal_os.QosClass.utility
-		internal_os.set_qos_class(class) or {
+		class := sys_os.QosClass.utility
+		sys_os.set_qos_class(class) or {
 			log.warn('error setting QoS class err=${err}')
 		}
 		log.debug('thread QoS class set class=${class}')
@@ -728,7 +728,7 @@ fn (mut self SearchThread) stop_refresh_timer() {
 	self.refresh_active = false
 }
 
-fn search_thread_wakeup_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn search_thread_wakeup_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if err := r {
 		log.warn('error in wakeup err=${err}')
 		return .rearm
@@ -743,7 +743,7 @@ fn search_thread_wakeup_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, 
 	return .rearm
 }
 
-fn search_thread_stop_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn search_thread_stop_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -752,7 +752,7 @@ fn search_thread_stop_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r 
 	return .disarm
 }
 
-fn search_thread_refresh_callback(self_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn search_thread_refresh_callback(self_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}

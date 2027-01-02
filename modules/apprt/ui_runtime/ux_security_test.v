@@ -3,7 +3,7 @@ module ui_runtime
 import apprt
 import configpkg
 import core
-import datastruct
+import collections
 import gg
 import input
 import os
@@ -13,15 +13,15 @@ import sync
 import terminal
 import time
 import ui
-import xev
+import eventloop
 
 struct UxTestHarness {
 mut:
 	core_app         &core.App
 	rt_app           &apprt.RuntimeApp
 	term             terminal.Terminal
-	renderer_mailbox &datastruct.BlockingQueue[renderer.RendererMessage]
-	renderer_wakeup  xev.Async
+	renderer_mailbox &collections.BlockingQueue[renderer.RendererMessage]
+	renderer_wakeup  eventloop.Async
 	derived          core.DerivedConfig
 	surf             core.Surface
 	pane             &Pane
@@ -41,7 +41,7 @@ fn new_ux_test_harness() !&UxTestHarness {
 		rows: 24
 	})!
 	renderer_mailbox := renderer.Mailbox.create()!
-	renderer_wakeup := xev.Async.init()!
+	renderer_wakeup := eventloop.Async.init()!
 	derived := core.DerivedConfig.from_config(&rt_app.config)!
 
 	mut h := &UxTestHarness{
@@ -81,7 +81,7 @@ fn new_ux_test_harness() !&UxTestHarness {
 		}
 		frame:   ui.rect(0, 0, 800, 480)
 	}
-	tree := datastruct.SplitTree.new[Pane](h.pane)
+	tree := collections.SplitTree.new[Pane](h.pane)
 	h.app = &App{
 		core:       h.core_app
 		runtime:    h.rt_app
@@ -89,7 +89,7 @@ fn new_ux_test_harness() !&UxTestHarness {
 			Tab{
 				id:     1
 				tree:   tree
-				active: datastruct.handle_root
+				active: collections.handle_root
 			},
 		]
 		active_tab: 0
@@ -366,7 +366,7 @@ fn test_benchmark_live_config_reload_and_tab_split_latency() ! {
 			}
 			frame:   ui.rect(0, 0, 800, 480)
 		}
-		mut insert := datastruct.SplitTree.new[Pane](pane)
+		mut insert := collections.SplitTree.new[Pane](pane)
 		mut tab := &h.app.tabs[0]
 		tree := tab.tree.split_(tab.active, .right, 0.5, &insert)
 		insert.free()
@@ -690,8 +690,8 @@ fn test_multi_tab_close_clears_gl_presentation_and_reveals_remaining_tab() ! {
 	}
 	mut nil_tab := Tab{
 		id:     99
-		tree:   datastruct.SplitTree.new[Pane](nil_surface_pane)
-		active: datastruct.handle_root
+		tree:   collections.SplitTree.new[Pane](nil_surface_pane)
+		active: collections.handle_root
 	}
 	defer {
 		nil_tab.tree.free()
@@ -714,7 +714,7 @@ fn test_multi_tab_close_clears_gl_presentation_and_reveals_remaining_tab() ! {
 	defer {
 		mailbox2.destroy()
 	}
-	mut wakeup2 := xev.Async.init()!
+	mut wakeup2 := eventloop.Async.init()!
 	defer {
 		wakeup2.deinit()
 	}
@@ -753,7 +753,7 @@ fn test_multi_tab_close_clears_gl_presentation_and_reveals_remaining_tab() ! {
 	defer {
 		mailbox3.destroy()
 	}
-	mut wakeup3 := xev.Async.init()!
+	mut wakeup3 := eventloop.Async.init()!
 	defer {
 		wakeup3.deinit()
 	}
@@ -790,20 +790,20 @@ fn test_multi_tab_close_clears_gl_presentation_and_reveals_remaining_tab() ! {
 
 	h.app.tabs << Tab{
 		id:     2
-		tree:   datastruct.SplitTree.new[Pane](pane2)
-		active: datastruct.handle_root
+		tree:   collections.SplitTree.new[Pane](pane2)
+		active: collections.handle_root
 	}
 	h.app.tabs << Tab{
 		id:     3
-		tree:   datastruct.SplitTree.new[Pane](pane3)
-		active: datastruct.handle_root
+		tree:   collections.SplitTree.new[Pane](pane3)
+		active: collections.handle_root
 	}
 
 	// Simulate OpenGL mode (sw_image.id == 0) registering GL surface textures across 3 tabs.
 	ui.set_gl_surface_texture(h.pane.element_id(), 101, 800, 480)
-	h.app.select_pane(1, datastruct.handle_root)
+	h.app.select_pane(1, collections.handle_root)
 	ui.set_gl_surface_texture(pane2.element_id(), 102, 800, 480)
-	h.app.select_pane(2, datastruct.handle_root)
+	h.app.select_pane(2, collections.handle_root)
 	ui.set_gl_surface_texture(pane3.element_id(), 103, 800, 480)
 	assert h.app.active_tab == 2
 

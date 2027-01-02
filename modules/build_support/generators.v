@@ -25,11 +25,11 @@ pub fn (d Driver) generate_unicode_tables() ![]string {
 	mut outputs := []string{}
 	for name, folder in {'props-unigen': 'tools/props_unigen', 'symbols-unigen': 'tools/symbols_unigen'} {
 		tool := d.host_tool(name, folder)!
-		output := d.cache_path('generated', if name == 'props-unigen' { 'props.zig' } else { 'symbols.zig' })
+		output := d.cache_path('generated', if name == 'props-unigen' { 'props.txt' } else { 'symbols.txt' })
 		os.mkdir_all(os.dir(output))!
 		outputs << output
 		// A generator's output changes only with the generator.
-		binary := output.all_before_last('.zig') + '.bin'
+		binary := output.all_before_last('.txt') + '.bin'
 		if is_current(output, tool) && os.is_file(binary) { continue }
 		forget_record(output)
 		previous := os.read_bytes(binary) or { []u8{} }

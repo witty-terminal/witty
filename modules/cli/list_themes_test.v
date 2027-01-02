@@ -2,7 +2,7 @@ module cli
 
 import configpkg
 import os
-import vaxis
+import tui_framework
 
 fn preview_test_theme(name string) ThemeListElement {
 	return ThemeListElement{
@@ -164,7 +164,7 @@ fn test_color_from_palette() {
 	for index in [0, 1] {
 		expected := cfg.palette.value[index]
 		actual := color_from_palette(cfg, index)
-		assert (actual as vaxis.ColorRgb).rgb == [expected.r, expected.g, expected.b]!
+		assert (actual as tui_framework.ColorRgb).rgb == [expected.r, expected.g, expected.b]!
 	}
 }
 
@@ -221,7 +221,7 @@ fn test_preview_search_uses_text_input() {
 	], .all)!
 	p.mode = .search
 	p.update(Event(KeyPressEvent{
-		key: vaxis.Key{
+		key: tui_framework.Key{
 			codepoint: u32(`d`)
 			text:      'd'
 		}
@@ -231,7 +231,7 @@ fn test_preview_search_uses_text_input() {
 	assert p.themes[p.filtered[0]].theme == 'Dracula'
 
 	p.update(Event(KeyPressEvent{
-		key: vaxis.Key{ codepoint: vaxis.backspace }
+		key: tui_framework.Key{ codepoint: tui_framework.backspace }
 	}))!
 	assert p.text_input.get_text() == ''
 	assert p.filtered.len == 2
@@ -257,9 +257,9 @@ fn test_preview_ascii_lowercases_search_tokens_for_zf() {
 }
 
 fn test_preview_terminal_colors_preserve_explicit_values_and_defaults() {
-	fg := vaxis.ColorRgb{ rgb: [u8(1), 2, 3]! }
+	fg := tui_framework.ColorRgb{ rgb: [u8(1), 2, 3]! }
 	assert preview_terminal_color(none, fg).eql(fg)
 	assert preview_terminal_color(configpkg.TerminalColorColor{
 		color: configpkg.ColorRGB{ r: 7, g: 8, b: 9 }
-	}, fg).eql(vaxis.ColorRgb{ rgb: [u8(7), 8, 9]! })
+	}, fg).eql(tui_framework.ColorRgb{ rgb: [u8(7), 8, 9]! })
 }

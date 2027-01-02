@@ -2,8 +2,8 @@ module terminal
 
 import buildcfg
 import strings
-import tripwire
-import lib_allocator
+import fault_inject
+import memalloc
 
 // --- Original Ghostty Comments Start: src/terminal/PageList.zig
 //
@@ -30,7 +30,7 @@ import lib_allocator
 // usage to support using our pool.
 // The byte size required for a standard page.
 // The memory pool we use for page memory buffers. We use a separate pool
-// so we can allocate these with a page allocator. We have to use a page
+// so we can allocate these with a page memalloc. We have to use a page
 // allocator because we need memory that is zero-initialized and page-aligned.
 // List of pins, known as "tracked" pins. These are pins that are kept
 // up to date automatically through page-modifying operations.
@@ -160,7 +160,7 @@ import lib_allocator
 // This is the page allocator we'll use for all our underlying
 // VM page allocations.
 // In tests we use our testing allocator so we can detect leaks.
-// On non-macOS we use our standard Zig page allocator.
+// On non-macOS we use our standard Zig page memalloc.
 // On macOS we want to tag our memory so we can assign it to our
 // core terminal usage.
 // Initialize the page. The top of the first page in the list is always the
@@ -3011,15 +3011,15 @@ pub:
 
 pub struct PageTrackedPinsRemap {
 mut:
- table lib_allocator.PointerHashMap[&Pin, &Pin]
+ table memalloc.PointerHashMap[&Pin, &Pin]
 }
 
 pub fn PageTrackedPinsRemap.init() PageTrackedPinsRemap {
- return PageTrackedPinsRemap.init_alloc(lib_allocator.c_allocator_value())
+ return PageTrackedPinsRemap.init_alloc(memalloc.c_allocator_value())
 }
 
-pub fn PageTrackedPinsRemap.init_alloc(allocator lib_allocator.Allocator) PageTrackedPinsRemap {
- return PageTrackedPinsRemap{table: lib_allocator.PointerHashMap[&Pin, &Pin]{allocator: allocator}}
+pub fn PageTrackedPinsRemap.init_alloc(allocator memalloc.Allocator) PageTrackedPinsRemap {
+ return PageTrackedPinsRemap{table: memalloc.PointerHashMap[&Pin, &Pin]{allocator: allocator}}
 }
 
 pub fn (mut self PageTrackedPinsRemap) deinit() { self.table.deinit() }
@@ -3534,7 +3534,7 @@ pub mut:
 
 	// Tracked pins that auto-update during modifications.
 	tracked_pins_storage []&Pin
-	tracked_pins_set lib_allocator.PointerArraySet[&Pin]
+	tracked_pins_set memalloc.PointerArraySet[&Pin]
 
 	// Viewport state.
 	viewport                PageViewport = .active
@@ -3569,17 +3569,17 @@ enum PageListInitPagesFailPoint as u8 {
 
 struct PageListInitTripwires {
 mut:
-	init       tripwire.TripwireModule[PageListInitFailPoint]
-	init_pages tripwire.TripwireModule[PageListInitPagesFailPoint]
+	init       fault_inject.TripwireModule[PageListInitFailPoint]
+	init_pages fault_inject.TripwireModule[PageListInitPagesFailPoint]
 }
 
 const page_list_init_tripwires = &PageListInitTripwires{}
 
-fn page_list_init_tripwire() &tripwire.TripwireModule[PageListInitFailPoint] {
+fn page_list_init_tripwire() &fault_inject.TripwireModule[PageListInitFailPoint] {
 	return unsafe { &page_list_init_tripwires.init }
 }
 
-fn page_list_init_pages_tripwire() &tripwire.TripwireModule[PageListInitPagesFailPoint] {
+fn page_list_init_pages_tripwire() &fault_inject.TripwireModule[PageListInitPagesFailPoint] {
 	return unsafe { &page_list_init_tripwires.init_pages }
 }
 
@@ -3645,7 +3645,7 @@ fn init_pages_with_cap(mut pool MemoryPool, serial &u64, cap PageCapacity, cols 
 		}
 		serial_value := unsafe { *serial }
 		unsafe { *node = PageNode{data: Page.init_buf(OffsetBuf.init(&u8(buffer)), layout), serial: serial_value} }
-		node.data.memory = lib_allocator.borrowed_array[u8](buffer, int(length), int(length))
+		node.data.memory = memalloc.borrowed_array[u8](buffer, int(length), int(length))
 		node.data.size.rows = if rem < node.data.capacity.rows { rem } else { node.data.capacity.rows }
 		rem -= node.data.size.rows
 		page_list.append(node)
@@ -3663,20 +3663,20 @@ fn init_pages(mut pool MemoryPool, serial &u64, cols u16, rows u16) !PageListIni
 }
 
 pub fn PageList.init(cols u16, rows u16, max_size ?uint) !PageList {
-	return PageList.init_alloc(lib_allocator.c_allocator_value(), page_list_page_allocator(), cols, rows, max_size)
+	return PageList.init_alloc(memalloc.c_allocator_value(), page_list_page_allocator(), cols, rows, max_size)
 }
 
 pub fn PageList.init_compact(cols u16, rows u16, max_size ?uint) !PageList {
-	return PageList.init_alloc_opts(lib_allocator.c_allocator_value(), page_list_page_allocator(), cols, rows, max_size, true)
+	return PageList.init_alloc_opts(memalloc.c_allocator_value(), page_list_page_allocator(), cols, rows, max_size, true)
 }
 
-pub fn PageList.init_alloc(allocator lib_allocator.Allocator, page_allocator lib_allocator.Allocator, cols u16, rows u16, max_size ?uint) !PageList {
+pub fn PageList.init_alloc(allocator memalloc.Allocator, page_allocator memalloc.Allocator, cols u16, rows u16, max_size ?uint) !PageList {
 	return PageList.init_alloc_opts(allocator, page_allocator, cols, rows, max_size, false)
 }
 
 // Exposes the original general/page allocator injection for failure tests and
-// embedders. The default entry selects the source's platform page allocator.
-pub fn PageList.init_alloc_opts(allocator lib_allocator.Allocator, page_allocator lib_allocator.Allocator, cols u16, rows u16, max_size ?uint, compact_pages bool) !PageList {
+// embedders. The default entry selects the source's platform page memalloc.
+pub fn PageList.init_alloc_opts(allocator memalloc.Allocator, page_allocator memalloc.Allocator, cols u16, rows u16, max_size ?uint, compact_pages bool) !PageList {
 	mut tw := page_list_init_tripwire()
 	tw.check(.init_memory_pool)!
 	init_cap := if compact_pages { compact_capacity(cols, rows) } else { initial_capacity(cols) }
@@ -3691,7 +3691,7 @@ pub fn PageList.init_alloc_opts(allocator lib_allocator.Allocator, page_allocato
 	tw.check(.viewport_pin)!
 	mut viewport_pin := pool.pins.create()!
 	unsafe { *viewport_pin = Pin{node: initial.pages.first or { panic('unreachable empty initial page list') }} }
-	mut tracked := lib_allocator.PointerArraySet[&Pin]{}
+	mut tracked := memalloc.PointerArraySet[&Pin]{}
 	mut tracked_ready := false
 	defer { if !tracked_ready { tracked.deinit(pool.alloc) } }
 	tw.check(.viewport_pin_track)!
@@ -3815,8 +3815,8 @@ pub fn (mut self PageList) reset() {
 		}
 	}
 	cleanup_initial_pages(&self.pool, self.pages)
-	self.pool.pages.reset(lib_allocator.ArenaResetMode{kind: .retain_with_limit, limit: page_count * self.pool.pages.item_size})
-	self.pool.nodes.reset(lib_allocator.ArenaResetMode{kind: .retain_with_limit, limit: page_count * self.pool.nodes.raw.item_size})
+	self.pool.pages.reset(memalloc.ArenaResetMode{kind: .retain_with_limit, limit: page_count * self.pool.pages.item_size})
+	self.pool.nodes.reset(memalloc.ArenaResetMode{kind: .retain_with_limit, limit: page_count * self.pool.nodes.raw.item_size})
 	self.pool.pages.arena.zero_payloads()
 	_ = self.pool.pages.trim(1)
 	self.carried_capacity = PageCapacity{}
@@ -4125,7 +4125,7 @@ fn (mut self PageList) create_page(cap PageCapacity) !&PageNode {
 			warm_cache: self.cold_cache
 		}
 	}
-	page.data.memory = lib_allocator.borrowed_array[u8](buffer, int(length), int(length))
+	page.data.memory = memalloc.borrowed_array[u8](buffer, int(length), int(length))
 	page.data.size.rows = 0
 	self.page_serial++
 	self.next_node_gen++
@@ -4153,7 +4153,7 @@ fn (mut self PageList) create_page_from_buffer_with_rows(cap PageCapacity, buffe
 			warm_cache: self.cold_cache
 		}
 	}
-	page.data.memory = lib_allocator.borrowed_array[u8](buffer, int(length), int(length))
+	page.data.memory = memalloc.borrowed_array[u8](buffer, int(length), int(length))
 	page.data.size.rows = 0
 	self.page_serial++
 	self.next_node_gen++
@@ -4813,7 +4813,7 @@ pub fn (mut self PageList) grow() !PageNodeOption {
 					// Reuse the matching-size backing allocation directly without mmap/munmap churn.
 					pruned.data.capacity = cap
 					pruned.data.reinit()
-					pruned.data.memory = lib_allocator.borrowed_array[u8](pruned.data.memory.data,
+					pruned.data.memory = memalloc.borrowed_array[u8](pruned.data.memory.data,
 						int(needed_len), int(needed_len))
 					pruned.data.size.rows = 1
 					self.page_serial_min = pruned.serial + 1
@@ -6064,7 +6064,7 @@ pub fn (self &PageList) clone(opts PageCloneOpts) !PageList {
  return self.clone_alloc(self.pool.alloc, opts)
 }
 
-pub fn (self &PageList) clone_alloc(allocator lib_allocator.Allocator, opts PageCloneOpts) !PageList {
+pub fn (self &PageList) clone_alloc(allocator memalloc.Allocator, opts PageCloneOpts) !PageList {
 	self.bind_cold_cache()
 	mut it := self.page_iterator(.right_down, opts.top, opts.bot)
 
@@ -6075,7 +6075,7 @@ pub fn (self &PageList) clone_alloc(allocator lib_allocator.Allocator, opts Page
 	mut pool_ready := false
 	defer { if !pool_ready { pool.deinit() } }
 	mut viewport_pin := pool.pins.create()!
-	mut tracked := lib_allocator.PointerArraySet[&Pin]{}
+	mut tracked := memalloc.PointerArraySet[&Pin]{}
 	mut tracked_ready := false
 	defer { if !tracked_ready { tracked.deinit(pool.alloc) } }
 	tracked.put_no_clobber(pool.alloc, viewport_pin)!
@@ -6300,7 +6300,7 @@ fn (mut self ReflowCursor) cursor_new_page(mut list PageList, cap PageCapacity) 
 		list.next_node_gen += 1
 		reused.data.capacity = cap
 		reused.data.reinit()
-		reused.data.memory = lib_allocator.borrowed_array[u8](reused.data.memory.data,
+		reused.data.memory = memalloc.borrowed_array[u8](reused.data.memory.data,
 			int(list.pool_page_size), int(list.pool_page_size))
 		node = reused
 	} else {

@@ -1,20 +1,20 @@
 module termio
 
 import configpkg
-import internal_os
+import sys_os
 import pty
 import renderer
 import sync
 import terminal
 import time
-import xev
+import eventloop
 
 struct BatchWakeupProbe {
 mut:
 	count int
 }
 
-fn batch_wakeup_probe(ud voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn batch_wakeup_probe(ud voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -23,7 +23,7 @@ fn batch_wakeup_probe(ud voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKi
 	return .rearm
 }
 
-fn make_batch_nix_termio_opts(wakeup xev.Async) TermioOpts {
+fn make_batch_nix_termio_opts(wakeup eventloop.Async) TermioOpts {
 	return TermioOpts{
 		size:             renderer.Size{
 			screen: renderer.ScreenSize{ width: 640, height: 384 }
@@ -55,15 +55,15 @@ fn read_cell_fg_rgb(t &terminal.Terminal, x u16, y u32) ?terminal.RGB {
 
 fn test_process_output_batch_coalesces_wakeup_and_handles_empty() ! {
 	mut probe := BatchWakeupProbe{}
-	mut loop := xev.Loop.init(xev.Options{})!
+	mut loop := eventloop.Loop.init(eventloop.Options{})!
 	defer {
 		loop.deinit()
 	}
-	mut wakeup := xev.Async.init()!
+	mut wakeup := eventloop.Async.init()!
 	defer {
 		wakeup.deinit()
 	}
-	c := &xev.Completion{}
+	c := &eventloop.Completion{}
 	wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
 
 	mut tio := Termio{}
@@ -101,7 +101,7 @@ fn test_process_output_batch_coalesces_wakeup_and_handles_empty() ! {
 }
 
 fn test_process_output_batch_preserves_split_utf8_and_csi_across_batches() ! {
-	wakeup := xev.Async.init()!
+	wakeup := eventloop.Async.init()!
 	mut tio := Termio{}
 	tio.init(make_batch_nix_termio_opts(wakeup))!
 	defer {
@@ -172,7 +172,7 @@ fn build_multi_batch_stream_chunks() ([]u8, []string) {
 
 fn test_thread_main_posix_multi_batch_pipe_integrity() ! {
 	$if !windows ? {
-		wakeup := xev.Async.init()!
+		wakeup := eventloop.Async.init()!
 		mut tio := Termio{}
 		tio.init(make_batch_nix_termio_opts(wakeup))!
 		defer {
@@ -219,7 +219,7 @@ fn test_thread_main_posix_multi_batch_pipe_integrity() ! {
 		}
 
 		quit_byte := u8(1)
-		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
+		_ = sys_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
 		reader.wait()
 		C.close(data_pipe[0])
 		C.close(quit_pipe[1])
@@ -239,11 +239,11 @@ fn test_thread_main_posix_multi_batch_pipe_integrity() ! {
 fn test_process_output_batch_releases_mutex_between_slices_under_contention() ! {
 	$if !windows ? {
 		mut probe := BatchWakeupProbe{}
-		mut loop := xev.Loop.init(xev.Options{})!
+		mut loop := eventloop.Loop.init(eventloop.Options{})!
 		defer { loop.deinit() }
-		mut wakeup := xev.Async.init()!
+		mut wakeup := eventloop.Async.init()!
 		defer { wakeup.deinit() }
-		c := &xev.Completion{}
+		c := &eventloop.Completion{}
 		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
 
 		mut tio := Termio{}
@@ -301,11 +301,11 @@ fn test_process_output_batch_releases_mutex_between_slices_under_contention() ! 
 fn test_thread_main_posix_ring_handles_interactive_burst_and_eof() ! {
 	$if !windows ? {
 		mut probe := BatchWakeupProbe{}
-		mut loop := xev.Loop.init(xev.Options{})!
+		mut loop := eventloop.Loop.init(eventloop.Options{})!
 		defer { loop.deinit() }
-		mut wakeup := xev.Async.init()!
+		mut wakeup := eventloop.Async.init()!
 		defer { wakeup.deinit() }
-		c := &xev.Completion{}
+		c := &eventloop.Completion{}
 		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
 
 		mut tio := Termio{}
@@ -344,7 +344,7 @@ fn test_thread_main_posix_ring_handles_interactive_burst_and_eof() ! {
 		C.close(data_pipe[1])
 		time.sleep(20 * time.millisecond)
 		quit_byte := u8(1)
-		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
+		_ = sys_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
 		reader.wait()
 		C.close(data_pipe[0])
 		C.close(quit_pipe[1])
@@ -354,15 +354,15 @@ fn test_thread_main_posix_ring_handles_interactive_burst_and_eof() ! {
 fn test_thread_main_posix_pty_throughput_coalescing_and_latency() ! {
 	$if !windows ? {
 		mut probe := BatchWakeupProbe{}
-		mut loop := xev.Loop.init(xev.Options{})!
+		mut loop := eventloop.Loop.init(eventloop.Options{})!
 		defer {
 			loop.deinit()
 		}
-		mut wakeup := xev.Async.init()!
+		mut wakeup := eventloop.Async.init()!
 		defer {
 			wakeup.deinit()
 		}
-		c := &xev.Completion{}
+		c := &eventloop.Completion{}
 		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
 
 		mut tio := Termio{}
@@ -381,7 +381,7 @@ fn test_thread_main_posix_pty_throughput_coalescing_and_latency() ! {
 		}
 		p.set_raw()!
 
-		mut quit_pipe := internal_os.pipe()!
+		mut quit_pipe := sys_os.pipe()!
 		reader := spawn thread_main_posix(p.master, quit_pipe[0], &tio)
 
 		// First measure interactive idle-ring burst latency across the live PTY.
@@ -490,7 +490,7 @@ fn test_thread_main_posix_pty_throughput_coalescing_and_latency() ! {
 		_ = flood_elapsed_ns
 
 		quit_byte := u8(1)
-		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
+		_ = sys_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
 		reader.wait()
 		C.close(quit_pipe[1])
 	}
@@ -499,15 +499,15 @@ fn test_thread_main_posix_pty_throughput_coalescing_and_latency() ! {
 fn test_thread_main_posix_idle_wake_pipe_delivers_csi_6n_promptly() ! {
 	$if !windows ? {
 		mut probe := BatchWakeupProbe{}
-		mut loop := xev.Loop.init(xev.Options{})!
+		mut loop := eventloop.Loop.init(eventloop.Options{})!
 		defer {
 			loop.deinit()
 		}
-		mut wakeup := xev.Async.init()!
+		mut wakeup := eventloop.Async.init()!
 		defer {
 			wakeup.deinit()
 		}
-		c := &xev.Completion{}
+		c := &eventloop.Completion{}
 		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
 
 		mut tio := Termio{}
@@ -526,7 +526,7 @@ fn test_thread_main_posix_idle_wake_pipe_delivers_csi_6n_promptly() ! {
 		}
 		p.set_raw()!
 
-		mut quit_pipe := internal_os.pipe()!
+		mut quit_pipe := sys_os.pipe()!
 		reader := spawn thread_main_posix(p.master, quit_pipe[0], &tio)
 
 		// Alternating small write + CSI 6n cursor position query roundtrips
@@ -554,7 +554,7 @@ fn test_thread_main_posix_idle_wake_pipe_delivers_csi_6n_promptly() ! {
 		assert elapsed_ms < 500.0, '10 CSI 6n roundtrips took too long: ${elapsed_ms:.2f} ms'
 
 		quit_byte := u8(1)
-		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
+		_ = sys_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
 		reader.wait()
 		C.close(quit_pipe[1])
 	}
@@ -567,11 +567,11 @@ fn test_thread_main_posix_idle_wake_pipe_delivers_csi_6n_promptly() ! {
 fn test_thread_main_posix_wakes_renderer_after_a_pty_write_ending_on_a_full_read() ! {
 	$if macos {
 		mut probe := BatchWakeupProbe{}
-		mut loop := xev.Loop.init(xev.Options{})!
+		mut loop := eventloop.Loop.init(eventloop.Options{})!
 		defer { loop.deinit() }
-		mut wakeup := xev.Async.init()!
+		mut wakeup := eventloop.Async.init()!
 		defer { wakeup.deinit() }
-		c := &xev.Completion{}
+		c := &eventloop.Completion{}
 		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
 
 		mut tio := Termio{}
@@ -587,7 +587,7 @@ fn test_thread_main_posix_wakes_renderer_after_a_pty_write_ending_on_a_full_read
 			p.close_slave()
 		}
 		p.set_raw()!
-		mut quit_pipe := internal_os.pipe()!
+		mut quit_pipe := sys_os.pipe()!
 		reader := spawn thread_main_posix(p.master, quit_pipe[0], &tio)
 
 		// Linefeed mode marks the end of the write.
@@ -620,7 +620,7 @@ fn test_thread_main_posix_wakes_renderer_after_a_pty_write_ending_on_a_full_read
 		assert shown, 'a write ending on a full read never woke the renderer'
 
 		quit_byte := u8(1)
-		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
+		_ = sys_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
 		reader.wait()
 		C.close(quit_pipe[1])
 	}

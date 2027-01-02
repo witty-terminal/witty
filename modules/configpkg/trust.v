@@ -1,7 +1,7 @@
 module configpkg
 
 import cli_args
-import internal_os
+import sys_os
 import os
 import security
 
@@ -14,12 +14,12 @@ pub:
 
 pub fn default_trusted_config_roots() []string {
 	mut roots := []string{}
-	if witty_cfg := internal_os.config(internal_os.Options{ subdir: 'witty' }) {
+	if witty_cfg := sys_os.config(sys_os.Options{ subdir: 'witty' }) {
 		if witty_cfg.len > 0 {
 			roots << (security.canonicalize_path(witty_cfg) or { witty_cfg })
 		}
 	}
-	if ghostty_cfg := internal_os.config(internal_os.Options{ subdir: 'ghostty' }) {
+	if ghostty_cfg := sys_os.config(sys_os.Options{ subdir: 'ghostty' }) {
 		if ghostty_cfg.len > 0 {
 			roots << (security.canonicalize_path(ghostty_cfg) or { ghostty_cfg })
 		}
@@ -27,13 +27,13 @@ pub fn default_trusted_config_roots() []string {
 	roots << '/etc/witty'
 	roots << '/etc/xdg/witty'
 	$if macos {
-		if app_support := internal_os.app_support_dir('') {
+		if app_support := sys_os.app_support_dir('') {
 			trimmed := app_support.trim_string_right('/')
 			if trimmed.len > 0 {
 				roots << (security.canonicalize_path(trimmed) or { trimmed })
 			}
 		}
-		if prev_support := internal_os.previous_app_support_dir('') {
+		if prev_support := sys_os.previous_app_support_dir('') {
 			trimmed := prev_support.trim_string_right('/')
 			if trimmed.len > 0 {
 				roots << (security.canonicalize_path(trimmed) or { trimmed })
@@ -45,9 +45,9 @@ pub fn default_trusted_config_roots() []string {
 
 pub fn default_trust_store_path() !string {
 	$if macos {
-		return internal_os.app_support_dir('trusted.tsv')
+		return sys_os.app_support_dir('trusted.tsv')
 	} $else {
-		return internal_os.config(internal_os.Options{
+		return sys_os.config(sys_os.Options{
 			subdir: os.join_path('witty', 'trusted.tsv')
 		})
 	}

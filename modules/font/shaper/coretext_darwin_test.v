@@ -1,7 +1,7 @@
 module shaper
 
 import font
-import witty_macos as macos
+import macos_bridge as macos
 import terminal
 
 // ============================================================

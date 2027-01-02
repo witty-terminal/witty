@@ -7,7 +7,7 @@ import input
 import log
 import os
 import terminal
-import vaxis
+import tui_framework
 
 const can_pretty_print = $if ios { false } $else { true }
 
@@ -79,7 +79,7 @@ pub fn run_list_colors(args []string) !int {
 	opts := parse_action_options[ListColorsOptions](args)!
 	entries := sorted_color_entries()
 	if can_pretty_print && !opts.plain && os.is_atty(1) > 0 {
-		print(list_colors_pretty_output(entries, int(vaxis.terminal_size().cols)))
+		print(list_colors_pretty_output(entries, int(tui_framework.terminal_size().cols)))
 	} else {
 		print(list_colors_plain(entries))
 	}

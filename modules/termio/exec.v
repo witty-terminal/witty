@@ -8,17 +8,17 @@ import buildcfg
 import build_meta
 import command as commandpkg
 import configpkg
-import datastruct
-import internal_os
+import collections
+import sys_os
 import log
 import os
 import pty
 import renderer
 import terminal
 import time
-import xev
+import eventloop
 
-#include "@VMODROOT/modules/internal_os/command_exec.h"
+#include "@VMODROOT/modules/sys_os/command_exec.h"
 
 const log_tag = 'io_exec'
 
@@ -98,7 +98,7 @@ pub fn (mut self Exec) thread_enter(mut io Termio, mut td ThreadData) ! {
 	}
 
 	// Watcher to detect subprocess exit
-	mut process := ?xev.Process(none)
+	mut process := ?eventloop.Process(none)
 	process_value := self.subprocess.process or { return error('ProcessNotStarted') }
 	match process_value {
 		SubprocessForkExec {
@@ -106,9 +106,9 @@ pub fn (mut self Exec) thread_enter(mut io Termio, mut td ThreadData) ! {
 			$if windows {
 				// The source process watcher takes the process HANDLE, not its
 				// numeric process ID. Command retains both for its public ABI.
-				process = xev.Process.init(process_value.command.process_handle)!
+				process = eventloop.Process.init(process_value.command.process_handle)!
 			} $else {
-				process = xev.Process.init(pid)!
+				process = eventloop.Process.init(pid)!
 			}
 		}
 		SubprocessFlatpak {
@@ -129,7 +129,7 @@ pub fn (mut self Exec) thread_enter(mut io Termio, mut td ThreadData) ! {
 
 	// Create our pipe that we'll use to kill our read thread.
 	// pipe[0] is the read end, pipe[1] is the write end.
-	pipe := internal_os.pipe()!
+	pipe := sys_os.pipe()!
 	defer {
 		if !ok {
 			pty.close_fd(pty.Fd(pipe[0]))
@@ -140,7 +140,7 @@ pub fn (mut self Exec) thread_enter(mut io Termio, mut td ThreadData) ! {
 	// Setup our stream so that we can write.
 	// The pinned compiler passes the address of a bare voidptr alias to a
 	// static voidptr parameter, so cast the Windows handle explicitly.
-	stream := xev.Stream.init_fd($if windows { voidptr(pty_fds.write) } $else { pty_fds.write })
+	stream := eventloop.Stream.init_fd($if windows { voidptr(pty_fds.write) } $else { pty_fds.write })
 	defer {
 		if !ok {
 			stream.deinit()
@@ -150,7 +150,7 @@ pub fn (mut self Exec) thread_enter(mut io Termio, mut td ThreadData) ! {
 	// Start our timer to read termios state changes. This is used
 	// to detect things such as when password input is being done
 	// so we can render the terminal in a different way.
-	termios_timer := xev.Timer.init()!
+	termios_timer := eventloop.Timer.init()!
 	defer {
 		if !ok {
 			termios_timer.deinit()
@@ -175,8 +175,8 @@ pub fn (mut self Exec) thread_enter(mut io Termio, mut td ThreadData) ! {
 			start:                    process_start
 			write_stream:             stream
 			process:                  process
-			write_req_pool:           datastruct.SegmentedPool.init[xev.WriteRequest](exec_write_req_prealloc)
-			write_buf_pool:           datastruct.SegmentedPool.init[ExecWriteBuf](exec_write_req_prealloc)
+			write_req_pool:           collections.SegmentedPool.init[eventloop.WriteRequest](exec_write_req_prealloc)
+			write_buf_pool:           collections.SegmentedPool.init[ExecWriteBuf](exec_write_req_prealloc)
 			read_thread:              read_thread
 			read_thread_pipe:         pty.Fd(pipe[1])
 			read_thread_fd:           pty_fds.read
@@ -256,7 +256,7 @@ pub fn (mut self Exec) thread_exit(mut td ThreadData) {
 		}
 	} $else {
 		quit_byte := [u8(`x`)]
-		if internal_os.pipe_write_nosigpipe(exec.read_thread_pipe, quit_byte.data, 1) < 0 {
+		if sys_os.pipe_write_nosigpipe(exec.read_thread_pipe, quit_byte.data, 1) < 0 {
 			if C.errno != C.EPIPE {
 				log.warn('error writing to read thread quit pipe err=${os.posix_get_error_msg(C.errno)}')
 			}
@@ -324,10 +324,10 @@ fn exec_process_exit_common(mut td ThreadData, exit_code u32) {
 	td.surface_mailbox.push(apprt.SurfaceMessage(apprt.ChildExited{
 		exit_code:  exit_code
 		runtime_ms: runtime_ms
-	}), datastruct.blocking_queue_forever)
+	}), collections.blocking_queue_forever)
 }
 
-fn exec_process_exit(td_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind, exit_code u32) xev.CallbackAction {
+fn exec_process_exit(td_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind, exit_code u32) eventloop.CallbackAction {
 	if _ := r {
 		panic('unreachable')
 	}
@@ -348,7 +348,7 @@ fn exec_termios_poll_interval_ms(exec &ExecThreadData, now_ns i64) u64 {
 	return u64(termios_poll_idle_ms)
 }
 
-fn exec_termios_timer(td_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorKind) xev.CallbackAction {
+fn exec_termios_timer(td_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, r ?eventloop.ErrorKind) eventloop.CallbackAction {
 	// log.debug("termios timer fired", .{});
 
 	// This should never happen because we guard starting our
@@ -412,7 +412,7 @@ fn exec_termios_timer(td_ voidptr, _ &xev.Loop, _ &xev.Completion, r ?xev.ErrorK
 				// We must block on this because the balanced true/false state
 				// of this is critical to apprt behavior.
 				td.surface_mailbox.push(apprt.SurfaceMessagePasswordInput{ value: password_input },
-					datastruct.blocking_queue_forever)
+					collections.blocking_queue_forever)
 			}
 		} else if exec.termios_idle_ticks < 255 {
 			exec.termios_idle_ticks += 1
@@ -536,13 +536,13 @@ pub fn (mut self Exec) queue_write(mut td ThreadData, data []u8, linefeed bool) 
 
 		// for (slice) |b| log.warn("write: {x}", .{b});
 
-		exec.write_stream.queue_write(mut td.loop, &exec.write_queue, req, xev.WriteBuffer(xev.WriteBufferSlice{
+		exec.write_stream.queue_write(mut td.loop, &exec.write_queue, req, eventloop.WriteBuffer(eventloop.WriteBufferSlice{
 			slice: slice
 		}), exec, exec_tty_write)
 	}
 }
 
-fn exec_tty_write(td_ voidptr, _ &xev.Loop, _ &xev.Completion, _ xev.Stream, _ xev.WriteBuffer, r ?xev.ErrorKind, n uint) xev.CallbackAction {
+fn exec_tty_write(td_ voidptr, _ &eventloop.Loop, _ &eventloop.Completion, _ eventloop.Stream, _ eventloop.WriteBuffer, r ?eventloop.ErrorKind, n uint) eventloop.CallbackAction {
 	mut td := unsafe { &ExecThreadData(td_) }
 	td.write_req_pool.put()
 	td.write_buf_pool.put()
@@ -584,27 +584,27 @@ pub mut:
 	exited bool
 
 	// The data stream is the main IO for the pty.
-	write_stream xev.Stream
+	write_stream eventloop.Stream
 
 	// The process watcher
-	process ?xev.Process
+	process ?eventloop.Process
 
 	// This is the pool of available (unused) write requests. If you grab
 	// one from the pool, you must put it back when you're done!
-	write_req_pool datastruct.SegmentedPool[xev.WriteRequest]
+	write_req_pool collections.SegmentedPool[eventloop.WriteRequest]
 
 	// The pool of available buffers for writing to the pty.
-	write_buf_pool datastruct.SegmentedPool[ExecWriteBuf]
+	write_buf_pool collections.SegmentedPool[ExecWriteBuf]
 
 	// The write queue for the data stream.
-	write_queue xev.WriteQueue
+	write_queue eventloop.WriteQueue
 
 	// This is used for both waiting for the process to exit and then
 	// subsequently to wait for the data_stream to close.
-	process_wait_c xev.Completion
+	process_wait_c eventloop.Completion
 
 	// The completion specific to Flatpak process waiting.
-	flatpak_wait_c internal_os.FlatpakCompletion
+	flatpak_wait_c sys_os.FlatpakCompletion
 
 	// Reader thread state
 	read_thread      ?thread
@@ -613,8 +613,8 @@ pub mut:
 	read_thread_done &WindowsReaderQuitFlag = unsafe { nil }
 
 	// The timer to detect termios state changes.
-	termios_timer            xev.Timer
-	termios_timer_c          xev.Completion
+	termios_timer            eventloop.Timer
+	termios_timer_c          eventloop.Completion
 	termios_timer_running    bool = true
 	termios_last_activity_ns i64
 	termios_idle_ticks       u8
@@ -687,7 +687,7 @@ pub struct SubprocessFlatpak {
 pub:
 	// The Flatpak API requires stable command storage while its asynchronous
 	// watcher is active, so the active union arm owns a GC-stable pointer.
-	command &internal_os.FlatpakHostCommand = unsafe { nil }
+	command &sys_os.FlatpakHostCommand = unsafe { nil }
 }
 
 pub type SubprocessProcess = SubprocessForkExec | SubprocessFlatpak
@@ -756,7 +756,7 @@ fn add_executable_to_path(mut env map[string]string, executable string, flatpak 
 				return
 			}
 		}
-		env['PATH'] = internal_os.append_env(existing_path, exe_dir)
+		env['PATH'] = sys_os.append_env(existing_path, exe_dir)
 	} else {
 		env['PATH'] = exe_dir
 	}
@@ -803,7 +803,7 @@ pub fn Subprocess.init(cfg ExecConfig) !Subprocess {
 
 	// Add our binary to the path if we can find it. Skip this for Flatpak
 	// because the command runs on the host and cannot reach sandbox binaries.
-	add_executable_to_path(mut env, os.executable(), buildcfg.flatpak && internal_os.is_flatpak())
+	add_executable_to_path(mut env, os.executable(), buildcfg.flatpak && sys_os.is_flatpak())
 
 	// On macOS, export additional data directories from our
 	// application bundle.
@@ -816,7 +816,7 @@ pub fn Subprocess.init(cfg ExecConfig) !Subprocess {
 			} else {
 				'/usr/local/share:/usr/share'
 			}
-			env[xdg_data_dirs_key] = internal_os.append_env(existing_xdg, data_dir)
+			env[xdg_data_dirs_key] = sys_os.append_env(existing_xdg, data_dir)
 
 			manpath_key := 'MANPATH'
 			man_dir := '${resources_dir}/../man'
@@ -824,7 +824,7 @@ pub fn Subprocess.init(cfg ExecConfig) !Subprocess {
 			// `MANPATH` is empty, then it should be treated as an extra
 			// path instead of overriding all paths set by OS.
 			existing_man := env[manpath_key] or { '' }
-			env[manpath_key] = internal_os.append_env_always(existing_man, man_dir)
+			env[manpath_key] = sys_os.append_env_always(existing_man, man_dir)
 		}
 	}
 
@@ -941,7 +941,7 @@ pub fn (mut self Subprocess) start() !PtyFds {
 	// want to break new windows.
 	cwd := if c := self.cwd {
 		$if linux {
-			if buildcfg.flatpak && internal_os.is_flatpak() {
+			if buildcfg.flatpak && sys_os.is_flatpak() {
 				log.info('flatpak detected, will use host command to verify cwd access')
 				if flatpak_cwd_accessible(c)! { c } else { '' }
 			} else {
@@ -974,11 +974,11 @@ pub fn (mut self Subprocess) start() !PtyFds {
 	// Development portal with the same argv, environment, cwd, and PTY slave
 	// descriptors as the pinned implementation.
 	$if linux {
-		if internal_os.is_flatpak() {
+		if sys_os.is_flatpak() {
 			if !buildcfg.flatpak {
 				log.warn('flatpak detected, but flatpak support not built-in')
 			} else {
-				mut command := &internal_os.FlatpakHostCommand{
+				mut command := &sys_os.FlatpakHostCommand{
 					argv:   self.args
 					cwd:    if cwd.len > 0 { cwd } else { none }
 					env:    self.env
@@ -1228,7 +1228,7 @@ fn exec_command(command configpkg.Command) ![]string {
 	// the proper environment variables set, a login shell, and proper
 	// hushlogin behavior.
 	$if macos || ios {
-		passwd := internal_os.get() or {
+		passwd := sys_os.get() or {
 			log.warn('failed to read passwd, not using a login shell err=${err}')
 			return exec_command_posix(command)
 		}
@@ -1374,7 +1374,7 @@ fn exec_command_posix(command configpkg.Command) []string {
 			// to setup some environment variables that are important to
 			// have set.
 			args << '/bin/sh'
-			if internal_os.is_flatpak() {
+			if sys_os.is_flatpak() {
 				args << '-l'
 			}
 			args << '-c'

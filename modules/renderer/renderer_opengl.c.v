@@ -12,7 +12,7 @@ import sync
 import terminal
 
 $if macos && renderer_opengl ? {
-	import witty_macos as macos
+	import macos_bridge as macos
 }
 
 $if !vinix ? && !renderer_software ? && (renderer_opengl ? || (!renderer_metal ? && !macos && !ios)) {

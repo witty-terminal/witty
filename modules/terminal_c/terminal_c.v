@@ -22,7 +22,7 @@ import log
 $if ghostty_wasm_module ? {
 	import wasm_log
 }
-import lib_allocator
+import memalloc
 import osc
 import terminal
 
@@ -89,7 +89,7 @@ pub struct KeyEvent {
 pub mut:
 	event input.KeyEvent
 mut:
-	allocator lib_allocator.Allocator
+	allocator memalloc.Allocator
 	allocated bool
 }
 
@@ -100,8 +100,8 @@ pub fn key_event_new() &KeyEvent {
 // key_event_new_alloc is the allocator-aware constructor used by the C ABI.
 // It preserves Ghostty's Result + output-pointer allocation contract.
 @[unsafe]
-pub fn key_event_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &KeyEvent) {
-	selected := lib_allocator.default(allocator)
+pub fn key_event_new_alloc(allocator ?&memalloc.Allocator) (Result, &KeyEvent) {
+	selected := memalloc.default(allocator)
 	raw := selected.alloc_bytes(sizeof(KeyEvent), object_alignment, 0)
 	if isnil(raw) {
 		return Result.out_of_memory, unsafe { nil }
@@ -110,7 +110,7 @@ pub fn key_event_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &KeyEve
 	unsafe {
 		vmemset(raw, 0, int(sizeof(KeyEvent)))
 	}
-	lib_allocator.register_value_storage(raw, sizeof(KeyEvent))
+	memalloc.register_value_storage(raw, sizeof(KeyEvent))
 	unsafe {
 		*event = KeyEvent{
 			allocator: selected
@@ -127,7 +127,7 @@ pub fn key_event_free(mut event KeyEvent) {
 	event.event = input.KeyEvent{}
 	event.allocated = false
 	if allocated {
-		lib_allocator.unregister_value_storage(ptr, sizeof(KeyEvent))
+		memalloc.unregister_value_storage(ptr, sizeof(KeyEvent))
 		allocator.free_bytes(ptr, sizeof(KeyEvent), object_alignment, 0)
 	}
 }
@@ -209,7 +209,7 @@ pub struct KeyEncoder {
 pub mut:
 	opts input.Options
 mut:
-	allocator lib_allocator.Allocator
+	allocator memalloc.Allocator
 	allocated bool
 }
 
@@ -233,8 +233,8 @@ pub fn key_encoder_new() &KeyEncoder {
 }
 
 @[unsafe]
-pub fn key_encoder_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &KeyEncoder) {
-	selected := lib_allocator.default(allocator)
+pub fn key_encoder_new_alloc(allocator ?&memalloc.Allocator) (Result, &KeyEncoder) {
+	selected := memalloc.default(allocator)
 	raw := selected.alloc_bytes(sizeof(KeyEncoder), object_alignment, 0)
 	if isnil(raw) {
 		return Result.out_of_memory, unsafe { nil }
@@ -243,7 +243,7 @@ pub fn key_encoder_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &KeyE
 	unsafe {
 		vmemset(raw, 0, int(sizeof(KeyEncoder)))
 	}
-	lib_allocator.register_value_storage(raw, sizeof(KeyEncoder))
+	memalloc.register_value_storage(raw, sizeof(KeyEncoder))
 	unsafe {
 		*encoder = KeyEncoder{
 			allocator: selected
@@ -260,7 +260,7 @@ pub fn key_encoder_free(mut encoder KeyEncoder) {
 	encoder.opts = input.Options{}
 	encoder.allocated = false
 	if allocated {
-		lib_allocator.unregister_value_storage(ptr, sizeof(KeyEncoder))
+		memalloc.unregister_value_storage(ptr, sizeof(KeyEncoder))
 		allocator.free_bytes(ptr, sizeof(KeyEncoder), object_alignment, 0)
 	}
 }
@@ -332,26 +332,26 @@ pub struct OscParser {
 pub mut:
 	parser osc.Parser
 mut:
-	allocator lib_allocator.Allocator
+	allocator memalloc.Allocator
 	allocated bool
 }
 
 // Create a new OSC parser.
 pub fn osc_new() OscParser {
 	return OscParser{
-		parser: osc.Parser.init_allocator(lib_allocator.default(none))
+		parser: osc.Parser.init_allocator(memalloc.default(none))
 	}
 }
 
 @[unsafe]
-pub fn osc_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &OscParser) {
-	selected := lib_allocator.default(allocator)
+pub fn osc_new_alloc(allocator ?&memalloc.Allocator) (Result, &OscParser) {
+	selected := memalloc.default(allocator)
 	raw := selected.alloc_bytes(sizeof(OscParser), object_alignment, 0)
 	if isnil(raw) {
 		return Result.out_of_memory, unsafe { nil }
 	}
 	mut parser := unsafe { &OscParser(raw) }
-	lib_allocator.register_value_storage(raw, sizeof(OscParser))
+	memalloc.register_value_storage(raw, sizeof(OscParser))
 	unsafe {
 		*parser = OscParser{
 			parser:    osc.Parser.init_allocator(selected)
@@ -373,7 +373,7 @@ pub fn osc_free_alloc(mut parser OscParser) {
 	parser.parser.deinit()
 	parser.allocated = false
 	if allocated {
-		lib_allocator.unregister_value_storage(ptr, sizeof(OscParser))
+		memalloc.unregister_value_storage(ptr, sizeof(OscParser))
 		allocator.free_bytes(ptr, sizeof(OscParser), object_alignment, 0)
 	}
 }
@@ -440,7 +440,7 @@ pub struct SgrParser {
 pub mut:
 	parser terminal.SgrParser
 mut:
-	allocator  lib_allocator.Allocator
+	allocator  memalloc.Allocator
 	allocated  bool
 	params_ptr voidptr
 	params_len uint
@@ -448,13 +448,13 @@ mut:
 
 pub fn sgr_new() &SgrParser {
 	return &SgrParser{
-		allocator: lib_allocator.c_allocator_value()
+		allocator: memalloc.c_allocator_value()
 	}
 }
 
 @[unsafe]
-pub fn sgr_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &SgrParser) {
-	selected := lib_allocator.default(allocator)
+pub fn sgr_new_alloc(allocator ?&memalloc.Allocator) (Result, &SgrParser) {
+	selected := memalloc.default(allocator)
 	raw := selected.alloc_bytes(sizeof(SgrParser), object_alignment, 0)
 	if isnil(raw) {
 		return Result.out_of_memory, unsafe { nil }
@@ -463,7 +463,7 @@ pub fn sgr_new_alloc(allocator ?&lib_allocator.Allocator) (Result, &SgrParser) {
 	unsafe {
 		vmemset(raw, 0, int(sizeof(SgrParser)))
 	}
-	lib_allocator.register_value_storage(raw, sizeof(SgrParser))
+	memalloc.register_value_storage(raw, sizeof(SgrParser))
 	unsafe {
 		*parser = SgrParser{
 			allocator: selected
@@ -487,7 +487,7 @@ pub fn sgr_free(mut parser SgrParser) {
 	parser.params_len = 0
 	parser.allocated = false
 	if allocated {
-		lib_allocator.unregister_value_storage(ptr, sizeof(SgrParser))
+		memalloc.unregister_value_storage(ptr, sizeof(SgrParser))
 		allocator.free_bytes(ptr, sizeof(SgrParser), object_alignment, 0)
 	}
 }

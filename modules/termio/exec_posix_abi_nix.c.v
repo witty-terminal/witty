@@ -9,7 +9,7 @@ import time
 
 #include <unistd.h>
 
-#include "@VMODROOT/modules/internal_os/posix_poll.h"
+#include "@VMODROOT/modules/sys_os/posix_poll.h"
 
 #include <fcntl.h>
 

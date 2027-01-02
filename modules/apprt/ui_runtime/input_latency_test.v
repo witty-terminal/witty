@@ -4,7 +4,7 @@ import apprt
 import buildcfg
 import configpkg
 import core
-import datastruct
+import collections
 import encoding.base64
 import gg
 import input
@@ -13,15 +13,15 @@ import renderer
 import sync
 import terminal
 import ui
-import xev
+import eventloop
 
 struct InputLatencyHarness {
 mut:
 	core_app         &core.App
 	rt_app           &apprt.RuntimeApp
 	term             terminal.Terminal
-	renderer_mailbox &datastruct.BlockingQueue[renderer.RendererMessage]
-	renderer_wakeup  xev.Async
+	renderer_mailbox &collections.BlockingQueue[renderer.RendererMessage]
+	renderer_wakeup  eventloop.Async
 	derived          core.DerivedConfig
 	surf             core.Surface
 	pane             &Pane
@@ -54,7 +54,7 @@ fn new_input_latency_harness() !&InputLatencyHarness {
 		rows: 24
 	})!
 	renderer_mailbox := renderer.Mailbox.create()!
-	renderer_wakeup := xev.Async.init()!
+	renderer_wakeup := eventloop.Async.init()!
 	mut derived := core.DerivedConfig.from_config(&rt_app.config)!
 	derived.macos_option_as_alt = .true_
 
@@ -95,7 +95,7 @@ fn new_input_latency_harness() !&InputLatencyHarness {
 		}
 		frame:   ui.rect(0, 0, 800, 480)
 	}
-	tree := datastruct.SplitTree.new[Pane](h.pane)
+	tree := collections.SplitTree.new[Pane](h.pane)
 	h.app = &App{
 		core:       h.core_app
 		runtime:    h.rt_app
@@ -103,7 +103,7 @@ fn new_input_latency_harness() !&InputLatencyHarness {
 			Tab{
 				id:     1
 				tree:   tree
-				active: datastruct.handle_root
+				active: collections.handle_root
 			},
 		]
 		active_tab: 0
@@ -572,7 +572,7 @@ fn test_broadcast_dispatch_paste_confirmation_and_close() ! {
 		surface: &peer.surf
 		host: peer.pane.host
 	}
-	mut insert := datastruct.SplitTree.new[Pane](second)
+	mut insert := collections.SplitTree.new[Pane](second)
 	defer { insert.free() }
 	mut tab := &h.app.tabs[0]
 	split := tab.tree.split_(tab.active, .right, 0.5, &insert)
@@ -640,7 +640,7 @@ fn test_broadcast_dispatch_paste_confirmation_and_close() ! {
 	}
 	h.app.tabs << Tab{
 		id:              third.id
-		tree:            datastruct.SplitTree.new[Pane](third)
+		tree:            collections.SplitTree.new[Pane](third)
 		broadcast_input: true
 	}
 	h.app.active_tab = 1

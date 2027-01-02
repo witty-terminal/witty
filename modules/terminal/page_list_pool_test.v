@@ -1,6 +1,6 @@
 module terminal
 
-import lib_allocator
+import memalloc
 
 struct PagePoolTestState {
 mut:
@@ -16,7 +16,7 @@ fn page_pool_test_alloc(ctx voidptr, length uint, alignment u8, _ uint) voidptr 
 	call := state.calls
 	state.calls++
 	if call == state.fail_at { return unsafe { nil } }
-	child := if state.page { page_list_page_allocator() } else { lib_allocator.c_allocator_value() }
+	child := if state.page { page_list_page_allocator() } else { memalloc.c_allocator_value() }
 	ptr := child.alloc_bytes(length, alignment, 0)
 	if !isnil(ptr) { state.live++ }
 	return ptr
@@ -24,13 +24,13 @@ fn page_pool_test_alloc(ctx voidptr, length uint, alignment u8, _ uint) voidptr 
 
 fn page_pool_test_resize(ctx voidptr, memory voidptr, old uint, alignment u8, length uint, _ uint) bool {
 	state := unsafe { &PagePoolTestState(ctx) }
-	child := if state.page { page_list_page_allocator() } else { lib_allocator.c_allocator_value() }
+	child := if state.page { page_list_page_allocator() } else { memalloc.c_allocator_value() }
 	return child.resize_bytes(memory, old, alignment, length, 0)
 }
 
 fn page_pool_test_remap(ctx voidptr, memory voidptr, old uint, alignment u8, length uint, _ uint) voidptr {
 	state := unsafe { &PagePoolTestState(ctx) }
-	child := if state.page { page_list_page_allocator() } else { lib_allocator.c_allocator_value() }
+	child := if state.page { page_list_page_allocator() } else { memalloc.c_allocator_value() }
 	return child.remap_bytes(memory, old, alignment, length, 0)
 }
 
@@ -38,19 +38,19 @@ fn page_pool_test_free(ctx voidptr, memory voidptr, length uint, alignment u8, _
 	mut state := unsafe { &PagePoolTestState(ctx) }
 	state.frees++
 	state.live--
-	child := if state.page { page_list_page_allocator() } else { lib_allocator.c_allocator_value() }
+	child := if state.page { page_list_page_allocator() } else { memalloc.c_allocator_value() }
 	child.free_bytes(memory, length, alignment, 0)
 }
 
-fn page_pool_test_allocator(state &PagePoolTestState, vtable &lib_allocator.VTable) lib_allocator.Allocator {
-	return unsafe { lib_allocator.Allocator{
+fn page_pool_test_allocator(state &PagePoolTestState, vtable &memalloc.VTable) memalloc.Allocator {
+	return unsafe { memalloc.Allocator{
 		ctx:    state
 		vtable: vtable
 	} }
 }
 
 fn test_page_list_original_init_allocation_failures_release_arena_pools() ! {
-	vtable := lib_allocator.VTable{
+	vtable := memalloc.VTable{
 		alloc:   page_pool_test_alloc
 		resize:  page_pool_test_resize
 		remap:   page_pool_test_remap
@@ -102,7 +102,7 @@ fn test_page_list_pool_returns_actual_standard_block_and_reuses_zeroed_memory() 
 }
 
 fn test_page_list_pool_nonstandard_pages_are_freed_outside_arena() ! {
-	vtable := lib_allocator.VTable{
+	vtable := memalloc.VTable{
 		alloc:   page_pool_test_alloc
 		resize:  page_pool_test_resize
 		remap:   page_pool_test_remap
@@ -149,7 +149,7 @@ fn test_page_list_reset_preserves_pin_addresses_and_clears_retained_pages() ! {
 }
 
 fn test_page_list_pin_set_allocation_failure_returns_pin_to_intrusive_pool() ! {
-	vtable := lib_allocator.VTable{
+	vtable := memalloc.VTable{
 		alloc:   page_pool_test_alloc
 		resize:  page_pool_test_resize
 		remap:   page_pool_test_remap
@@ -182,7 +182,7 @@ fn test_page_list_pin_set_allocation_failure_returns_pin_to_intrusive_pool() ! {
 fn test_page_list_clone_remap_allocation_failure_releases_new_pool() ! {
 	mut source := PageList.init(80, 24, none)!
 	defer { source.deinit() }
-	vtable := lib_allocator.VTable{
+	vtable := memalloc.VTable{
 		alloc:   page_pool_test_alloc
 		resize:  page_pool_test_resize
 		remap:   page_pool_test_remap
@@ -207,7 +207,7 @@ fn test_page_list_clone_remap_allocation_failure_releases_new_pool() ! {
 }
 
 fn test_screen_original_init_general_allocator_failures_release_owned_pools() ! {
- vtable := lib_allocator.VTable{alloc:page_pool_test_alloc,resize:page_pool_test_resize,remap:page_pool_test_remap,free_fn:page_pool_test_free}
+ vtable := memalloc.VTable{alloc:page_pool_test_alloc,resize:page_pool_test_resize,remap:page_pool_test_remap,free_fn:page_pool_test_free}
  mut reached_success := false
  for fail_at in 0 .. 30 {
   mut state := PagePoolTestState{fail_at:fail_at}
@@ -234,7 +234,7 @@ fn test_screen_original_clone_general_allocator_failures_release_remap_and_new_p
  first_page.data.rows[1].cells[2].codepoint = 65
  first_page.data.rows[1].header.dirty = true
  source_pins := source.pages.count_tracked_pins()
- vtable := lib_allocator.VTable{alloc:page_pool_test_alloc,resize:page_pool_test_resize,remap:page_pool_test_remap,free_fn:page_pool_test_free}
+ vtable := memalloc.VTable{alloc:page_pool_test_alloc,resize:page_pool_test_resize,remap:page_pool_test_remap,free_fn:page_pool_test_free}
  mut reached_success := false
  for fail_at in 0 .. 50 {
   mut state := PagePoolTestState{fail_at:fail_at}

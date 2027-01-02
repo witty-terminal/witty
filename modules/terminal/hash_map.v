@@ -1,6 +1,6 @@
 module terminal
 
-import internal_hash
+import fast_hash
 
 // --- Original Ghostty Comments Start: src/terminal/hash_map.zig
 //
@@ -194,7 +194,7 @@ import internal_hash
 
 // hash_key reproduces the AutoContext(u64) hash used by the source map.
 fn hash_key(key u64) u64 {
-	return internal_hash.auto_hash_u64(key)
+	return fast_hash.auto_hash_u64(key)
 }
 
 // ============================================================

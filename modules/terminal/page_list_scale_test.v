@@ -2,7 +2,7 @@ module terminal
 
 import os
 import time
-import lib_allocator
+import memalloc
 
 fn scale_write_row_ascii(mut pl PageList, screen_y uint, text string) {
 	p := pl.pin(Point.new(.screen, Coordinate{ x: 0, y: u32(screen_y) })) or {
@@ -769,18 +769,18 @@ fn test_recycled_and_unpooled_pages_always_zeroed() ! {
 	}
 
 	// 2. Custom injected allocator returning 0x5a-filled blocks (pooled + oversized !pooled).
-	vtable := lib_allocator.VTable{
+	vtable := memalloc.VTable{
 		alloc:   dirty_test_alloc
 		resize:  dirty_test_resize
 		remap:   dirty_test_remap
 		free_fn: dirty_test_free
 	}
 	mut alloc_state := DirtyAllocState{}
-	dirty_alloc := lib_allocator.Allocator{
+	dirty_alloc := memalloc.Allocator{
 		ctx:    &alloc_state
 		vtable: &vtable
 	}
-	mut pl := PageList.init_alloc_opts(lib_allocator.c_allocator_value(), dirty_alloc,
+	mut pl := PageList.init_alloc_opts(memalloc.c_allocator_value(), dirty_alloc,
 		80, 24, uint(16 * 1024 * 1024), false)!
 	pl.assert_integrity()
 	mut big_cap := initial_capacity(80)
@@ -842,20 +842,20 @@ fn test_compact_pages_cold_expanded_archival_clone_and_reflow() ! {
 }
 
 fn test_cold_warm_cache_injected_dirty_allocator_and_partial_decommit() ! {
-	vtable := lib_allocator.VTable{
+	vtable := memalloc.VTable{
 		alloc:   dirty_test_alloc
 		resize:  dirty_test_resize
 		remap:   dirty_test_remap
 		free_fn: dirty_test_free
 	}
 	mut alloc_state := DirtyAllocState{}
-	dirty_alloc := lib_allocator.Allocator{
+	dirty_alloc := memalloc.Allocator{
 		ctx:    &alloc_state
 		vtable: &vtable
 	}
 	// Use compact pages whose un-aligned-to-64K size guarantees custom allocator
 	// warms hit needs_zero = true properly across pooled AND oversized (!pooled) pages.
-	mut pl := PageList.init_alloc_opts(lib_allocator.c_allocator_value(), dirty_alloc,
+	mut pl := PageList.init_alloc_opts(memalloc.c_allocator_value(), dirty_alloc,
 		80, 24, uint(16 * 1024 * 1024), true)!
 	pl.set_max_lines(20_000)
 
@@ -997,20 +997,20 @@ fn test_idle_lz4_compression_with_scrollback_thaw_pin_and_reflow() ! {
 }
 
 fn test_idle_lz4_compression_compact_and_low_budget_without_leaks() ! {
-	vtable := lib_allocator.VTable{
+	vtable := memalloc.VTable{
 		alloc:   dirty_test_alloc
 		resize:  dirty_test_resize
 		remap:   dirty_test_remap
 		free_fn: dirty_test_free
 	}
 	mut alloc_state := DirtyAllocState{}
-	dirty_alloc := lib_allocator.Allocator{
+	dirty_alloc := memalloc.Allocator{
 		ctx:    &alloc_state
 		vtable: &vtable
 	}
 	// Low byte budget (4 MiB < 8 * standard_page_size()) with compact_pages: true:
 	// compress_idle() still compresses aged scrollback pages cleanly and leaks 0 bytes.
-	mut pl := PageList.init_alloc_opts(lib_allocator.c_allocator_value(), dirty_alloc,
+	mut pl := PageList.init_alloc_opts(memalloc.c_allocator_value(), dirty_alloc,
 		80, 24, uint(4 * 1024 * 1024), true)!
 	for line := u64(24); line < 1_000; line++ {
 		_ = pl.grow()!

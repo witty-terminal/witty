@@ -1,6 +1,6 @@
 module configpkg
 
-import datastruct.comparison
+import collections.comparison
 import buildcfg
 import terminal
 import fontstyle

@@ -1,6 +1,6 @@
 module terminal
 
-import lib_allocator
+import memalloc
 import buildcfg
 
 // Source terminal/ref_counted_set.zig's type factory. Item/ID/refcount/context
@@ -34,7 +34,7 @@ pub fn generic_ref_set_layout[T, I, R](capacity uint) GenericRefSetLayout[I] {
 	table_capacity := rcs_ceil_power_of_two(capacity)
 	item_capacity := table_capacity * 13 / 16
 	start := rcs_align_forward(table_capacity * sizeof(I),
-		uint(1) << lib_allocator.alignment_log[GenericRefSetItem[T, I, R]]())
+		uint(1) << memalloc.alignment_log[GenericRefSetItem[T, I, R]]())
 	return GenericRefSetLayout[I]{
 		cap:         item_capacity
 		table_cap:   table_capacity
@@ -82,12 +82,12 @@ pub fn generic_ref_set_init[T, I, R, X](buf OffsetBuf, layout GenericRefSetLayou
 }
 
 fn (self &GenericRefCountedSet[T, I, R, X]) table_view(base &u8) []I {
-	return lib_allocator.borrowed_array[I](self.table_offset.ptr(base), int(self.layout.table_cap),
+	return memalloc.borrowed_array[I](self.table_offset.ptr(base), int(self.layout.table_cap),
 		int(self.layout.table_cap))
 }
 
 fn (self &GenericRefCountedSet[T, I, R, X]) items_view(base &u8) []GenericRefSetItem[T, I, R] {
-	return lib_allocator.borrowed_array[GenericRefSetItem[T, I, R]](self.items_offset.ptr(base),
+	return memalloc.borrowed_array[GenericRefSetItem[T, I, R]](self.items_offset.ptr(base),
 		int(self.layout.cap), int(self.layout.cap))
 }
 

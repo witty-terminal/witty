@@ -2,8 +2,8 @@ module font
 
 import sync
 import sync.stdatomic
-import internal_hash
-import tripwire
+import fast_hash
+import fault_inject
 
 // This structure represents the state required to render a terminal
 // grid using the font subsystem. It is "shared" because it is able to
@@ -140,17 +140,17 @@ pub enum SharedGridRenderGlyphFailPoint as u8 {
 
 struct SharedGridTripwires {
 mut:
-	init         tripwire.TripwireModule[SharedGridInitFailPoint]
-	render_glyph tripwire.TripwireModule[SharedGridRenderGlyphFailPoint]
+	init         fault_inject.TripwireModule[SharedGridInitFailPoint]
+	render_glyph fault_inject.TripwireModule[SharedGridRenderGlyphFailPoint]
 }
 
 const shared_grid_tripwires = &SharedGridTripwires{}
 
-pub fn shared_grid_init_tripwire() &tripwire.TripwireModule[SharedGridInitFailPoint] {
+pub fn shared_grid_init_tripwire() &fault_inject.TripwireModule[SharedGridInitFailPoint] {
 	return unsafe { &shared_grid_tripwires.init }
 }
 
-pub fn shared_grid_render_glyph_tripwire() &tripwire.TripwireModule[SharedGridRenderGlyphFailPoint] {
+pub fn shared_grid_render_glyph_tripwire() &fault_inject.TripwireModule[SharedGridRenderGlyphFailPoint] {
 	return unsafe { &shared_grid_tripwires.render_glyph }
 }
 
@@ -265,7 +265,7 @@ pub fn (mut self SharedGrid) get_index(cp u32, style Style, p ?Presentation) !Co
 		presentation: p
 	}
 	packed := key.packed_key()
-	h := internal_hash.int_u64(packed)
+	h := fast_hash.int_u64(packed)
 
 	// Fast path: the L1 or L2 cache has the value. This is almost always true
 	// and only requires a read lock.
@@ -411,7 +411,7 @@ pub fn (mut cache ShaperCache) render_glyph(mut grid SharedGrid, index Index, gl
 	// key on the render thread, avoiding a shared lock on each cache hit.
 	key := GlyphKey{ index: index, glyph: glyph_index, opts: opts }
 	packed := key.packed_key()
-	slot := int(internal_hash.int_u64(packed) & u64(glyph_l1_size - 1))
+	slot := int(fast_hash.int_u64(packed) & u64(glyph_l1_size - 1))
 	entry := &cache.glyphs[slot]
 	if entry.valid && entry.packed_key == packed {
 		return entry.value
@@ -570,7 +570,7 @@ fn (mut c CodepointCache) rehash(new_cap int) {
 	for slot in old_slots {
 		if (slot.key & cache_occupied_bit) != 0 {
 			packed := slot.key & ~cache_occupied_bit
-			h := internal_hash.int_u64(packed)
+			h := fast_hash.int_u64(packed)
 			mut idx := int(h & mask)
 			for c.slots[idx].key != cache_empty_key {
 				idx = (idx + 1) & int(mask)
@@ -655,7 +655,7 @@ fn (k CodepointKey) hash_key() u64 {
 		size++
 	}
 	// Slicing a fixed array copies it. Wyhash only reads the bytes during this call.
-	return internal_hash.wyhash(unsafe { (&key[0]).vbytes(size) }, 0)
+	return fast_hash.wyhash(unsafe { (&key[0]).vbytes(size) }, 0)
 }
 
 // ============================================================
@@ -730,7 +730,7 @@ fn (mut c GlyphCache) rehash(new_cap int) {
 	for slot in old_slots {
 		if (slot.key & cache_occupied_bit) != 0 {
 			packed := slot.key & ~cache_occupied_bit
-			h := internal_hash.int_u64(packed)
+			h := fast_hash.int_u64(packed)
 			mut idx := int(h & mask)
 			for c.slots[idx].key != cache_empty_key {
 				idx = (idx + 1) & int(mask)
@@ -770,7 +770,7 @@ fn (mut c GlyphCache) put(hash u64, packed u64, value RenderResult) {
 // hash_key reproduces GlyphKey.Context.hash: bit-cast the packed 64-bit key,
 // then apply Zig 0.15.2's std.hash.int mixer.
 fn (k GlyphKey) hash_key() u64 {
-	return internal_hash.int_u64(k.packed_key())
+	return fast_hash.int_u64(k.packed_key())
 }
 
 // The library is shared by every face in a grid and carries the build backend.

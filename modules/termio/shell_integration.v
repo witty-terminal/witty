@@ -1,7 +1,7 @@
 module termio
 
 import configpkg
-import internal_os
+import sys_os
 import log
 import os
 
@@ -160,7 +160,7 @@ pub fn setup_features(mut env map[string]string, features configpkg.ShellIntegra
 // This returns a new shell command string that
 // enables the integration or none if integration failed.
 fn setup_bash(command configpkg.Command, resource_dir string, mut env map[string]string) !ShellCommandResult {
-	mut cmd := internal_os.ShellCommandBuilder.init()
+	mut cmd := sys_os.ShellCommandBuilder.init()
 
 	// Iterator that yields each argument in the original command line.
 	mut iter := command.arg_iterator()
@@ -239,7 +239,7 @@ fn setup_bash(command configpkg.Command, resource_dir string, mut env map[string
 	// In POSIX mode, HISTFILE defaults to ~/.sh_history, so unless we're
 	// staying in POSIX mode (--posix), change it back to ~/.bash_history.
 	if 'HISTFILE' !in env {
-		if h := internal_os.home()!.value {
+		if h := sys_os.home()!.value {
 			env['HISTFILE'] = '${h}/.bash_history'
 			env['GHOSTTY_BASH_UNEXPORT_HISTFILE'] = '1'
 		}
@@ -286,7 +286,7 @@ fn setup_xdg_data_dirs(resource_dir string, mut env map[string]string) bool {
 	} else {
 		'/usr/local/share:/usr/share'
 	}
-	env['XDG_DATA_DIRS'] = internal_os.prepend_env(existing, integ_path)
+	env['XDG_DATA_DIRS'] = sys_os.prepend_env(existing, integ_path)
 
 	return true
 }
@@ -315,7 +315,7 @@ fn setup_pwsh(command configpkg.Command, resource_dir string, mut env map[string
 	}
 	env['WITTY_SHELL_INTEGRATION_PWSH'] = script_path
 	escaped := script_path.replace("'", "''")
-	mut cmd := internal_os.ShellCommandBuilder.init()
+	mut cmd := sys_os.ShellCommandBuilder.init()
 	cmd.append_arg(exe)
 	for arg in args {
 		cmd.append_arg(arg)
@@ -342,7 +342,7 @@ fn setup_nushell(command configpkg.Command, resource_dir string, mut env map[str
 		return none
 	}
 
-	mut cmd := internal_os.ShellCommandBuilder.init()
+	mut cmd := sys_os.ShellCommandBuilder.init()
 
 	// Iterator that yields each argument in the original command line.
 	mut iter := command.arg_iterator()

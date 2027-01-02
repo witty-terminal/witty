@@ -4,7 +4,7 @@ import apprt
 import configpkg
 import renderer
 import sokol.sapp
-import witty_macos as macos
+import macos_bridge as macos
 
 #flag darwin -DWITTY_UI_USES_VLIB_OBJC_BRIDGE
 #include "@VMODROOT/modules/apprt/ui_runtime/window_darwin.h"

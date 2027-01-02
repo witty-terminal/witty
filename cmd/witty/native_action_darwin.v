@@ -3,7 +3,7 @@ module main
 import configpkg
 import apprt
 import input
-import witty_macos as macos
+import macos_bridge as macos
 import osc
 import renderer
 import terminal

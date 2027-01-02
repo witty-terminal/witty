@@ -1,6 +1,6 @@
 module cli
 
-import vaxis
+import tui_framework
 
 struct HelpEntry {
 	keys string
@@ -8,11 +8,11 @@ struct HelpEntry {
 }
 
 // Draw into the retained vaxis screen, following pinned Preview.draw.
-pub fn (mut self Preview) draw_window(mut vx vaxis.Vaxis) ! {
+pub fn (mut self Preview) draw_window(mut vx tui_framework.Vaxis) ! {
 	win := vx.window()
 	win.clear()
 	vx.set_mouse_shape(.default)
-	theme_list := win.child(vaxis.WindowChildOptions{
+	theme_list := win.child(tui_framework.WindowChildOptions{
 		x_off:  0
 		y_off:  0
 		width:  32
@@ -51,7 +51,7 @@ pub fn (mut self Preview) draw_window(mut vx vaxis.Vaxis) ! {
 			self.window = uint(self.filtered.len - 1)
 		}
 	}
-	theme_list.fill(vaxis.Cell{
+	theme_list.fill(tui_framework.Cell{
 		style: self.ui_standard()
 	})
 	for row := u16(0); row < theme_list.height; row++ {
@@ -67,39 +67,39 @@ pub fn (mut self Preview) draw_window(mut vx vaxis.Vaxis) ! {
 			self.ui_standard()
 		}
 		if selected {
-			theme_list.print_segment(vaxis.CellSegment{
+			theme_list.print_segment(tui_framework.CellSegment{
 				text:  '❯ '
 				style: style
-			}, vaxis.PrintOptions{
+			}, tui_framework.PrintOptions{
 				row_offset: row
 			})
 		}
-		theme_list.print_segment(vaxis.CellSegment{
+		theme_list.print_segment(tui_framework.CellSegment{
 			text:  theme.theme
 			style: style
-			link:  vaxis.CellHyperlink{
+			link:  tui_framework.CellHyperlink{
 				uri: theme.to_uri()
 			}
-		}, vaxis.PrintOptions{
+		}, tui_framework.PrintOptions{
 			row_offset: row
 			col_offset: 2
 		})
 		if selected {
 			if theme.theme.len < int(theme_list.width) - 4 {
 				for col in 2 + theme.theme.len .. int(theme_list.width) - 2 {
-					theme_list.print_segment(vaxis.CellSegment{
+					theme_list.print_segment(tui_framework.CellSegment{
 						text:  ' '
 						style: style
-					}, vaxis.PrintOptions{
+					}, tui_framework.PrintOptions{
 						row_offset: row
 						col_offset: u16(col)
 					})
 				}
 			}
-			theme_list.print_segment(vaxis.CellSegment{
+			theme_list.print_segment(tui_framework.CellSegment{
 				text:  ' ❮'
 				style: style
-			}, vaxis.PrintOptions{
+			}, tui_framework.PrintOptions{
 				row_offset: row
 				col_offset: theme_list.width - 2
 			})
@@ -110,39 +110,39 @@ pub fn (mut self Preview) draw_window(mut vx vaxis.Vaxis) ! {
 		.normal { win.hide_cursor() }
 		.help {
 			win.hide_cursor()
-			child := win.child(vaxis.WindowChildOptions{
+			child := win.child(tui_framework.WindowChildOptions{
 				x_off:  max_int(int(win.width) / 2 - 30, 0)
 				y_off:  max_int(int(win.height) / 2 - 11, 0)
 				width:  60
 				height: 22
-				border: vaxis.WindowBorderOptions{
-					where_: vaxis.BorderAll{}
+				border: tui_framework.WindowBorderOptions{
+					where_: tui_framework.BorderAll{}
 					style:  self.ui_standard()
 				}
 			})
-			child.fill(vaxis.Cell{
+			child.fill(tui_framework.Cell{
 				style: self.ui_standard()
 			})
 			for i, entry in preview_help_entries() {
 				row := u16(i + 1)
-				child.print_segment(vaxis.CellSegment{ text: entry.keys, style: self.ui_standard() }, vaxis.PrintOptions{ row_offset: row, col_offset: 2 })
-				child.print_segment(vaxis.CellSegment{ text: '—', style: self.ui_standard() }, vaxis.PrintOptions{ row_offset: row, col_offset: 15 })
-				child.print_segment(vaxis.CellSegment{ text: entry.help, style: self.ui_standard() }, vaxis.PrintOptions{ row_offset: row, col_offset: 17 })
+				child.print_segment(tui_framework.CellSegment{ text: entry.keys, style: self.ui_standard() }, tui_framework.PrintOptions{ row_offset: row, col_offset: 2 })
+				child.print_segment(tui_framework.CellSegment{ text: '—', style: self.ui_standard() }, tui_framework.PrintOptions{ row_offset: row, col_offset: 15 })
+				child.print_segment(tui_framework.CellSegment{ text: entry.help, style: self.ui_standard() }, tui_framework.PrintOptions{ row_offset: row, col_offset: 17 })
 			}
 		}
 		.search {
 			assert win.width >= 40 && win.height >= 5
-			child := win.child(vaxis.WindowChildOptions{
+			child := win.child(tui_framework.WindowChildOptions{
 				x_off:  20
 				y_off:  int(win.height) - 5
 				width:  u16(int(win.width) - 40)
 				height: 3
-				border: vaxis.WindowBorderOptions{
-					where_: vaxis.BorderAll{}
+				border: tui_framework.WindowBorderOptions{
+					where_: tui_framework.BorderAll{}
 					style:  self.ui_standard()
 				}
 			})
-			child.fill(vaxis.Cell{
+			child.fill(tui_framework.Cell{
 				style: self.ui_standard()
 			})
 			self.text_input.draw_in_window_with_style(child, self.ui_standard())
@@ -150,22 +150,22 @@ pub fn (mut self Preview) draw_window(mut vx vaxis.Vaxis) ! {
 		.save {
 			assert self.filtered.len > 0
 			win.hide_cursor()
-			child := win.child(vaxis.WindowChildOptions{
+			child := win.child(tui_framework.WindowChildOptions{
 				x_off:  max_int(int(win.width) / 2 - 46, 0)
 				y_off:  max_int(int(win.height) / 2 - 8, 0)
 				width:  92
 				height: 17
-				border: vaxis.WindowBorderOptions{
-					where_: vaxis.BorderAll{}
+				border: tui_framework.WindowBorderOptions{
+					where_: tui_framework.BorderAll{}
 					style:  self.ui_standard()
 				}
 			})
-			child.fill(vaxis.Cell{
+			child.fill(tui_framework.Cell{
 				style: self.ui_standard()
 			})
 			theme := self.themes[self.filtered[self.current]]
 			for i, line in preview_save_instructions(theme.theme) {
-				child.print_segment(vaxis.CellSegment{ text: line, style: self.ui_standard() }, vaxis.PrintOptions{ row_offset: u16(i + 1), col_offset: 2 })
+				child.print_segment(tui_framework.CellSegment{ text: line, style: self.ui_standard() }, tui_framework.PrintOptions{ row_offset: u16(i + 1), col_offset: 2 })
 			}
 		}
 	}

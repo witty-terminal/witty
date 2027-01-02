@@ -72,7 +72,7 @@ pub fn (d Driver) build_macos_app(native_only bool) !string {
 	// are emitted separately by the installation graph.
 	d.install_text('share/man/.placeholder', 'emit-docs not true so no man pages')!
 	configuration := d.macos_configuration()
-	app := os.join_path(d.cfg.root, 'modules', 'witty_macos', 'build', configuration, 'Witty.app')
+	app := os.join_path(d.cfg.root, 'modules', 'macos_bridge', 'build', configuration, 'Witty.app')
 	contents := os.join_path(app, 'Contents')
 	if os.exists(app) { os.rmdir_all(app)! }
 	for directory in ['MacOS', 'Resources', 'Frameworks'] { os.mkdir_all(os.join_path(contents, directory))! }

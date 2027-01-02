@@ -1,6 +1,6 @@
 module osc
 
-import lib_allocator
+import memalloc
 
 // Parse OSC 21 - Kitty color protocol.
 // https://sw.kovidgoyal.net/kitty/color-stack/#id1
@@ -91,7 +91,7 @@ pub struct KittyColorOSC {
 pub mut:
 	// list of requests
 	list []KittyColorRequest
-	allocated lib_allocator.ArrayList[KittyColorRequest]
+	allocated memalloc.ArrayList[KittyColorRequest]
 	// We must reply with the same string terminator (ST) as used in the
 	// request.
 	terminator Terminator = .st

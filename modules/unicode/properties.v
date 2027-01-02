@@ -62,9 +62,8 @@ pub fn (a Properties) eql(b Properties) bool {
 	return a.value == b.value
 }
 
-// zig_format is the V equivalent of Properties.format and is consumed by the
-// translated generic LUT writer when regenerating Ghostty's Zig tables.
-pub fn (props Properties) zig_format() string {
+// table_format is consumed by the generic LUT writer when regenerating tables.
+pub fn (props Properties) table_format() string {
 	return '.{\n    .width= ${props.width()},\n    .grapheme_break= .${props.grapheme_break()},\n    .emoji_vs_base= ${props.emoji_vs_base()},\n}'
 }
 

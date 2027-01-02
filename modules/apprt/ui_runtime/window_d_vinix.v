@@ -2,7 +2,7 @@ module ui_runtime
 
 import apprt
 import configpkg
-import internal_os
+import sys_os
 import terminal
 import ui
 
@@ -17,7 +17,7 @@ fn run_window(mut app App) {
 
 fn vinix_ready(request_fd int, response_fd int) {
 	for fd in [request_fd, response_fd] {
-		internal_os.set_cloexec(fd) or {
+		sys_os.set_cloexec(fd) or {
 			g_app.failure = err
 			ui.quit()
 			return

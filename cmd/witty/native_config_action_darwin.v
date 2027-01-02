@@ -2,7 +2,7 @@ module main
 
 import apprt
 import configpkg
-import witty_macos as macos
+import macos_bridge as macos
 struct NativeConfigChangeTask {
 mut:
 	config configpkg.Config

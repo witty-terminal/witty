@@ -7,7 +7,7 @@ import harfbuzz
 
 $if macos || ios {
 	import gg.canvas
-	import witty_macos as macos
+	import macos_bridge as macos
 }
 
 // CoreText-based font face implementation for macOS.

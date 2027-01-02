@@ -2,9 +2,9 @@ module ui_runtime
 
 import apprt
 import configpkg
-import datastruct
+import collections
 import input
-import internal_os
+import sys_os
 import log
 import math
 import security
@@ -61,7 +61,7 @@ fn (mut app App) screen(bounds ui.Rect) ui.Element {
 			top += 24
 		}
 		mut tab := &app.tabs[app.active_tab]
-		root := tab.tree.zoomed or { datastruct.handle_root }
+		root := tab.tree.zoomed or { collections.handle_root }
 		layout_panes(&tab.tree, root, ui.rect(0, top, bounds.width,
 			math.max(1, bounds.height - top)), app.runtime.config.scrollbar != .never, mut children)
 		if current := app.active_pane() {
@@ -123,10 +123,10 @@ fn (app &App) tab_bar(width f64) ui.Element {
 	title_width := item_width - close_width
 	transparent := ui.BoxStyle{ transparent: true }
 	close_style := ui.BoxStyle{ bg: 0x52565e, radius: 4, transparent: true }
-	close_tooltip := internal_os.translate('Close Tab')
+	close_tooltip := sys_os.translate('Close Tab')
 	for i, tab in app.tabs {
 		node := tab.tree.nodes[tab.active.idx()]
-		if node is datastruct.Leaf[Pane] {
+		if node is collections.Leaf[Pane] {
 			style := if i == app.active_tab { control } else { panel }
 			close_frame := ui.rect(title_width, 0, close_width, height)
 			close_button := ui.with_native_style(ui.button('close-tab-${tab.id}', '×', close_frame,
@@ -143,10 +143,10 @@ fn (app &App) tab_bar(width f64) ui.Element {
 	return ui.view('tabs', ui.rect(0, 0, width, bar_height), panel, items)
 }
 
-fn layout_panes(tree &datastruct.SplitTree[Pane], handle datastruct.Handle, frame ui.Rect, show_scrollbar bool, mut elements []ui.Element) {
+fn layout_panes(tree &collections.SplitTree[Pane], handle collections.Handle, frame ui.Rect, show_scrollbar bool, mut elements []ui.Element) {
 	node := tree.nodes[handle.idx()]
 	match node {
-		datastruct.Leaf[Pane] {
+		collections.Leaf[Pane] {
 			mut pane := unsafe { node.view }
 			mut terminal_frame := frame
 			mut inspector := ?ui.Element(none)
@@ -172,14 +172,14 @@ fn layout_panes(tree &datastruct.SplitTree[Pane], handle datastruct.Handle, fram
 			}
 			if pane.readonly {
 				elements << ui.view('', ui.rect(frame.x + 8, frame.y + 8, 82, 24), panel,
-					[ui.label('', internal_os.translate('Read only'), ui.rect(8, 0, 66, 24), foreground)])
+					[ui.label('', sys_os.translate('Read only'), ui.rect(8, 0, 66, 24), foreground)])
 			}
 			if progress := pane.progress {
 				elements << ui.view('', ui.rect(frame.x, frame.y + frame.height - 3,
 					frame.width * f64(progress) / 100, 3), ui.BoxStyle{ bg: 0x6eaeff }, [])
 			}
 		}
-		datastruct.Split {
+		collections.Split {
 			ratio := f64(node.ratio.f32())
 			if node.layout == .horizontal {
 				first := math.floor(frame.width * ratio)
@@ -249,7 +249,7 @@ fn (pane &Pane) find_panel() ui.Element {
 		status = '${selected} / ${total}'
 	}
 	return ui.view('find', frame, panel, [
-		ui.text_field_with_change_and_submit('find-query', 'find-next', internal_os.translate('Find in terminal'), pane.query,
+		ui.text_field_with_change_and_submit('find-query', 'find-next', sys_os.translate('Find in terminal'), pane.query,
 			ui.rect(6, 6, math.max(1, frame.width - 148), 28), control, foreground, 0),
 		ui.label('', status, ui.rect(frame.width - 136, 6, 46, 28), foreground),
 		ui.button('find-previous', '↑', ui.rect(frame.width - 90, 6, 26, 28), control, foreground),
@@ -282,7 +282,7 @@ fn dialog_view(dialog Dialog, bounds ui.Rect) ui.Element {
 			ui.TextStyle{ ...foreground, bold: true, size: 16 }),
 		ui.label('', dialog.message, ui.rect(16, 44, width - 32, height - 100),
 			ui.TextStyle{ ...foreground, lines: 0, valign: .top }),
-		ui.button('dialog-cancel', if dialog.action == .none { internal_os.translate('OK') } else { internal_os.translate('Cancel') },
+		ui.button('dialog-cancel', if dialog.action == .none { sys_os.translate('OK') } else { sys_os.translate('Cancel') },
 			ui.rect(width - 200, height - 46, 78, 32), control, foreground),
 	]
 	if dialog.action != .none {
@@ -321,7 +321,7 @@ fn handle_control(id string) {
 								log.warn('blocked unsafe file URI: ${err}')
 								return
 							}
-							internal_os.open(open_req.kind, validated.normalized) or {
+							sys_os.open(open_req.kind, validated.normalized) or {
 								log.warn(err.msg())
 							}
 						}

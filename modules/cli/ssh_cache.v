@@ -1,11 +1,11 @@
 module cli
 
-import internal_os
+import sys_os
 import os
 import math
 import os.filelock
 import time
-import zig_fmt
+import numparse
 
 const max_ssh_cache_size = 512 * 1024
 
@@ -35,7 +35,7 @@ pub fn SshCacheEntry.parse(line string) ?SshCacheEntry {
 
 // Direct translation of `std.fmt.parseInt(i64, timestamp, 10)`.
 fn parse_ssh_timestamp(input string) ?i64 {
-	return zig_fmt.parse_int_signed(input, 64, 10) or { return none }
+	return numparse.parse_int_signed(input, 64, 10) or { return none }
 }
 
 pub fn (entry SshCacheEntry) format() string {
@@ -61,7 +61,7 @@ pub:
 // default_path resolves `${XDG_STATE_HOME}/<program>/ssh_cache`
 // without creating the directory. Path creation belongs to cache mutation.
 pub fn SshDiskCache.default_path(program string) !string {
-	state_dir := internal_os.state(internal_os.Options{ subdir: program })!
+	state_dir := sys_os.state(sys_os.Options{ subdir: program })!
 	return os.join_path(state_dir, 'ssh_cache')
 }
 
@@ -228,7 +228,7 @@ pub fn valid_ssh_cache_key(key string) bool {
 }
 
 fn valid_ssh_host(host string) bool {
-	if internal_os.is_valid(host) {
+	if sys_os.is_valid(host) {
 		return true
 	}
 	return valid_ipv6_literal(host)

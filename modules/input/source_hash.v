@@ -1,6 +1,6 @@
 module input
 
-import internal_hash
+import fast_hash
 import math
 
 // SourceHash accumulates the exact little-endian scalar stream emitted by
@@ -62,5 +62,5 @@ fn (mut h SourceHash) put_deep_string(value string) {
 }
 
 fn (h &SourceHash) final() u64 {
-	return internal_hash.wyhash(h.data, 0)
+	return fast_hash.wyhash(h.data, 0)
 }

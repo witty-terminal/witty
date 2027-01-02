@@ -4,12 +4,12 @@ module termio
 // pty's slave descriptor, which only POSIX ptys have.
 import apprt
 import configpkg
-import datastruct
+import collections
 import pty
 import renderer
 import sync
 import term.termios
-import xev
+import eventloop
 
 fn make_nix_termio_opts() TermioOpts {
 	return TermioOpts{
@@ -23,7 +23,7 @@ fn make_nix_termio_opts() TermioOpts {
 		renderer_state:   &renderer.State{
 			mutex: sync.new_mutex()
 		}
-		renderer_wakeup:  xev.Async.init() or { panic(err) }
+		renderer_wakeup:  eventloop.Async.init() or { panic(err) }
 		renderer_mailbox: renderer.Mailbox.create() or { panic(err) }
 	}
 }
@@ -31,10 +31,10 @@ fn make_nix_termio_opts() TermioOpts {
 struct PasswordInputProbe {
 mut:
 	values   []bool
-	timeouts []datastruct.BlockingQueueTimeoutKind
+	timeouts []collections.BlockingQueueTimeoutKind
 }
 
-fn password_input_probe_push(_ voidptr, surface voidptr, msg apprt.SurfaceMessage, timeout datastruct.BlockingQueueTimeout) u32 {
+fn password_input_probe_push(_ voidptr, surface voidptr, msg apprt.SurfaceMessage, timeout collections.BlockingQueueTimeout) u32 {
 	if msg.kind() == .password_input {
 		mut probe := unsafe { &PasswordInputProbe(surface) }
 		probe.values << (msg as apprt.SurfaceMessagePasswordInput).value
@@ -53,7 +53,7 @@ fn termio_test_exec_thread_data(mut writer Thread, tio &Termio, p pty.Pty) !Thre
 		backend:         BackendThreadData{
 			exec: ExecThreadData{
 				read_thread_fd: p.master
-				termios_timer:  xev.Timer.init()!
+				termios_timer:  eventloop.Timer.init()!
 			}
 		}
 	}

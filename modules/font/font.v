@@ -394,8 +394,8 @@ module font
 //
 // --- Original Ghostty Comments End: src/font/Metrics.zig
 
-import datastruct
-import fastmem
+import collections
+import memops
 import font.feature as feature_parser
 import harfbuzz
 import io
@@ -403,7 +403,7 @@ import math
 import sprite_types
 import sync.stdatomic
 import terminal
-import tripwire
+import fault_inject
 
 // Default DPI for the platform. Fontconfig environments conventionally use
 // 96 DPI while CoreText uses 72 DPI, matching font.face.default_dpi.
@@ -917,22 +917,22 @@ pub enum AtlasGrowFailPoint as u8 {
 
 struct AtlasTripwires {
 mut:
-	init    tripwire.TripwireModule[AtlasInitFailPoint]
-	reserve tripwire.TripwireModule[AtlasReserveFailPoint]
-	grow    tripwire.TripwireModule[AtlasGrowFailPoint]
+	init    fault_inject.TripwireModule[AtlasInitFailPoint]
+	reserve fault_inject.TripwireModule[AtlasReserveFailPoint]
+	grow    fault_inject.TripwireModule[AtlasGrowFailPoint]
 }
 
 const atlas_tripwires = &AtlasTripwires{}
 
-pub fn atlas_init_tripwire() &tripwire.TripwireModule[AtlasInitFailPoint] {
+pub fn atlas_init_tripwire() &fault_inject.TripwireModule[AtlasInitFailPoint] {
 	return unsafe { &atlas_tripwires.init }
 }
 
-pub fn atlas_reserve_tripwire() &tripwire.TripwireModule[AtlasReserveFailPoint] {
+pub fn atlas_reserve_tripwire() &fault_inject.TripwireModule[AtlasReserveFailPoint] {
 	return unsafe { &atlas_tripwires.reserve }
 }
 
-pub fn atlas_grow_tripwire() &tripwire.TripwireModule[AtlasGrowFailPoint] {
+pub fn atlas_grow_tripwire() &fault_inject.TripwireModule[AtlasGrowFailPoint] {
 	return unsafe { &atlas_tripwires.grow }
 }
 
@@ -1107,7 +1107,7 @@ pub fn (mut a Atlas) set(reg AtlasRegion, data []u8) {
 		data_offset := i * reg.width * depth
 		row := reg.width * depth
 		mut dest := unsafe { a.data[int(tex_offset)..] }
-		fastmem.copy(mut dest, data[int(data_offset)..int(data_offset + row)])
+		memops.copy(mut dest, data[int(data_offset)..int(data_offset + row)])
 	}
 
 	_ = a.modified.add(1)
@@ -1128,7 +1128,7 @@ pub fn (mut a Atlas) set_from_larger(reg AtlasRegion, src []u8, src_width u32, s
 		src_offset := (((src_y + i) * src_width) + src_x) * depth
 		row := reg.width * depth
 		mut dest := unsafe { a.data[int(tex_offset)..] }
-		fastmem.copy(mut dest, src[int(src_offset)..int(src_offset + row)])
+		memops.copy(mut dest, src[int(src_offset)..int(src_offset + row)])
 	}
 
 	_ = a.modified.add(1)
@@ -1548,7 +1548,7 @@ pub:
 pub struct ShaperCache {
 mut:
 	grid_id     u64
-	entries     datastruct.U64CacheTable[[]ShapeCell]
+	entries     collections.U64CacheTable[[]ShapeCell]
 	recent_runs [][4]u64
 	// The renderer owns this cache and resets it on grid or feature changes.
 	ascii_indices []CodepointValue
@@ -1560,7 +1560,7 @@ pub fn ShaperCache.init() ShaperCache {
 	return ShaperCache{
 		// Repeated screens can span hundreds of distinct styled runs.
 		// Keep 1024 results and a smaller history of keys without glyphs.
-		entries:       datastruct.U64CacheTable.init_with_buckets[[]ShapeCell](128)
+		entries:       collections.U64CacheTable.init_with_buckets[[]ShapeCell](128)
 		recent_runs:   [][4]u64{len: 256}
 		ascii_indices: []CodepointValue{len: 4 * 128}
 		glyphs:        []GlyphL1Entry{len: glyph_l1_size}

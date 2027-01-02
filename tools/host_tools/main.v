@@ -40,7 +40,7 @@ fn main() {
 
 fn write_unicode_tables[T](tables T) {
 	mut stdout := os.stdout()
-	tables.write_zig(mut stdout) or { fail(err) }
+	tables.write_tables(mut stdout) or { fail(err) }
 	if path := os.getenv_opt('WITTY_UNICODE_BINARY') {
 		unicode.write_table_binary(tables, path) or { fail(err) }
 	}

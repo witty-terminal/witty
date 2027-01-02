@@ -2,7 +2,7 @@ module ui_runtime
 
 import apprt
 import input
-import internal_os
+import sys_os
 import log
 import math
 import terminal
@@ -110,7 +110,7 @@ fn window_scroll_deltas(dx f64, dy f64, scale f64) (f64, f64, input.ScrollMods) 
 	$if macos {
 		// gg divides both axes by the display scale, so even one wheel
 		// notch can look like a fractional trackpad delta.
-		if x, y, precise := internal_os.current_scroll() {
+		if x, y, precise := sys_os.current_scroll() {
 			return native_scroll_deltas(x, y, precise, scale)
 		}
 	}

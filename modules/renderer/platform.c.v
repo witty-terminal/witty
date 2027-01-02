@@ -1,7 +1,7 @@
 module renderer
 
 $if macos || ios {
-	import witty_macos as macos
+	import macos_bridge as macos
 }
 
 $if renderer_opengl ? && renderer_metal ? {

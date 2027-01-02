@@ -4,7 +4,7 @@ import configpkg
 import apprt
 import input as inputpkg
 import json2
-import witty_macos as macos
+import macos_bridge as macos
 import os
 
 #insert "@VMODROOT/cmd/witty/native_title_font_darwin_test_abi.h"

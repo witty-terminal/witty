@@ -7,11 +7,11 @@
 module main
 
 import input
-import lib_allocator
+import memalloc
 import osc
 import terminal_c
 
-fn lib_vt_allocator(raw &lib_allocator.Allocator) ?&lib_allocator.Allocator {
+fn lib_vt_allocator(raw &memalloc.Allocator) ?&memalloc.Allocator {
 	if isnil(raw) {
 		return none
 	}
@@ -44,7 +44,7 @@ fn witty_vt_version_string_export() &char {
 // ============================================================
 
 @[export: 'ghostty_key_event_new']
-fn ghostty_key_event_new_export(allocator &lib_allocator.Allocator, out &voidptr) terminal_c.Result {
+fn ghostty_key_event_new_export(allocator &memalloc.Allocator, out &voidptr) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
 	if isnil(out) {
 		return .invalid_value
@@ -57,7 +57,7 @@ fn ghostty_key_event_new_export(allocator &lib_allocator.Allocator, out &voidptr
 }
 
 @[export: 'witty_key_event_new']
-fn witty_key_event_new_export(allocator &lib_allocator.Allocator, out &voidptr) terminal_c.Result {
+fn witty_key_event_new_export(allocator &memalloc.Allocator, out &voidptr) terminal_c.Result {
 	return ghostty_key_event_new_export(allocator, out)
 }
 
@@ -292,7 +292,7 @@ fn witty_key_event_get_unshifted_codepoint_export(raw voidptr) u32 {
 // ============================================================
 
 @[export: 'ghostty_key_encoder_new']
-fn ghostty_key_encoder_new_export(allocator &lib_allocator.Allocator, out &voidptr) terminal_c.Result {
+fn ghostty_key_encoder_new_export(allocator &memalloc.Allocator, out &voidptr) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
 	if isnil(out) {
 		return .invalid_value
@@ -305,7 +305,7 @@ fn ghostty_key_encoder_new_export(allocator &lib_allocator.Allocator, out &voidp
 }
 
 @[export: 'witty_key_encoder_new']
-fn witty_key_encoder_new_export(allocator &lib_allocator.Allocator, out &voidptr) terminal_c.Result {
+fn witty_key_encoder_new_export(allocator &memalloc.Allocator, out &voidptr) terminal_c.Result {
 	return ghostty_key_encoder_new_export(allocator, out)
 }
 
@@ -382,7 +382,7 @@ fn witty_key_encoder_encode_export(encoder_raw voidptr, event_raw voidptr, out &
 // ============================================================
 
 @[export: 'ghostty_osc_new']
-fn ghostty_osc_new_export(allocator &lib_allocator.Allocator, out &voidptr) terminal_c.Result {
+fn ghostty_osc_new_export(allocator &memalloc.Allocator, out &voidptr) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
 	if isnil(out) {
 		return .invalid_value
@@ -395,7 +395,7 @@ fn ghostty_osc_new_export(allocator &lib_allocator.Allocator, out &voidptr) term
 }
 
 @[export: 'witty_osc_new']
-fn witty_osc_new_export(allocator &lib_allocator.Allocator, out &voidptr) terminal_c.Result {
+fn witty_osc_new_export(allocator &memalloc.Allocator, out &voidptr) terminal_c.Result {
 	return ghostty_osc_new_export(allocator, out)
 }
 
@@ -543,7 +543,7 @@ fn witty_color_rgb_get_export(color terminal_c.RGB, r &u8, g &u8, b &u8) {
 // ============================================================
 
 @[export: 'ghostty_sgr_new']
-fn ghostty_sgr_new_export(allocator &lib_allocator.Allocator, out &voidptr) terminal_c.Result {
+fn ghostty_sgr_new_export(allocator &memalloc.Allocator, out &voidptr) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
 	if isnil(out) {
 		return .invalid_value
@@ -556,7 +556,7 @@ fn ghostty_sgr_new_export(allocator &lib_allocator.Allocator, out &voidptr) term
 }
 
 @[export: 'witty_sgr_new']
-fn witty_sgr_new_export(allocator &lib_allocator.Allocator, out &voidptr) terminal_c.Result {
+fn witty_sgr_new_export(allocator &memalloc.Allocator, out &voidptr) terminal_c.Result {
 	return ghostty_sgr_new_export(allocator, out)
 }
 
@@ -684,7 +684,7 @@ fn witty_sgr_attribute_value_export(attr &terminal_c.SgrAttributeC) voidptr {
 // ============================================================
 
 @[export: 'witty_vt_terminal_new']
-fn witty_vt_terminal_new_export(allocator &lib_allocator.Allocator, opts &terminal_c.TerminalOptionsC, out &voidptr) terminal_c.Result {
+fn witty_vt_terminal_new_export(allocator &memalloc.Allocator, opts &terminal_c.TerminalOptionsC, out &voidptr) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
 	if isnil(out) {
 		return .invalid_value
@@ -1021,7 +1021,7 @@ fn witty_vt_terminal_bell_count_export(raw voidptr) u64 {
 // ============================================================
 
 @[export: 'witty_vt_render_state_new']
-fn witty_vt_render_state_new_export(allocator &lib_allocator.Allocator, out &voidptr) terminal_c.Result {
+fn witty_vt_render_state_new_export(allocator &memalloc.Allocator, out &voidptr) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
 	if isnil(out) {
 		return .invalid_value
@@ -1152,7 +1152,7 @@ fn witty_vt_terminal_snapshot_export(term_raw voidptr, state_raw voidptr, out &t
 // ============================================================
 
 @[export: 'witty_vt_formatter_new']
-fn witty_vt_formatter_new_export(allocator &lib_allocator.Allocator, term_raw voidptr, opts &terminal_c.FormatterOptionsC, out &voidptr) terminal_c.Result {
+fn witty_vt_formatter_new_export(allocator &memalloc.Allocator, term_raw voidptr, opts &terminal_c.FormatterOptionsC, out &voidptr) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
 	if isnil(out) || isnil(term_raw) {
 		return .invalid_value
@@ -1191,7 +1191,7 @@ fn witty_vt_formatter_format_buf_export(raw voidptr, out_buf &u8, out_buf_size u
 }
 
 @[export: 'witty_vt_formatter_format_alloc']
-fn witty_vt_formatter_format_alloc_export(raw voidptr, allocator &lib_allocator.Allocator, out_buf &&u8, out_len &uint) terminal_c.Result {
+fn witty_vt_formatter_format_alloc_export(raw voidptr, allocator &memalloc.Allocator, out_buf &&u8, out_len &uint) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
 	if isnil(raw) {
 		return .invalid_value
@@ -1201,7 +1201,7 @@ fn witty_vt_formatter_format_alloc_export(raw voidptr, allocator &lib_allocator.
 }
 
 @[export: 'witty_vt_string_free']
-fn witty_vt_string_free_export(allocator &lib_allocator.Allocator, ptr &u8, len uint) {
+fn witty_vt_string_free_export(allocator &memalloc.Allocator, ptr &u8, len uint) {
 	terminal_c.ensure_runtime_thread()
 	unsafe {
 		terminal_c.string_free(lib_vt_allocator(allocator), ptr, len)
@@ -1228,7 +1228,7 @@ fn witty_vt_terminal_snapshot_stream_export(term_raw voidptr, opts &terminal_c.S
 }
 
 @[export: 'witty_vt_terminal_snapshot_alloc']
-fn witty_vt_terminal_snapshot_alloc_export(term_raw voidptr, opts &terminal_c.SnapshotOptionsC, allocator &lib_allocator.Allocator, out_buf &&u8, out_len &uint) terminal_c.Result {
+fn witty_vt_terminal_snapshot_alloc_export(term_raw voidptr, opts &terminal_c.SnapshotOptionsC, allocator &memalloc.Allocator, out_buf &&u8, out_len &uint) terminal_c.Result {
 	terminal_c.ensure_runtime_thread()
 	if isnil(term_raw) {
 		return .invalid_value
@@ -1243,7 +1243,7 @@ fn witty_vt_terminal_snapshot_alloc_export(term_raw voidptr, opts &terminal_c.Sn
 }
 
 @[export: 'witty_vt_snapshot_free']
-fn witty_vt_snapshot_free_export(allocator &lib_allocator.Allocator, ptr &u8, len uint) {
+fn witty_vt_snapshot_free_export(allocator &memalloc.Allocator, ptr &u8, len uint) {
 	terminal_c.ensure_runtime_thread()
 	unsafe {
 		terminal_c.snapshot_free(lib_vt_allocator(allocator), ptr, len)

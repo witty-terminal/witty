@@ -1,7 +1,7 @@
 module ui_runtime
 
 import configpkg
-import datastruct
+import collections
 import input
 
 fn test_quick_terminal_win_flags() {
@@ -45,7 +45,7 @@ fn test_broadcast_target_panes_tracks_split_and_close() {
 	}
 	mut tab := Tab{
 		id:   1
-		tree: datastruct.SplitTree.new[Pane](p1)
+		tree: collections.SplitTree.new[Pane](p1)
 	}
 	defer {
 		tab.tree.free()
@@ -54,7 +54,7 @@ fn test_broadcast_target_panes_tracks_split_and_close() {
 	assert broadcast_target_panes(&tab).len == 1
 
 	tab.broadcast_input = true
-	mut insert := datastruct.SplitTree.new[Pane](p2)
+	mut insert := collections.SplitTree.new[Pane](p2)
 	defer {
 		insert.free()
 	}

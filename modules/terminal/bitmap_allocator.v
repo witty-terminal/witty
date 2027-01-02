@@ -1,7 +1,7 @@
 module terminal
 
 import math.bits
-import lib_allocator
+import memalloc
 
 // A relatively naive bitmap allocator that uses bitmaps to track
 // which chunks of memory are free or in use.
@@ -115,9 +115,9 @@ fn (mut self BitmapAllocator) rebind(base &u8) {
 	} else {
 		int((self.chunks_offset.offset - self.bitmap_offset.offset) / 8)
 	}
-	self.bitmaps = lib_allocator.borrowed_array[u64](self.bitmap_offset.ptr(base), count, count)
+	self.bitmaps = memalloc.borrowed_array[u64](self.bitmap_offset.ptr(base), count, count)
 	bytes := count * 64 * self.chunk_size
-	self.chunks = lib_allocator.borrowed_array[u8](self.chunks_offset.ptr(base), bytes, bytes)
+	self.chunks = memalloc.borrowed_array[u8](self.chunks_offset.ptr(base), bytes, bytes)
 }
 
 // reset releases every allocation while retaining the allocator's backing
@@ -136,7 +136,7 @@ fn (mut self BitmapAllocator) reset() {
 
 // bytes_required returns the number of bytes required to allocate n elements
 // of size element_size. This accounts for the chunk size alignment used by
-// the bitmap allocator.
+// the bitmap memalloc.
 @[noalloc]
 pub fn (self &BitmapAllocator) bytes_required(element_size uint, n uint) uint {
 	byte_count := element_size * n

@@ -6,7 +6,7 @@ import configpkg
 import input
 import log
 $if linux || freebsd {
-	import internal_os
+	import sys_os
 } $else {
 	import cli_args
 }
@@ -72,7 +72,7 @@ pub fn ghostty_config_clone(config &configpkg.Config) ?&configpkg.Config {
 // whose signature intentionally takes no explicit argv.
 pub fn ghostty_config_load_cli_args(mut config configpkg.Config) {
 	$if linux || freebsd {
-		config.load_cli_argv(internal_os.process_args()) or {
+		config.load_cli_argv(sys_os.process_args()) or {
 			log.error('error loading config err=${err}')
 		}
 	} $else {

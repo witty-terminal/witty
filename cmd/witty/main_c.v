@@ -15,7 +15,7 @@ import cli
 import buildcfg
 import core
 import global_state
-import internal_os
+import sys_os
 import log
 
 // Install the runtime-neutral bridge used by the embedded/libwitty API.
@@ -114,7 +114,7 @@ pub fn (str GhosttyString) deinit() {
 // ghostty_init initializes the process state using the embedding caller's argv.
 // Darwin configuration deliberately uses NSProcessInfo.arguments, as in Ghostty.
 pub fn ghostty_init(argc int, argv []string) int {
-	internal_os.set_process_args(argv[..min_int(if argc < 0 { 0 } else { argc }, argv.len)])
+	sys_os.set_process_args(argv[..min_int(if argc < 0 { 0 } else { argc }, argv.len)])
 	mut state := global_state.get_state_mut()
 	args := if argc > 1 && argv.len > 1 {
 		argv[1..min_int(argc, argv.len)]
@@ -203,7 +203,7 @@ pub fn ghostty_info() Info {
 //
 // This should only be used for singular strings maintained by Ghostty.
 pub fn ghostty_translate(msgid string) string {
-	return internal_os.translate(msgid)
+	return sys_os.translate(msgid)
 }
 
 // ghostty_string_free: Free a string allocated by Ghostty.
@@ -241,7 +241,7 @@ fn ghostty_info_export() Info {
 
 @[export: 'ghostty_translate']
 fn ghostty_translate_export(msgid &char) &char {
-	return internal_os.translate_c(msgid)
+	return sys_os.translate_c(msgid)
 }
 
 @[export: 'ghostty_string_free']

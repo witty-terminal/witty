@@ -1,7 +1,7 @@
 module termio
 
 import crash
-import internal_os
+import sys_os
 import log
 import pty
 import time
@@ -23,7 +23,7 @@ fn C.Sleep(ms u32)
 // arguments. Copy the handles into the thread payload before this frame exits.
 struct WindowsReader {
 	fd   pty.Fd
-	quit internal_os.PipeFd
+	quit sys_os.PipeFd
 	done &WindowsReaderQuitFlag = unsafe { nil }
 }
 
@@ -31,7 +31,7 @@ fn run_windows_reader(reader WindowsReader, io &Termio) {
 	thread_main_windows_with_done(reader.fd, reader.quit, io, reader.done)
 }
 
-fn spawn_reader_windows(fd pty.Fd, quit internal_os.PipeFd, io &Termio, done &WindowsReaderQuitFlag) thread {
+fn spawn_reader_windows(fd pty.Fd, quit sys_os.PipeFd, io &Termio, done &WindowsReaderQuitFlag) thread {
 	return spawn run_windows_reader(WindowsReader{
 		fd:   fd
 		quit: quit
@@ -39,17 +39,17 @@ fn spawn_reader_windows(fd pty.Fd, quit internal_os.PipeFd, io &Termio, done &Wi
 	}, io)
 }
 
-fn spawn_reader(fd pty.Fd, quit internal_os.PipeFd, io &Termio) thread {
+fn spawn_reader(fd pty.Fd, quit sys_os.PipeFd, io &Termio) thread {
 	return spawn_reader_windows(fd, quit, io, unsafe { nil })
 }
 
 // src/termio/Exec.zig ReadThread.threadMainWindows: blocking reads are only
 // interrupted by CancelIoEx; an aborted read checks the separate quit pipe.
-pub fn thread_main_windows(fd pty.Fd, quit internal_os.PipeFd, io &Termio) {
+pub fn thread_main_windows(fd pty.Fd, quit sys_os.PipeFd, io &Termio) {
 	thread_main_windows_with_done(fd, quit, io, unsafe { nil })
 }
 
-fn thread_main_windows_with_done(fd pty.Fd, quit internal_os.PipeFd, io &Termio, done &WindowsReaderQuitFlag) {
+fn thread_main_windows_with_done(fd pty.Fd, quit sys_os.PipeFd, io &Termio, done &WindowsReaderQuitFlag) {
 	mut done_flag := unsafe { done }
 	defer {
 		if done_flag != unsafe { nil } {
