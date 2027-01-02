@@ -1,38 +1,25 @@
 module cli
 
 import os
-import strings
-import tui_framework
-
-fn preview_screen_row(screen &tui_framework.Screen, row u16) string {
-	mut out := strings.new_builder(int(screen.width) * 2)
-	for col := u16(0); col < screen.width; col++ {
-		cell := screen.read_cell(col, row) or { continue }
-		out.write_string(cell.char_.grapheme)
-	}
-	return out.str()
-}
 
 fn test_preview_window_draws_empty_state_and_search_cursor() {
 	mut p := Preview.init([], .all)!
-	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
-	vx.resize(tui_framework.Winsize{
+	mut screen := TuiScreen.new(TuiWinsize{
 		cols: 80
 		rows: 20
 	})
-	p.draw_window(mut vx)!
-	assert preview_screen_row(&vx.screen, 9).contains('No theme found!')
-	assert !vx.screen.cursor_vis
+	p.draw_screen(mut screen)!
+	assert screen.row_text(9).contains('No theme found!')
+	assert !screen.cursor_vis
 	p.mode = .search
 	p.text_input.insert_slice_at_cursor('abc')
-	p.draw_window(mut vx)!
-	assert vx.screen.cursor_vis
-	assert vx.screen.cursor_row == 16
-	assert vx.screen.cursor_col == 24
-	assert preview_screen_row(&vx.screen, 16).contains('abc')
+	p.draw_screen(mut screen)!
+	assert screen.cursor_vis
+	assert screen.cursor_row == 16
+	assert screen.cursor_col == 24
+	assert screen.row_text(16).contains('abc')
 	p.deinit()
-	vx.screen.deinit()
-	vx.screen_last.deinit()
+	screen.deinit()
 }
 
 fn test_preview_window_draws_theme_list_and_load_error() {
@@ -44,21 +31,19 @@ fn test_preview_window_draws_theme_list_and_load_error() {
 			path:  missing
 		}]
 		filtered:   [uint(0)]
-		text_input: tui_framework.TextInput.new()
+		text_input: TuiTextInput.new()
 	}
-	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
-	vx.resize(tui_framework.Winsize{
+	mut screen := TuiScreen.new(TuiWinsize{
 		cols: 100
 		rows: 24
 	})
-	p.draw_window(mut vx)!
-	assert (vx.screen.read_cell(0, 0) or { panic('missing selected cell') }).char_.grapheme == '❯'
-	assert (vx.screen.read_cell(2, 0) or { panic('missing theme cell') }).link.uri == p.themes[0].to_uri()
-	assert preview_screen_row(&vx.screen, 11).contains('Unable to open Missing from:')
-	assert !vx.screen.cursor_vis
+	p.draw_screen(mut screen)!
+	assert (screen.read_cell(0, 0) or { panic('missing selected cell') }).text == '❯'
+	assert (screen.read_cell(2, 0) or { panic('missing theme cell') }).link_uri == p.themes[0].to_uri()
+	assert screen.row_text(11).contains('Unable to open Missing from:')
+	assert !screen.cursor_vis
 	p.text_input.deinit()
-	vx.screen.deinit()
-	vx.screen_last.deinit()
+	screen.deinit()
 }
 
 fn test_preview_window_retains_pinned_palette_and_selection_colors() {
@@ -69,111 +54,115 @@ fn test_preview_window_retains_pinned_palette_and_selection_colors() {
 		theme: 'Window Preview'
 		path:  path
 	}], .all)!
-	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
-	vx.resize(tui_framework.Winsize{
+	mut screen := TuiScreen.new(TuiWinsize{
 		cols: 120
 		rows: 60
 	})
-	p.draw_window(mut vx)!
-	assert preview_screen_row(&vx.screen, 4).contains('  0')
-	assert preview_screen_row(&vx.screen, 21).contains('stdout.writeAll')
-	assert preview_screen_row(&vx.screen, 27).contains('stdout.print')
-	selected := vx.screen.read_cell(35, 27) or { panic('missing sample cell') }
-	assert selected.style.bg is tui_framework.ColorRgb
+	p.draw_screen(mut screen)!
+	assert screen.row_text(4).contains('  0')
+	assert screen.row_text(21).contains('stdout.writeAll')
+	assert screen.row_text(27).contains('stdout.print')
+	selected := screen.read_cell(62, 27) or { panic('missing sample cell') }
+	assert selected.style.bg == ?TuiRgb(TuiRgb{ r: 0x10, g: 0x11, b: 0x12 })
 	p.deinit()
-	vx.screen.deinit()
-	vx.screen_last.deinit()
+	screen.deinit()
 }
 
 fn test_preview_window_mouse_selection_and_highlight() {
 	mut p := Preview{
-		themes:     [ThemeListElement{ theme: 'One', path: '/missing/one' }, ThemeListElement{
-			theme: 'Two'
-			path:  '/missing/two'
-		}, ThemeListElement{ theme: 'Three', path: '/missing/three' }]
+		themes:     [
+			ThemeListElement{ theme: 'One', path: '/missing/one' },
+			ThemeListElement{ theme: 'Two', path: '/missing/two' },
+			ThemeListElement{ theme: 'Three', path: '/missing/three' },
+		]
 		filtered:   [uint(0), 1, 2]
-		text_input: tui_framework.TextInput.new()
+		text_input: TuiTextInput.new()
 	}
-	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
-	vx.resize(tui_framework.Winsize{
+	mut screen := TuiScreen.new(TuiWinsize{
 		cols: 100
 		rows: 20
 	})
 	p.update(Event(MouseEvent{
-		mouse: tui_framework.Mouse{
+		mouse: TuiMouse{
 			button: .left
-			type_:  .release
+			typ:    .release
 			row:    2
 			col:    5
 		}
 	}))!
-	p.draw_window(mut vx)!
+	p.draw_screen(mut screen)!
 	assert p.current == 2
 	assert p.mouse == none
 	p.update(Event(MouseEvent{
-		mouse: tui_framework.Mouse{
+		mouse: TuiMouse{
 			button: .none_
-			type_:  .motion
+			typ:    .motion
 			row:    1
 			col:    5
 		}
 	}))!
-	p.draw_window(mut vx)!
-	assert (vx.screen.read_cell(2, 1) or { panic('missing highlighted cell') }).style.eql(p.ui_highlighted())
+	p.draw_screen(mut screen)!
+	assert (screen.read_cell(2, 1) or { panic('missing highlighted cell') }).style.eql(p.ui_highlighted())
 	p.text_input.deinit()
-	vx.screen.deinit()
-	vx.screen_last.deinit()
+	screen.deinit()
 }
 
 fn test_preview_window_segments_wrap_with_reported_width() {
-	mut screen := tui_framework.Screen.new(tui_framework.Winsize{
+	mut screen := TuiScreen.new(TuiWinsize{
 		cols: 8
 		rows: 4
 	})
-	root := tui_framework.Window.new(&screen)
-	pane := root.child(tui_framework.WindowChildOptions{
-		x_off:  2
-		y_off:  0
-		width:  6
-		height: 4
-	})
-	p := Preview{
-		text_input: tui_framework.TextInput.new()
-	}
-	p.put_window_preview_segments(pane, 2, 1, 4, 8, 4, [PreviewSegment{
+	screen.print_segments_wrapped(2, 4, 1, 8, 4, [TuiSegment{
 		text: 'ABCDEF'
 	}])
-	assert preview_screen_row(&screen, 1).contains('ABCD')
-	assert (screen.read_cell(2, 2) or { panic('missing wrapped cell') }).char_.grapheme == 'E'
+	assert screen.row_text(1).contains('ABCD')
+	assert (screen.read_cell(2, 2) or { panic('missing wrapped cell') }).text == 'E'
 	screen.clear()
-	screen.width_method = .unicode
-	p.put_window_preview_segments(pane, 2, 0, 2, 8, 4, [PreviewSegment{
+	screen.print_segments_wrapped(2, 2, 0, 8, 4, [TuiSegment{
 		text: '👩‍🚀x'
 	}])
-	assert (screen.read_cell(4, 0) or { panic('missing unicode width cell') }).char_.grapheme == 'x'
+	assert (screen.read_cell(4, 0) or { panic('missing unicode width cell') }).text == 'x'
 	screen.deinit()
 }
 
 fn test_preview_window_help_and_save_modals() {
 	mut p := Preview{
-		themes: [ThemeListElement{ theme: 'Theme A', path: '/missing/theme-a' }]
-		filtered: [uint(0)]
-		text_input: tui_framework.TextInput.new()
+		themes:     [ThemeListElement{ theme: 'Theme A', path: '/missing/theme-a' }]
+		filtered:   [uint(0)]
+		text_input: TuiTextInput.new()
 	}
-	mut vx := tui_framework.Vaxis.new(tui_framework.VaxisOptions{})
-	vx.resize(tui_framework.Winsize{
+	mut screen := TuiScreen.new(TuiWinsize{
 		cols: 120
 		rows: 40
 	})
 	p.mode = .help
-	p.draw_window(mut vx)!
-	assert preview_screen_row(&vx.screen, 11).contains('^C, q, ESC')
-	assert !vx.screen.cursor_vis
+	p.draw_screen(mut screen)!
+	assert screen.row_text(10).contains('^C, q, ESC')
+	assert !screen.cursor_vis
 	p.mode = .save
-	p.draw_window(mut vx)!
-	assert preview_screen_row(&vx.screen, 16).contains('theme = Theme A')
-	assert !vx.screen.cursor_vis
+	p.draw_screen(mut screen)!
+	assert screen.row_text(15).contains('theme = Theme A')
+	assert !screen.cursor_vis
 	p.text_input.deinit()
-	vx.screen.deinit()
-	vx.screen_last.deinit()
+	screen.deinit()
+}
+
+fn test_tui_screen_render_to_ansi_emits_truecolor_links_and_cursor() {
+	mut screen := TuiScreen.new(TuiWinsize{
+		cols: 6
+		rows: 1
+	})
+	screen.print_text(0, 0, 6, 1, 'Hi', TuiStyle{
+		fg:   TuiRgb{ r: 1, g: 2, b: 3 }
+		bg:   TuiRgb{ r: 4, g: 5, b: 6 }
+		bold: true
+	}, 'file:///tmp/a')
+	screen.cursor_vis = true
+	screen.cursor_row = 0
+	screen.cursor_col = 2
+	out := screen.render_to_ansi()
+	assert out.contains('38;2;1;2;3')
+	assert out.contains('48;2;4;5;6')
+	assert out.contains(']8;;file:///tmp/a\x07')
+	assert out.contains('\x1b[1;3H\x1b[?25h')
 }
