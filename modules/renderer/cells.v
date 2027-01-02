@@ -1,6 +1,5 @@
 module renderer
 
-import mathutil
 import datastruct
 import terminal
 import unicode
@@ -390,7 +389,7 @@ pub mut:
 pub struct Uniforms {
 pub mut:
 	// Orthographic projection matrix (4x4, column-major).
-	projection_matrix mathutil.Mat
+	projection_matrix Mat
 	// Cell size in pixels [width, height].
 	cell_size [2]f32
 	// Grid size in cells [columns, rows].

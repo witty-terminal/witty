@@ -3,7 +3,6 @@ module font
 import log
 import math
 import opentype
-import quirks
 import harfbuzz
 
 $if macos || ios {
@@ -193,7 +192,7 @@ pub fn CoreTextFace.init_font(ct_font voidptr, opts FaceOptions) !CoreTextFace {
 		color:   color
 		size:    opts.size
 	}
-	result.quirks_disable_default_font_features = quirks.disable_default_font_features(&result)
+	result.quirks_disable_default_font_features = false
 
 	// In debug mode, output the available variation axes when they exist.
 	$if (macos || ios) && debug {

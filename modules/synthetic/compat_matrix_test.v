@@ -1,7 +1,6 @@
 module synthetic
 
 import encoding.base64
-import kitty
 import osc
 import security
 import terminal
@@ -130,15 +129,15 @@ fn test_compat_kitty_keyboard_protocol_flags_and_stack() ! {
 
 	// Alternate screen maintains an independent Kitty keyboard flag stack.
 	s.next_slice('\x1b[?1049h'.bytes())!
-	assert t.screens.active.kitty_keyboard.current() == kitty.key_flags_disabled
+	assert t.screens.active.kitty_keyboard.current() == terminal.key_flags_disabled
 	s.next_slice('\x1b[=31;1u'.bytes())!
-	assert t.screens.active.kitty_keyboard.current() == kitty.key_flags_all
+	assert t.screens.active.kitty_keyboard.current() == terminal.key_flags_all
 	s.next_slice('\x1b[?1049l'.bytes())!
 	assert t.screens.active.kitty_keyboard.current().int() == 11
 
 	// Pop 1 stack entry restores disabled flags.
 	s.next_slice('\x1b[<1u'.bytes())!
-	assert t.screens.active.kitty_keyboard.current() == kitty.key_flags_disabled
+	assert t.screens.active.kitty_keyboard.current() == terminal.key_flags_disabled
 }
 
 fn test_compat_kitty_graphics_and_security_boundaries() ! {

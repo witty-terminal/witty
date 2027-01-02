@@ -8,7 +8,7 @@ fn collect_test_files(root string, directory string, mut result []string) ! {
 	for name in os.ls(directory)! {
 		path := os.join_path(directory, name)
 		if os.is_dir(path) {
-			if name.starts_with('.') || name in ['v-out', 'thirdparty', 'build_assets', 'reference_probes'] { continue
+			if name.starts_with('.') || name in ['v-out', 'thirdparty', 'build_assets'] { continue
 			 }
 			collect_test_files(root, path, mut result)!
 		} else if name.ends_with('_test.v') {
@@ -36,7 +36,7 @@ pub fn (d Driver) test_files(vt_only bool) ![]string {
 		&& !(it.contains('_windows_test.v') && d.cfg.target.os != 'windows')
 		&& !(it.contains('_nix_test.v') && d.cfg.target.os == 'windows'))
 	files.sort()
-	// WITTY_TEST_ONLY=zigimg/,cli/list_themes_test.v selects files by path prefix.
+	// WITTY_TEST_ONLY=terminal/,cli/list_themes_test.v selects files by path prefix.
 	only := os.getenv('WITTY_TEST_ONLY').split(',').map(it.trim_space()).filter(it.len > 0)
 	if only.len > 0 {
 		files = files.filter(fn [only] (file string) bool {

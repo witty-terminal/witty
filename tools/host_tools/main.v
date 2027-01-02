@@ -21,7 +21,7 @@ fn main() {
 		}
 		'helpgen' {
 			mut stdout := os.stdout()
-			help_strings.write_zig(mut stdout) or { fail(err) }
+			help_strings.write_help(mut stdout) or { fail(err) }
 			if directory := os.getenv_opt('WITTY_HELP_RECORDS') {
 				help_strings.write_records(directory) or { fail(err) }
 			}

@@ -11,7 +11,7 @@ const vsh_scripts = [
 	'.github/scripts/linux_render_parity.vsh',
 	'.github/scripts/sign_macos.vsh',
 	'.github/scripts/windows_smoke.vsh',
-	'modules/build_support/reference_probes/render_parity/smoke_linux.vsh',
+	'tests/render_parity/smoke_linux.vsh',
 ]
 
 fn test_vsh_scripts_check_fmt_and_vet() ! {

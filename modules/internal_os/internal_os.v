@@ -5,11 +5,10 @@ import crypto.rand as crypto_rand
 import encoding.base64
 import log
 import zig_fmt
-import openurl
 import buildcfg
 
 // OpenType is the source alias for the content hint consumed by open.
-pub type OpenType = openurl.Kind
+pub type OpenType = OpenUrlKind
 
 // C interop declarations for pipes and resource limits.
 $if windows {
@@ -75,7 +74,7 @@ mut:
 // open_command_for_os translates the platform switch in os/open.zig. Keeping
 // the selection separate also makes every target's exact argv testable on one
 // host.
-fn open_command_for_os(os_name string, kind openurl.Kind, url string) !(string, []string) {
+fn open_command_for_os(os_name string, kind OpenUrlKind, url string) !(string, []string) {
 	return match os_name {
 		'linux', 'freebsd' {
 			'xdg-open', [url]

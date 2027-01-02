@@ -9,7 +9,7 @@ pub fn (d Driver) install_help_generator() ! {
 
 pub fn (d Driver) generate_help_strings() !string {
 	tool := d.host_tool('helpgen', 'tools/helpgen')!
-	output := d.cache_path('generated', 'helpgen.zig')
+	output := d.cache_path('generated', 'helpgen.v')
 	os.mkdir_all(os.dir(output))!
 	// The generated help changes only with the generator.
 	if is_current(output, tool) { return output }

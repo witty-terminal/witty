@@ -123,7 +123,7 @@ xvfb-run -a ./v-out/bin/witty --screenshot=/tmp/witty.png -e /bin/ls --color=alw
 
 Set `SCREENSHOT_SETTLE_SECONDS` to change the default two-second wait before capture.
 
-The [render comparison probes](modules/build_support/reference_probes/render_parity/README.md) replay common workloads and compare Witty’s screenshots with freshly captured Ghostty windows on Linux and recorded Ghostty reference hashes on macOS.
+The [render comparison probes](tests/render_parity/README.md) replay common workloads and compare Witty’s screenshots with freshly captured Ghostty windows on Linux and recorded Ghostty reference hashes on macOS.
 
 ## Headless, Agent, and MCP Mode
 
