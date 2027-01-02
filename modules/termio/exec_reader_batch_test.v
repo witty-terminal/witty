@@ -36,3 +36,41 @@ fn test_pty_wakeup_coalescer_throttles_floods_and_flushes_on_drain() {
 	assert c.take_pending_flush()
 	assert !c.take_pending_flush()
 }
+
+fn test_pty_render_deferral_holds_wakeups_only_mid_write() {
+	mut d := PtyRenderDeferral{}
+
+	// A short read, such as a typed character's echo, wakes at once.
+	assert d.should_wake(false, 1_000_000_000)
+	assert !d.pending()
+
+	// Full reads of one large write are parsed without waking the renderer.
+	assert !d.should_wake(true, 2_000_000_000)
+	assert d.pending()
+	assert !d.should_wake(true, 2_000_020_000)
+	assert !d.should_wake(true, 2_000_900_000)
+
+	// The short read that ends the write sends the single wake-up.
+	assert d.should_wake(false, 2_001_000_000)
+	assert !d.pending()
+	assert !d.take_pending()
+}
+
+fn test_pty_render_deferral_is_bounded() {
+	mut d := PtyRenderDeferral{}
+
+	// A flood of full reads still wakes the renderer once per window.
+	assert !d.should_wake(true, 5_000_000_000)
+	assert !d.should_wake(true, 5_000_000_000 + pty_render_defer_max_ns - 1)
+	assert d.should_wake(true, 5_000_000_000 + pty_render_defer_max_ns)
+	assert !d.pending()
+	assert !d.should_wake(true, 5_010_000_000)
+	assert !d.should_wake(true, 5_010_000_000 + pty_render_defer_max_ns - 1)
+	assert d.should_wake(true, 5_010_000_000 + pty_render_defer_max_ns)
+
+	// A write that ends on a full read is flushed by the reader exactly once.
+	assert !d.should_wake(true, 6_000_000_000)
+	assert d.take_pending()
+	assert !d.take_pending()
+	assert !d.pending()
+}

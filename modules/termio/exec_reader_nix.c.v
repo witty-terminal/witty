@@ -219,6 +219,16 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 		[]u8{}
 	}
 	mut saw_eof := false
+	mut render_deferral := PtyRenderDeferral{}
+	defer {
+		// The last batch of a closing PTY must still reach the screen.
+		if render_deferral.take_pending() && io != unsafe { nil } {
+			mut tio := unsafe { io }
+			tio.terminal_stream.handler.queue_render() or {
+				log.warn('renderer wakeup failed while closing the pty reader: ${err}')
+			}
+		}
+	}
 	for {
 		// Inner loop: drain non-blocking reads directly into preallocated ring
 		// slots so PTY I/O overlaps with VT parsing and renderer mutex handoffs.
@@ -245,6 +255,7 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 			mut batch_len := 0
 			mut retries_left := 0
 			mut eof := false
+			mut mid_write := false
 			for batch_len < batch_limit {
 				remaining := batch_limit - batch_len
 				chunk_limit := if ring == unsafe { nil } && remaining > drain_buf.len {
@@ -342,6 +353,7 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 					} else {
 						0
 					}
+					mid_write = n == pty_full_read_bytes
 				}
 				batch_len += int(n)
 				if ring != unsafe { nil } && C.witty_pty_ring_consumer_waiting(ring) != 0 {
@@ -356,7 +368,11 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 					// uncommitted slot stays private until the next read.
 					if batch_len <= 32768 && C.witty_pty_ring_consumer_idle(ring) != 0 {
 						mut tio := unsafe { io }
-						tio.process_output_batch(unsafe { slot_ptr.vbytes(batch_len) })
+						// Parse every piece as it arrives, but show the screen
+						// once the write that is still queued has come through.
+						now := i64(time.sys_mono_now())
+						tio.process_output_batch_at(unsafe { slot_ptr.vbytes(batch_len) },
+							now, render_deferral.should_wake(mid_write && !eof, now))
 					} else {
 						C.witty_pty_ring_commit_slot(ring, uint(batch_len))
 					}
@@ -382,10 +398,12 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 			break
 		}
 
-		// Wait for data using poll with infinite timeout (-1).
+		// Wait for data with no timeout, unless a renderer wake-up is being held
+		// for the rest of a write. That wait is short, and ends the hold.
 		pollfds[0].revents = 0
 		pollfds[1].revents = 0
-		poll_result := C.witty_posix_poll(&pollfds[0], u32(2), -1)
+		poll_timeout := if render_deferral.pending() { pty_render_defer_poll_ms } else { -1 }
+		poll_result := C.witty_posix_poll(&pollfds[0], u32(2), poll_timeout)
 		if poll_result < 0 {
 			errno := C.errno
 			if errno == C.EINTR {
@@ -393,6 +411,15 @@ fn thread_main_posix_loop(fd int, quit int, ring voidptr, io &Termio) {
 			}
 			log.warn('poll failed on read thread, exiting early err=${os.posix_get_error_msg(errno)}')
 			return
+		}
+		if poll_result == 0 {
+			if render_deferral.take_pending() {
+				mut tio := unsafe { io }
+				tio.terminal_stream.handler.queue_render() or {
+					panic('unreachable: renderer wakeup failed after a held pty batch: ${err}')
+				}
+			}
+			continue
 		}
 
 		// If our quit fd is readable, we're done.

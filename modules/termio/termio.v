@@ -864,13 +864,20 @@ pub const vt_lock_slice_bytes = 524288
 // process_output_batch processes a drained batch of PTY output in bounded
 // renderer_state.mutex slices and coalesces renderer_wakeup to once per batch.
 pub fn (mut t Termio) process_output_batch(buf []u8) {
+	t.process_output_batch_at(buf, i64(time.sys_mono_now()), true)
+}
+
+// process_output_batch_at is process_output_batch for a caller that already
+// read the clock and may send the renderer wake-up itself, after more of the
+// same write has arrived.
+fn (mut t Termio) process_output_batch_at(buf []u8, now_ns i64, notify_render bool) {
 	if buf.len == 0 {
 		return
 	}
-	if t.mark_pty_output_activity(i64(time.sys_mono_now())) && !isnil(t.mailbox.spsc.queue) {
+	if t.mark_pty_output_activity(now_ns) && !isnil(t.mailbox.spsc.queue) {
 		t.mailbox.notify()
 	}
-	t.process_output_chunked(buf, true)
+	t.process_output_chunked(buf, notify_render)
 }
 
 @[inline]

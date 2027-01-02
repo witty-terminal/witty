@@ -559,3 +559,69 @@ fn test_thread_main_posix_idle_wake_pipe_delivers_csi_6n_promptly() ! {
 		C.close(quit_pipe[1])
 	}
 }
+
+// Darwin delivers a large write in 1 KiB reads, and the reader holds the
+// renderer wake-up while such a write is still arriving. A write that ends
+// exactly on a full read has no short read to end the hold, so the reader
+// must send the wake-up itself once the PTY goes quiet.
+fn test_thread_main_posix_wakes_renderer_after_a_pty_write_ending_on_a_full_read() ! {
+	$if macos {
+		mut probe := BatchWakeupProbe{}
+		mut loop := xev.Loop.init(xev.Options{})!
+		defer { loop.deinit() }
+		mut wakeup := xev.Async.init()!
+		defer { wakeup.deinit() }
+		c := &xev.Completion{}
+		wakeup.wait(mut loop, c, &probe, batch_wakeup_probe)
+
+		mut tio := Termio{}
+		tio.init(make_batch_nix_termio_opts(wakeup))!
+		defer { tio.deinit() }
+
+		mut p := pty.Pty.open(pty.Winsize{
+			ws_row: 40
+			ws_col: 120
+		})!
+		defer {
+			p.deinit()
+			p.close_slave()
+		}
+		p.set_raw()!
+		mut quit_pipe := internal_os.pipe()!
+		reader := spawn thread_main_posix(p.master, quit_pipe[0], &tio)
+
+		// Linefeed mode marks the end of the write.
+		mut exact := []u8{cap: 2 * pty_full_read_bytes}
+		for exact.len < 2 * pty_full_read_bytes - 5 {
+			exact << u8(`y`)
+		}
+		exact << '\x1b[20h'.bytes()
+		assert exact.len == 2 * pty_full_read_bytes
+		pipe_write_all(p.slave, exact)
+
+		// Only a wake-up that arrives once everything is parsed counts: an
+		// earlier one would leave the end of the write off the screen.
+		mut shown := false
+		mut seen := 0
+		deadline := time.now().add(10 * time.second)
+		for time.now() < deadline {
+			loop.run(.no_wait)!
+			if probe.count != seen {
+				seen = probe.count
+				tio.renderer_state.mutex.lock()
+				shown = tio.terminal.modes.get(.linefeed)
+				tio.renderer_state.mutex.unlock()
+				if shown {
+					break
+				}
+			}
+			time.sleep(500 * time.microsecond)
+		}
+		assert shown, 'a write ending on a full read never woke the renderer'
+
+		quit_byte := u8(1)
+		_ = internal_os.pipe_write_nosigpipe(quit_pipe[1], &quit_byte, 1)
+		reader.wait()
+		C.close(quit_pipe[1])
+	}
+}
