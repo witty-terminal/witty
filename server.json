@@ -3,7 +3,7 @@
   "name": "io.github.witty-terminal/witty-mcp",
   "title": "Witty Terminal MCP",
   "description": "Local stdio MCP server for headless Witty terminal sessions, screen snapshots, diffs, and waits.",
-  "version": "0.0.17",
+  "version": "0.0.18",
   "websiteUrl": "https://witty-terminal.github.io/",
   "icons": [
     {
