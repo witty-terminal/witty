@@ -57,7 +57,7 @@ fn test_witty_terminfo_entry() {
 	assert u8(CapabilityValueTag.numeric) == 2
 	assert u8(CapabilityValueTag.string) == 3
 	assert witty.names == ['xterm-witty', 'witty', 'Witty']
-	assert witty.capabilities.len == 276
+	assert witty.capabilities.len == 277
 
 	// Spot-check one of each value kind, in source order.
 	assert witty.capabilities[0].name == 'am'
@@ -77,7 +77,7 @@ fn test_witty_terminfo_entry() {
 	}
 	assert boolean_count == 17
 	assert numeric_count == 5
-	assert string_count == 254
+	assert string_count == 255
 
 	// The encoded entry starts with the name line and the first capability.
 	encoded := witty.encode()
@@ -85,7 +85,8 @@ fn test_witty_terminfo_entry() {
 	assert encoded.ends_with(',\n')
 
 	for required in ['\tTc,', '\tRGB,', '\tSu,', '\tEsgr,', '\tfullkbd,', '\tSmulx=',
-		'\tSmol=\\E[53m,', '\tSetulc=', '\tSetulc1=\\E[58:5:%p1%dm,', '\tol=\\E[59m,',
+		'\tSmol=\\E[53m,', '\tRmol=\\E[55m,', '\tSetulc=', '\tSetulc1=\\E[58:5:%p1%dm,', '\tol=\\E[59m,',
+		'%?%p5%t;2%;',
 		'\tCs=\\E]12;%p1%s\\007,', '\tCr=\\E]112\\007,', '\tMs=', '\tHls=', '\tSync=',
 		'\tBE=', '\tBD=', '\tPS=', '\tPE=', '\tXM=', '\txm=', '\tsmcup=', '\trmcup=',
 		'\tfe=', '\tfd=', '\txr=\\EP>\\\\|[ -~]+\\E\\\\,'] {
@@ -101,6 +102,10 @@ fn test_witty_terminfo_entry() {
 	assert tcap[hexencode('Cs')] == '\x1bP1+r${hexencode("Cs")}=${hexencode("\\E]12;%p1%s\\007")}\x1b\\'
 	assert tcap[hexencode('Cr')] == '\x1bP1+r${hexencode("Cr")}=${hexencode("\x1b]112\\007")}\x1b\\'
 	assert tcap[hexencode('Smol')] == '\x1bP1+r${hexencode("Smol")}=${hexencode("\x1b[53m")}\x1b\\'
+	assert tcap[hexencode('Rmol')] == '\x1bP1+r${hexencode("Rmol")}=${hexencode("\x1b[55m")}\x1b\\'
+	assert tcap[hexencode('Su')] == '\x1bP1+r${hexencode("Su")}\x1b\\'
+	assert tcap[hexencode('Smulx')] == '\x1bP1+r${hexencode("Smulx")}=${hexencode("\\E[4:%p1%dm")}\x1b\\'
+	assert tcap[hexencode('Setulc')] == '\x1bP1+r${hexencode("Setulc")}=${hexencode("\\E[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm")}\x1b\\'
 	assert tcap[hexencode('xr')] == '\x1bP1+r${hexencode("xr")}=${hexencode("\x1bP>\\\\|[ -~]+\x1b\\\\")}\x1b\\'
 }
 
@@ -163,8 +168,10 @@ fn test_witty_terminfo_compiles_with_tic() {
 		assert info_code == 0, 'infocmp -x failed: ${info_out}'
 		// ncurses 5.7 (macOS) escapes ':' as '\:' in reconstructed infocmp output.
 		normalized := info_out.replace('\\:', ':')
-		for expected in ['RGB', 'Esgr', 'Cs=\\E]12;%p1%s\\007', 'Cr=\\E]112\\007', 'Smol=\\E[53m',
-			'Setulc1=\\E[58:5:%p1%dm', 'ol=\\E[59m', 'Hls=\\E]8;', 'xr=\\EP>\\\\|[ -~]+\\E\\\\'] {
+		for expected in ['RGB', 'Su', 'Esgr', 'Cs=\\E]12;%p1%s\\007', 'Cr=\\E]112\\007',
+			'Smulx=\\E[4:%p1%dm', 'Setulc=\\E[58:2::', 'Smol=\\E[53m', 'Rmol=\\E[55m',
+			'Setulc1=\\E[58:5:%p1%dm', 'ol=\\E[59m', '%?%p5%t;2%;', 'Hls=\\E]8;',
+			'xr=\\EP>\\\\|[ -~]+\\E\\\\'] {
 			assert normalized.contains(expected), 'infocmp missing ${expected}: ${info_out}'
 		}
 		assert !normalized.contains('[ -~]+a\\E')
