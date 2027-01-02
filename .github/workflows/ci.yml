@@ -123,7 +123,7 @@ jobs:
           fi
           synced_version=$(v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build version)
           grep -Fxq "Version: ${synced_version}" "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
-          python3 modules/build_support/reference_probes/vt_examples/check.py "$RUNNER_TEMP/witty"
+          python3 examples/vt/check.py "$RUNNER_TEMP/witty"
           dl_tmp=$(mktemp -d "$RUNNER_TEMP/vt-dlopen.XXXXXX")
           trap 'rm -rf "$dl_tmp"' EXIT
           cat > "$dl_tmp/dlopen_check.c" <<'EOF'
@@ -304,10 +304,10 @@ jobs:
       - name: Verify standalone build generators
         run: |
           test ! -e .witty-build/native/libglslang.a
-          v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/helpgen > "$RUNNER_TEMP/helpgen.zig"
+          v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/helpgen > "$RUNNER_TEMP/helpgen.v"
           v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/docgen mdgen_witty_1 > "$RUNNER_TEMP/witty.1.md"
           v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build_data +vim-syntax > "$RUNNER_TEMP/witty.vim"
-          test -s "$RUNNER_TEMP/helpgen.zig"
+          test -s "$RUNNER_TEMP/helpgen.v"
           test -s "$RUNNER_TEMP/witty.1.md"
           test -s "$RUNNER_TEMP/witty.vim"
       - name: Build
@@ -352,7 +352,7 @@ jobs:
           fi
           synced_version=$(v -b c -path "$PWD/modules|@vlib|@vmodules" run tools/build version)
           grep -Fxq "Version: ${synced_version}" "$RUNNER_TEMP/witty/share/pkgconfig/libwitty-vt.pc"
-          python3 modules/build_support/reference_probes/vt_examples/check.py "$RUNNER_TEMP/witty"
+          python3 examples/vt/check.py "$RUNNER_TEMP/witty"
           dl_tmp=$(mktemp -d "$RUNNER_TEMP/vt-dlopen.XXXXXX")
           trap 'rm -rf "$dl_tmp"' EXIT
           cat > "$dl_tmp/dlopen_check.c" <<'EOF'
@@ -443,7 +443,7 @@ jobs:
       - name: Capture Linux terminal screenshots
         run: |
           xvfb-run -a -s "-screen 0 1440x900x24" \
-            v run modules/build_support/reference_probes/render_parity/smoke_linux.vsh \
+            v run tests/render_parity/smoke_linux.vsh \
             "$RUNNER_TEMP/witty/bin/witty" --output "$RUNNER_TEMP/linux-screenshot-smoke"
       - name: Upload screenshot diagnostics on failure
         if: failure()
@@ -568,10 +568,10 @@ jobs:
       - name: Verify standalone build generators on Windows
         run: |
           root=$(cygpath -am "$PWD")
-          v -b c -path "$root/modules|@vlib|@vmodules" run tools/helpgen > "$RUNNER_TEMP/helpgen.zig"
+          v -b c -path "$root/modules|@vlib|@vmodules" run tools/helpgen > "$RUNNER_TEMP/helpgen.v"
           v -b c -path "$root/modules|@vlib|@vmodules" run tools/docgen mdgen_witty_1 > "$RUNNER_TEMP/witty.1.md"
           v -b c -path "$root/modules|@vlib|@vmodules" run tools/build_data +vim-syntax > "$RUNNER_TEMP/witty.vim"
-          test -s "$RUNNER_TEMP/helpgen.zig"
+          test -s "$RUNNER_TEMP/helpgen.v"
           test -s "$RUNNER_TEMP/witty.1.md"
           test -s "$RUNNER_TEMP/witty.vim"
       - name: Check Windows frontend
@@ -710,7 +710,7 @@ jobs:
             -d ghostty_wasm_module -d no_simd -d no_sentry -d no_i18n \
             -cc emcc \
             -ldflags '-sSTANDALONE_WASM=1 --no-entry -sMODULARIZE=1 -sGLOBAL_BASE=65536 -sEXPORTED_FUNCTIONS=_probe_log --js-library='"$PWD"'/modules/wasm_log/host.js' \
-            -o "$wasm_tmp/log.js" modules/build_support/reference_probes/wasm_vt/log.v
+            -o "$wasm_tmp/log.js" tests/wasm_vt/log.v
           test -s "$wasm_tmp/log.wasm"
           test -s "$wasm_tmp/log.js"
           node -e '

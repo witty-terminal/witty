@@ -143,7 +143,7 @@ fn main() {
 		run_checked([
 			compiler,
 			'-I${join_path(sdk, 'include')}',
-			'modules/build_support/reference_probes/vt_examples/c-vt-paste.c',
+			'examples/vt/c-vt-paste.c',
 			join_path(sdk, 'lib', 'libwitty-vt.dll'),
 			'-o',
 			paste_exe,
@@ -167,12 +167,12 @@ fn main() {
 		false) or { fail(err.msg()) }
 	pkg_args := flags_raw.fields()
 
-	mut sources := glob('modules/build_support/reference_probes/vt_examples/*.c') or {
-		fail('failed to glob vt_examples: ${err}')
+	mut sources := glob('examples/vt/*.c') or {
+		fail('failed to glob examples/vt: ${err}')
 	}
 	sources.sort()
 	if sources.len == 0 {
-		fail('no VT example C sources found under modules/build_support/reference_probes/vt_examples/')
+		fail('no VT example C sources found under examples/vt/')
 	}
 
 	example_bin := join_path(sdk, 'example')
